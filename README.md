@@ -127,6 +127,19 @@ This repository uses a clean **two-tier license split** (see [`LICENSE`](./LICEN
 
 ---
 
+## Feedback, Feature Requests & Pull Requests
+
+Due to our internal development and verification process, **we do not accept external pull requests** at this time.
+
+However, we **strongly encourage you to open a GitHub Issue** for:
+- **Feature requests & language ergonomics ideas** (missing patterns, target-language needs, MCP workflow improvements)
+- **Bug reports & counterexample edge cases** (with a minimal `.faro` snippet if possible)
+- **Questions & feedback** on the `.faro` syntax, blueprints, or documentation
+
+Your issues directly shape the roadmap and future releases of Faro.
+
+---
+
 ## Development & Verification Commands
 
 ```bash
