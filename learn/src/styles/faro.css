@@ -1,0 +1,162 @@
+/* Faro Learn — Starlight theme */
+:root {
+  --sl-color-accent-low: #082b36;
+  --sl-color-accent: #21c3f4;
+  --sl-color-accent-high: #abddf8;
+  --sl-color-white: #f0f7fc;
+  --sl-color-gray-1: #dce8f2;
+  --sl-color-gray-2: #a8becf;
+  --sl-color-gray-3: #7690a4;
+  --sl-color-gray-4: #445869;
+  --sl-color-gray-5: #1f282f;
+  --sl-color-gray-6: #121a21;
+  --sl-color-black: #040b12;
+  --faro-cyan: #0debf7;
+  --faro-gold: #f8b920;
+  --faro-violet: #b57ff1;
+  --faro-surface: #0a1218;
+  --faro-border: #253441;
+  --sl-font: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+  --sl-font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #e0f2fe;
+  --sl-color-accent: #0284c7;
+  --sl-color-accent-high: #075985;
+  --sl-color-white: #0a1218;
+  --sl-color-gray-1: #16232e;
+  --sl-color-gray-2: #334859;
+  --sl-color-gray-3: #5b7183;
+  --sl-color-gray-4: #8fa3b3;
+  --sl-color-gray-5: #dbe5ed;
+  --sl-color-gray-6: #f1f6fa;
+  --sl-color-gray-7: #f8fbfe;
+  --sl-color-black: #ffffff;
+  --faro-cyan: #0891b2;
+  --faro-gold: #d97706;
+  --faro-violet: #7c3aed;
+  --faro-surface: #f1f6fa;
+  --faro-border: #cbd8e3;
+}
+
+/* Lighthouse beacon atmospheric glow on the splash hero */
+[data-has-hero] .page {
+  background:
+    radial-gradient(ellipse 65% 42% at 45% -8%, rgba(13, 235, 247, 0.16), transparent 70%),
+    radial-gradient(ellipse 42% 32% at 82% 8%, rgba(248, 185, 32, 0.12), transparent 65%),
+    radial-gradient(ellipse 35% 30% at 15% 18%, rgba(181, 127, 241, 0.10), transparent 65%);
+}
+
+:root[data-theme='light'] [data-has-hero] .page {
+  background:
+    radial-gradient(ellipse 65% 42% at 45% -8%, rgba(2, 132, 199, 0.10), transparent 70%),
+    radial-gradient(ellipse 42% 32% at 82% 8%, rgba(217, 119, 6, 0.08), transparent 65%);
+}
+
+[data-has-hero] .hero h1 {
+  background: linear-gradient(125deg, #f0f7fc 22%, #3dddf3 68%, #f8b920 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+:root[data-theme='light'] [data-has-hero] .hero h1 {
+  background: linear-gradient(125deg, #0a1218 25%, #0284c7 72%, #d97706 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Navbar lockup sizing */
+.site-title img {
+  height: 2rem;
+  width: auto;
+}
+
+/* Subtle cyan top accent bar */
+header.header {
+  border-bottom: 1px solid var(--faro-border);
+  background-color: var(--faro-surface);
+}
+
+/* Crisp reference tables & inline code */
+.sl-markdown-content table {
+  font-size: 0.92rem;
+}
+
+.sl-markdown-content code:not(pre code) {
+  border-radius: 0.3rem;
+  padding: 0.12rem 0.35rem;
+}
+
+/* Measured v0.1.1 metrics strip on landing page */
+.faro-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.9rem;
+  margin: 1.5rem 0 2rem;
+}
+
+.faro-metric {
+  border: 1px solid var(--faro-border);
+  background: var(--sl-color-gray-6);
+  border-radius: 0.75rem;
+  padding: 1rem 1.15rem;
+  position: relative;
+  overflow: hidden;
+}
+
+.faro-metric::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--faro-cyan), var(--faro-violet));
+  opacity: 0.75;
+}
+
+.faro-metric.is-gold::before {
+  background: linear-gradient(90deg, var(--faro-gold), var(--faro-cyan));
+}
+
+.faro-metric strong {
+  display: block;
+  font-size: 1.35rem;
+  line-height: 1.2;
+  color: var(--sl-color-accent-high);
+}
+
+.faro-metric.is-gold strong {
+  color: var(--faro-gold);
+}
+
+.faro-metric span {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.82rem;
+  color: var(--sl-color-gray-3);
+}
+
+/* Roadmap / status badges */
+.faro-badge {
+  display: inline-block;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--faro-border);
+  vertical-align: middle;
+}
+
+.faro-badge-shipped {
+  background: rgba(13, 235, 247, 0.12);
+  color: var(--faro-cyan);
+  border-color: rgba(13, 235, 247, 0.35);
+}
+
+.faro-badge-roadmap {
+  background: rgba(248, 185, 32, 0.12);
+  color: var(--faro-gold);
+  border-color: rgba(248, 185, 32, 0.35);
+}

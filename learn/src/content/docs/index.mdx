@@ -1,0 +1,102 @@
+---
+title: Faro Language Documentation
+description: Verified architecture, schema, contract, and flow specification language (.faro) and formal verifier for humans and coding agents across any programming language.
+template: splash
+hero:
+  title: Faro
+  tagline: Illuminate complex distributed architectures before writing a line of code. Model flows, locks, retries, and obligations once in .faro — prove them in milliseconds, and hand coding agents ultra-dense verified blueprints.
+  image:
+    dark: ../../assets/faro-icon-dark.svg
+    light: ../../assets/faro-icon-light.svg
+    alt: Faro lighthouse logo
+  actions:
+    - text: Write your first spec
+      link: /faro/tutorials/first-spec/
+      icon: right-arrow
+      variant: primary
+    - text: Explore Overview
+      link: /faro/overview/
+      icon: open-book
+      variant: secondary
+    - text: CLI & Syntax Reference
+      link: /faro/reference/syntax-cheatsheet/
+      icon: document
+      variant: minimal
+---
+
+import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+<div class="faro-metrics">
+  <div class="faro-metric is-gold">
+    <strong>0 / 120</strong>
+    <span>Escaped bugs in Rust + C# A/B trials (down from 24/120, &minus;100%)</span>
+  </div>
+  <div class="faro-metric">
+    <strong>1.40&times;</strong>
+    <span>Total tokens with Compact Blueprint (only ~1.3k prompt tokens)</span>
+  </div>
+  <div class="faro-metric">
+    <strong>&lt; 100 ms</strong>
+    <span>Warm E0&ndash;E3 formal proof latency (p95 = 98.5 ms)</span>
+  </div>
+  <div class="faro-metric">
+    <strong>100%</strong>
+    <span>Deterministic, offline, byte-identical verdicts across machines</span>
+  </div>
+  <div class="faro-metric">
+    <strong>E0 &rarr; E3</strong>
+    <span>Topology, types, SMT (z3), and bounded concurrency model checker</span>
+  </div>
+</div>
+
+## Why Faro?
+
+<CardGrid stagger>
+  <Card title="Catch Design Bugs Before Code" icon="rocket">
+    Faro formally verifies numeric ranges, nullability, lock ordering, linear obligations, retries, and concurrent interleavings directly on <code>.faro</code> specs&mdash;catching races and leaked resources before any implementation file is touched.
+  </Card>
+  <Card title="Shared Medium for Humans & Agents" icon="open-book">
+    Hierarchical namespaces (<code>App::Commerce::Checkout</code>), explicit <code>@boundary</code> encapsulation, plain-language <code>description</code> metadata, and offline HTML/Mermaid diagrams keep humans and coding agents aligned on one canonical source of truth.
+  </Card>
+  <Card title="Ultra-Dense Agent Blueprints (MCP)" icon="setting">
+    <code>faro mcp</code> and <code>faro packet --kind blueprint</code> give coding agents stateless <code>what-if</code> feasibility checks, governed proposals, and 20&ndash;37 line verified blueprints that eliminate distributed edge-case bugs in Rust, C#, Go, TypeScript, or Python.
+  </Card>
+  <Card title="Honest Verdicts & Zero Magic" icon="approve-check">
+    Unsupported constructs or state-space caps emit <code>UNKNOWN(reason)</code>&mdash;never a silent pass. Optimistic assumptions (<code>A_*</code>) must be explicitly declared, wired, and tested with <code>--assumption-sensitivity</code> and <code>--vacuity</code>.
+  </Card>
+</CardGrid>
+
+## Start Learning
+
+<CardGrid>
+  <LinkCard
+    title="Overview & How Faro Works"
+    description="Understand Faro's architecture, verification engines (E0–E3 + z3), and when .faro pays off."
+    href="/faro/overview/"
+  />
+  <LinkCard
+    title="Hands-On Tutorials"
+    description="Step-by-step guides: write and prove your first spec, build a retrying payment saga, and wire Faro into coding agents."
+    href="/faro/tutorials/first-spec/"
+  />
+  <LinkCard
+    title=".faro Language Guide"
+    description="Learn catalogs, namespaces, schemas, ports, flows, retries, compensation, locks, obligations, invariants, and std libraries."
+    href="/faro/language/"
+  />
+  <LinkCard
+    title="Verification & Agent Workflows"
+    description="Deep-dive into E0–E3, counterexamples, speculative what-if, governed proposals, compact blueprints, and MCP."
+    href="/faro/fundamentals/verification-engines/"
+  />
+  <LinkCard
+    title="Shipped Examples Tour"
+    description="Walk through webhook-showcase, acme-platform (commerce + OAuth + telemetry), and faro-self."
+    href="/faro/examples/"
+  />
+  <LinkCard
+    title="CLI, MCP & Syntax Reference"
+    description="Quick-lookup CLI flags, MCP tool schemas, diagnostic codes (E_*, W_*), and a 1-page .faro cheat sheet."
+    href="/faro/reference/cli/"
+  />
+</CardGrid>

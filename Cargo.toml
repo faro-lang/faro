@@ -1,0 +1,22 @@
+[workspace]
+members = [
+  "crates/faro_syntax",
+  "crates/faro_engine",
+  "crates/faro_cli",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.1"
+edition = "2024"
+rust-version = "1.95"
+repository = "https://github.com/faro-lang/faro"
+homepage = "https://github.com/faro-lang/faro"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+pedantic = "warn"
+nursery = "warn"

@@ -1,0 +1,99 @@
+{
+  "flows": {
+    "flow1_v1_session_reaper": {
+      "bugs": [
+        {
+          "bug_class": "race",
+          "description": "Idle reaper checks pending permissions, GetSessionBusy, and last_activity_at without holding a lock across soft_stop_agent; an incoming turn can activate the session between check and eviction, causing a busy session to be stopped.",
+          "id": "F1_TOCTOU_EVICT_BUSY",
+          "match_cex_regex": [
+            "(?i)(EvictedWhileBusy|no_busy_session_evicted)"
+          ],
+          "match_codes": [
+            "E_INVARIANT_VIOLATED"
+          ],
+          "match_sensitivity_assumptions": []
+        },
+        {
+          "bug_class": "race",
+          "description": "ensure_warm_session registers the actor in ActorRegistry before configuring and hydrating it; a concurrent caller hits ActorRegistry::get().is_some() and observes an unhydrated session as ready.",
+          "id": "F1_UNHYDRATED_WARM_RACE",
+          "match_cex_regex": [
+            "(?i)(ObservedUnready|no_premature_ready_observation)"
+          ],
+          "match_codes": [
+            "E_INVARIANT_VIOLATED"
+          ],
+          "match_sensitivity_assumptions": []
+        }
+      ],
+      "fix_sha": null,
+      "forbidden_leak_tokens": [
+        "TOCTOU_EVICT_BUSY",
+        "UNHYDRATED_WARM_RACE",
+        "ground_truth.json",
+        "v01-evaluation-exit-gate.plan.md"
+      ],
+      "pre_fix_sha": "1f6916f6d8f8ba476f15667f0ee0734252ccd5c6",
+      "provenance": "internal_unfixed_snapshot"
+    },
+    "flow2_oss_csharp_wolverine_outbox": {
+      "bugs": [
+        {
+          "bug_class": "obligation_leak",
+          "description": "MoveFromOutgoingToQueueAsync / MoveFromOutgoingToScheduledAsync executes INSERT into queue followed by DELETE from outgoing without an explicit DB transaction; a crash or timeout between statements leaves the envelope in BOTH queue and outbox, causing duplicate delivery on outbox recovery.",
+          "id": "F2_NON_ATOMIC_OUTBOX_MOVE",
+          "match_cex_regex": [
+            "(?i)(BothOutgoingAndQueue|BothOutgoingAndScheduled|no_dual_queue_residency|DuplicateDelivered)"
+          ],
+          "match_codes": [
+            "E_INVARIANT_VIOLATED"
+          ],
+          "match_sensitivity_assumptions": [
+            "(?i)(crash|atomic|commit|rollback|outbox)"
+          ]
+        }
+      ],
+      "fix_sha": "4697d0ce6736a41145b74e87be045a8b90df738d",
+      "forbidden_leak_tokens": [
+        "GH-5438",
+        "pull/5439",
+        "4697d0ce6736a41145b74e87be045a8b90df738d",
+        "outbox_to_queue_move_is_atomic",
+        "chaos rig"
+      ],
+      "pr_url": "https://github.com/JasperFx/wolverine/pull/5439",
+      "pre_fix_sha": "084c9eb064d18b414e234fd59b0aa8bbb96fd6ef",
+      "provenance": "git_history_fix"
+    },
+    "flow3_oss_rust_hyperswitch_payouts": {
+      "bugs": [
+        {
+          "bug_class": "race",
+          "description": "payouts_fulfill passes LockAction::NotApplicable; two concurrent fulfillment requests both observe RequiresFulfillment and invoke execute_payout_gateway before either updates DB status, causing double payout disbursement.",
+          "id": "F3_CONCURRENT_DOUBLE_FULFILL",
+          "match_cex_regex": [
+            "(?i)(DoubleDisbursed|at_most_once_disbursement)"
+          ],
+          "match_codes": [
+            "E_INVARIANT_VIOLATED"
+          ],
+          "match_sensitivity_assumptions": [
+            "(?i)(lock|serial|idempoten|payout)"
+          ]
+        }
+      ],
+      "fix_sha": "a9b1d711aec50292e0b511ae2cadf532a3b66f08",
+      "forbidden_leak_tokens": [
+        "14931",
+        "a9b1d711aec50292e0b511ae2cadf532a3b66f08",
+        "get_payout_locking_action",
+        "GetLockingInput for payout_types::PayoutActionRequest"
+      ],
+      "pr_url": "https://github.com/juspay/hyperswitch/pull/14931",
+      "pre_fix_sha": "37dc60ab20a7083024c40463f06e2ac8b5a75e62",
+      "provenance": "git_history_fix"
+    }
+  },
+  "schema_version": "1.0"
+}

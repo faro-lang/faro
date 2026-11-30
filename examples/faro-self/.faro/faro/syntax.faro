@@ -1,0 +1,54 @@
+faro 0.1
+namespace Faro::Syntax
+description "Pure lossless lexer, LL(2)+Pratt parser, op-line parser, and canonical Wadler formatter."
+
+pub type SourceText = distinct Text(1..1_048_576, bytes) {
+  description "UTF-8 .faro specification file content up to 1 MiB."
+}
+
+pub type OpLineText = distinct Text(1..4096, bytes) {
+  description "Single stateless MCP faro_what_if op-line command."
+}
+
+pub type AstSummary = { item_count: Int(0..10_000), token_count: Int(1..200_000), parse_ok: Bool } {
+  description "Deterministic syntax tree summary produced by the recursive-descent + Pratt parser."
+}
+
+pub type ParsedOp = { target_segments: Int(1..16), valid: Bool } {
+  description "Validated AST representation of a single add/set/del op-line edit."
+}
+
+pub component parser {
+  description "Pure, synchronous, zero-I/O lexer, parser, op-line parser, and canonical formatter."
+
+  pub port parseFile(source: SourceText, byte_len: Int(1..1_048_576)) -> AstSummary
+    fails ['LexError', 'SyntaxError']
+    effects [pure]
+    atomic none
+  {
+    description "Tokenizes and parses a .faro file with deterministic multi-error recovery."
+    requires: in.byte_len >= 1
+    ok_when: in.byte_len >= 1
+    ensures_ok: out.parse_ok == true && out.token_count >= 1
+  }
+
+  pub port parseOpLine(line: OpLineText, byte_len: Int(1..4096)) -> ParsedOp
+    fails ['InvalidOpLine']
+    effects [pure]
+    atomic none
+  {
+    description "Parses a single MCP op-line reusing the core expression and type sub-parsers."
+    requires: in.byte_len >= 1
+    ok_when: in.byte_len >= 1
+    ensures_ok: out.valid == true && out.target_segments >= 1
+  }
+
+  pub port formatCanonical(source: SourceText, max_col: Int(80..120)) -> SourceText
+    fails ['SyntaxError']
+    effects [pure]
+    atomic none
+  {
+    description "Wadler-style canonical formatter preserving trivia; strictly idempotent: fmt(fmt(x)) == fmt(x)."
+    requires: in.max_col in 80..120
+  }
+}

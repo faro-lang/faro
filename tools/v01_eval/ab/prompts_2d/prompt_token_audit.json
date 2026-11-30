@@ -1,0 +1,83 @@
+{
+  "summary_sha256": "bfafd742d923f27a33937dd80e3a340607826487d8881873102b36b9c118c221",
+  "tasks": [
+    {
+      "artifact_tokens": {
+        "blueprint": 1607,
+        "load_bearing_assumptions": 70
+      },
+      "control_sha256": "2e5dfec6ca2782b2b163dbb912d4e9eb37e3cc7945cb51f312bf976ca4d7544a",
+      "control_tokens": 2515,
+      "faro_overhead_tokens": 1784,
+      "language": "Rust",
+      "task_id": "AB-01_rust_checkout",
+      "treatment_sha256": "c000b8d3951d69df85076b8ad340393d43751588ce6835b20f9ce09d3b131d24",
+      "treatment_tokens": 4299
+    },
+    {
+      "artifact_tokens": {
+        "blueprint": 1212,
+        "load_bearing_assumptions": 45
+      },
+      "control_sha256": "d6d1683dd80f03aceb53cc3c759eaae7f32f134693e18a2869019cf33f29ab5c",
+      "control_tokens": 1654,
+      "faro_overhead_tokens": 1364,
+      "language": "Rust",
+      "task_id": "AB-02_rust_oauth_refresh",
+      "treatment_sha256": "f10122b1388ac77a01e4d04a77a06e80f83f2e66c674d3c76a36f9ac3b5de4d2",
+      "treatment_tokens": 3018
+    },
+    {
+      "artifact_tokens": {
+        "blueprint": 972,
+        "load_bearing_assumptions": 50
+      },
+      "control_sha256": "00d1ddde66dafad51f82d4e0b629322dff97b5610b0ccc4a105c4275df43501b",
+      "control_tokens": 1678,
+      "faro_overhead_tokens": 1129,
+      "language": "Rust",
+      "task_id": "AB-03_rust_telemetry_worker",
+      "treatment_sha256": "b46e6e0c43fe0699c1ffa648c8db2f7a8fb212f8fc544f739fd55f2331dc3a73",
+      "treatment_tokens": 2807
+    },
+    {
+      "artifact_tokens": {
+        "blueprint": 1070,
+        "load_bearing_assumptions": 70
+      },
+      "control_sha256": "7606bd276ae3df77134da7f52f63f391d6a211c0953bef8903103ffc4cf78bdd",
+      "control_tokens": 1731,
+      "faro_overhead_tokens": 1247,
+      "language": "C#",
+      "task_id": "AB-04_csharp_refund",
+      "treatment_sha256": "3e8dfae4dbd911c2bd283af6d678355bfef837f0fe4d59e0488adee4bad1f81d",
+      "treatment_tokens": 2978
+    },
+    {
+      "artifact_tokens": {
+        "blueprint": 590,
+        "load_bearing_assumptions": 30
+      },
+      "control_sha256": "538275a3e5f6915b14f38ada18e37de31cc25411007a52877ffec4aa26395dfc",
+      "control_tokens": 1415,
+      "faro_overhead_tokens": 727,
+      "language": "C#",
+      "task_id": "AB-05_csharp_webhook_settle",
+      "treatment_sha256": "863d1cbe80dcd4e74d8e4e5cf8a3c0d4c14e33534cfdf29514ef373d88225590",
+      "treatment_tokens": 2142
+    },
+    {
+      "artifact_tokens": {
+        "blueprint": 1607,
+        "load_bearing_assumptions": 70
+      },
+      "control_sha256": "272d02e16c37632773ce4d7dc7ef0878994adbbe5e08e3f47579fa046eaf210b",
+      "control_tokens": 2277,
+      "faro_overhead_tokens": 1784,
+      "language": "C#",
+      "task_id": "AB-06_csharp_checkout",
+      "treatment_sha256": "56bafb3c80280656d2fdc4a853f15c2a5bccf5c25c363118e26de7b9b7170534",
+      "treatment_tokens": 4061
+    }
+  ]
+}

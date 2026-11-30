@@ -1,0 +1,332 @@
+faro 0.1
+namespace App::Commerce::Checkout
+description "Transactional order checkout and refund saga importing App::Security::Authentication."
+
+import App::Security::Authentication as Auth
+import App::Commerce::Pricing::{pricing_engine, PricedCart}
+use std::patterns::{two_phase_lease, stutter_on_err, tx_ro, tx_rw, idempotent_external, reconcile_outbox}
+use std::props::{bounded_counter, require_states, no_active_obligations, conservation_table}
+
+internal datastore commerce_db: relational(
+  isolation: snapshot(assumes: A_atomic_txn),
+  commit_outcome: known_rollback(assumes: A_commit_outcome_known)
+) {
+  description "Transactional relational store for commerce discounts, holds, orders, and outbox."
+}
+
+assumptions {
+  pub A_no_process_crash:
+    "Checkout coordinator actor does not crash mid-turn between non-durable orchestration steps."
+  pub A_atomic_txn: "db_txn(commerce_db) executes atomically under snapshot or stricter isolation."
+  pub A_commit_outcome_known:
+    "commerce_db rolls back failed transactions cleanly without silent late commits."
+  pub A_idempotent_psp:
+    "External PSP deduplicates charge and refund retries sharing (order_id, idem_key)."
+  pub A_remote_settles_before_next_call:
+    "Timed-out PSP calls settle before subsequent same-order refund, or late captures are fenced."
+  pub A_hold_ttl_exceeds_checkout_sla:
+    "Autonomous inventory hold TTL expiry does not fire between reserveStock and commitStock."
+  pub A_wal:
+    "Append-only outbox write enqueueReconciliation succeeds when automated compensations fail."
+  pub A_fairness: "Weak scheduler and network fairness holds across bounded retry attempts."
+}
+
+internal schema customer_perks @ commerce_db (owner: perk_directory, partition: user_id) {
+  description "Commerce-owned discount preferences keyed by opaque Auth::UserId (no cross-DB FK)."
+  user_id: Auth::UserId @pk
+  discount_pct: Int(0..100)?
+}
+
+internal schema inventory_holds @ commerce_db (owner: inventory, partition: order_id) {
+  description "Per-order stock reservation leases tracking held, committed, released, or expired."
+  hold_id: Id<inventory_holds> @pk
+  order_id: Id<orders> @uk
+  status: Enum['Held', 'Committed', 'Released', 'Expired']
+}
+
+pub schema orders @ commerce_db (owner: order_ledger, partition: order_id) {
+  description "Authoritative order ledger linking opaque customer ID, stock hold, and amount."
+  order_id: Id<orders> @pk
+  user_id: Auth::UserId
+  hold_id: Id<inventory_holds> @fk(inventory_holds.hold_id)
+  amount_cents: Int(1..10_000_000)
+  status: Enum['Confirmed', 'Refunding', 'Refunded', 'RefundFailed']
+}
+
+pub schema payments @ commerce_db (owner: payment, partition: order_id) {
+  description "Payment capture and refund ledger deduplicated by (order_id, idem_key)."
+  payment_id: Id<payments> @pk
+  order_id: Id<orders>
+  idem_key: Text(1..128, bytes)
+  amount_cents: Int(1..10_000_000)
+  status: Enum['Captured', 'Refunded']
+  @uk(order_id, idem_key)
+}
+
+pub schema reconciliation_outbox @ commerce_db (owner: order_ledger, partition: order_id) {
+  description "Durable manual-reconciliation tickets written when automated compensation fails."
+  ticket_id: Id<reconciliation_outbox> @pk
+  order_id: Id<orders> @uk
+  reason: Text(1..128, codepoints)
+  created_at: Instant(ms)
+}
+
+internal lock order_row(partition: order_id, reentrant: false, rank: 1)
+
+internal lock inventory_hold(partition: order_id, reentrant: false, rank: 2)
+
+internal obligation StockObligation(scope: actor_local, cleanup_via: inventory.releaseStock)
+
+internal obligation ChargeObligation(scope: actor_local, cleanup_via: payment.refundPayment)
+
+internal obligation RefundInFlight(scope: actor_local, cleanup_via: order_ledger.abortRefund)
+
+internal obligation ReconciliationPending(scope: actor_local, terminal_allowed_on_err: true)
+
+internal invariant verified_and_held_before_charge by [checkout_service] on invoke payment.charge:
+  in.actor.verified == true && in.amount_cents >= 1 && HoldLifecycle.state == 'Held'
+
+internal invariant persist_requires_committed_and_captured by [checkout_service] on invoke order_ledger.persistConfirmed =
+  require_states(HoldLifecycle: 'Committed', ChargeLifecycle: 'Captured')
+
+internal invariant refund_completion_consistency by [checkout_service] on invoke order_ledger.completeRefund =
+  require_states(ChargeLifecycle: 'Refunded', HoldLifecycle: 'Released')
+
+internal invariant refund_abort_consistency by [checkout_service] on invoke order_ledger.abortRefund =
+  require_states(ChargeLifecycle: 'Captured', HoldLifecycle: 'Committed')
+
+pub invariant no_double_charge by [checkout_service, payment] always =
+  bounded_counter(ChargeLifecycle.net_captures, 0..1)
+
+pub invariant no_double_refund by [checkout_service, payment] always =
+  bounded_counter(ChargeLifecycle.refund_count, 0..1)
+
+internal invariant no_unhandled_actor_obligations by [checkout_service] on terminal_exit =
+  no_active_obligations([StockObligation, ChargeObligation, RefundInFlight])
+
+pub invariant order_settlement_conservation by [checkout_service] on quiescence =
+  conservation_table(cols: [OrderLifecycle.state, HoldLifecycle.state, ChargeLifecycle.state, ChargeLifecycle.net_captures], rows: [['None', ['None', 'Released'], *, 0], ['Confirmed', 'Committed', 'Captured', 1], ['Refunded', 'Released', 'Refunded', 0], ['RefundFailed', 'Committed', 'Captured', 1]], or_escalated: ReconciliationPending)
+
+internal component perk_directory modifies [customer_perks] {
+  description "Loads optional commerce-specific personal discount overrides for authenticated users."
+
+  @tx_ro(customer_perks, env: 'StorageUnavailable')
+  internal port getCustomerPerks(...customer_perks[user_id]) -> Row<customer_perks>
+    fails ['CustomerNotFound']
+  {
+    ensures_ok: out.user_id == in.user_id
+  }
+}
+
+internal component inventory modifies [inventory_holds] {
+  description "Manages two-phase stock reservation leases, final commits, and idempotent releases."
+
+  internal machine HoldLifecycle = two_phase_lease(
+    partition: order_id,
+    stored_in: inventory_holds.status,
+    absent: 'None',
+    reserve: reserveStock(empty_err: 'OutOfStock', dup_err: 'DuplicateOrderHold'),
+    commit: commitStock(expired_err: 'HoldExpired'),
+    release: releaseStock,
+    ttl_event: hold_ttl_expired,
+    inhibited_under: [A_hold_ttl_exceeds_checkout_sla]
+  )
+
+  @tx_rw(inventory_holds, lock: inventory_hold, env: 'InventoryUnavailable')
+  internal port reserveStock(
+    ...inventory_holds[order_id],
+    cart: PricedCart
+  ) -> inventory_holds[hold_id, order_id]
+    fails ['OutOfStock', 'DuplicateOrderHold']
+  {
+    creates_on_ok: [StockObligation]
+  }
+
+  @tx_rw(inventory_holds, lock: inventory_hold, env: 'StorageUnavailable')
+  internal port commitStock(...inventory_holds[order_id, hold_id]) -> inventory_holds[hold_id]
+    fails ['HoldExpired']
+
+  @tx_rw(inventory_holds, lock: inventory_hold, env: 'StorageUnavailable')
+  internal port releaseStock(...inventory_holds[order_id, hold_id]) -> Unit
+    idempotent(key: [order_id, hold_id])
+  {
+    discharges_if_active_on_ok: [StockObligation]
+  }
+}
+
+internal component payment modifies [payments] {
+  description "Executes idempotent PSP captures and refunds under ambiguous network timeout choices."
+
+  internal machine ChargeLifecycle(
+    partition: order_id,
+    stored_in: payments.status,
+    absent: 'Uncharged',
+    initial: 'Uncharged'
+  ) {
+    ghost counter net_captures: Int(0..3) = 0
+    ghost counter refund_count: Int(0..3) = 0
+    @stutter_on_err(charge#'CardDeclined': ['Uncharged'], refundPayment#'RefundRejected': ['Uncharged', 'Captured'])
+    t_capture: ['Uncharged', 'Captured'] -> 'Captured' via charge delta(net_captures: +1)
+    t_refund_noop: 'Uncharged' -> 'Uncharged' via refundPayment
+    t_refund_cap: 'Captured' -> 'Refunded' via refundPayment delta(net_captures: -1, refund_count: +1)
+    t_refund_dup: 'Refunded' -> 'Refunded' via refundPayment delta(refund_count: +1)
+  }
+
+  @idempotent_external(psp: payment_psp, writes: payments, env: 'GatewayTimeout', env_from: ['Uncharged', 'Captured'], idem_key: [order_id, idem_key], assumes: [A_idempotent_psp, A_remote_settles_before_next_call])
+  internal port charge(
+    ...payments[order_id, amount_cents, idem_key],
+    actor: Auth::VerifiedActor,
+    ...orders[hold_id]
+  ) -> payments[payment_id]
+    fails ['CardDeclined']
+  {
+    requires: in.actor.verified == true && in.amount_cents >= 1
+    creates_on_ok: [ChargeObligation]
+    creates_on_env: { 'GatewayTimeout' => [ChargeObligation] }
+  }
+
+  @idempotent_external(psp: payment_psp, writes: payments, env: 'GatewayTimeout', env_from: ['Uncharged', 'Captured', 'Refunded'], idem_key: [order_id, idem_key], assumes: [A_idempotent_psp, A_remote_settles_before_next_call])
+  internal port refundPayment(...payments[order_id, idem_key]) -> Unit
+    fails ['RefundRejected']
+  {
+    discharges_if_active_on_ok: [ChargeObligation]
+  }
+}
+
+internal component order_ledger modifies [orders, reconciliation_outbox] {
+  description "Persists confirmed orders, coordinates refund states, and writes outbox tickets."
+
+  internal machine OrderLifecycle(
+    partition: order_id,
+    stored_in: orders.status,
+    absent: 'None',
+    initial: 'None'
+  ) {
+    @stutter_on_err(beginRefund#'OrderNotFound': ['None'], beginRefund#'OrderNotRefundable': ['Refunding', 'Refunded'])
+    t_confirm: ['None', 'Confirmed'] -> 'Confirmed' via persistConfirmed
+    t_begin_refund: ['Confirmed', 'RefundFailed'] -> 'Refunding' via beginRefund
+    t_complete_refund: 'Refunding' -> 'Refunded' via completeRefund
+    t_abort_refund: 'Refunding' -> 'RefundFailed' via abortRefund
+  }
+
+  @tx_rw(orders, lock: order_row, env: 'LedgerWriteFailed')
+  internal port persistConfirmed(
+    ...orders[order_id, user_id, hold_id, amount_cents],
+    ...payments[payment_id]
+  ) -> Row<orders>
+    idempotent(key: [order_id])
+  {
+    discharges_on_ok: [StockObligation, ChargeObligation]
+  }
+
+  @tx_rw(orders, lock: order_row, env: 'LedgerWriteFailed')
+  internal port beginRefund(...orders[order_id]) -> Row<orders>
+    fails ['OrderNotFound', 'OrderNotRefundable']
+  {
+    creates_on_ok: [RefundInFlight]
+  }
+
+  @tx_rw(orders, lock: order_row, env: 'LedgerWriteFailed')
+  internal port completeRefund(...orders[order_id]) -> Row<orders> {
+    discharges_on_ok: [RefundInFlight]
+  }
+
+  @tx_rw(orders, lock: order_row, env: 'LedgerWriteFailed')
+  internal port abortRefund(...orders[order_id]) -> Row<orders> {
+    discharges_if_active_on_ok: [RefundInFlight]
+  }
+
+  @reconcile_outbox(table: reconciliation_outbox, lock: order_row, assumes: [A_wal], transforms: [StockObligation, ChargeObligation, RefundInFlight] => ReconciliationPending)
+  internal compensation port enqueueReconciliation(
+    ...reconciliation_outbox[order_id, reason],
+    now_ms: Instant(ms)
+  ) -> reconciliation_outbox[ticket_id]
+    env []
+}
+
+pub component checkout_service deps [Auth::oauth_service, perk_directory, pricing_engine, inventory, payment, order_ledger] {
+  description "Public checkout orchestrator verifying cross-domain Auth tokens and running sagas."
+
+  pub port submitOrder(
+    ...orders[order_id],
+    auth_token: Auth::AccessToken,
+    raw_subtotal_cents: Int(0..10_000_000),
+    charge_idem_key: payments.idem_key,
+    refund_idem_key: payments.idem_key,
+    now_ms: Instant(ms)
+  ) -> Row<orders>
+    fails ['SessionExpired', 'Unauthorized', 'CustomerNotFound', 'EmptyCart', 'ZeroAmountCart', 'OutOfStock', 'DuplicateOrderHold', 'CheckoutAborted']
+    env ['StorageUnavailable', 'InventoryUnavailable', 'ReconciliationEscalated']
+    atomic none
+  {
+    description "Verifies caller JWT via App::Security, reserves stock, charges PSP, and persists."
+    assumes: [Auth::A_auth_clock_skew_bounded, A_no_process_crash, A_atomic_txn, A_commit_outcome_known, A_idempotent_psp, A_remote_settles_before_next_call, A_hold_ttl_exceeds_checkout_sla, A_wal, A_fairness]
+  }
+
+  pub port refundOrder(
+    ...orders[order_id],
+    auth_token: Auth::AccessToken,
+    refund_idem_key: payments.idem_key,
+    now_ms: Instant(ms)
+  ) -> Row<orders>
+    fails ['SessionExpired', 'Unauthorized', 'OrderNotFound', 'OrderNotRefundable', 'RefundRejected']
+    env ['LedgerWriteFailed', 'ReconciliationEscalated']
+    atomic none
+  {
+    description "Executes full customer refund with lock-free PSP call and outbox escalation."
+    assumes: * - [A_hold_ttl_exceeds_checkout_sla] + [Auth::A_auth_clock_skew_bounded]
+  }
+}
+
+flow checkout_flow: exemplary for checkout_service.submitOrder {
+  description "Purchase witness: cross-domain JWT check, Option narrowing, 2PC hold + PSP."
+  concurrency(
+    partition_key: order_id,
+    conflicts: [checkout_flow, refund_flow],
+    max_actors: 2,
+    crash_model: none(assumes: A_no_process_crash),
+    liveness: fair(assumes: A_fairness),
+    assumes: * + [Auth::A_auth_clock_skew_bounded]
+  )
+  enforces [verified_and_held_before_charge, persist_requires_committed_and_captured, no_double_charge, no_double_refund, no_unhandled_actor_obligations, order_settlement_conservation]
+  steps {
+    s1_verify_auth: actor = Auth::oauth_service.verifyAccessToken(auth_token: req.auth_token, now_ms: req.now_ms) ?fail['SessionExpired', 'Unauthorized']
+    s2_load_perks: perks = perk_directory.getCustomerPerks(user_id: actor.user_id) ?fail['CustomerNotFound'] ?env['StorageUnavailable']
+    s2a_vip_promo: promo_pct = pricing_engine.vipPromo(tier: actor.tier)
+    s2b_apply_discount: eff_pct = pricing_engine.applyDiscount(discount: min(max(unwrap_or(perks.discount_pct, 0), promo_pct), 50))
+    s2c_price_cart: cart = pricing_engine.priceCart(raw_subtotal_cents: req.raw_subtotal_cents, discount_pct: eff_pct) ?fail['EmptyCart', 'ZeroAmountCart']
+    s3_reserve_stock: hold = inventory.reserveStock(order_id: req.order_id, cart: cart) ?fail['OutOfStock', 'DuplicateOrderHold'] ?env['InventoryUnavailable']
+    s4_charge_payment: charge_res = payment.charge(order_id: req.order_id, amount_cents: cart.total_cents, idem_key: req.charge_idem_key, actor: actor, hold_id: hold.hold_id) retry(env: ['GatewayTimeout'], max_attempts: 2) on_fail { 'CardDeclined' => c1_release_stock } on_env { 'GatewayTimeout' => c2_refund_payment }
+    s5_commit_stock: _ = inventory.commitStock(order_id: req.order_id, hold_id: hold.hold_id) retry(env: ['StorageUnavailable'], max_attempts: 2) on_fail { 'HoldExpired' => c2_refund_payment } on_env { 'StorageUnavailable' => c2_refund_payment }
+    s6_persist_order: confirmed = order_ledger.persistConfirmed(order_id: req.order_id, user_id: actor.user_id, hold_id: hold.hold_id, amount_cents: cart.total_cents, payment_id: charge_res.payment_id) -> ok(confirmed) on_env { 'LedgerWriteFailed' => c2_refund_payment }
+  }
+  compensate {
+    c2_refund_payment: payment.refundPayment(order_id: req.order_id, idem_key: req.refund_idem_key) retry(env: ['GatewayTimeout'], max_attempts: 2) -> c1_release_stock on_fail { 'RefundRejected' => c1_release_stock } on_env { 'GatewayTimeout' => c1_release_stock }
+    c1_release_stock: inventory.releaseStock(order_id: req.order_id, hold_id: hold.hold_id) retry(env: ['StorageUnavailable'], max_attempts: 2) -> when c2_refund_payment.outcome in ['RefundRejected', 'GatewayTimeout'] => c3_escalate_reconciliation | else => err('CheckoutAborted') on_env { 'StorageUnavailable' => c3_escalate_reconciliation }
+    c3_escalate_reconciliation: _ = order_ledger.enqueueReconciliation(order_id: req.order_id, reason: "checkout_compensation_incomplete", now_ms: req.now_ms) -> env('ReconciliationEscalated')
+  }
+}
+
+flow refund_flow: exemplary for checkout_service.refundOrder {
+  description "Customer-initiated full refund: mark Refunding, refund PSP, release stock, finalize."
+  concurrency(
+    partition_key: order_id,
+    conflicts: [checkout_flow, refund_flow],
+    max_actors: 2,
+    crash_model: none(assumes: A_no_process_crash),
+    liveness: fair(assumes: A_fairness),
+    assumes: * - [A_hold_ttl_exceeds_checkout_sla] + [Auth::A_auth_clock_skew_bounded]
+  )
+  enforces [refund_completion_consistency, refund_abort_consistency, no_double_charge, no_double_refund, no_unhandled_actor_obligations, order_settlement_conservation]
+  steps {
+    r1_verify_auth: _ = Auth::oauth_service.verifyAccessToken(auth_token: req.auth_token, now_ms: req.now_ms) ?fail['SessionExpired', 'Unauthorized']
+    r2_begin_refund: ord = order_ledger.beginRefund(order_id: req.order_id) ?fail['OrderNotFound', 'OrderNotRefundable'] ?env['LedgerWriteFailed']
+    r3_refund_payment: payment.refundPayment(order_id: req.order_id, idem_key: req.refund_idem_key) retry(env: ['GatewayTimeout'], max_attempts: 2) on_fail { 'RefundRejected' => rc1_abort_refund } on_env { 'GatewayTimeout' => rc2_escalate_reconciliation }
+    r4_release_stock: inventory.releaseStock(order_id: req.order_id, hold_id: ord.hold_id) retry(env: ['StorageUnavailable'], max_attempts: 2) on_env { 'StorageUnavailable' => rc2_escalate_reconciliation }
+    r5_complete_refund: done_ord = order_ledger.completeRefund(order_id: req.order_id) -> ok(done_ord) on_env { 'LedgerWriteFailed' => rc2_escalate_reconciliation }
+  }
+  compensate {
+    rc1_abort_refund: _ = order_ledger.abortRefund(order_id: req.order_id) -> err('RefundRejected') on_env { 'LedgerWriteFailed' => rc2_escalate_reconciliation }
+    rc2_escalate_reconciliation: _ = order_ledger.enqueueReconciliation(order_id: req.order_id, reason: "refund_compensation_incomplete", now_ms: req.now_ms) -> env('ReconciliationEscalated')
+  }
+}

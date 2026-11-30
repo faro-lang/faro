@@ -1,0 +1,97 @@
+---
+title: Write & Prove Your First Spec
+description: Build a single-use coupon redemption specification in .faro, catch a real concurrency bug with E3, fix it, and verify the proof.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+In this 5-minute tutorial you will build a minimal `.faro` catalog for a **single-use coupon service**, watch Faro's concurrency model checker (`E3`) catch a double-redemption race with an exact 2-actor counterexample, and then fix the design so Faro proves it sound.
+
+## Prerequisites
+
+- Rust toolchain (`cargo`) installed
+- Optional: `z3` on `PATH` for full SMT (`E2b`) satisfiability checks (Faro runs `E0`–`E3` cleanly without `z3` and honestly labels SMT-dependent checks)
+
+Build the `faro` CLI from the repository root:
+
+```bash
+make build
+# Binary is at ./target/debug/faro (or use `make build-release` for ./target/release/faro)
+```
+
+## Step-by-Step Walkthrough
+
+<Steps>
+
+1. **Create a catalog manifest (`faro.toml`)**
+
+   Every Faro workspace starts with a `faro.toml` manifest at its root pointing to the `.faro/` directory:
+
+   [!code-toml[faro.toml](../../../../snippets/first-spec/faro.toml)]
+
+   :::tip[Namespace-to-path rule]
+   Under `style = "hierarchical"`, every file's `namespace` must match its relative path in lowercase. For example, `namespace App::Coupons` lives at `.faro/app/coupons.faro`.
+   :::
+
+2. **Declare the datastore and explicit assumptions**
+
+   Faro is pessimistic by default: nothing is assumed about your database or runtime unless you declare and wire an `A_*` assumption. Create `.faro/app/coupons.faro` and start with the datastore and assumptions:
+
+   [!code-faro[.faro/app/coupons.faro — Datastore & Assumptions](../../../../snippets/first-spec/.faro/app/coupons.faro#DatastoreAndAssumptions)]
+
+3. **Define the schema and per-coupon lock**
+
+   Next, define the `coupons` table owned by `coupon_store` and a non-reentrant row lock partitioned by `coupon_code`:
+
+   [!code-faro[.faro/app/coupons.faro — Schema & Lock](../../../../snippets/first-spec/.faro/app/coupons.faro#SchemaAndLock)]
+
+4. **Start with a buggy store (no single-use guard) and run `faro prove`**
+
+   Suppose your first draft allows `markRedeemed` to run even when `status` is already `'Redeemed'`:
+
+   [!code-faro[.faro/app/coupons.faro — Buggy Store](../../../../snippets/first-spec-buggy/.faro/app/coupons.faro#BuggyStore)]
+
+   Run the prover against this buggy catalog:
+
+   ```bash
+   ./target/debug/faro prove learn/snippets/first-spec-buggy
+   ```
+
+   Faro's `E3` concurrency checker explores 2 concurrent actors sharing the same `coupon_code` and immediately catches the double redemption with a minimal 2-step counterexample:
+
+   ```text
+   app/coupons.faro:67:1: error[E_INVARIANT_VIOLATED]: App::Coupons::redeem_coupon_flow: always invariant `App::Coupons::at_most_one_redemption` violated
+     cex [E_INVARIANT_VIOLATED]: always invariant `App::Coupons::at_most_one_redemption` violated
+       1. [actor 0] redeem_coupon_flow.s1_mark: coupon_store.markRedeemed -> ok | CouponLifecycle='Redeemed'(redemptions=1)
+       2. [actor 1] redeem_coupon_flow.s1_mark: coupon_store.markRedeemed -> ok | CouponLifecycle='Redeemed'(redemptions=2)
+   flow App::Coupons::redeem_coupon_flow: VIOLATED (states=4, escalation_share=0.00, trusted_contracts=0, design_only=1)
+   ```
+
+5. **Fix the state machine with `@stutter_on_err` and an explicit failure variant**
+
+   Restrict `t_redeem` to `'Active' -> 'Redeemed'` and reject `'Redeemed'` callers with `AlreadyRedeemed`:
+
+   [!code-faro[.faro/app/coupons.faro — Fixed Invariant & Store](../../../../snippets/first-spec/.faro/app/coupons.faro#InvariantAndStore)]
+
+   Wire the public API component and the `redeem_coupon_flow` witness:
+
+   [!code-faro[.faro/app/coupons.faro — Component & Flow](../../../../snippets/first-spec/.faro/app/coupons.faro#ComponentAndFlow)]
+
+6. **Format, check, and prove**
+
+   Run `faro fmt`, `faro check`, and `faro prove --vacuity`:
+
+   ```bash
+   ./target/debug/faro fmt --check learn/snippets/first-spec/.faro
+   ./target/debug/faro check learn/snippets/first-spec
+   ./target/debug/faro prove --vacuity learn/snippets/first-spec
+   ```
+
+   Faro verifies every topology rule (`E0`), type/range (`E1`), contract (`E2a/E2b`), and 2-actor interleaving (`E3`), returning **`PROVED`** cleanly with exit code `0`.
+
+</Steps>
+
+## Next Steps
+
+- Scale up to external calls, retries, linear obligations, and compensation in [Model a Retrying Saga & Locks](/faro/tutorials/payment-saga/).
+- Learn how coding agents consume verified specs via MCP in [Use Faro with Coding Agents](/faro/tutorials/agent-workflow/).

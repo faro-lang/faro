@@ -1,0 +1,4 @@
+[catalog]
+name = "hyperswitch-payouts"
+faro = "0.1"
+root = ".faro"

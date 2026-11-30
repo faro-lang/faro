@@ -1,0 +1,144 @@
+faro 0.1
+namespace App::Payments::Settlement
+description "Idempotent PSP settlement webhook consumer proving at-most-once settlement and zero silent drops."
+
+import App::Payments::Webhooks as Webhooks
+use std::patterns::{stutter_on_err, tx_rw}
+use std::props::bounded_counter
+
+internal datastore settlement_db: relational(
+  isolation: snapshot(assumes: A_db_snapshot),
+  commit_outcome: known_rollback(assumes: A_db_rollback_known)
+) {
+  description "Transactional payment database storing webhook dedup claims and settlement ledger rows."
+}
+
+assumptions {
+  internal A_worker_no_crash:
+    "Webhook worker completes in-memory error routing unless DB or HTTP env faults fire."
+  internal A_worker_fairness:
+    "Bounded DB retries and recurring webhook dispatches progress under weak fairness."
+  internal A_db_snapshot:
+    "settlement_db executes dedup and settlement transactions under snapshot isolation."
+  internal A_db_rollback_known:
+    "Failed settlement_db transactions roll back cleanly without silent late commits."
+}
+
+internal schema dedup_claims @ settlement_db (owner: dedup_ledger, partition: order_id) {
+  description "Idempotency ledger guarding append-only settlement_writer against duplicate webhook deliveries."
+  delivery_id: Text(1..128, bytes) @pk
+  order_id: Text(1..64, bytes)
+  status: Enum['Claimed']
+}
+
+internal schema settlement_entries @ settlement_db (owner: settlement_writer, partition: order_id) {
+  description "Append-only settlement ledger; duplicate inserts occur if dedup_ledger is bypassed."
+  entry_id: Id<settlement_entries> @pk
+  delivery_id: Text(1..128, bytes)
+  order_id: Text(1..64, bytes)
+  settled_cents: Int(1..10_000_000)
+}
+
+internal lock dedup_lock(partition: order_id, reentrant: false, rank: 1) {
+  description "Per-order row lock serializing concurrent duplicate webhook deliveries."
+}
+
+pub invariant at_most_one_settlement by [settlement_worker, settlement_writer] always =
+  bounded_counter(SettlementWriteLifecycle.writes, 0..1)
+
+internal component dedup_ledger modifies [dedup_claims] {
+  description "Falsifiable deduplication gate; deleting s2_claim_dedup breaks writes<=1."
+
+  internal machine DedupLifecycle(
+    partition: order_id,
+    stored_in: dedup_claims.status,
+    absent: 'Unseen',
+    initial: 'Unseen'
+  ) {
+    @stutter_on_err(claimDelivery#'AlreadyProcessed': ['Claimed'])
+    t_claim: 'Unseen' -> 'Claimed' via claimDelivery
+    t_release: ['Unseen', 'Claimed'] -> 'Unseen' via releaseClaim
+  }
+
+  @tx_rw(dedup_claims, lock: dedup_lock, env: 'DbUnavailable')
+  internal port claimDelivery(delivery_id: Text(1..128, bytes)) -> Unit
+    fails ['AlreadyProcessed']
+
+  @tx_rw(dedup_claims, lock: dedup_lock, env: 'DbUnavailable')
+  internal port releaseClaim(delivery_id: Text(1..128, bytes)) -> Unit
+    idempotent(key: [delivery_id])
+}
+
+internal component settlement_writer modifies [settlement_entries] {
+  description "Append-only settlement ledger writer; relies on dedup_ledger for idempotency."
+
+  internal machine SettlementWriteLifecycle(
+    partition: order_id,
+    states: ['Empty', 'Settled'],
+    initial: 'Empty'
+  ) {
+    ghost counter writes: Int(0..4) = 0
+    t_first_write: 'Empty' -> 'Settled' via recordSettlement delta(writes: +1)
+    t_dup_write: 'Settled' -> 'Settled' via recordSettlement delta(writes: +1)
+  }
+
+  internal port recordSettlement(
+    delivery_id: Text(1..128, bytes),
+    order_id: Text(1..64, bytes),
+    settled_cents: Int(1..10_000_000)
+  ) -> Unit
+    env ['DbUnavailable']
+    effects [writes(settlement_entries)]
+    atomic db_txn(settlement_db)
+}
+
+pub component settlement_worker deps [Webhooks::PspSettlementWebhook, dedup_ledger, settlement_writer] {
+  description "Recurring webhook handler verifying signatures, deduplicating deliveries, and acking/rejecting."
+
+  pub port handleWebhook(payload: Webhooks::PspSettlementWebhook::Payload) -> Unit
+    fails ['RejectedWebhook', 'DuplicateSkipped']
+    env ['DbUnavailable', 'ClientDisconnected']
+    atomic none
+  {
+    description "Processes one dispatched PspSettlementWebhook delivery."
+    assumes: [Webhooks::A_hmac_secret_rotated, Webhooks::A_replay_clock_skew]
+  }
+}
+
+pub source webhook_dispatch(
+  invokes: settlement_worker.handleWebhook,
+  slots: Webhooks::PspSettlementWebhook::Lifecycle,
+  dispatch: Webhooks::PspSettlementWebhook.receive,
+  partition: order_id,
+  max_events: 2,
+  max_duplicates: 1,
+  ordering: unordered,
+  recurring: true,
+  assumes: [Webhooks::A_hmac_secret_rotated, Webhooks::A_replay_clock_skew]
+) {
+  description "Recurring PSP webhook source dispatching a 2-slot unordered bag with 1 duplicate."
+}
+
+flow handle_settlement_flow: exemplary for settlement_worker.handleWebhook {
+  description "Proves at-most-once settlement and zero silent drops under duplicate webhook delivery."
+  concurrency(
+    partition_key: order_id,
+    conflicts: [handle_settlement_flow],
+    max_actors: 2,
+    crash_model: none(assumes: A_worker_no_crash),
+    liveness: fair(assumes: A_worker_fairness),
+    assumes: * + [Webhooks::A_hmac_secret_rotated, Webhooks::A_replay_clock_skew]
+  )
+  enforces [Webhooks::PspSettlementWebhook::NoSilentDrop, at_most_one_settlement]
+  steps {
+    s1_verify: Webhooks::PspSettlementWebhook.verify_signature(payload: req.payload) on_fail { 'InvalidSignature' => c1_reject, 'ReplayWindowExpired' => c1_reject }
+    s2_claim_dedup: dedup_ledger.claimDelivery(delivery_id: req.payload.delivery_id) ?env['DbUnavailable'] on_fail { 'AlreadyProcessed' => d1_ack_duplicate }
+    s3_record_settlement: settlement_writer.recordSettlement(delivery_id: req.payload.delivery_id, order_id: req.payload.order_id, settled_cents: req.payload.settled_cents) retry(env: ['DbUnavailable'], max_attempts: 2) on_env { 'DbUnavailable' => c2_release_claim }
+    s4_ack_webhook: Webhooks::PspSettlementWebhook.ack() -> ok() ?env['ClientDisconnected']
+  }
+  compensate {
+    c1_reject: Webhooks::PspSettlementWebhook.reject() -> err('RejectedWebhook') ?env['ClientDisconnected']
+    d1_ack_duplicate: Webhooks::PspSettlementWebhook.ack() -> err('DuplicateSkipped') ?env['ClientDisconnected']
+    c2_release_claim: dedup_ledger.releaseClaim(delivery_id: req.payload.delivery_id) retry(env: ['DbUnavailable'], max_attempts: 2) -> c1_reject ?env['DbUnavailable']
+  }
+}

@@ -1,0 +1,81 @@
+faro 0.1
+namespace App::Coupons
+description "Buggy coupon redemption missing the single-use guard — caught by E3."
+
+use std::patterns::tx_rw
+use std::props::bounded_counter
+
+internal datastore coupon_db: relational(
+  isolation: snapshot(assumes: A_db_snapshot),
+  commit_outcome: known_rollback(assumes: A_db_rollback_known)
+) {
+  description "Transactional database storing coupon state."
+}
+
+assumptions {
+  internal A_actor_no_crash:
+    "API handler finishes in-memory routing unless a declared DB env fault occurs."
+  internal A_fairness: "Concurrent redemption actors make progress under weak fairness."
+  internal A_db_snapshot: "coupon_db executes transactions under snapshot isolation."
+  internal A_db_rollback_known:
+    "Failed coupon_db transactions roll back cleanly without silent commits."
+}
+
+internal schema coupons @ coupon_db (owner: coupon_store, partition: coupon_code) {
+  description "Coupon rows keyed by coupon_code."
+  coupon_code: Text(1..32, bytes) @pk
+  discount_pct: Int(1..50)
+  status: Enum['Active', 'Redeemed']
+}
+
+internal lock coupon_row(partition: coupon_code, reentrant: false, rank: 1) {
+  description "Per-coupon row lock."
+}
+
+pub invariant at_most_one_redemption by [coupon_api, coupon_store] always =
+  bounded_counter(CouponLifecycle.redemptions, 0..1)
+
+// #region BuggyStore
+internal component coupon_store modifies [coupons] {
+  description "BUG: allows markRedeemed even when the coupon is already Redeemed!"
+
+  internal machine CouponLifecycle(
+    partition: coupon_code,
+    stored_in: coupons.status,
+    initial: 'Active'
+  ) {
+    ghost counter redemptions: Int(0..4) = 0
+    t_redeem: ['Active', 'Redeemed'] -> 'Redeemed' via markRedeemed delta(redemptions: +1)
+  }
+
+  @tx_rw(coupons, lock: coupon_row, env: 'DbUnavailable')
+  internal port markRedeemed(coupon_code: Text(1..32, bytes)) -> Unit
+}
+
+// #endregion
+pub component coupon_api deps [coupon_store] {
+  description "Public coupon redemption entrypoint."
+
+  pub port redeem(coupon_code: Text(1..32, bytes)) -> Unit
+    env ['DbUnavailable']
+    atomic none
+  {
+    description "Redeems a coupon without rejecting duplicates."
+  }
+}
+
+flow redeem_coupon_flow: exemplary for coupon_api.redeem {
+  description "E3 catches double redemption with 2 concurrent actors."
+  concurrency(
+    partition_key: coupon_code,
+    conflicts: [redeem_coupon_flow],
+    max_actors: 2,
+    crash_model: none(assumes: A_actor_no_crash),
+    liveness: fair(assumes: A_fairness),
+    assumes: *
+  )
+  enforces [at_most_one_redemption]
+  steps {
+    s1_mark: _ = coupon_store.markRedeemed(coupon_code: req.coupon_code) -> ok() ?env['DbUnavailable']
+  }
+}

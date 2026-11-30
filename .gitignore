@@ -1,0 +1,27 @@
+.DS_Store
+**/.DS_Store
+
+# Rust / Cargo
+target/
+**/*.rs.bk
+*.profraw
+*.profdata
+*.pdb
+**/mutants.out*/
+
+# Faro derived caches
+.faro/cache/
+
+# Faro Learn (Astro Starlight) build & dependency artifacts
+learn/node_modules/
+learn/.astro/
+learn/_site/
+
+# Python caches
+__pycache__/
+**/__pycache__/
+*.pyc
+
+# Local IDE directories
+.idea/
+.vscode/

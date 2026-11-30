@@ -1,0 +1,178 @@
+faro 0.1
+namespace App::Orders::Saga
+description "Retrying stock-and-payment saga proving zero leaked obligations and at-most-once charge."
+
+use std::patterns::{stutter_on_err, tx_rw}
+use std::props::{bounded_counter, no_active_obligations}
+
+internal datastore order_db: relational(
+  isolation: snapshot(assumes: A_db_snapshot),
+  commit_outcome: known_rollback(assumes: A_db_rollback_known)
+) {
+  description "Transactional database storing inventory holds."
+}
+
+assumptions {
+  internal A_actor_no_crash:
+    "Saga orchestrator runs compensation branches unless a declared env fault occurs."
+  internal A_fairness: "Bounded retries make progress under weak fairness."
+  internal A_db_snapshot: "order_db executes stock hold transitions under snapshot isolation."
+  internal A_db_rollback_known:
+    "Failed order_db transactions roll back cleanly without silent commits."
+  internal A_idempotent_psp: "Payment gateway deduplicates retries sharing the same idem_key."
+  internal A_wal: "Reconciliation escalation writes durably before returning."
+}
+
+internal schema stock_holds @ order_db (owner: inventory, partition: order_id) {
+  description "Inventory reservations keyed by order_id."
+  order_id: Text(1..64, bytes) @pk
+  status: Enum['Held', 'Committed', 'Released']
+}
+
+internal lock hold_lock(partition: order_id, reentrant: false, rank: 1) {
+  description "Per-order lock protecting stock hold transitions."
+}
+
+// #region ObligationsAndInvariants
+internal obligation StockObligation(scope: actor_local, cleanup_via: inventory.releaseStock)
+
+internal obligation ChargeObligation(scope: actor_local, cleanup_via: payment.refund)
+
+internal obligation EscalationPending(scope: actor_local, terminal_allowed_on_err: true)
+
+pub invariant no_double_charge by [saga_api, payment] always =
+  bounded_counter(ChargeLifecycle.captures, 0..1)
+
+pub invariant no_leaked_obligations by [saga_api, inventory, payment] on terminal_exit =
+  no_active_obligations([StockObligation, ChargeObligation])
+
+// #endregion
+internal component inventory modifies [stock_holds] {
+  description "Transactional inventory hold manager."
+
+  internal machine HoldLifecycle(
+    partition: order_id,
+    stored_in: stock_holds.status,
+    absent: 'None',
+    initial: 'None'
+  ) {
+    @stutter_on_err(reserveStock#'AlreadyHeld': ['Held', 'Committed'])
+    t_reserve: ['None', 'Released'] -> 'Held' via reserveStock
+    t_commit: 'Held' -> 'Committed' via commitStock
+    t_release: ['None', 'Held', 'Committed', 'Released'] -> 'Released' via releaseStock
+  }
+
+  @tx_rw(stock_holds, lock: hold_lock, env: 'DbUnavailable')
+  internal port reserveStock(order_id: Text(1..64, bytes)) -> Unit
+    fails ['AlreadyHeld']
+  {
+    creates_on_ok: [StockObligation]
+  }
+
+  @tx_rw(stock_holds, lock: hold_lock, env: 'DbUnavailable')
+  internal port commitStock(order_id: Text(1..64, bytes)) -> Unit {
+    discharges_on_ok: [StockObligation, ChargeObligation]
+  }
+
+  @tx_rw(stock_holds, lock: hold_lock, env: 'DbUnavailable')
+  internal port releaseStock(order_id: Text(1..64, bytes)) -> Unit
+    idempotent(key: [order_id])
+  {
+    discharges_if_active_on_ok: [StockObligation]
+  }
+}
+
+internal component payment {
+  description "External idempotent payment gateway."
+
+  internal machine ChargeLifecycle(
+    partition: order_id,
+    states: ['None', 'Captured', 'Refunded'],
+    initial: 'None'
+  ) {
+    ghost counter captures: Int(0..4) = 0
+    t_charge: 'None' -> 'Captured' via charge delta(captures: +1)
+    t_charge_retry: 'Captured' -> 'Captured' via charge
+    t_refund: 'Captured' -> 'Refunded' via refund delta(captures: -1)
+    t_refund_retry: ['None', 'Refunded'] -> 'Refunded' via refund
+  }
+
+  internal port charge(
+    order_id: Text(1..64, bytes),
+    amount_cents: Int(1..10_000_000),
+    idem_key: Text(1..64, bytes)
+  ) -> Unit
+    fails ['CardDeclined']
+    env ['GatewayTimeout']
+    effects [external(payment_psp)]
+    atomic none
+    idempotent(key: [order_id, idem_key], assumes: A_idempotent_psp)
+  {
+    creates_on_ok: [ChargeObligation]
+  }
+
+  internal port refund(order_id: Text(1..64, bytes), idem_key: Text(1..64, bytes)) -> Unit
+    env ['GatewayTimeout']
+    effects [external(payment_psp)]
+    atomic none
+    idempotent(key: [order_id, idem_key], assumes: A_idempotent_psp)
+  {
+    discharges_if_active_on_ok: [ChargeObligation]
+  }
+}
+
+internal component reconciler {
+  description "Durable reconciliation queue for exhausted compensation."
+
+  internal port escalate(order_id: Text(1..64, bytes)) -> Unit
+    env []
+    effects [external(ops_queue)]
+    atomic none
+  {
+    assumes: [A_wal]
+    transforms_on_ok: [StockObligation, ChargeObligation] => EscalationPending
+  }
+}
+
+pub component saga_api deps [inventory, payment, reconciler] {
+  description "Public checkout saga entrypoint."
+
+  pub port placeOrder(
+    order_id: Text(1..64, bytes),
+    amount_cents: Int(1..10_000_000),
+    charge_idem_key: Text(1..64, bytes),
+    refund_idem_key: Text(1..64, bytes)
+  ) -> Unit
+    fails ['AlreadyHeld', 'OrderAborted']
+    env ['DbUnavailable', 'ReconciliationEscalated']
+    atomic none
+  {
+    description "Reserves stock, charges PSP with retry, commits stock, or compensates cleanly."
+  }
+}
+
+// #region SagaFlow
+flow place_order_flow: exemplary for saga_api.placeOrder {
+  description "Proves every exit path discharges StockObligation and ChargeObligation."
+  concurrency(
+    partition_key: order_id,
+    conflicts: [place_order_flow],
+    max_actors: 2,
+    crash_model: none(assumes: A_actor_no_crash),
+    liveness: fair(assumes: A_fairness),
+    assumes: *
+  )
+  enforces [no_double_charge, no_leaked_obligations]
+  steps {
+    s1_reserve: _ = inventory.reserveStock(order_id: req.order_id) ?fail['AlreadyHeld'] ?env['DbUnavailable']
+    s2_charge: _ = payment.charge(order_id: req.order_id, amount_cents: req.amount_cents, idem_key: req.charge_idem_key) retry(env: ['GatewayTimeout'], max_attempts: 2) on_fail { 'CardDeclined' => c2_release } on_env { 'GatewayTimeout' => c1_refund }
+    s3_commit: _ = inventory.commitStock(order_id: req.order_id) retry(env: ['DbUnavailable'], max_attempts: 2) -> ok() on_env { 'DbUnavailable' => c1_refund }
+  }
+  compensate {
+    c1_refund: _ = payment.refund(order_id: req.order_id, idem_key: req.refund_idem_key) retry(env: ['GatewayTimeout'], max_attempts: 2) -> c2_release on_env { 'GatewayTimeout' => c2_release }
+    c2_release: _ = inventory.releaseStock(order_id: req.order_id) retry(env: ['DbUnavailable'], max_attempts: 2) -> when c1_refund.outcome == 'GatewayTimeout' => c3_escalate | else => err('OrderAborted') on_env { 'DbUnavailable' => c3_escalate }
+    c3_escalate: _ = reconciler.escalate(order_id: req.order_id) -> env('ReconciliationEscalated')
+  }
+}
+
+// #endregion

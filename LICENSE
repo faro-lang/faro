@@ -1,0 +1,27 @@
+Faro Language & Verification Toolchain — Licensing Overview
+
+This repository uses a clean two-tier license split so the `.faro` language standard,
+syntax tooling, documentation, and examples are permissively open under MIT, while
+the formal verification engine and CLI are source-available under BSL 1.1 (converting
+automatically to Apache-2.0 after 4 years on 2030-11-30).
+
+1. MIT License (see `LICENSE-MIT`):
+   - `crates/faro_syntax/`   (.faro lexer, parser, AST, diagnostics, lossless formatter)
+   - `docs/`                 (.faro language specification and technical design docs)
+   - `examples/`             (verified .faro catalogs)
+   - `learn/`                (Faro Learn documentation portal and tutorial snippets)
+   - `tools/`                (reference EBNF parser, CI helpers, and evaluation suite)
+
+2. Business Source License 1.1 (see `LICENSE-BSL`):
+   - `crates/faro_engine/`   (resolver, std::* expanders, E0–E3 + z3 verifier, query/blueprint engine)
+   - `crates/faro_cli/`      (native `faro` CLI binary and stdio `faro mcp` server)
+
+   Summary of BSL 1.1 Additional Use Grant:
+   - FREE for individuals, academics, open-source projects, and internal company software
+     engineering production use.
+   - PROHIBITED from embedding, offering, hosting, or distributing as part of a competing
+     commercial verification product, visual architecture workbench, specification IDE,
+     or hosted/managed verification service without a commercial license from Pawel Rzepecki.
+   - AUTOMATICALLY CONVERTS to Apache License, Version 2.0 on 2030-11-30.
+
+Copyright (c) 2026 Pawel Rzepecki.

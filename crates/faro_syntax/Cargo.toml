@@ -1,0 +1,13 @@
+[package]
+name = "faro_syntax"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+license = "MIT"
+publish.workspace = true
+description = "MIT-licensed lexer, parser, AST, diagnostics, and lossless canonical formatter for the .faro specification language."
+
+[lints]
+workspace = true

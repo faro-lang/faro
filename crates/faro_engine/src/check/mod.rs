@@ -1,0 +1,197 @@
+//! Verification engines: `E0` resolution, `E1` graph cycles, `E2a`/`E2b` static/SMT contracts,
+//! and `E3` explicit-state bounded model checker with automatic vacuity checks.
+
+pub mod e0_resolve;
+pub mod e1_graph;
+pub mod e2_interval;
+pub mod e2_smt;
+pub mod e3;
+
+use crate::catalog::Catalog;
+use crate::diag::{Diagnostic, Severity};
+use crate::expand::{self, ExpandedCatalog};
+
+/// Combined result of running static checks (`expand` → `E0` → `E1` → `E2a`) on a [`Catalog`].
+#[derive(Debug, Clone)]
+pub struct CheckReport {
+    pub semantic_digest: String,
+    pub expanded: ExpandedCatalog,
+    pub e2: e2_interval::E2Report,
+    pub diagnostics: Vec<(String, Diagnostic)>,
+}
+
+impl CheckReport {
+    /// Returns `true` when zero `Severity::Error` diagnostics were emitted.
+    #[must_use]
+    pub fn is_ok(&self) -> bool {
+        !self
+            .diagnostics
+            .iter()
+            .any(|(_, d)| d.severity == Severity::Error)
+    }
+
+    /// Counts diagnostics matching `severity`.
+    #[must_use]
+    pub fn count(&self, severity: Severity) -> usize {
+        self.diagnostics
+            .iter()
+            .filter(|(_, d)| d.severity == severity)
+            .count()
+    }
+}
+
+/// Complete verification report combining `E0`–`E2a`, optional `E2b` SMT, and `E3` (+ vacuity).
+#[derive(Debug, Clone)]
+pub struct FullProofReport {
+    pub semantic_digest: String,
+    pub expanded: ExpandedCatalog,
+    pub e2: e2_interval::E2Report,
+    pub smt: e2_smt::SmtReport,
+    pub e3: e3::ProofReport,
+    pub diagnostics: Vec<(String, Diagnostic)>,
+}
+
+impl FullProofReport {
+    /// Returns `true` when zero `Severity::Error` diagnostics were emitted.
+    #[must_use]
+    pub fn is_ok(&self) -> bool {
+        !self
+            .diagnostics
+            .iter()
+            .any(|(_, d)| d.severity == Severity::Error)
+    }
+
+    /// Counts diagnostics matching `severity`.
+    #[must_use]
+    pub fn count(&self, severity: Severity) -> usize {
+        self.diagnostics
+            .iter()
+            .filter(|(_, d)| d.severity == severity)
+            .count()
+    }
+}
+
+/// Runs the pure-Rust static pipeline (`expand` → `E0` → `E1` → `E2a`) deterministically.
+#[must_use]
+pub fn check_catalog(catalog: &Catalog) -> CheckReport {
+    let semantic_digest = catalog.semantic_digest();
+    let expanded = expand::expand_catalog(catalog);
+    let mut diagnostics = expanded.diagnostics.clone();
+
+    let resolved = e0_resolve::resolve_catalog(&expanded.catalog);
+    diagnostics.extend(resolved.diagnostics.clone());
+
+    let graph_diags = e1_graph::check_graphs(&expanded.catalog, &resolved);
+    diagnostics.extend(graph_diags);
+
+    let e2 = e2_interval::check_e2a(&expanded.catalog, &resolved);
+    diagnostics.extend(e2.diagnostics.clone());
+
+    CheckReport {
+        semantic_digest,
+        expanded,
+        e2,
+        diagnostics,
+    }
+}
+
+/// Runs the full verification pipeline (`expand` → `E0` → `E1` → `E2a` → `E2b` → `E3`).
+#[must_use]
+pub fn prove_catalog(catalog: &Catalog, options: e3::ProofOptions) -> FullProofReport {
+    let mut solver = e2_smt::Z3SubprocessSolver::try_spawn();
+    prove_catalog_with_solver(catalog, options, &mut solver)
+}
+
+/// Runs the full verification pipeline with an explicit [`e2_smt::SmtSolver`] backend.
+pub fn prove_catalog_with_solver(
+    catalog: &Catalog,
+    options: e3::ProofOptions,
+    solver: &mut dyn e2_smt::SmtSolver,
+) -> FullProofReport {
+    let semantic_digest = catalog.semantic_digest();
+    let expanded = expand::expand_catalog(catalog);
+    let mut diagnostics = expanded.diagnostics.clone();
+
+    let resolved = e0_resolve::resolve_catalog(&expanded.catalog);
+    diagnostics.extend(resolved.diagnostics.clone());
+
+    let graph_diags = e1_graph::check_graphs(&expanded.catalog, &resolved);
+    diagnostics.extend(graph_diags);
+
+    let e2 = e2_interval::check_e2a(&expanded.catalog, &resolved);
+    diagnostics.extend(e2.diagnostics.clone());
+
+    let has_static_errors = diagnostics
+        .iter()
+        .any(|(_, d)| d.severity == Severity::Error);
+    if has_static_errors {
+        return FullProofReport {
+            semantic_digest,
+            expanded,
+            e2,
+            smt: e2_smt::SmtReport {
+                solver: solver.name().to_owned(),
+                queries: Vec::new(),
+            },
+            e3: e3::ProofReport {
+                flow_verdicts: std::collections::BTreeMap::new(),
+                vacuity: Vec::new(),
+                diagnostics: Vec::new(),
+            },
+            diagnostics,
+        };
+    }
+
+    let smt = e2_smt::run_smt_realizability(&expanded.catalog, solver);
+    for q in &smt.queries {
+        match &q.result {
+            e2_smt::SmtResult::Sat => {
+                diagnostics.push((
+                    q.rel_path.clone(),
+                    Diagnostic::error(
+                        "E_CONTRACT_MISMATCH",
+                        q.span,
+                        format!(
+                            "port `{}` contract is unrealizable (SMT counterexample found)",
+                            q.port_fqn
+                        ),
+                    ),
+                ));
+            }
+            e2_smt::SmtResult::Unknown(reason) if reason != "no_solver" => {
+                let already_reported_overflow = reason == "int_bound_overflow"
+                    && diagnostics.iter().any(|(_, d)| {
+                        d.code == "W_UNKNOWN_VERDICT"
+                            && d.message.contains(&q.port_fqn)
+                            && d.message.contains("int_bound_overflow")
+                    });
+                if !already_reported_overflow {
+                    diagnostics.push((
+                        q.rel_path.clone(),
+                        Diagnostic::warning(
+                            "W_UNKNOWN_VERDICT",
+                            q.span,
+                            format!(
+                                "port `{}` SMT realizability returned UNKNOWN({reason})",
+                                q.port_fqn
+                            ),
+                        ),
+                    ));
+                }
+            }
+            e2_smt::SmtResult::Unsat { .. } | e2_smt::SmtResult::Unknown(_) => {}
+        }
+    }
+
+    let e3_report = e3::prove_catalog(&expanded.catalog, &resolved, options);
+    diagnostics.extend(e3_report.diagnostics.clone());
+
+    FullProofReport {
+        semantic_digest,
+        expanded,
+        e2,
+        smt,
+        e3: e3_report,
+        diagnostics,
+    }
+}

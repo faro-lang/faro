@@ -1,0 +1,10 @@
+[catalog]
+name = "first-spec"
+faro = "0.1"
+root = ".faro"
+
+[libs]
+std = "0.1"
+
+[layout]
+style = "hierarchical"

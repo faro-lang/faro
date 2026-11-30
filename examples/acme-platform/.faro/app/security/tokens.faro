@@ -1,0 +1,204 @@
+faro 0.1
+namespace App::Security::Tokens
+description "Encapsulated signing keys, refresh-token families, and falsifiable rotation store."
+
+import App::Security::Audit as Audit
+use std::patterns::{tx_rw, stutter_on_err}
+
+pub(in App::Security) datastore auth_db: relational(
+  isolation: serializable(assumes: A_auth_txn_serializable),
+  commit_outcome: known_rollback(assumes: A_auth_rollback_known)
+) {
+  description "Primary security credential and refresh-token family ledger."
+}
+
+assumptions {
+  pub(in App::Security) A_auth_txn_serializable:
+    "auth_db executes family slot checks and updates under serializable isolation."
+  pub(in App::Security) A_auth_rollback_known:
+    "Failed auth_db transactions roll back cleanly without silent late commits."
+  pub(in App::Security) A_refresh_within_ttl:
+    "Autonomous refresh-family TTL expiry does not fire mid-turn during active rotation."
+  pub(in App::Security) A_edge_denylist_available:
+    "Emergency edge revocation cache accepts deny-list pushes when auth_db is unavailable."
+}
+
+pub type FamilyId = opaque {
+  description "Opaque refresh-token family identifier safe for public OAuth port signatures."
+}
+
+pub type AccessToken = distinct Text(32..2048, bytes) {
+  description "Signed short-lived bearer JWT presented by callers across service boundaries."
+}
+
+pub type RefreshToken = distinct Text(43..256, bytes) {
+  description "High-entropy single-use opaque refresh credential rotated on each session renewal."
+}
+
+pub type TokenPair = { access_token: AccessToken, refresh_token: RefreshToken, expires_in_sec: Int(60..3600) } {
+  description "Minted access and refresh credential pair returned on login or valid refresh."
+}
+
+pub(in App::Security) type PkceAttestation = { challenge: Text(43..128, bytes), verified: Bool } {
+  description "Capability witness produced by S256 PKCE verification before family creation."
+}
+
+pub(in App::Security) spec fn sha256_token_hash(token: RefreshToken) -> Bytes(32..32) {
+  description "Uninterpreted SHA-256 digest of a refresh token; plaintext tokens are never stored."
+}
+
+internal schema signing_keys @ auth_db (owner: key_ring, partition: global) {
+  description "Private signing key handles strictly file-private to App::Security::Tokens."
+  kid: Id<signing_keys> @pk
+  alg: Enum['EdDSA', 'ES256']
+  kms_handle: Bytes(16..128)
+  status: Enum['Active', 'VerifyOnly', 'Retired']
+}
+
+pub(in App::Security) schema refresh_families @ auth_db (owner: token_store, partition: family_id) {
+  description "Per-session refresh-token family tracking active digest, spent digest, and status."
+  family_id: FamilyId @pk
+  family_ref: Text(1..128, bytes) @uk
+  user_id: Audit::UserId
+  tier: Enum['STANDARD', 'VIP']
+  current_token_hash: Bytes(32..32)
+  spent_token_hash: Bytes(32..32)?
+  generation: Int(1..10_000) = 1
+  status: Enum['Active', 'Compromised', 'Expired']
+}
+
+pub(in App::Security) lock family_row_lock(partition: family_id, reentrant: false, rank: 1) {
+  description "Per-family row lock held across slot verification and generation commit."
+}
+
+pub(in App::Security) obligation RevokeFamilyObligation(
+  scope: actor_local,
+  cleanup_via: token_store.revokeCompromisedFamily
+) {
+  description "Minted on TokenReplayDetected; forces immediate family-wide revocation."
+}
+
+pub(in App::Security) obligation FamilyRemediationPending(
+  scope: actor_local,
+  terminal_allowed_on_err: true
+) {
+  description "Escalation token when auth_db fails during emergency family revocation."
+}
+
+pub(in App::Security) invariant single_commit_per_epoch by [token_store] always:
+  TokenFamilyLifecycle.epoch_commits in 0..1
+
+pub(in App::Security) invariant compromised_family_revoked_on_replay by [token_store] on quiescence {
+  description "Any detected refresh-token replay forces the family into Compromised unless escalated."
+  assert: TokenFamilyLifecycle.replay_detections >= 1 implies (TokenFamilyLifecycle.state == 'Compromised' || obligation.any_active(FamilyRemediationPending))
+}
+
+internal component key_ring modifies [signing_keys] {
+  description "Internal KMS/HSM signing adapter; signing_keys cannot leak outside tokens.faro."
+
+  internal port mintSignedPair(user_id: Audit::UserId, tier: Enum['STANDARD', 'VIP']) -> TokenPair
+    env ['KmsUnavailable']
+    effects [nondet, reads(signing_keys), external(kms_hsm)]
+    atomic none
+  {
+    description "Generates CSPRNG refresh token and signs EdDSA JWT via KMS without exposing keys."
+    ensures_ok: out.expires_in_sec in 60..3600
+  }
+}
+
+pub(in App::Security) component token_store deps [key_ring] modifies [refresh_families] {
+  description "Manages refresh-token family creation, falsifiable two-step rotation, and revocation."
+
+  pub(in App::Security) machine TokenFamilyLifecycle(
+    partition: family_id,
+    stored_in: refresh_families.status,
+    absent: 'None',
+    initial: 'None'
+  ) {
+    description "Supports multi-refresh Active->Active transitions and falsifiable k=2 race checks."
+    ghost counter epoch_commits: Int(0..3) = 0
+    ghost counter replay_detections: Int(0..3) = 0
+    @stutter_on_err(verifyRefreshSlot#'FamilyNotFound': ['None'], verifyRefreshSlot#'FamilyExpired': ['Expired'], verifyRefreshSlot#'FamilyCompromised': ['Compromised'], commitRotatedGeneration#'FamilyNotActive': ['None', 'Expired', 'Compromised'])
+    t_create: 'None' -> 'Active' via createFamily
+    t_verify_ok: 'Active' -> 'Active' via verifyRefreshSlot
+    t_verify_replay: 'Active' -> 'Active' via err verifyRefreshSlot#'TokenReplayDetected' delta(replay_detections: +1)
+    t_commit: 'Active' -> 'Active' via commitRotatedGeneration delta(epoch_commits: +1)
+    t_ttl: 'Active' -> 'Expired' via auto_env refresh_ttl_expired inhibited_under [A_refresh_within_ttl]
+    t_revoke: ['None', 'Active', 'Compromised', 'Expired'] -> 'Compromised' via revokeCompromisedFamily
+  }
+
+  @tx_rw(refresh_families, lock: family_row_lock, env: 'AuthDbUnavailable')
+  pub(in App::Security) port createFamily(
+    family_id: FamilyId,
+    family_ref: Text(1..128, bytes),
+    user_id: Audit::UserId,
+    tier: Enum['STANDARD', 'VIP'],
+    initial_refresh: RefreshToken,
+    expected_challenge: Text(43..128, bytes),
+    pkce: PkceAttestation
+  ) -> Row<refresh_families>
+  {
+    description "Persists a new Active refresh-token family storing only the SHA-256 digest."
+    requires: in.pkce.verified == true && in.pkce.challenge == in.expected_challenge
+    ensures_ok: out.current_token_hash == sha256_token_hash(in.initial_refresh) && is_none(out.spent_token_hash)
+  }
+
+  pub(in App::Security) port verifyRefreshSlot(
+    family_id: FamilyId,
+    presented_refresh: RefreshToken
+  ) -> Row<refresh_families>
+    fails ['FamilyNotFound', 'FamilyExpired', 'FamilyCompromised', 'TokenReplayDetected' when TokenFamilyLifecycle.epoch_commits >= 1]
+    env ['AuthDbUnavailable']
+    effects [reads(refresh_families)]
+    atomic db_txn(auth_db)
+  {
+    description "Checks presented token hash; raises TokenReplayDetected if hash matches spent slot."
+    ok_when: TokenFamilyLifecycle.epoch_commits == 0
+    ensures_ok: out.current_token_hash == sha256_token_hash(in.presented_refresh)
+    creates_on_fail: { 'TokenReplayDetected' => [RevokeFamilyObligation, Audit::SecurityAuditObligation] }
+  }
+
+  pub(in App::Security) port commitRotatedGeneration(
+    family_id: FamilyId,
+    presented_refresh: RefreshToken,
+    next_refresh: RefreshToken
+  ) -> Row<refresh_families>
+    fails ['FamilyNotActive']
+    env ['AuthDbUnavailable']
+    effects [writes(refresh_families)]
+    atomic db_txn(auth_db)
+  {
+    description "Advances generation hash; without family_row_lock across verify+commit, k=2 races!"
+    ensures_ok: out.spent_token_hash == Some(sha256_token_hash(in.presented_refresh)) && out.current_token_hash == sha256_token_hash(in.next_refresh)
+  }
+
+  @tx_rw(refresh_families, lock: family_row_lock, env: 'AuthDbUnavailable')
+  pub(in App::Security) port revokeCompromisedFamily(family_id: FamilyId) -> Unit
+    idempotent(key: [family_id])
+  {
+    description "Transitions the refresh-token family to Compromised, invalidating all descendants."
+    discharges_if_active_on_ok: [RevokeFamilyObligation]
+  }
+
+  pub(in App::Security) port issueFreshCredentials(
+    user_id: Audit::UserId,
+    tier: Enum['STANDARD', 'VIP']
+  ) -> TokenPair
+    env ['KmsUnavailable']
+    effects [nondet, external(kms_hsm)]
+    atomic none
+  {
+    description "Delegates to internal key_ring to mint a signed JWT and fresh refresh credential."
+    ensures_ok: out.expires_in_sec in 60..3600
+  }
+
+  pub(in App::Security) compensation port escalateUnrevokedFamily(family_id: FamilyId) -> Unit
+    env []
+    effects [external(secops_revocation_cache)]
+    atomic none
+  {
+    description "Pushes emergency family deny-list entry to edge cache if auth_db revocation fails."
+    assumes: [A_edge_denylist_available]
+    transforms_on_ok: [RevokeFamilyObligation] => FamilyRemediationPending
+  }
+}

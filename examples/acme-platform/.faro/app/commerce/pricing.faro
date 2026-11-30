@@ -1,0 +1,41 @@
+faro 0.1
+namespace App::Commerce::Pricing
+description "Pure cart pricing, VIP tier promotion rules, and bounded discount calculation."
+
+import App::Security::Authentication::{CustomerTier}
+
+pub type PricedCart = { total_cents: Int(1..10_000_000) } {
+  description "Validated positive cart total ready for stock reservation and PSP capture."
+}
+
+pub component pricing_engine {
+  description "Pure pricing rules computing VIP promotions, clamped discounts, and cart totals."
+
+  pub port vipPromo(tier: CustomerTier) -> Int(0..50)
+    effects [pure]
+    atomic none
+  {
+    description "Computes baseline promotional percentage for VIP vs STANDARD customers."
+    ensures_ok: (in.tier == 'VIP' implies (out >= 10 && out <= 50)) && (in.tier == 'STANDARD' implies out == 0)
+  }
+
+  pub port applyDiscount(discount: Int(0..50)) -> Int(0..50)
+    effects [pure]
+    atomic none
+  {
+    description "Validates clamped effective discount percentage in [0, 50]."
+    requires: in.discount in 0..50
+    ensures_ok: out == in.discount
+  }
+
+  pub port priceCart(raw_subtotal_cents: Int(0..10_000_000), discount_pct: Int(0..50)) -> PricedCart
+    fails ['EmptyCart' when in.raw_subtotal_cents == 0, 'ZeroAmountCart' when in.raw_subtotal_cents == 0]
+    effects [pure]
+    atomic none
+  {
+    description "Applies discount to subtotal and rejects empty or zero-cent carts before charge."
+    requires: in.raw_subtotal_cents >= 0 && in.discount_pct in 0..50
+    ok_when: in.raw_subtotal_cents >= 1
+    ensures_ok: out.total_cents >= 1 && out.total_cents <= in.raw_subtotal_cents
+  }
+}

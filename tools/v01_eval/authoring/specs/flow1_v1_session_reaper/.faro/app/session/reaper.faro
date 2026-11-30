@@ -1,0 +1,326 @@
+faro 0.1
+namespace App::Session::Reaper
+description "Warm chat session lifecycle (ensure_warm_session) and idle eviction (reap_idle_sessions_with_timeout -> soft_stop_agent) modeled faithfully as written."
+
+use std::patterns::{tx_ro, tx_rw}
+use std::props::{no_active_obligations}
+
+internal datastore catalog_db: relational(
+  isolation: snapshot(assumes: A_sqlite_snapshot),
+  commit_outcome: known_rollback(assumes: A_sqlite_rollback_known)
+) {
+  description "Durable SQLite store backing ChatSessionCatalogService and WorkspaceCatalogService."
+}
+
+internal datastore runtime_store: relational(
+  isolation: snapshot(assumes: A_runtime_isolation),
+  commit_outcome: known_rollback(assumes: A_runtime_rollback_known)
+) {
+  description "In-memory runtime state for ActorRegistry, WorkspaceLiveIndex, and pending tool permissions."
+}
+
+assumptions {
+  internal A_sqlite_snapshot: "SQLite provides snapshot isolation per query."
+  internal A_sqlite_rollback_known: "Failed SQLite writes roll back cleanly."
+  internal A_runtime_isolation: "Single in-memory map operations execute atomically."
+  internal A_runtime_rollback_known: "Failed in-memory map operations leave state unchanged."
+  internal A_fairness: "Weak scheduler fairness for concurrent async tasks."
+}
+
+internal schema chat_sessions @ catalog_db (owner: session_catalog, partition: session_id) {
+  description "Durable chat session metadata and last_activity_at."
+  session_id: Text(1..64, bytes) @pk
+  status: Enum['Active', 'Archived']
+}
+
+internal schema actor_entries @ runtime_store (owner: actor_registry, partition: session_id) {
+  description "In-memory ActorRegistry presence, warmup readiness, and busy turn state."
+  session_id: Text(1..64, bytes) @pk
+  status: Enum['Cold', 'Warming', 'ReadyIdle', 'Busy', 'EvictedWhileBusy', 'ObservedUnready']
+}
+
+internal schema live_index_entries @ runtime_store (owner: workspace_live_index, partition: session_id) {
+  description "In-memory WorkspaceLiveIndex membership for warm sessions."
+  session_id: Text(1..64, bytes) @pk
+  status: Enum['NotIndexed', 'Indexed']
+}
+
+internal schema tool_perm_entries @ runtime_store (owner: tool_permissions, partition: session_id) {
+  description "In-memory pending tool permission state per session."
+  session_id: Text(1..64, bytes) @pk
+  status: Enum['NoPending', 'Pending']
+}
+
+internal lock registry_lock(partition: session_id, reentrant: false, rank: 1) {
+  description "Per-call ActorRegistry map lock (not held across async steps)."
+}
+
+internal lock index_lock(partition: session_id, reentrant: false, rank: 2) {
+  description "Per-call WorkspaceLiveIndex lock (not held across async steps)."
+}
+
+internal lock perm_lock(partition: session_id, reentrant: false, rank: 3) {
+  description "Per-call pending tool permissions lock."
+}
+
+internal obligation WarmActorObligation(
+  scope: actor_local,
+  cleanup_via: actor_registry.stopAndRemoveAgent
+)
+
+internal obligation LiveIndexObligation(
+  scope: actor_local,
+  cleanup_via: workspace_live_index.removeAgent
+)
+
+pub invariant no_busy_session_evicted by [idle_reaper, agent_service, actor_registry] always:
+  SessionLifecycle.state != 'EvictedWhileBusy'
+
+pub invariant no_premature_ready_observation by [agent_service, actor_registry] always:
+  SessionLifecycle.state != 'ObservedUnready'
+
+pub invariant no_leaked_warmup_resources by [agent_service] on terminal_exit =
+  no_active_obligations([WarmActorObligation, LiveIndexObligation])
+
+internal component session_catalog modifies [chat_sessions] {
+  description "SQLite ChatSessionCatalogService and WorkspaceCatalogService operations."
+
+  @tx_ro(chat_sessions, env: 'CatalogUnavailable')
+  internal port loadSessionConfig(session_id: Text(1..64, bytes)) -> Unit
+    fails ['AgentNotFound', 'InvalidRequest']
+
+  @tx_ro(chat_sessions, env: 'CatalogUnavailable')
+  internal port checkIdleTimeout(session_id: Text(1..64, bytes)) -> Unit
+    fails ['NotFound', 'NotIdle']
+
+  @tx_rw(chat_sessions, env: 'CatalogUnavailable')
+  internal port touchActivity(session_id: Text(1..64, bytes)) -> Unit {
+    discharges_if_active_on_ok: [WarmActorObligation, LiveIndexObligation]
+  }
+}
+
+internal component actor_registry modifies [actor_entries] {
+  description "Global ActorRegistry and AgentActor lifecycle operations."
+
+  internal machine SessionLifecycle(
+    partition: session_id,
+    stored_in: actor_entries.status,
+    absent: 'Cold',
+    initial: 'Cold'
+  ) {
+    t_create: 'Cold' -> 'Warming' via createAgent
+    t_configure_bind: 'Warming' -> 'Warming' via configureAndBind
+    t_hydrate: 'Warming' -> 'ReadyIdle' via hydrateFromCatalog
+    t_fast_ready: 'ReadyIdle' -> 'ReadyIdle' via checkWarmFastPath
+    t_fast_busy: 'Busy' -> 'Busy' via checkWarmFastPath
+    t_fast_premature: 'Warming' -> 'ObservedUnready' via checkWarmFastPath
+    t_check_not_busy: 'ReadyIdle' -> 'ReadyIdle' via checkNotBusy
+    t_begin_turn: 'ReadyIdle' -> 'Busy' via beginTurn
+    t_end_turn: 'Busy' -> 'ReadyIdle' via endTurn
+    t_stop_non_busy: ['Cold', 'Warming', 'ReadyIdle'] -> 'Cold' via stopAndRemoveAgent
+    t_stop_busy: 'Busy' -> 'EvictedWhileBusy' via stopAndRemoveAgent
+  }
+
+  @tx_rw(actor_entries, lock: registry_lock, env: 'RegistryUnavailable')
+  internal port createAgent(session_id: Text(1..64, bytes)) -> Unit
+    fails ['AlreadyExists']
+  {
+    creates_on_ok: [WarmActorObligation]
+  }
+
+  @tx_rw(actor_entries, lock: registry_lock, env: 'ActorUnavailable')
+  internal port configureAndBind(session_id: Text(1..64, bytes)) -> Unit
+    fails ['AgentNotFound', 'ConfigureFailed', 'BindFailed']
+
+  @tx_rw(actor_entries, lock: registry_lock, env: 'ActorUnavailable')
+  internal port hydrateFromCatalog(session_id: Text(1..64, bytes)) -> Unit
+    fails ['HydrateFailed']
+
+  @tx_rw(actor_entries, lock: registry_lock, env: 'RegistryUnavailable')
+  internal port checkWarmFastPath(session_id: Text(1..64, bytes)) -> Unit
+    fails ['NotWarm']
+
+  @tx_rw(actor_entries, lock: registry_lock, env: 'ActorUnavailable')
+  internal port checkNotBusy(session_id: Text(1..64, bytes)) -> Unit
+    fails ['NotWarm', 'SessionBusy']
+
+  @tx_rw(actor_entries, lock: registry_lock, env: 'ActorUnavailable')
+  internal port beginTurn(session_id: Text(1..64, bytes)) -> Unit
+    fails ['NotReady', 'AlreadyBusy']
+
+  @tx_rw(actor_entries, lock: registry_lock, env: 'ActorUnavailable')
+  internal port endTurn(session_id: Text(1..64, bytes)) -> Unit
+    fails ['AgentStopped']
+
+  @tx_rw(actor_entries, lock: registry_lock, env: 'ActorUnavailable')
+  internal port stopAndRemoveAgent(session_id: Text(1..64, bytes)) -> Unit
+    idempotent(key: [session_id])
+  {
+    discharges_if_active_on_ok: [WarmActorObligation]
+  }
+}
+
+internal component workspace_live_index modifies [live_index_entries] {
+  description "In-memory WorkspaceLiveIndex tracking warm session IDs."
+
+  internal machine LiveIndexLifecycle(
+    partition: session_id,
+    stored_in: live_index_entries.status,
+    absent: 'NotIndexed',
+    initial: 'NotIndexed'
+  ) {
+    t_insert: ['NotIndexed', 'Indexed'] -> 'Indexed' via insertAgent
+    t_check_indexed: 'Indexed' -> 'Indexed' via checkIndexed
+    t_remove: ['Indexed', 'NotIndexed'] -> 'NotIndexed' via removeAgent
+  }
+
+  @tx_rw(live_index_entries, lock: index_lock, env: 'IndexUnavailable')
+  internal port insertAgent(session_id: Text(1..64, bytes)) -> Unit {
+    creates_on_ok: [LiveIndexObligation]
+  }
+
+  @tx_rw(live_index_entries, lock: index_lock, env: 'IndexUnavailable')
+  internal port checkIndexed(session_id: Text(1..64, bytes)) -> Unit
+    fails ['NotIndexed']
+
+  @tx_rw(live_index_entries, lock: index_lock, env: 'IndexUnavailable')
+  internal port removeAgent(session_id: Text(1..64, bytes)) -> Unit
+    idempotent(key: [session_id])
+  {
+    discharges_if_active_on_ok: [LiveIndexObligation]
+  }
+}
+
+internal component tool_permissions modifies [tool_perm_entries] {
+  description "Tracks pending tool permission requests for active sessions."
+
+  internal machine ToolPermLifecycle(
+    partition: session_id,
+    stored_in: tool_perm_entries.status,
+    absent: 'NoPending',
+    initial: 'NoPending'
+  ) {
+    t_set_pending: ['NoPending', 'Pending'] -> 'Pending' via setPending
+    t_clear_pending: ['Pending', 'NoPending'] -> 'NoPending' via clearPending
+    t_check_no_pending: 'NoPending' -> 'NoPending' via checkNoPending
+  }
+
+  @tx_rw(tool_perm_entries, lock: perm_lock, env: 'PermissionsUnavailable')
+  internal port setPending(session_id: Text(1..64, bytes)) -> Unit
+
+  @tx_rw(tool_perm_entries, lock: perm_lock, env: 'PermissionsUnavailable')
+  internal port clearPending(session_id: Text(1..64, bytes)) -> Unit
+
+  @tx_rw(tool_perm_entries, lock: perm_lock, env: 'PermissionsUnavailable')
+  internal port checkNoPending(session_id: Text(1..64, bytes)) -> Unit
+    fails ['HasPendingPermission']
+}
+
+pub component agent_service deps [session_catalog, actor_registry, workspace_live_index, tool_permissions] {
+  description "AgentService warmup and prompt-serving entry points."
+
+  pub port ensureWarmSession(session_id: Text(1..64, bytes)) -> Unit
+    fails ['AgentNotFound', 'InvalidRequest', 'AlreadyExists', 'ConfigureFailed', 'BindFailed', 'HydrateFailed']
+    env ['CatalogUnavailable', 'RegistryUnavailable', 'ActorUnavailable', 'IndexUnavailable']
+    atomic none
+
+  pub port ensureWarmFastPath(session_id: Text(1..64, bytes)) -> Unit
+    fails ['NotWarm']
+    env ['RegistryUnavailable']
+    atomic none
+
+  pub port warmAndServeTurn(session_id: Text(1..64, bytes)) -> Unit
+    fails ['AlreadyExists', 'HydrateFailed', 'NotReady', 'AlreadyBusy', 'AgentStopped']
+    env ['RegistryUnavailable', 'ActorUnavailable', 'IndexUnavailable', 'CatalogUnavailable', 'PermissionsUnavailable']
+    atomic none
+}
+
+pub component idle_reaper deps [workspace_live_index, tool_permissions, actor_registry, session_catalog] {
+  description "Background idle session reaper calling soft_stop_agent."
+
+  pub port reapIdleSession(session_id: Text(1..64, bytes)) -> Unit
+    fails ['NotIndexed', 'HasPendingPermission', 'NotWarm', 'SessionBusy', 'NotFound', 'NotIdle']
+    env ['IndexUnavailable', 'PermissionsUnavailable', 'ActorUnavailable', 'CatalogUnavailable']
+    atomic none
+}
+
+flow ensure_warm_session_flow: exemplary for agent_service.ensureWarmSession {
+  description "Warmup slow path: registers actor in ActorRegistry before configure, bind, hydrate, index insert, and touch_activity with no cross-step lock."
+  concurrency(
+    partition_key: session_id,
+    conflicts: [ensure_warm_session_flow, fast_path_observe_flow],
+    max_actors: 2,
+    crash_model: crash_between_steps,
+    liveness: fair(assumes: A_fairness),
+    assumes: *
+  )
+  enforces [no_premature_ready_observation, no_leaked_warmup_resources]
+  steps {
+    s1: _ = session_catalog.loadSessionConfig(session_id: req.session_id) ?fail['AgentNotFound', 'InvalidRequest'] ?env['CatalogUnavailable']
+    s2: _ = actor_registry.createAgent(session_id: req.session_id) ?fail['AlreadyExists'] ?env['RegistryUnavailable']
+    s3: _ = actor_registry.configureAndBind(session_id: req.session_id) ?fail['AgentNotFound', 'ConfigureFailed', 'BindFailed'] ?env['ActorUnavailable']
+    s4: _ = actor_registry.hydrateFromCatalog(session_id: req.session_id) ?fail['HydrateFailed'] ?env['ActorUnavailable']
+    s5: _ = workspace_live_index.insertAgent(session_id: req.session_id) ?env['IndexUnavailable']
+    s6: _ = session_catalog.touchActivity(session_id: req.session_id) -> ok() ?env['CatalogUnavailable']
+  }
+}
+
+flow fast_path_observe_flow: exemplary for agent_service.ensureWarmFastPath {
+  description "Fast-path early return in ensure_warm_session: returns Ok(()) as soon as ActorRegistry::get returns Some, without checking readiness."
+  concurrency(
+    partition_key: session_id,
+    conflicts: [ensure_warm_session_flow],
+    max_actors: 2,
+    crash_model: crash_between_steps,
+    liveness: fair(assumes: A_fairness),
+    assumes: *
+  )
+  enforces [no_premature_ready_observation]
+  steps {
+    s1: _ = actor_registry.checkWarmFastPath(session_id: req.session_id) -> ok() ?fail['NotWarm'] ?env['RegistryUnavailable']
+  }
+}
+
+flow warm_and_serve_turn_flow: exemplary for agent_service.warmAndServeTurn {
+  description "Warms a session and then executes a user turn with a pending tool permission concurrently with idle eviction."
+  concurrency(
+    partition_key: session_id,
+    conflicts: [reap_idle_session_flow],
+    max_actors: 2,
+    crash_model: crash_between_steps,
+    liveness: fair(assumes: A_fairness),
+    assumes: *
+  )
+  enforces [no_busy_session_evicted, no_leaked_warmup_resources]
+  steps {
+    s1: _ = actor_registry.createAgent(session_id: req.session_id) ?fail['AlreadyExists'] ?env['RegistryUnavailable']
+    s2: _ = actor_registry.hydrateFromCatalog(session_id: req.session_id) ?fail['HydrateFailed'] ?env['ActorUnavailable']
+    s3: _ = workspace_live_index.insertAgent(session_id: req.session_id) ?env['IndexUnavailable']
+    s4: _ = session_catalog.touchActivity(session_id: req.session_id) ?env['CatalogUnavailable']
+    s5: _ = actor_registry.beginTurn(session_id: req.session_id) ?fail['NotReady', 'AlreadyBusy'] ?env['ActorUnavailable']
+    s6: _ = tool_permissions.setPending(session_id: req.session_id) ?env['PermissionsUnavailable']
+    s7: _ = tool_permissions.clearPending(session_id: req.session_id) ?env['PermissionsUnavailable']
+    s8: _ = actor_registry.endTurn(session_id: req.session_id) -> ok() ?fail['AgentStopped'] ?env['ActorUnavailable']
+  }
+}
+
+flow reap_idle_session_flow: exemplary for idle_reaper.reapIdleSession {
+  description "Unlocked TOCTOU idle check followed by non-atomic soft_stop_agent (StopAgent + ActorRegistry::remove, then WorkspaceLiveIndex::remove_agent)."
+  concurrency(
+    partition_key: session_id,
+    conflicts: [warm_and_serve_turn_flow],
+    max_actors: 2,
+    crash_model: crash_between_steps,
+    liveness: fair(assumes: A_fairness),
+    assumes: *
+  )
+  enforces [no_busy_session_evicted]
+  steps {
+    s1: _ = workspace_live_index.checkIndexed(session_id: req.session_id) ?fail['NotIndexed'] ?env['IndexUnavailable']
+    s2: _ = tool_permissions.checkNoPending(session_id: req.session_id) ?fail['HasPendingPermission'] ?env['PermissionsUnavailable']
+    s3: _ = actor_registry.checkNotBusy(session_id: req.session_id) ?fail['NotWarm', 'SessionBusy'] ?env['ActorUnavailable']
+    s4: _ = session_catalog.checkIdleTimeout(session_id: req.session_id) ?fail['NotFound', 'NotIdle'] ?env['CatalogUnavailable']
+    s5: _ = actor_registry.stopAndRemoveAgent(session_id: req.session_id) ?env['ActorUnavailable']
+    s6: _ = workspace_live_index.removeAgent(session_id: req.session_id) -> ok() ?env['IndexUnavailable']
+  }
+}

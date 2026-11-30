@@ -1,0 +1,6 @@
+[workspace]
+
+[package]
+name = "ab03_rust_telemetry_worker"
+version = "0.1.0"
+edition = "2021"

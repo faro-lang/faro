@@ -1,0 +1,688 @@
+//! Flow callsite compatibility, arithmetic safety, and value-compatibility checks for `E2a`.
+
+use std::collections::BTreeMap;
+
+use crate::check::e0_resolve::collect_flow_steps;
+use crate::diag::{Diagnostic, Span};
+use crate::syntax::ast::{
+    AttrItem, AttrVal, BinaryOp, Expr, FlowDecl, Literal, PortBodyItem, TopEntryKind, UnaryOp,
+};
+
+use super::eval::{
+    eval_attr_val_type_info, eval_binary_interval, eval_type_info, is_pure_none_info,
+    strip_paren_int_lit,
+};
+use super::refine::{parse_i128, parse_interval, parse_neg_i128, refine_in_params_all};
+use super::{
+    E2Report, ExprCtx, Interval, TypeIndex, TypeInfo, fmt_interval, type_info_has_int_overflow,
+};
+
+pub(super) fn check_flows_e2a(idx: &TypeIndex<'_>, report: &mut E2Report) {
+    for (ns, cf) in &idx.catalog.files {
+        for entry in &cf.file.entries {
+            let TopEntryKind::Flow(flow) = &entry.kind else {
+                continue;
+            };
+            check_single_flow_e2a(idx, ns, &cf.rel_path, flow, entry.span, report);
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+pub(super) fn check_single_flow_e2a(
+    idx: &TypeIndex<'_>,
+    ns: &str,
+    rel_path: &str,
+    flow: &FlowDecl,
+    span: Span,
+    report: &mut E2Report,
+) {
+    let mut env: BTreeMap<String, TypeInfo> = BTreeMap::new();
+    let entry_ret = if let Some(ep) = idx.resolved.resolve_port(ns, &flow.target)
+        && let Some((decl, _, _)) =
+            idx.ports
+                .get(&(ep.ns.clone(), ep.comp.clone(), ep.name.clone()))
+    {
+        let mut req_fields = idx.port_params(&ep.ns, decl);
+        if let Some(body) = &decl.tail.body {
+            let reqs: Vec<&Expr> = body
+                .iter()
+                .filter_map(|item| match item {
+                    PortBodyItem::Requires(e) => Some(e),
+                    _ => None,
+                })
+                .collect();
+            refine_in_params_all(&reqs, &mut req_fields);
+        }
+        env.insert(
+            "req".to_owned(),
+            TypeInfo {
+                fields: req_fields,
+                ..TypeInfo::default()
+            },
+        );
+        let declared_ret = decl
+            .tail
+            .ret
+            .as_ref()
+            .map(|t| idx.resolve_type_expr(&ep.ns, t, 0))
+            .unwrap_or_default();
+        let ret_info = idx.port_return_info(&ep.ns, decl);
+        Some((ret_info, declared_ret))
+    } else {
+        None
+    };
+
+    for step in collect_flow_steps(flow) {
+        let callee_summary = idx.resolved.resolve_port(ns, &step.tail.callee);
+        let callee_decl = callee_summary.and_then(|s| {
+            idx.ports
+                .get(&(s.ns.clone(), s.comp.clone(), s.name.clone()))
+                .map(|(p, _, _)| (s, *p))
+        });
+
+        let ordered_params: Vec<(String, TypeInfo)> = callee_decl
+            .map(|(s, p)| idx.port_params_ordered(&s.ns, p))
+            .unwrap_or_default();
+        let declared_params: BTreeMap<String, TypeInfo> = ordered_params.iter().cloned().collect();
+        let mut expected_params: BTreeMap<String, TypeInfo> =
+            ordered_params.iter().cloned().collect();
+        if let Some((_, p)) = callee_decl
+            && let Some(body) = &p.tail.body
+        {
+            let reqs: Vec<&Expr> = body
+                .iter()
+                .filter_map(|item| match item {
+                    PortBodyItem::Requires(e) => Some(e),
+                    _ => None,
+                })
+                .collect();
+            refine_in_params_all(&reqs, &mut expected_params);
+        }
+
+        let mut provided: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut pos_idx = 0usize;
+        let pre_bind_ctx = ExprCtx { idx, ns, env: &env };
+        for arg in &step.tail.args {
+            check_expr_arith(
+                &arg.value,
+                pre_bind_ctx,
+                rel_path,
+                span,
+                &mut report.diagnostics,
+            );
+            let actual = eval_type_info(&arg.value, pre_bind_ctx);
+            let matched_name = if let Some(arg_name) = &arg.name {
+                provided.insert(arg_name.clone());
+                Some(arg_name.clone())
+            } else {
+                while pos_idx < ordered_params.len()
+                    && provided.contains(&ordered_params[pos_idx].0)
+                {
+                    pos_idx += 1;
+                }
+                ordered_params.get(pos_idx).map(|(pname, _)| {
+                    pos_idx += 1;
+                    provided.insert(pname.clone());
+                    pname.clone()
+                })
+            };
+            if let Some(arg_name) = matched_name
+                && let Some(expected) = expected_params.get(&arg_name)
+            {
+                check_value_compat(
+                    Some(&arg.value),
+                    &actual,
+                    expected,
+                    declared_params.get(&arg_name),
+                    &format!("flow `{}` step `{}`", flow.name, step.name),
+                    &format!("parameter `{arg_name}`"),
+                    &format!("argument `{arg_name}`"),
+                    rel_path,
+                    span,
+                    &mut report.diagnostics,
+                );
+            }
+        }
+
+        if let Some((s, _)) = callee_decl {
+            for (pname, pinfo) in &ordered_params {
+                let is_optional = expected_params
+                    .get(pname)
+                    .map_or(pinfo.optional, |refined| refined.optional);
+                if !is_optional && !provided.contains(pname) {
+                    report.diagnostics.push((
+                        rel_path.to_owned(),
+                        Diagnostic::error(
+                            "E_UNMAPPED_INPUT",
+                            span,
+                            format!(
+                                "flow `{}` step `{}` missing required parameter `{pname}` for `{}.{}`",
+                                flow.name, step.name, s.comp, s.name
+                            ),
+                        ),
+                    ));
+                }
+            }
+        }
+
+        // Check `on_fail` / `on_env` return expressions before binding the step's ok-result.
+        for clause in &step.tail.outcomes {
+            let arms = match clause {
+                crate::syntax::ast::StepOutcomeClause::OnFail(arms)
+                | crate::syntax::ast::StepOutcomeClause::OnEnv(arms) => arms.as_slice(),
+                crate::syntax::ast::StepOutcomeClause::PropagateFail(_)
+                | crate::syntax::ast::StepOutcomeClause::PropagateEnv(_) => &[],
+            };
+            for arm in arms {
+                check_simple_target_e2a(
+                    &arm.target,
+                    pre_bind_ctx,
+                    entry_ret.as_ref(),
+                    &flow.name,
+                    &step.name,
+                    rel_path,
+                    span,
+                    &mut report.diagnostics,
+                );
+            }
+        }
+
+        if let Some(binding) = &step.tail.bind
+            && let Some((s, p)) = callee_decl
+        {
+            env.insert(binding.clone(), idx.port_return_info(&s.ns, p));
+        }
+
+        let post_bind_ctx = ExprCtx { idx, ns, env: &env };
+        if let Some(next) = &step.tail.next {
+            match next {
+                crate::syntax::ast::StepTarget::Simple(target) => {
+                    check_simple_target_e2a(
+                        target,
+                        post_bind_ctx,
+                        entry_ret.as_ref(),
+                        &flow.name,
+                        &step.name,
+                        rel_path,
+                        span,
+                        &mut report.diagnostics,
+                    );
+                }
+                crate::syntax::ast::StepTarget::Conditional { arms, else_target } => {
+                    for (cond, target) in arms {
+                        check_expr_arith(
+                            cond,
+                            post_bind_ctx,
+                            rel_path,
+                            span,
+                            &mut report.diagnostics,
+                        );
+                        let cond_info = eval_type_info(cond, post_bind_ctx);
+                        if cond_info.optional && !cond_info.known_some {
+                            report.diagnostics.push((
+                                rel_path.to_owned(),
+                                Diagnostic::error(
+                                    "E_NULLABILITY_LEAK",
+                                    span,
+                                    format!(
+                                        "flow `{}` step `{}` conditional guard uses optional value without narrowing",
+                                        flow.name, step.name
+                                    ),
+                                ),
+                            ));
+                        }
+                        check_simple_target_e2a(
+                            target,
+                            post_bind_ctx,
+                            entry_ret.as_ref(),
+                            &flow.name,
+                            &step.name,
+                            rel_path,
+                            span,
+                            &mut report.diagnostics,
+                        );
+                    }
+                    check_simple_target_e2a(
+                        else_target,
+                        post_bind_ctx,
+                        entry_ret.as_ref(),
+                        &flow.name,
+                        &step.name,
+                        rel_path,
+                        span,
+                        &mut report.diagnostics,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_simple_target_e2a(
+    target: &crate::syntax::ast::SimpleTarget,
+    ctx: ExprCtx<'_, '_>,
+    entry_ret: Option<&(TypeInfo, TypeInfo)>,
+    flow_name: &str,
+    step_name: &str,
+    rel_path: &str,
+    span: Span,
+    diagnostics: &mut Vec<(String, Diagnostic)>,
+) {
+    let crate::syntax::ast::SimpleTarget::Ok(Some(ret_expr)) = target else {
+        return;
+    };
+    check_expr_arith(ret_expr, ctx, rel_path, span, diagnostics);
+    if let Some((expected_ret, declared_ret)) = entry_ret {
+        let actual = eval_type_info(ret_expr, ctx);
+        check_value_compat(
+            Some(ret_expr),
+            &actual,
+            expected_ret,
+            Some(declared_ret),
+            &format!("flow `{flow_name}` step `{step_name}`"),
+            "return type",
+            "return value",
+            rel_path,
+            span,
+            diagnostics,
+        );
+    }
+}
+
+pub(super) fn unwrap_record_literal_fields(expr: &Expr) -> Option<BTreeMap<&str, &Expr>> {
+    match expr {
+        Expr::Paren(inner) | Expr::Some(inner) => unwrap_record_literal_fields(inner),
+        Expr::Record(fields) => Some(
+            fields
+                .iter()
+                .map(|(name, val)| (name.as_str(), val))
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
+fn append_field_to_label(label: &str, fname: &str) -> String {
+    label.strip_suffix('`').map_or_else(
+        || format!("{label} `.{fname}`"),
+        |stem| format!("{stem}.{fname}`"),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_value_compat(
+    actual_expr: Option<&Expr>,
+    actual: &TypeInfo,
+    expected: &TypeInfo,
+    declared: Option<&TypeInfo>,
+    step_prefix: &str,
+    target_label: &str,
+    value_label: &str,
+    rel_path: &str,
+    span: Span,
+    diagnostics: &mut Vec<(String, Diagnostic)>,
+) {
+    let is_declared_opt = declared.map_or(expected.optional, |d| d.optional);
+    let nullability_leak = if is_declared_opt {
+        !expected.optional && actual.optional && !actual.known_some
+    } else {
+        actual.optional
+    };
+    if nullability_leak {
+        diagnostics.push((
+            rel_path.to_owned(),
+            Diagnostic::error(
+                "E_NULLABILITY_LEAK",
+                span,
+                format!(
+                    "{step_prefix} passes optional value to non-optional {target_label} without narrowing"
+                ),
+            ),
+        ));
+    }
+    let has_overflow = if expected.fields.is_empty() {
+        type_info_has_int_overflow(actual) || type_info_has_int_overflow(expected)
+    } else {
+        actual.int_bound_overflow || expected.int_bound_overflow
+    };
+    if has_overflow {
+        diagnostics.push((
+            rel_path.to_owned(),
+            Diagnostic::warning(
+                "W_UNKNOWN_VERDICT",
+                span,
+                format!(
+                    "{step_prefix} {value_label} integer range exceeds i128: UNKNOWN(int_bound_overflow)"
+                ),
+            ),
+        ));
+    } else if let (Some(a_iv), Some(e_iv)) = (actual.int_range, expected.int_range)
+        && !a_iv.is_subset_of(e_iv)
+    {
+        diagnostics.push((
+            rel_path.to_owned(),
+            Diagnostic::error(
+                "E_CONTRACT_MISMATCH",
+                span,
+                format!(
+                    "{step_prefix} {value_label} has interval {} outside required {}",
+                    fmt_interval(a_iv),
+                    fmt_interval(e_iv)
+                ),
+            ),
+        ));
+    }
+    if !expected.fields.is_empty() {
+        let lit_fields = actual_expr.and_then(unwrap_record_literal_fields);
+        for (fname, f_exp) in &expected.fields {
+            if let Some(f_act) = actual.fields.get(fname) {
+                let f_expr = lit_fields
+                    .as_ref()
+                    .and_then(|m| m.get(fname.as_str()).copied());
+                let f_decl = declared.and_then(|d| d.fields.get(fname));
+                check_value_compat(
+                    f_expr,
+                    f_act,
+                    f_exp,
+                    f_decl,
+                    step_prefix,
+                    &append_field_to_label(target_label, fname),
+                    &append_field_to_label(value_label, fname),
+                    rel_path,
+                    span,
+                    diagnostics,
+                );
+            } else if (lit_fields.is_some() || (actual.fields_exact && !is_pure_none_info(actual)))
+                && !f_exp.optional
+            {
+                diagnostics.push((
+                    rel_path.to_owned(),
+                    Diagnostic::error(
+                        "E_UNMAPPED_INPUT",
+                        span,
+                        format!("{step_prefix} {value_label} missing required field `{fname}`"),
+                    ),
+                ));
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+pub(super) fn check_expr_arith(
+    expr: &Expr,
+    ctx: ExprCtx<'_, '_>,
+    rel_path: &str,
+    span: Span,
+    diags: &mut Vec<(String, Diagnostic)>,
+) {
+    match expr {
+        Expr::InRange { expr: e, range } => {
+            check_expr_arith(e, ctx, rel_path, span, diags);
+            let (_, overflow) = parse_interval(Some(range));
+            if overflow {
+                diags.push((
+                    rel_path.to_owned(),
+                    Diagnostic::warning(
+                        "W_UNKNOWN_VERDICT",
+                        span,
+                        "range expression bound exceeds i128: UNKNOWN(int_bound_overflow)"
+                            .to_owned(),
+                    ),
+                ));
+            }
+        }
+        Expr::Literal(Literal::Int(raw)) if parse_i128(raw).is_none() => {
+            diags.push((
+                rel_path.to_owned(),
+                Diagnostic::warning(
+                    "W_UNKNOWN_VERDICT",
+                    span,
+                    format!("integer literal `{raw}` exceeds i128: UNKNOWN(int_bound_overflow)"),
+                ),
+            ));
+        }
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            expr: e,
+        } => {
+            if let Some(raw) = strip_paren_int_lit(e) {
+                if parse_neg_i128(raw).is_none() {
+                    diags.push((
+                        rel_path.to_owned(),
+                        Diagnostic::warning(
+                            "W_UNKNOWN_VERDICT",
+                            span,
+                            format!(
+                                "integer literal `-{raw}` exceeds i128: UNKNOWN(int_bound_overflow)"
+                            ),
+                        ),
+                    ));
+                }
+            } else {
+                check_expr_arith(e, ctx, rel_path, span, diags);
+                if eval_type_info(expr, ctx).int_bound_overflow
+                    && !eval_type_info(e, ctx).int_bound_overflow
+                {
+                    diags.push((
+                        rel_path.to_owned(),
+                        Diagnostic::warning(
+                            "W_UNKNOWN_VERDICT",
+                            span,
+                            "negation overflows i128: UNKNOWN(int_bound_overflow)".to_owned(),
+                        ),
+                    ));
+                }
+            }
+        }
+        Expr::Paren(e) | Expr::Unary { expr: e, .. } => {
+            check_expr_arith(e, ctx, rel_path, span, diags);
+        }
+        Expr::InList { expr: e, items } => {
+            check_expr_arith(e, ctx, rel_path, span, diags);
+            for item in items {
+                if let Literal::Int(raw) = item
+                    && parse_i128(raw).is_none()
+                {
+                    diags.push((
+                        rel_path.to_owned(),
+                        Diagnostic::warning(
+                            "W_UNKNOWN_VERDICT",
+                            span,
+                            format!(
+                                "integer literal `{raw}` exceeds i128: UNKNOWN(int_bound_overflow)"
+                            ),
+                        ),
+                    ));
+                }
+            }
+        }
+        Expr::Call { callee, args } => {
+            for a in args {
+                let val = match a {
+                    AttrItem::Positional(v) | AttrItem::Named { value: v, .. } => v,
+                };
+                check_attr_val_arith(val, ctx, rel_path, span, diags);
+            }
+            if let Some((sf_ns, sf)) = ctx.idx.resolve_spec_fn(ctx.ns, callee) {
+                let ordered_params = ctx.idx.params_ordered(&sf_ns, &sf.params);
+                let param_map: BTreeMap<String, TypeInfo> =
+                    ordered_params.iter().cloned().collect();
+                let mut provided: std::collections::BTreeSet<String> =
+                    std::collections::BTreeSet::new();
+                let mut pos_idx = 0usize;
+                for a in args {
+                    let (matched_name, val) = match a {
+                        AttrItem::Named {
+                            key: crate::syntax::ast::AttrKey::Word(arg_name),
+                            value,
+                        } => {
+                            provided.insert(arg_name.clone());
+                            (Some(arg_name.clone()), value)
+                        }
+                        AttrItem::Named { value, .. } => (None, value),
+                        AttrItem::Positional(value) => {
+                            while pos_idx < ordered_params.len()
+                                && provided.contains(&ordered_params[pos_idx].0)
+                            {
+                                pos_idx += 1;
+                            }
+                            let name = ordered_params.get(pos_idx).map(|(pname, _)| {
+                                pos_idx += 1;
+                                provided.insert(pname.clone());
+                                pname.clone()
+                            });
+                            (name, value)
+                        }
+                    };
+                    if let Some(arg_name) = matched_name
+                        && let Some(expected) = param_map.get(&arg_name)
+                    {
+                        let actual = eval_attr_val_type_info(val, ctx);
+                        let actual_expr = match val {
+                            AttrVal::Expr(e) => Some(e),
+                            _ => None,
+                        };
+                        check_value_compat(
+                            actual_expr,
+                            &actual,
+                            expected,
+                            Some(expected),
+                            &format!("spec_fn call `{}`", sf.name),
+                            &format!("parameter `{arg_name}`"),
+                            &format!("argument `{arg_name}`"),
+                            rel_path,
+                            span,
+                            diags,
+                        );
+                    }
+                }
+                for (pname, pinfo) in &ordered_params {
+                    if !pinfo.optional && !provided.contains(pname) {
+                        diags.push((
+                            rel_path.to_owned(),
+                            Diagnostic::error(
+                                "E_UNMAPPED_INPUT",
+                                span,
+                                format!(
+                                    "spec_fn call `{}` missing required parameter `{pname}`",
+                                    sf.name
+                                ),
+                            ),
+                        ));
+                    }
+                }
+            }
+            let expr_args: Vec<&Expr> = args
+                .iter()
+                .filter_map(|a| match a {
+                    AttrItem::Positional(AttrVal::Expr(e))
+                    | AttrItem::Named {
+                        value: AttrVal::Expr(e),
+                        ..
+                    } => Some(e),
+                    _ => None,
+                })
+                .collect();
+            if matches!(
+                callee.field_path.path.segments.last().map(String::as_str),
+                Some("div" | "mod")
+            ) && expr_args.len() == 2
+            {
+                let r_info = eval_type_info(expr_args[1], ctx);
+                if !r_info.int_bound_overflow
+                    && r_info.int_range.is_none_or(Interval::contains_zero)
+                {
+                    diags.push((
+                        rel_path.to_owned(),
+                        Diagnostic::error(
+                            "E_POSSIBLE_DIV_BY_ZERO",
+                            span,
+                            "divisor interval may include 0",
+                        ),
+                    ));
+                }
+            }
+        }
+        Expr::Record(fields) => {
+            for (_, v) in fields {
+                check_expr_arith(v, ctx, rel_path, span, diags);
+            }
+        }
+        Expr::Some(inner) => check_expr_arith(inner, ctx, rel_path, span, diags),
+        Expr::Binary { op, left, right } => {
+            check_expr_arith(left, ctx, rel_path, span, diags);
+            check_expr_arith(right, ctx, rel_path, span, diags);
+            let l_info = eval_type_info(left, ctx);
+            let r_info = eval_type_info(right, ctx);
+            let l_iv = l_info.int_range;
+            let r_iv = r_info.int_range;
+            if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul)
+                && !l_info.int_bound_overflow
+                && !r_info.int_bound_overflow
+                && eval_binary_interval(*op, left, right, ctx).int_bound_overflow
+            {
+                diags.push((
+                    rel_path.to_owned(),
+                    Diagnostic::warning(
+                        "W_UNKNOWN_VERDICT",
+                        span,
+                        "arithmetic interval overflows i128: UNKNOWN(int_bound_overflow)"
+                            .to_owned(),
+                    ),
+                ));
+            }
+            if *op == BinaryOp::Mul {
+                let l_const = l_iv.is_some_and(Interval::is_const);
+                let r_const = r_iv.is_some_and(Interval::is_const);
+                if !l_info.int_bound_overflow && !r_info.int_bound_overflow && !l_const && !r_const
+                {
+                    diags.push((
+                        rel_path.to_owned(),
+                        Diagnostic::error(
+                            "E_NONLINEAR_ARITH",
+                            span,
+                            "nonlinear multiplication between two non-constant expressions is forbidden",
+                        ),
+                    ));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn check_attr_val_arith(
+    val: &AttrVal,
+    ctx: ExprCtx<'_, '_>,
+    rel_path: &str,
+    span: Span,
+    diags: &mut Vec<(String, Diagnostic)>,
+) {
+    match val {
+        AttrVal::Expr(e) => check_expr_arith(e, ctx, rel_path, span, diags),
+        AttrVal::Range(r) if parse_interval(Some(r)).1 => {
+            diags.push((
+                rel_path.to_owned(),
+                Diagnostic::warning(
+                    "W_UNKNOWN_VERDICT",
+                    span,
+                    "integer range exceeds i128: UNKNOWN(int_bound_overflow)".to_owned(),
+                ),
+            ));
+        }
+        AttrVal::List { items, .. } => {
+            for v in items {
+                check_attr_val_arith(v, ctx, rel_path, span, diags);
+            }
+        }
+        AttrVal::Record(fs) => {
+            for (_, v) in fs {
+                check_attr_val_arith(v, ctx, rel_path, span, diags);
+            }
+        }
+        _ => {}
+    }
+}

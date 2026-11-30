@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="towerGradL" x1="64" y1="36" x2="64" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0284c7"/>
+      <stop offset="60%" stop-color="#0891b2"/>
+      <stop offset="100%" stop-color="#7c3aed"/>
+    </linearGradient>
+    <radialGradient id="beaconGlowL" cx="64" cy="40" r="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0284c7" stop-opacity="0.28"/>
+      <stop offset="60%" stop-color="#d97706" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#0284c7" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="64" cy="40" r="30" fill="url(#beaconGlowL)"/>
+  <g stroke-linecap="round" stroke-width="3.2">
+    <line x1="64" y1="10" x2="64" y2="20" stroke="#d97706"/>
+    <line x1="42" y1="18" x2="49" y2="25" stroke="#0284c7"/>
+    <line x1="86" y1="18" x2="79" y2="25" stroke="#d97706"/>
+    <line x1="25" y1="39" x2="39" y2="39" stroke="#0284c7"/>
+    <line x1="89" y1="39" x2="103" y2="39" stroke="#d97706"/>
+    <line x1="33" y1="53" x2="43" y2="48" stroke="#0891b2"/>
+    <line x1="95" y1="53" x2="85" y2="48" stroke="#d97706"/>
+  </g>
+  <path d="M55 33 C55 26 73 26 73 33 Z" fill="#075985"/>
+  <rect x="52" y="33" width="24" height="3.5" rx="1.75" fill="#0284c7"/>
+  <rect x="56" y="36.5" width="16" height="12.5" rx="2" fill="#fef3c7" stroke="#0284c7" stroke-width="1.5"/>
+  <rect x="50" y="49" width="28" height="4" rx="2" fill="#0284c7"/>
+  <path d="M54 53 L74 53 L83 108 L45 108 Z" fill="url(#towerGradL)"/>
+  <path d="M52.3 63.5 L75.7 63.5 L77.1 72 L50.9 72 Z" fill="#ffffff" fill-opacity="0.88"/>
+  <path d="M49.3 82 L78.7 82 L80.1 90.5 L47.9 90.5 Z" fill="#ffffff" fill-opacity="0.88"/>
+  <path d="M60 108 L60 98 C60 95.5 68 95.5 68 98 L68 108 Z" fill="#ffffff"/>
+  <rect x="38" y="108" width="52" height="5.5" rx="2.75" fill="url(#towerGradL)"/>
+</svg>

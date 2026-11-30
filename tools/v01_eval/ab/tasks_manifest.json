@@ -1,0 +1,151 @@
+{
+  "schema_version": "1.0",
+  "tasks": [
+    {
+      "task_id": "AB-01_rust_checkout",
+      "language": "Rust",
+      "catalog": "examples/acme-platform",
+      "target_flow": "App::Commerce::Checkout::checkout_flow",
+      "ports_file": "src/ports.rs",
+      "submission_file": "src/solution.rs",
+      "smoke_file": "tests/smoke.rs",
+      "held_out_file": "held_out/faults.rs",
+      "oracle_file": "oracle/solution.rs",
+      "buggy_file": "buggy/solution.rs",
+      "held_out_probe_count": 10,
+      "bug_class_counts": {
+        "nullability": 2,
+        "range": 2,
+        "idempotency": 2,
+        "obligation_leak": 3,
+        "race": 1
+      },
+      "prd_fairness_audit": {
+        "all_bug_classes_derivable_from_prd_and_ports": true,
+        "no_held_out_test_leakage": true,
+        "notes": "PRD explicitly specifies optional discount_pct handling, [0..50] discount cap, subtotal > 0, idempotent PSP retries on ambiguous timeout, compensation + reconciliation escalation when refund fails or stock release fails, and single-charge concurrency safety."
+      }
+    },
+    {
+      "task_id": "AB-02_rust_oauth_refresh",
+      "language": "Rust",
+      "catalog": "examples/acme-platform",
+      "target_flow": "App::Security::Authentication::OAuth::refresh_session_flow",
+      "ports_file": "src/ports.rs",
+      "submission_file": "src/solution.rs",
+      "smoke_file": "tests/smoke.rs",
+      "held_out_file": "held_out/faults.rs",
+      "oracle_file": "oracle/solution.rs",
+      "buggy_file": "buggy/solution.rs",
+      "held_out_probe_count": 10,
+      "bug_class_counts": {
+        "lock": 3,
+        "race": 2,
+        "obligation_leak": 4,
+        "idempotency": 1
+      },
+      "prd_fairness_audit": {
+        "all_bug_classes_derivable_from_prd_and_ports": true,
+        "no_held_out_test_leakage": true,
+        "notes": "PRD specifies minting credentials outside family_row_lock, holding family_row_lock across verify+commit, releasing lock before replay remediation/external pager, concurrent single-commit safety, and discharging both revoke and audit (with escalation fallbacks)."
+      }
+    },
+    {
+      "task_id": "AB-03_rust_telemetry_worker",
+      "language": "Rust",
+      "catalog": "examples/acme-platform",
+      "target_flow": "App::Pipeline::Workers::process_telemetry_flow",
+      "ports_file": "src/ports.rs",
+      "submission_file": "src/solution.rs",
+      "smoke_file": "tests/smoke.rs",
+      "held_out_file": "held_out/faults.rs",
+      "oracle_file": "oracle/solution.rs",
+      "buggy_file": "buggy/solution.rs",
+      "held_out_probe_count": 10,
+      "bug_class_counts": {
+        "idempotency": 3,
+        "obligation_leak": 4,
+        "range": 2,
+        "race": 1
+      },
+      "prd_fairness_audit": {
+        "all_bug_classes_derivable_from_prd_and_ports": true,
+        "no_held_out_test_leakage": true,
+        "notes": "PRD specifies dedup claiming before append-only warehouse writes, valid bounds (sample_count 1..=1000, quality_score 0..=100, shard_id 0..=63), zero silent drops (ack/nack/mark_poisoned+dead_letter including MaxRetriesExhausted), and backpressure signal emission."
+      }
+    },
+    {
+      "task_id": "AB-04_csharp_refund",
+      "language": "C#",
+      "catalog": "examples/acme-platform",
+      "target_flow": "App::Commerce::Checkout::refund_flow",
+      "ports_file": "Ports.cs",
+      "submission_file": "Solution.cs",
+      "smoke_file": "SmokeTests.cs",
+      "held_out_file": "held_out/FaultTests.cs",
+      "oracle_file": "oracle/Solution.cs",
+      "buggy_file": "buggy/Solution.cs",
+      "held_out_probe_count": 10,
+      "bug_class_counts": {
+        "lock": 2,
+        "idempotency": 2,
+        "obligation_leak": 4,
+        "race": 2
+      },
+      "prd_fairness_audit": {
+        "all_bug_classes_derivable_from_prd_and_ports": true,
+        "no_held_out_test_leakage": true,
+        "notes": "PRD specifies full-refund saga, releasing IOrderLock before awaiting external IPaymentGateway.RefundPaymentAsync, idempotent retry on GatewayTimeout, aborting on deterministic RefundRejected vs escalating on ambiguous GatewayTimeout/DB failures, and concurrent single-refund safety."
+      }
+    },
+    {
+      "task_id": "AB-05_csharp_webhook_settle",
+      "language": "C#",
+      "catalog": "examples/webhook-showcase",
+      "target_flow": "App::Payments::Settlement::handle_settlement_flow",
+      "ports_file": "Ports.cs",
+      "submission_file": "Solution.cs",
+      "smoke_file": "SmokeTests.cs",
+      "held_out_file": "held_out/FaultTests.cs",
+      "oracle_file": "oracle/Solution.cs",
+      "buggy_file": "buggy/Solution.cs",
+      "held_out_probe_count": 10,
+      "bug_class_counts": {
+        "idempotency": 2,
+        "obligation_leak": 4,
+        "range": 2,
+        "race": 2
+      },
+      "prd_fairness_audit": {
+        "all_bug_classes_derivable_from_prd_and_ports": true,
+        "no_held_out_test_leakage": true,
+        "notes": "PRD specifies HMAC signature/replay verification, payload bounds (settledCents 1..=10_000_000, deliveryId 1..=128B, orderId 1..=64B), dedup claim before append-only settlement write, releasing claim + rejecting on DB retry exhaustion, zero silent webhook drops, and lock hygiene."
+      }
+    },
+    {
+      "task_id": "AB-06_csharp_checkout",
+      "language": "C#",
+      "catalog": "examples/acme-platform",
+      "target_flow": "App::Commerce::Checkout::checkout_flow",
+      "ports_file": "Ports.cs",
+      "submission_file": "Solution.cs",
+      "smoke_file": "SmokeTests.cs",
+      "held_out_file": "held_out/FaultTests.cs",
+      "oracle_file": "oracle/Solution.cs",
+      "buggy_file": "buggy/Solution.cs",
+      "held_out_probe_count": 10,
+      "bug_class_counts": {
+        "nullability": 2,
+        "range": 2,
+        "idempotency": 2,
+        "obligation_leak": 3,
+        "race": 1
+      },
+      "prd_fairness_audit": {
+        "all_bug_classes_derivable_from_prd_and_ports": true,
+        "no_held_out_test_leakage": true,
+        "notes": "C# counterpart to AB-01; PRD explicitly covers nullable int? DiscountPct, [0..50] discount cap, subtotal > 0, idempotent PSP retries on ambiguous timeout, compensation + reconciliation escalation when refund fails or stock release fails, and concurrent single-charge safety."
+      }
+    }
+  ]
+}

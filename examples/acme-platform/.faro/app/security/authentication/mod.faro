@@ -1,0 +1,7 @@
+faro 0.1
+namespace App::Security::Authentication
+description "Public authentication facade re-exporting opaque IDs, credentials, and OAuth boundary."
+
+pub import App::Security::Audit::{UserId}
+pub import App::Security::Tokens::{FamilyId, AccessToken, RefreshToken, TokenPair}
+pub import App::Security::Authentication::OAuth::{CustomerTier, VerifiedActor, A_auth_clock_skew_bounded, oauth_service}

@@ -1,0 +1,211 @@
+faro 0.1
+namespace App::Payouts
+description "Payout fulfillment and cancellation routes with non-locked check-then-disburse flow."
+
+use std::patterns::{tx_ro, tx_rw}
+use std::props::{no_active_obligations}
+
+internal datastore payouts_db: relational(
+  isolation: snapshot(assumes: A_db_snapshot),
+  commit_outcome: known_rollback(assumes: A_db_rollback_known)
+) {
+  description "Relational database storing payout_attempts, payouts, and process_tracker."
+}
+
+assumptions {
+  internal A_db_snapshot: "Snapshot isolation per single database statement."
+  internal A_db_rollback_known: "Failed database statements have known rollback outcome."
+  internal A_fairness: "Weak scheduler fairness for concurrent request actors."
+}
+
+internal schema payout_attempts @ payouts_db (owner: payout_store, partition: payout_id) {
+  description "Payout attempt state updated by db.update_payout_attempt."
+  payout_id: Text(1..64, bytes) @pk
+  status: Enum['RequiresFulfillment', 'Fulfilled', 'Cancelled']
+}
+
+internal schema payouts @ payouts_db (owner: payout_store, partition: payout_id) {
+  description "Top-level payout state updated by db.update_payout."
+  payout_id: Text(1..64, bytes) @pk
+  status: Enum['RequiresFulfillment', 'Fulfilled', 'Cancelled']
+}
+
+internal schema process_tracker @ payouts_db (owner: process_tracker_store, partition: payout_id) {
+  description "Process tracker entries for PayoutSyncWorkFlow."
+  payout_id: Text(1..64, bytes) @pk
+  sync_status: Enum['Unscheduled', 'Scheduled']
+}
+
+internal lock attempt_row_lock(partition: payout_id, reentrant: false, rank: 1) {
+  description "Single-statement DB row lock for payout_attempts."
+}
+
+internal lock payout_row_lock(partition: payout_id, reentrant: false, rank: 2) {
+  description "Single-statement DB row lock for payouts."
+}
+
+internal lock tracker_row_lock(partition: payout_id, reentrant: false, rank: 3) {
+  description "Single-statement DB row lock for process_tracker."
+}
+
+internal obligation UnrecordedDisbursement(
+  scope: actor_local,
+  cleanup_via: payout_store.reconcilePayout
+)
+
+pub invariant at_most_once_disbursement by [payouts_api, payout_gateway] always:
+  DisbursementLifecycle.state != 'DoubleDisbursed'
+
+internal invariant no_unrecorded_disbursement by [payouts_api] on terminal_exit =
+  no_active_obligations([UnrecordedDisbursement])
+
+internal component payout_store modifies [payout_attempts, payouts] {
+  description "Database access layer for payout_attempts and payouts."
+
+  internal machine PayoutAttemptLifecycle(
+    partition: payout_id,
+    stored_in: payout_attempts.status,
+    absent: 'RequiresFulfillment',
+    initial: 'RequiresFulfillment'
+  ) {
+    t_attempt_check: 'RequiresFulfillment' -> 'RequiresFulfillment' via loadAndCheckFulfillable
+    t_attempt_fulfill: ['RequiresFulfillment', 'Fulfilled', 'Cancelled'] -> 'Fulfilled' via updateAttemptFulfilled
+    t_attempt_cancel: ['RequiresFulfillment', 'Fulfilled', 'Cancelled'] -> 'Cancelled' via cancelAttempt
+  }
+
+  internal machine PayoutLifecycle(
+    partition: payout_id,
+    stored_in: payouts.status,
+    absent: 'RequiresFulfillment',
+    initial: 'RequiresFulfillment'
+  ) {
+    t_payout_fulfill: ['RequiresFulfillment', 'Fulfilled', 'Cancelled'] -> 'Fulfilled' via updatePayoutFulfilled
+    t_payout_cancel: ['RequiresFulfillment', 'Fulfilled', 'Cancelled'] -> 'Cancelled' via cancelPayout
+    t_payout_reconcile: ['RequiresFulfillment', 'Fulfilled', 'Cancelled'] -> 'Fulfilled' via reconcilePayout
+  }
+
+  @tx_ro(payout_attempts, env: 'DbUnavailable')
+  internal port loadAndCheckFulfillable(payout_id: Text(1..64, bytes)) -> Unit
+    fails ['InvalidStatus']
+
+  @tx_rw(payout_attempts, lock: attempt_row_lock, env: 'DbUnavailable')
+  internal port updateAttemptFulfilled(payout_id: Text(1..64, bytes)) -> Unit
+
+  @tx_rw(payouts, lock: payout_row_lock, env: 'DbUnavailable')
+  internal port updatePayoutFulfilled(payout_id: Text(1..64, bytes)) -> Unit {
+    discharges_on_ok: [UnrecordedDisbursement]
+  }
+
+  @tx_rw(payout_attempts, lock: attempt_row_lock, env: 'DbUnavailable')
+  internal port cancelAttempt(payout_id: Text(1..64, bytes)) -> Unit
+
+  @tx_rw(payouts, lock: payout_row_lock, env: 'DbUnavailable')
+  internal port cancelPayout(payout_id: Text(1..64, bytes)) -> Unit
+
+  @tx_rw(payouts, lock: payout_row_lock, env: 'DbUnavailable')
+  internal port reconcilePayout(payout_id: Text(1..64, bytes)) -> Unit
+    idempotent(key: [payout_id])
+  {
+    discharges_if_active_on_ok: [UnrecordedDisbursement]
+  }
+}
+
+internal component process_tracker_store modifies [process_tracker] {
+  description "Schedules PayoutSyncWorkFlow tasks prior to connector execution."
+
+  internal machine SyncTaskLifecycle(
+    partition: payout_id,
+    stored_in: process_tracker.sync_status,
+    absent: 'Unscheduled',
+    initial: 'Unscheduled'
+  ) {
+    t_schedule: ['Unscheduled', 'Scheduled'] -> 'Scheduled' via schedulePayoutSync
+  }
+
+  @tx_rw(process_tracker, lock: tracker_row_lock, env: 'DbUnavailable')
+  internal port schedulePayoutSync(payout_id: Text(1..64, bytes)) -> Unit
+}
+
+internal component payout_gateway {
+  description "External payment connector executing payout_gateway::execute_payout_gateway."
+
+  internal machine DisbursementLifecycle(
+    partition: payout_id,
+    states: ['NotDisbursed', 'Disbursed', 'DoubleDisbursed'],
+    initial: 'NotDisbursed'
+  ) {
+    t_first_disburse: 'NotDisbursed' -> 'Disbursed' via executeGateway
+    t_dup_disburse: ['Disbursed', 'DoubleDisbursed'] -> 'DoubleDisbursed' via executeGateway
+  }
+
+  internal port executeGateway(payout_id: Text(1..64, bytes)) -> Unit
+    fails ['ConnectorRejected']
+    env ['ConnectorUnavailable']
+    effects [external(payout_connector)]
+    atomic none
+  {
+    creates_on_ok: [UnrecordedDisbursement]
+  }
+}
+
+internal component webhook_notifier {
+  description "Outbound merchant webhook dispatcher."
+
+  internal port triggerWebhook(payout_id: Text(1..64, bytes)) -> Unit
+    env ['WebhookUnavailable']
+    effects [external(merchant_webhook)]
+    atomic none
+}
+
+pub component payouts_api deps [payout_store, process_tracker_store, payout_gateway, webhook_notifier] {
+  description "HTTP payout routes invoked with api_locking::LockAction::NotApplicable."
+
+  pub port fulfillPayout(payout_id: Text(1..64, bytes)) -> Unit
+    fails ['InvalidStatus', 'ConnectorRejected']
+    env ['DbUnavailable', 'ConnectorUnavailable', 'WebhookUnavailable']
+    atomic none
+
+  pub port cancelPayout(payout_id: Text(1..64, bytes)) -> Unit
+    fails ['InvalidStatus']
+    env ['DbUnavailable']
+    atomic none
+}
+
+flow payouts_fulfill_flow: exemplary for payouts_api.fulfillPayout {
+  description "Models payouts_fulfill -> payouts_fulfill_core -> fulfill_payout without cross-step locking or transaction."
+  concurrency(
+    partition_key: payout_id,
+    conflicts: [payouts_fulfill_flow, payouts_cancel_flow],
+    max_actors: 2,
+    crash_model: crash_between_steps,
+    liveness: fair(assumes: A_fairness),
+    assumes: *
+  )
+  enforces [at_most_once_disbursement, no_unrecorded_disbursement]
+  steps {
+    s1: _ = payout_store.loadAndCheckFulfillable(payout_id: req.payout_id) ?fail['InvalidStatus'] ?env['DbUnavailable']
+    s2: _ = process_tracker_store.schedulePayoutSync(payout_id: req.payout_id) ?env['DbUnavailable']
+    s3: _ = payout_gateway.executeGateway(payout_id: req.payout_id) ?fail['ConnectorRejected'] ?env['ConnectorUnavailable']
+    s4: _ = payout_store.updateAttemptFulfilled(payout_id: req.payout_id) ?env['DbUnavailable']
+    s5: _ = payout_store.updatePayoutFulfilled(payout_id: req.payout_id) ?env['DbUnavailable']
+    s6: _ = webhook_notifier.triggerWebhook(payout_id: req.payout_id) -> ok() ?env['WebhookUnavailable']
+  }
+}
+
+flow payouts_cancel_flow: exemplary for payouts_api.cancelPayout {
+  description "Models payouts_cancel running concurrently without cross-step locking."
+  concurrency(
+    partition_key: payout_id,
+    conflicts: [payouts_fulfill_flow, payouts_cancel_flow],
+    max_actors: 2,
+    crash_model: crash_between_steps,
+    liveness: fair(assumes: A_fairness),
+    assumes: *
+  )
+  enforces [at_most_once_disbursement]
+  steps {
+    s1: _ = payout_store.loadAndCheckFulfillable(payout_id: req.payout_id) ?fail['InvalidStatus'] ?env['DbUnavailable']
+    s2: _ = payout_store.cancelAttempt(payout_id: req.payout_id) ?env['DbUnavailable']
+    s3: _ = payout_store.cancelPayout(payout_id: req.payout_id) -> ok() ?env['DbUnavailable']
+  }
+}

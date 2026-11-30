@@ -1,0 +1,148 @@
+{
+  "flows": [
+    {
+      "fix_sha": null,
+      "flow_id": "flow1_v1_session_reaper",
+      "impl_files": [
+        {
+          "line_ranges": [
+            [
+              1,
+              166
+            ]
+          ],
+          "rel_path": "snapshots/flow1_v1_session_reaper/impl/session_idle_reaper.rs",
+          "sha256": "507725f0c347830970c04744d0498967f8d77eadf43ae424168ea834826c7784",
+          "upstream_path": "src/faro_core/src/api/session_idle_reaper.rs"
+        },
+        {
+          "line_ranges": [
+            [
+              733,
+              920
+            ]
+          ],
+          "rel_path": "snapshots/flow1_v1_session_reaper/impl/agent_service_warmup_evict.rs",
+          "sha256": "ad6ed08ba8bc38e404760752a16e806966791c5cb7cd45e289b9901feed0f2b6",
+          "upstream_path": "src/faro_core/src/api/agent_service.rs"
+        }
+      ],
+      "language": "Rust",
+      "license": "MIT",
+      "pre_fix_sha": "1f6916f6d8f8ba476f15667f0ee0734252ccd5c6",
+      "prompt_bundle_files": [
+        {
+          "rel_path": "snapshots/flow1_v1_session_reaper/prompt_bundle/overview.md",
+          "sha256": "920cf42f38d48d3bc86848ea64c8c2f27396d439504e2dc5e1a84771c600cb2a"
+        },
+        {
+          "rel_path": "snapshots/flow1_v1_session_reaper/prompt_bundle/session_idle_reaper.rs",
+          "sha256": "507725f0c347830970c04744d0498967f8d77eadf43ae424168ea834826c7784"
+        },
+        {
+          "rel_path": "snapshots/flow1_v1_session_reaper/prompt_bundle/agent_service_warmup_evict.rs",
+          "sha256": "ad6ed08ba8bc38e404760752a16e806966791c5cb7cd45e289b9901feed0f2b6"
+        }
+      ],
+      "provenance": "internal_unfixed_snapshot",
+      "repo": "faro-studio (local git tag v1-archive)",
+      "repo_url": "local://v1-archive",
+      "spec_dir": "specs/flow1_v1_session_reaper"
+    },
+    {
+      "fix_sha": "4697d0ce6736a41145b74e87be045a8b90df738d",
+      "flow_id": "flow2_oss_csharp_wolverine_outbox",
+      "impl_files": [
+        {
+          "line_ranges": [
+            [
+              1,
+              323
+            ]
+          ],
+          "rel_path": "snapshots/flow2_oss_csharp_wolverine_outbox/impl/MySqlQueueSender.cs",
+          "sha256": "0e57597f7f3fa58e6dd046aaab7b73a7b90f1ef0f76d44bc3617989fbb5a5d84",
+          "upstream_path": "src/Persistence/MySql/Wolverine.MySql/Transport/MySqlQueueSender.cs"
+        }
+      ],
+      "language": "C#",
+      "license": "MIT",
+      "license_file": "snapshots/flow2_oss_csharp_wolverine_outbox/LICENSE.upstream",
+      "license_sha256": "56b3f2ae27de52d79f08955ae00a24a24bf5d481ab5382b0a456b798d67e74d9",
+      "pr_url": "https://github.com/JasperFx/wolverine/pull/5439",
+      "pre_fix_sha": "084c9eb064d18b414e234fd59b0aa8bbb96fd6ef",
+      "prompt_bundle_files": [
+        {
+          "rel_path": "snapshots/flow2_oss_csharp_wolverine_outbox/prompt_bundle/overview.md",
+          "sha256": "cde45fea1919731f043a1caf8fe650258a1da07be314f49d42b4a964238055c5"
+        },
+        {
+          "rel_path": "snapshots/flow2_oss_csharp_wolverine_outbox/prompt_bundle/MySqlQueueSender.cs",
+          "sha256": "0e57597f7f3fa58e6dd046aaab7b73a7b90f1ef0f76d44bc3617989fbb5a5d84"
+        }
+      ],
+      "provenance": "git_history_fix",
+      "repo": "JasperFx/wolverine",
+      "repo_url": "https://github.com/JasperFx/wolverine",
+      "spec_dir": "specs/flow2_oss_csharp_wolverine_outbox"
+    },
+    {
+      "fix_sha": "a9b1d711aec50292e0b511ae2cadf532a3b66f08",
+      "flow_id": "flow3_oss_rust_hyperswitch_payouts",
+      "impl_files": [
+        {
+          "line_ranges": [
+            [
+              259,
+              323
+            ]
+          ],
+          "rel_path": "snapshots/flow3_oss_rust_hyperswitch_payouts/impl/routes_payouts.rs",
+          "sha256": "cae1a182f1b092c9a09521775fb14cb367b21ecf66d3afad946fb80fd892f970",
+          "upstream_path": "crates/router/src/routes/payouts.rs"
+        },
+        {
+          "line_ranges": [
+            [
+              1073,
+              1166
+            ],
+            [
+              3168,
+              3375
+            ]
+          ],
+          "rel_path": "snapshots/flow3_oss_rust_hyperswitch_payouts/impl/core_payouts_fulfill.rs",
+          "sha256": "96eb0a7baf145c2d4f804f01b932519130c0c4a1ded6b0344068e96bd03713b3",
+          "upstream_path": "crates/router/src/core/payouts.rs"
+        }
+      ],
+      "language": "Rust",
+      "license": "Apache-2.0",
+      "license_file": "snapshots/flow3_oss_rust_hyperswitch_payouts/LICENSE.upstream",
+      "license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "pr_url": "https://github.com/juspay/hyperswitch/pull/14931",
+      "pre_fix_sha": "37dc60ab20a7083024c40463f06e2ac8b5a75e62",
+      "prompt_bundle_files": [
+        {
+          "rel_path": "snapshots/flow3_oss_rust_hyperswitch_payouts/prompt_bundle/overview.md",
+          "sha256": "b4f888fa7ec2d57187d3150d8310e7bff8d86075b2fd0a9a4f0fc7d8ede47be3"
+        },
+        {
+          "rel_path": "snapshots/flow3_oss_rust_hyperswitch_payouts/prompt_bundle/routes_payouts.rs",
+          "sha256": "cae1a182f1b092c9a09521775fb14cb367b21ecf66d3afad946fb80fd892f970"
+        },
+        {
+          "rel_path": "snapshots/flow3_oss_rust_hyperswitch_payouts/prompt_bundle/core_payouts_fulfill.rs",
+          "sha256": "96eb0a7baf145c2d4f804f01b932519130c0c4a1ded6b0344068e96bd03713b3"
+        }
+      ],
+      "provenance": "git_history_fix",
+      "repo": "juspay/hyperswitch",
+      "repo_url": "https://github.com/juspay/hyperswitch",
+      "spec_dir": "specs/flow3_oss_rust_hyperswitch_payouts"
+    }
+  ],
+  "impl_tokens_policy": "Count ONLY audited [start_line, end_line] non-test production slices directly implementing the modeled flow's orchestration, state transitions, locks/txns, and domain/port calls; exclude DI glue, framework libraries, migrations, and tests.",
+  "schema_version": "1.0"
+}

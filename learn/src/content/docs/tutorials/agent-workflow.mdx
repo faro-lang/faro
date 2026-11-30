@@ -1,0 +1,91 @@
+---
+title: Use Faro with Coding Agents
+description: Learn the 4-step human-and-agent loop using slice, what-if, propose/approve, and compact blueprint packets via CLI or MCP.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Faro was designed from day one for **coding agents** (via `faro mcp` or CLI) collaborating with **human reviewers**. Instead of letting an agent grep 20 source files and guess lock spans or retry limits, Faro gives it a fast, stateless feasibility loop.
+
+## The 4-Step Agent Loop
+
+<Steps>
+
+1. **Orient with `faro slice` (2–3 ms, token-budgeted)**
+
+   Ask for just the relevant namespace or component — or use `@boundary` to see only the public exported surface without internal implementation details:
+
+   ```bash
+   ./target/debug/faro slice examples/acme-platform \
+     --target App::Commerce::Checkout \
+     --max-tokens 1200
+   ```
+
+   ```bash
+   # Cross-domain boundary view (internal components and flows stay hidden)
+   ./target/debug/faro slice examples/acme-platform \
+     --target App::Security::Authentication::OAuth@boundary \
+     --max-tokens 800
+   ```
+
+2. **Test design ideas cheaply with stateless `faro what-if`**
+
+   Before modifying a single source file, test whether a design change is safe using op-lines. For example, what happens if someone holds the `order_row` DB lock across the external PSP refund call in `refund_flow`?
+
+   ```bash
+   ./target/debug/faro what-if examples/acme-platform \
+     --default-ns App::Commerce::Checkout \
+     --op "set refund_flow.hold_locks += order_row from r2_begin_refund to r5_complete_refund"
+   ```
+
+   Faro tests the mutation purely in memory (zero disk edits!) and immediately flags `E_LOCK_HELD_ACROSS_EXTERNAL_IO` — preventing a production connection-pool exhaustion outage in milliseconds.
+
+3. **Propose spec changes with compare-and-swap (`faro propose` + `proposal`)**
+
+   When a spec edit *is* needed, the agent files a governed proposal tied to the catalog's `base_digest`:
+
+   ```bash
+   # Agent files proposal (writes under .faro/proposals/, never touches approved .faro files)
+   ./target/debug/faro propose /path/to/catalog \
+     --base <7-char-digest> \
+     --default-ns App::Commerce::Checkout \
+     --title "Add audit note column" \
+     --op "add column orders.audit_note Text(1..128, bytes)"
+
+   # Human reviews, renders diff HTML, and approves (or rejects)
+   ./target/debug/faro proposal list /path/to/catalog
+   ./target/debug/faro proposal show /path/to/catalog P-0001
+   ./target/debug/faro proposal approve /path/to/catalog P-0001
+   ```
+
+   :::note[Safety rails on `approve`]
+   `faro proposal approve` automatically blocks stale proposals (`E_STALE_BASE`) and blocks `VIOLATED` or `UNKNOWN` proposals unless a human explicitly passes `--force`.
+   :::
+
+4. **Implement from `faro packet --kind blueprint`**
+
+   Once the spec is approved, hand the coding agent the read-only compact blueprint:
+
+   ```bash
+   ./target/debug/faro packet examples/acme-platform \
+     --target App::Commerce::Checkout::checkout_flow \
+     --kind blueprint \
+     --max-tokens 2500
+   ```
+
+   In our Rust + C# A/B evaluation (`Experiment 2D`), giving coding agents this compact blueprint (~600–1,600 tokens) reduced escaped production bugs from **24/120 to 0/120 (`-100%`)** at only **`1.40×`** total trajectory tokens.
+
+</Steps>
+
+## Running via MCP (`faro mcp`)
+
+Every step above is available directly to MCP-capable IDEs and agents via `faro mcp <catalog_dir>` (stdio JSON-RPC 2.0):
+
+| MCP Tool | Purpose |
+| :--- | :--- |
+| `faro_slice` | Token-budgeted architectural slice (`line` or `json`, supports `@boundary`) |
+| `faro_what_if` | Stateless speculative op-line verification and variant comparison |
+| `faro_propose` | File a governed pending proposal with CAS `base_digest` verification |
+| `faro_packet` | Export `blueprint`, `work_package`, `scenarios`, `ddl`, or `line` implementation checklists |
+
+See [MCP Server Setup](/faro/fundamentals/mcp-integration/) and [MCP Tool Schema Reference](/faro/reference/mcp-tools/) for full configuration details.

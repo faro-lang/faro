@@ -1,0 +1,20 @@
+[package]
+name = "faro_cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+license-file = "../../LICENSE-BSL"
+publish.workspace = true
+description = "Native CLI and stdio MCP server for the .faro architecture and verification toolchain."
+
+[[bin]]
+name = "faro"
+path = "src/main.rs"
+
+[dependencies]
+faro_engine = { path = "../faro_engine" }
+
+[lints]
+workspace = true

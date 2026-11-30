@@ -1,0 +1,60 @@
+faro 0.1
+namespace App::Pipeline::Events
+description "Hygienic std::bus::message contracts, DLQ, and feedback topics (zero stream magic)."
+
+use std::bus::message
+
+assumptions {
+  pub A_broker_durable:
+    "Message broker persists acknowledged publishes across failovers without silent drop."
+  pub A_dlq_durable:
+    "Dead-letter topic TelemetryDlq durably records poison-pill and retry-exhausted envelopes."
+  pub A_broker_fairness:
+    "Broker dispatches queued bag slots under weak fairness across recurring consumer turns."
+}
+
+pub type EventId = distinct Text(16..64, bytes) {
+  description "Producer-assigned telemetry event key used for consumer deduplication."
+}
+
+pub type DeviceId = distinct Text(4..64, bytes) {
+  description "Hardware sensor identifier originating raw binary telemetry frames."
+}
+
+pub type DeadLetterRecord = { event_id: EventId, device_id: DeviceId, reason: Text(1..256, codepoints), failed_at: Instant(ms) } {
+  description "Diagnostic poison-pill envelope persisted in TelemetryDlq."
+}
+
+pub message! TelemetryDlq(
+  delivery: at_least_once,
+  ordering: unordered,
+  terminal: true,
+  partition: event_id,
+  assumes: [A_dlq_durable]
+) {
+  description "Terminal dead-letter queue capturing unprocessable or retry-exhausted frames."
+  payload: DeadLetterRecord
+}
+
+pub message! RawTelemetry(
+  delivery: at_least_once,
+  ordering: unordered,
+  max_attempts: 3,
+  dlq: TelemetryDlq,
+  partition: event_id,
+  assumes: [A_broker_durable, A_dlq_durable, A_broker_fairness]
+) {
+  description "At-least-once raw sensor stream (2-slot bag, max_attempts: 3, mandatory DLQ)."
+  payload: { event_id: EventId, device_id: DeviceId, shard_id: Int(0..63), sample_count: Int(1..1000), raw_frame: Bytes(1..65_536), emitted_at: Instant(ms) }
+}
+
+pub message! BackpressureSignal(
+  delivery: at_most_once,
+  ordering: unordered,
+  terminal: true,
+  partition: shard_id,
+  assumes: [A_broker_fairness]
+) {
+  description "Advisory async feedback signal from warehouse workers back to ingestion gateway."
+  payload: { shard_id: Int(0..63), cooldown_ms: Int(100..30_000), observed_lag: Int(1..1_000_000) }
+}

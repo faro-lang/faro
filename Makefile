@@ -1,0 +1,76 @@
+.DEFAULT_GOAL := help
+
+COVERAGE_MIN := 90
+COVERAGE_IGNORE := crates/faro_cli/src/main\.rs
+DOCS_PORT ?= 9098
+
+.PHONY: help build build-release check fmt fmt-check lint test coverage bench ci verify-gates verify-determinism verify-eval docs docs-serve clean
+
+help: ## Show available targets
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+build: ## Build workspace debug binaries into ./target/debug
+	env -u CARGO_TARGET_DIR cargo build --workspace
+
+build-release: ## Build workspace release binaries into ./target/release
+	env -u CARGO_TARGET_DIR cargo build --workspace --release
+
+check: ## Type-check all workspace crates and targets
+	cargo check --workspace --all-targets
+
+fmt: ## Format all Rust source files with rustfmt
+	cargo fmt --all
+
+fmt-check: ## Verify Rust formatting without modifying files
+	cargo fmt --all -- --check
+
+lint: ## Run Clippy across all targets (warnings are errors)
+	cargo clippy --workspace --all-targets -- -D warnings
+
+test: ## Run all workspace unit and integration tests
+	cargo test --workspace
+
+coverage: ## Run tests with LLVM line coverage gate (>= $(COVERAGE_MIN)%)
+	@command -v cargo-llvm-cov >/dev/null 2>&1 || { echo "error: cargo-llvm-cov not installed (run: cargo install cargo-llvm-cov --locked)"; exit 1; }
+	cargo llvm-cov --workspace --ignore-filename-regex '$(COVERAGE_IGNORE)' --summary-only --fail-under-lines $(COVERAGE_MIN)
+
+bench: ## Run workspace benchmarks
+	cargo bench --workspace
+
+ci: fmt-check lint coverage ## Run full local CI quality gates (fmt, clippy, coverage)
+
+verify-gates: ci build ## Run make ci, .faro fmt-check, strict parser, and 3-catalog vacuity (+ live z3 if installed)
+	./target/debug/faro fmt --check examples/acme-platform/.faro examples/faro-self/.faro examples/webhook-showcase/.faro
+	python3 tools/faro_ref/faro_strict_parse.py .
+	find examples -type f -name '*.faro' | sort | xargs python3 tools/faro_ref/faro_strict_parse.py --files
+	@if command -v z3 >/dev/null 2>&1; then \
+		python3 tools/ci/verify_gates.py --faro-bin target/debug/faro --check-examples --require-z3; \
+	else \
+		python3 tools/ci/verify_gates.py --faro-bin target/debug/faro --check-examples; \
+	fi
+
+verify-determinism: ## Verify byte-identical SHA-256 manifests across native macOS and Linux Docker (requires Docker + z3)
+	bash tools/ci/verify_linux_determinism.sh
+
+verify-eval: build-release ## Deterministically replay Trial 1 authoring + Trial 2A/2B/2C/2D Rust+C# A/B evaluation offline
+	python3 -B tools/v01_eval/score_authoring.py --faro-bin target/release/faro --require-z3 --format line
+	python3 -B tools/v01_eval/score_authoring.py --faro-bin target/release/faro --require-z3 --format json > /tmp/faro_v01_auth_report.json
+	python3 -B tools/v01_eval/score_ab.py --check-oracle --runs-dir tools/v01_eval/ab/runs --authoring-report /tmp/faro_v01_auth_report.json --format line
+	python3 -B tools/v01_eval/score_ab.py --runs-dir tools/v01_eval/ab/runs_2b --prompts-dir tools/v01_eval/ab/prompts_2b --authoring-report /tmp/faro_v01_auth_report.json --format line
+	python3 -B tools/v01_eval/score_ab.py --runs-dir tools/v01_eval/ab/runs_2c --prompts-dir tools/v01_eval/ab/prompts_2c --authoring-report /tmp/faro_v01_auth_report.json --format line
+	python3 -B tools/v01_eval/score_ab.py --runs-dir tools/v01_eval/ab/runs_2d --prompts-dir tools/v01_eval/ab/prompts_2d --authoring-report /tmp/faro_v01_auth_report.json --format line
+	rm -f /tmp/faro_v01_auth_report.json
+
+docs: build ## Verify tutorial .faro snippets and build Faro Learn site (Astro Starlight)
+	python3 -B learn/scripts/verify_snippets.py --faro-bin target/debug/faro
+	@if [ ! -d learn/node_modules ]; then pnpm --dir learn install --frozen-lockfile; fi
+	pnpm --dir learn run build
+
+docs-serve: build ## Verify snippets and serve Faro Learn locally at http://localhost:$(DOCS_PORT)/faro/
+	python3 -B learn/scripts/verify_snippets.py --faro-bin target/debug/faro
+	@if [ ! -d learn/node_modules ]; then pnpm --dir learn install --frozen-lockfile; fi
+	ASTRO_TELEMETRY_DISABLED=1 pnpm --dir learn exec astro dev --port $(DOCS_PORT) --host 127.0.0.1
+
+clean: ## Remove Cargo build, coverage, and Learn site build artifacts
+	env -u CARGO_TARGET_DIR cargo clean
+	rm -rf target *.profraw *.profdata learn/_site learn/.astro

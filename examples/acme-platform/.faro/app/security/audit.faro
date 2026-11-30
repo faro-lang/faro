@@ -1,0 +1,78 @@
+faro 0.1
+namespace App::Security::Audit
+description "Tamper-evident security audit trail for token replay breaches and auth anomalies."
+
+internal datastore audit_wal: relational(
+  isolation: serializable(assumes: A_audit_serializable),
+  commit_outcome: known_rollback(assumes: A_audit_rollback_known)
+) {
+  description "Append-only security audit datastore isolated from application tables."
+}
+
+assumptions {
+  internal A_audit_serializable: "audit_wal executes incident inserts under serializable isolation."
+  internal A_audit_rollback_known:
+    "Failed audit_wal transactions roll back cleanly without silent late commits."
+  pub(in App::Security) A_pager_out_of_band:
+    "Out-of-band SecOps emergency pager channel accepts incident alerts during DB outages."
+}
+
+pub type UserId = opaque {
+  description "Language-neutral principal identifier shared across domains without schema leakage."
+}
+
+internal schema security_audit_events @ audit_wal (owner: audit_sink, partition: family_ref) {
+  description "Immutable security incident log recording replay detections and family revocations."
+  event_id: Id<security_audit_events> @pk
+  family_ref: Text(1..128, bytes)
+  user_id: UserId
+  severity: Enum['WARN', 'CRITICAL']
+  reason: Text(1..256, codepoints)
+  recorded_at: Instant(ms)
+}
+
+pub(in App::Security) obligation SecurityAuditObligation(
+  scope: actor_local,
+  cleanup_via: audit_sink.recordReplayIncident
+) {
+  description "Minted on TokenReplayDetected; forbids returning 401 without recording breach."
+}
+
+pub(in App::Security) obligation SecurityIncidentEscalated(
+  scope: actor_local,
+  terminal_allowed_on_err: true
+) {
+  description "Fallback paging token when primary audit_wal is unreachable during an active breach."
+}
+
+pub(in App::Security) component audit_sink modifies [security_audit_events] {
+  description "Persists immutable breach audit records and escalates to SecOps paging on DB outage."
+
+  pub(in App::Security) port recordReplayIncident(
+    family_ref: Text(1..128, bytes),
+    user_id: UserId,
+    reason: Text(1..256, codepoints),
+    recorded_at: Instant(ms)
+  ) -> Unit
+    env ['AuditStorageUnavailable']
+    effects [writes(security_audit_events)]
+    atomic db_txn(audit_wal)
+    idempotent(key: [family_ref, reason])
+  {
+    description "Writes a CRITICAL token-replay row and discharges SecurityAuditObligation."
+    discharges_if_active_on_ok: [SecurityAuditObligation]
+  }
+
+  pub(in App::Security) compensation port pageSecurityOps(
+    family_ref: Text(1..128, bytes),
+    reason: Text(1..256, codepoints)
+  ) -> Unit
+    env []
+    effects [external(secops_pager)]
+    atomic none
+  {
+    description "Out-of-band pager sink transforming unhandled audit obligations on DB failure."
+    assumes: [A_pager_out_of_band]
+    transforms_on_ok: [SecurityAuditObligation] => SecurityIncidentEscalated
+  }
+}

@@ -1,0 +1,20 @@
+[package]
+name = "faro_engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+license-file = "../../LICENSE-BSL"
+publish.workspace = true
+description = "Pure, deterministic resolver, std expander, E0–E3 formal verifier, and query/blueprint engine for .faro catalogs."
+
+[dependencies]
+faro_syntax = { path = "../faro_syntax" }
+
+[[bench]]
+name = "latency"
+harness = false
+
+[lints]
+workspace = true

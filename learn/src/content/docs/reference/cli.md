@@ -1,0 +1,36 @@
+---
+title: CLI Command Reference
+description: Complete reference for every faro command, flags, output formats, and exit codes.
+---
+
+All commands are exposed by the single native `faro` binary (`crates/faro_cli`).
+
+## Command Summary
+
+| Command | Usage | Purpose |
+| :--- | :--- | :--- |
+| **`parse`** | `faro parse <path>...` | Parse `.faro` files or directories and report syntax errors (`E_PARSE`, `E_LEX_*`). |
+| **`fmt`** | `faro fmt [--check] <path>...` | Canonically format `.faro` files deterministically (`--check` exits non-zero if any file would change). |
+| **`check`** | `faro check [catalog_dir]` | Run library expansion + static engines (`E0` + `E1` + `E2a`). |
+| **`prove`** | `faro prove [--vacuity] [--assumption-sensitivity] [--format line\|json] [dir]` | Run full `E0`–`E3` + `z3` (`E2b`) verification with counterexamples. |
+| **`expand`** | `faro expand [catalog_dir] [ns]` | Print library-expanded Core Kernel `.faro` for the whole catalog or one namespace. |
+| **`slice`** | `faro slice [dir] --target <fqn> [--radius 0..2] [--max-tokens N] [--format line\|json]` | Extract a token-budgeted architectural slice (supports `@boundary`). |
+| **`what-if`** | `faro what-if [dir] [--default-ns <ns>] --op "<op-line>"... [--format line\|json]` | Run stateless in-memory speculative verification over op-lines. |
+| **`propose`** | `faro propose [dir] --base <digest> --title "<t>" --op "<op>"...` | Create a governed pending proposal under `.faro/proposals/` with CAS `base_digest`. |
+| **`proposal`** | `faro proposal <list\|show\|render\|approve\|reject> [args]` | Manage pending proposals (`approve [--force]`, `reject [--reason "..."]`, `render --format html\|mermaid`). |
+| **`packet`** | `faro packet [dir] --target <fqn> --kind <kind> [--max-tokens N] [--format line\|json]` | Export `blueprint` (recommended, read-only), `checklist` (read-only), `work_package`, `scenarios`, or `ddl`. |
+| **`render`** | `faro render [dir] [--target <fqn>] [--format html\|mermaid] [--out <file>]` | Render offline self-contained HTML (with inline failure explanations) or Mermaid markdown. |
+| **`mcp`** | `faro mcp [catalog_dir]` | Start the stdio JSON-RPC 2.0 MCP server (`faro_slice`, `faro_what_if`, `faro_propose`, `faro_packet`). |
+| **`bench`** | `faro bench [dir] [--iters N] [--format line\|json]` | Run deterministic warm latency benchmarks across `prove`, `what-if`, and `slice`. |
+
+## Exit Codes
+
+- **`0` (`SUCCESS`):** Verification passed (`PROVED`), formatting clean, or query completed with valid output.
+- **`1` (`FAILURE`):** Parse/check/prove violation (`VIOLATED`), unformatted file under `fmt --check`, CAS conflict (`E_STALE_BASE`), invalid CLI flags, or empty required packet scope (`UNKNOWN(no_relational_schemas)` / `UNKNOWN(no_components_in_scope)`).
+
+## Common Flags
+
+- `--format line | json` — Human-readable compact lines (default) or deterministic JSON.
+- `--max-tokens <N>` — Hard token budget cap (minimum `80`) for `slice`, `what-if`, `propose`, and `packet`.
+- `--max-states <N>` — Override default `E3` state exploration budget (`100_000`).
+- `--target <FQN>[@boundary]` — Scope queries/renders to a namespace, component, flow, or public `@boundary` surface.

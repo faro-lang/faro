@@ -1,0 +1,6 @@
+[workspace]
+
+[package]
+name = "ab01_rust_checkout"
+version = "0.1.0"
+edition = "2021"
