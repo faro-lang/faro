@@ -693,3 +693,36 @@ fn boundary_token_hidden(
     }
     false
 }
+
+pub(super) fn extract_diagnostics(
+    diag_catalog: &crate::catalog::Catalog,
+    resolved: &ResolvedCatalog,
+    diagnostics: &[(String, crate::diag::Diagnostic)],
+    rel_to_ns: &std::collections::BTreeMap<String, String>,
+    scope: &ScopeFilter,
+) -> Vec<super::model::DiagnosticView> {
+    let mut out = Vec::new();
+    for (rel, d) in diagnostics {
+        if !super::extract_scope::diag_in_scope(rel, d, rel_to_ns, diag_catalog, resolved, scope) {
+            continue;
+        }
+        let diag_ns = rel_to_ns.get(rel).map(String::as_str);
+        let eff_v = diag_ns.map_or(scope.viewer_ns.as_deref(), |dns| {
+            scope.effective_viewer_for(dns, None)
+        });
+        let lc = diag_ns
+            .and_then(|ns| diag_catalog.files.get(ns))
+            .map_or(crate::diag::LineCol { line: 1, col: 1 }, |cf| {
+                cf.source_map.line_col(d.span.start)
+            });
+        out.push(super::model::DiagnosticView {
+            rel_path: rel.clone(),
+            severity: d.severity.to_string(),
+            code: d.code.to_owned(),
+            line: lc.line,
+            col: lc.col,
+            message: sanitize_diag_for_scope(&d.message, resolved, diag_ns, eff_v, scope),
+        });
+    }
+    out
+}

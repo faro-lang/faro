@@ -236,6 +236,7 @@ pub(super) fn extract_topology(
                             namespace: ns.clone(),
                             name: c.name.clone(),
                             visibility: vis_label(vis),
+                            description: c.description.clone(),
                             port_count,
                             machine_count,
                             externals: externals.into_iter().collect(),
@@ -338,6 +339,7 @@ pub(super) fn extract_topology(
                                     visibility: vis_label(
                                         entry.vis.as_ref().unwrap_or(&Visibility::Internal),
                                     ),
+                                    description: c.description.clone(),
                                     port_count: 0,
                                     machine_count: 0,
                                     externals: Vec::new(),

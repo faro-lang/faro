@@ -17,7 +17,7 @@ mod html_assets;
 mod html_failures;
 mod layout;
 mod mermaid;
-mod model;
+pub mod model;
 mod svg;
 
 use std::path::Path;
@@ -212,6 +212,29 @@ pub fn render_catalog(catalog: &Catalog, req: &RenderRequest) -> Result<RenderRe
     render_catalog_with_proof(catalog, None, req)
 }
 
+/// Extracts a deterministic, normalized visual [`model::RenderDocument`] for `catalog`,
+/// optionally reusing a precomputed [`FullProofReport`].
+///
+/// # Errors
+///
+/// Returns [`RenderError`] if `catalog` has parse errors or any requested target/namespace is invalid.
+pub fn extract_catalog_document(
+    catalog: &Catalog,
+    cached_proof: Option<&FullProofReport>,
+    req: &RenderRequest,
+) -> Result<model::RenderDocument, RenderError> {
+    if !catalog.diagnostics.is_empty() {
+        return Err(RenderError::new(
+            "E_CATALOG_LOAD",
+            format!(
+                "catalog has {} syntax/load diagnostic(s); fix parse errors before rendering",
+                catalog.diagnostics.len()
+            ),
+        ));
+    }
+    extract::extract_catalog_document(catalog, cached_proof, req)
+}
+
 /// Renders a [`Catalog`] reusing an optional precomputed [`FullProofReport`] (e.g. from
 /// [`crate::query::WorkbenchSession::baseline_proof`]).
 ///
@@ -223,36 +246,23 @@ pub(crate) fn render_catalog_with_proof(
     cached_proof: Option<&FullProofReport>,
     req: &RenderRequest,
 ) -> Result<RenderResult, RenderError> {
-    if !catalog.diagnostics.is_empty() {
-        return Err(RenderError::new(
-            "E_CATALOG_LOAD",
-            format!(
-                "catalog has {} syntax/load diagnostic(s); fix parse errors before rendering",
-                catalog.diagnostics.len()
-            ),
-        ));
-    }
-    let mut doc = extract::extract_catalog_document(catalog, cached_proof, req)?;
+    let mut doc = extract_catalog_document(catalog, cached_proof, req)?;
     Ok(finalize_document(&mut doc, req))
 }
 
-/// Loads proposal `id` from `<catalog_dir>/.faro/proposals/<id>.json` and renders its deterministic
-/// visual diff / review document in HTML or Mermaid format.
-///
-/// Enforces strict digest integrity checks on `Pending`/`Rejected` proposals (`E_DIGEST_MISMATCH`
-/// on tampered records) and renders `Approved` proposals honestly from the post-approval catalog
-/// without fabricating a missing pre-approval diff.
+/// Loads proposal `id` from `<catalog_dir>/.faro/proposals/<id>.json` and extracts its
+/// deterministic normalized [`model::RenderDocument`] (including live visual diffs when base matches).
 ///
 /// # Errors
 ///
 /// Returns [`RenderError`] on invalid proposal ID, missing/corrupt proposal JSON, mutually
 /// exclusive `--target`/`--ns` arguments, or tampered proposal digests (`E_DIGEST_MISMATCH`).
 #[allow(clippy::too_many_lines)]
-pub fn render_proposal(
+pub fn extract_proposal_document(
     catalog_dir: &Path,
     id: &str,
     req: &RenderRequest,
-) -> Result<RenderResult, RenderError> {
+) -> Result<model::RenderDocument, RenderError> {
     if !req.targets.is_empty() || req.default_ns.is_some() {
         return Err(RenderError::new(
             "E_INVALID_REQUEST",
@@ -313,7 +323,7 @@ pub fn render_proposal(
             } else {
                 None
             };
-            let mut doc = extract::extract_proposal_document(
+            Ok(extract::extract_proposal_document(
                 None,
                 live_cat.as_ref(),
                 &record,
@@ -322,8 +332,7 @@ pub fn render_proposal(
                 stale_warning,
                 info_note,
                 req,
-            );
-            Ok(finalize_document(&mut doc, req))
+            ))
         }
         ProposalStatus::Pending | ProposalStatus::Rejected => {
             match try_reapply_for_live_diff(catalog_dir, &record) {
@@ -339,7 +348,7 @@ pub fn render_proposal(
                     } else {
                         None
                     };
-                    let mut doc = extract::extract_proposal_document(
+                    Ok(extract::extract_proposal_document(
                         Some(&before),
                         Some(&after),
                         &record,
@@ -348,8 +357,7 @@ pub fn render_proposal(
                         None,
                         None,
                         req,
-                    );
-                    Ok(finalize_document(&mut doc, req))
+                    ))
                 }
                 LiveDiffOutcome::Tampered { message, .. } => {
                     Err(RenderError::new("E_DIGEST_MISMATCH", message))
@@ -357,14 +365,33 @@ pub fn render_proposal(
                 LiveDiffOutcome::Stale { warning, .. } => {
                     // Do NOT prove or attribute the moved disk catalog to a stale Pending/Rejected
                     // proposal: render honest stored-only verdict & findings with the stale warning.
-                    let mut doc = extract::extract_proposal_document(
+                    Ok(extract::extract_proposal_document(
                         None, None, &record, None, None, warning, None, req,
-                    );
-                    Ok(finalize_document(&mut doc, req))
+                    ))
                 }
             }
         }
     }
+}
+
+/// Loads proposal `id` from `<catalog_dir>/.faro/proposals/<id>.json` and renders its deterministic
+/// visual diff / review document in HTML or Mermaid format.
+///
+/// Enforces strict digest integrity checks on `Pending`/`Rejected` proposals (`E_DIGEST_MISMATCH`
+/// on tampered records) and renders `Approved` proposals honestly from the post-approval catalog
+/// without fabricating a missing pre-approval diff.
+///
+/// # Errors
+///
+/// Returns [`RenderError`] on invalid proposal ID, missing/corrupt proposal JSON, mutually
+/// exclusive `--target`/`--ns` arguments, or tampered proposal digests (`E_DIGEST_MISMATCH`).
+pub fn render_proposal(
+    catalog_dir: &Path,
+    id: &str,
+    req: &RenderRequest,
+) -> Result<RenderResult, RenderError> {
+    let mut doc = extract_proposal_document(catalog_dir, id, req)?;
+    Ok(finalize_document(&mut doc, req))
 }
 
 /// Renders complete offline HTML bytes for a proposal inside `run_propose`, `approve_proposal`,

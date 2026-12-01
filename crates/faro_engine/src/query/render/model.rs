@@ -14,6 +14,8 @@ pub enum DiffStatus {
 }
 
 impl DiffStatus {
+    /// Returns the CSS class name for this diff status.
+    #[must_use]
     pub const fn css_class(self) -> &'static str {
         match self {
             Self::Unchanged => "faro-unchanged",
@@ -23,6 +25,8 @@ impl DiffStatus {
         }
     }
 
+    /// Returns the compact single-character diff badge (`+`, `-`, `~`, or empty).
+    #[must_use]
     pub const fn badge(self) -> &'static str {
         match self {
             Self::Unchanged => "",
@@ -31,6 +35,17 @@ impl DiffStatus {
             Self::Modified => "~",
         }
     }
+}
+
+/// Single in-scope compiler or verification diagnostic with 1-based source location.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagnosticView {
+    pub rel_path: String,
+    pub severity: String,
+    pub code: String,
+    pub line: usize,
+    pub col: usize,
+    pub message: String,
 }
 
 /// Complete normalized visual document for a catalog or proposal.
@@ -43,6 +58,8 @@ pub struct RenderDocument {
     pub flows: Vec<FlowView>,
     pub machines: Vec<MachineView>,
     pub counterexamples: Vec<CexView>,
+    pub diagnostics: Vec<DiagnosticView>,
+    pub e3_short_circuited: bool,
     pub truncation_notes: Vec<String>,
 }
 
@@ -58,6 +75,12 @@ pub struct VerdictBanner {
     pub escalated_exits: usize,
     pub terminal_exits: usize,
     pub scope_label: String,
+    pub smt_solver: Option<String>,
+    pub smt_skipped_queries: usize,
+    pub design_only_invariants: Vec<String>,
+    pub vacuity_checked: bool,
+    pub vacuity_passed: usize,
+    pub vacuity_total: usize,
     pub assumptions: Vec<AssumptionLedgerEntry>,
     pub trusted_contracts: Vec<TrustedContractEntry>,
     pub unknowns: Vec<String>,
@@ -138,6 +161,7 @@ pub struct ComponentNodeView {
     pub namespace: String,
     pub name: String,
     pub visibility: String,
+    pub description: Option<String>,
     pub port_count: usize,
     pub machine_count: usize,
     pub externals: Vec<String>,
@@ -178,6 +202,8 @@ pub enum TopologyEdgeKind {
 }
 
 impl TopologyEdgeKind {
+    /// Returns the canonical lowercase edge label.
+    #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Deps => "deps",
@@ -283,6 +309,8 @@ pub struct FlowView {
     pub fqn: String,
     pub mode: String,
     pub entry_port: String,
+    /// Resolved owning component FQN of `entry_port`, or `None` when redacted/unresolved.
+    pub entry_component_fqn: Option<String>,
     pub description: Option<String>,
     pub concurrency: Option<String>,
     pub enforces: Vec<String>,
@@ -303,6 +331,8 @@ pub struct FlowStepView {
     pub step_id: String,
     pub name: String,
     pub callee: String,
+    /// Resolved target component FQN of `callee`, or `None` when redacted/unresolved.
+    pub callee_component_fqn: Option<String>,
     pub is_compensate: bool,
     pub is_external: bool,
     pub retry_max: Option<String>,
@@ -354,6 +384,8 @@ pub enum LifelineOp {
 }
 
 impl LifelineOp {
+    /// Returns the compact symbolic marker (`+`, `-`, `-?`, `<->`, `!`).
+    #[must_use]
     pub const fn symbol(self) -> &'static str {
         match self {
             Self::Create => "+",
@@ -407,6 +439,8 @@ pub struct CexView {
     pub code: String,
     pub message: String,
     pub core: Vec<String>,
+    pub truncated: bool,
+    pub dropped_prefix_steps: usize,
     pub steps: Vec<CexStepView>,
 }
 
@@ -422,4 +456,6 @@ pub struct CexStepView {
     pub svg_step_id: Option<String>,
     pub action: String,
     pub state_summary: String,
+    /// Structured ground-truth world snapshot captured by `E3` (`None` when redacted or fallback).
+    pub snapshot: Option<crate::check::e3::TraceSnapshot>,
 }

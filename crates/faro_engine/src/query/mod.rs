@@ -461,7 +461,8 @@ pub struct WorkbenchSession {
     disk_fingerprint: BTreeMap<PathBuf, DiskFileStat>,
     prev_semantic_snapshot: Option<(String, BTreeMap<String, String>)>,
     baseline_check: Option<CheckReport>,
-    baseline_proofs: BTreeMap<usize, FullProofReport>, // max_states -> FullProofReport
+    /// Cached baseline proofs keyed by full [`ProofOptions`].
+    baseline_proofs: BTreeMap<ProofOptions, FullProofReport>,
 }
 
 impl WorkbenchSession {
@@ -586,16 +587,19 @@ impl WorkbenchSession {
 
     /// Returns the cached baseline full proof for `max_states`, computing it once.
     pub fn baseline_proof(&mut self, max_states: usize) -> &FullProofReport {
-        self.baseline_proofs.entry(max_states).or_insert_with(|| {
-            crate::check::prove_catalog(
-                &self.catalog,
-                ProofOptions {
-                    max_states,
-                    check_vacuity: false,
-                    ..ProofOptions::default()
-                },
-            )
+        self.baseline_proof_with_options(ProofOptions {
+            max_states,
+            check_vacuity: false,
+            ..ProofOptions::default()
         })
+    }
+
+    /// Returns the cached baseline full proof for explicit [`ProofOptions`], computing it once per
+    /// distinct `ProofOptions` configuration.
+    pub fn baseline_proof_with_options(&mut self, options: ProofOptions) -> &FullProofReport {
+        self.baseline_proofs
+            .entry(options)
+            .or_insert_with(|| crate::check::prove_catalog(&self.catalog, options))
     }
 
     /// Executes a stateless `faro_slice` query against the resident catalog (refreshing if disk changed).

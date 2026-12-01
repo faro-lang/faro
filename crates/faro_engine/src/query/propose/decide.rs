@@ -189,7 +189,7 @@ pub fn approve_proposal(
                 ),
             ));
         }
-        if verification.verdict.starts_with("UNKNOWN") {
+        if !opts.allow_unknown && verification.verdict.starts_with("UNKNOWN") {
             return Err(ProposeError::new(
                 "E_PROPOSAL_UNKNOWN",
                 format!(

@@ -1,6 +1,6 @@
 //! Actor stepping, lock acquisition, crash modeling, and port ok/fail/env execution for `E3`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::e3::model::{
     CompiledFlow, CompiledInvTrigger, CompiledSimpleTarget, CompiledStep, FlowModel, PortDef,
@@ -8,12 +8,12 @@ use crate::check::e3::model::{
 use crate::check::e3::{Counterexample, TraceStep};
 
 use super::invariants::{
-    apply_deltas, apply_obligations_create, apply_obligations_discharge, clear_obl, eval_pred,
-    find_driving_machines, find_normal_transition, finish_transition, has_env_applied_branch,
-    is_obl_active, port_idem_active, release_actor_locks, resolve_step_target, set_obl,
-    set_tracked_outcome, summarize_state,
+    apply_deltas, apply_obligations_create, apply_obligations_discharge, build_trace_snapshot,
+    clear_obl, eval_pred, find_driving_machines, find_normal_transition, finish_transition,
+    has_env_applied_branch, is_obl_active, port_idem_active, port_lock_fqns, release_actor_locks,
+    resolve_step_target, set_obl, set_tracked_outcome, summarize_state,
 };
-use super::scenarios::reconstruct_trace;
+use super::scenarios::reconstruct_trace_with_snapshots;
 use super::{
     ActorPc, ExitKind, ParentLink, State, StepProvenance, SuccEdge, ViolationCollector,
     fqn_owner_ns,
@@ -33,7 +33,7 @@ pub(super) fn step_actor(
     collector: &mut ViolationCollector,
     terminal_exits: &mut usize,
     escalated_exits: &mut usize,
-    blocked: &mut bool,
+    blocked_lock: &mut Option<usize>,
     out: &mut Vec<SuccEdge>,
 ) {
     let actor = &state.actors[actor_idx];
@@ -49,15 +49,18 @@ pub(super) fn step_actor(
 
     let base_state = match try_acquire_step_locks(model, state, flow, step_idx, port, actor_idx) {
         LockAcquireResult::Acquired(s) => s,
-        LockAcquireResult::Blocked => {
-            *blocked = true;
+        LockAcquireResult::Blocked(l_idx) => {
+            *blocked_lock = Some(l_idx);
             return;
         }
         LockAcquireResult::SelfDeadlock(l_idx) => {
             if target_inv_fqn.is_none() {
                 let key = format!("self_deadlock:{}", model.locks[l_idx].fqn);
                 if !collector.has_key(&key) {
-                    let mut steps = reconstruct_trace(node_idx, trace_nodes, max_trace);
+                    let (mut steps, dropped) =
+                        reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
+                    let mut waiting_on = BTreeMap::new();
+                    waiting_on.insert(actor_idx, model.locks[l_idx].fqn.clone());
                     steps.push(TraceStep {
                         actor: actor_idx,
                         owner_ns: fqn_owner_ns(&flow.fqn),
@@ -68,6 +71,7 @@ pub(super) fn step_actor(
                             model.locks[l_idx].name
                         ),
                         state_summary: summarize_state(model, state),
+                        snapshot: Some(build_trace_snapshot(model, state, Vec::new(), waiting_on)),
                     });
                     let cex = Counterexample {
                         code: "E_SELF_DEADLOCK",
@@ -76,6 +80,8 @@ pub(super) fn step_actor(
                             model.locks[l_idx].fqn, step.name
                         ),
                         steps,
+                        truncated: dropped > 0,
+                        dropped_prefix_steps: dropped,
                     };
                     collector.record_bfs(key, None, cex, states_explored);
                 }
@@ -283,7 +289,7 @@ pub(super) fn step_actor_outcomes(
 
 pub(super) enum LockAcquireResult {
     Acquired(State),
-    Blocked,
+    Blocked(usize),
     SelfDeadlock(usize),
 }
 
@@ -318,7 +324,7 @@ pub(super) fn try_acquire_step_locks(
                 }
                 base_state.locks[l_idx] = Some((owner, d, true));
             }
-            Some(_) => return LockAcquireResult::Blocked,
+            Some(_) => return LockAcquireResult::Blocked(l_idx),
         }
     }
     for &l_idx in &port.acquires_locks {
@@ -330,7 +336,7 @@ pub(super) fn try_acquire_step_locks(
                 }
                 base_state.locks[l_idx] = Some((owner, depth.saturating_add(1), span_held));
             }
-            Some(_) => return LockAcquireResult::Blocked,
+            Some(_) => return LockAcquireResult::Blocked(l_idx),
         }
     }
     LockAcquireResult::Acquired(base_state)
@@ -375,6 +381,7 @@ pub(super) fn push_crash_transition(
             step: step.name.clone(),
             action: "actor crashed before step".to_owned(),
             state_summary: summary,
+            snapshot: None,
         },
         StepProvenance::FlowCrash { flow_idx },
     ));
@@ -409,7 +416,8 @@ pub(super) fn check_on_invoke_invariants(
             continue;
         }
         if !eval_pred(&inv.pred, model, base_state, Some(actor_idx)) {
-            let mut steps = reconstruct_trace(node_idx, trace_nodes, max_trace);
+            let (mut steps, dropped) =
+                reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
             steps.push(TraceStep {
                 actor: actor_idx,
                 owner_ns: fqn_owner_ns(&flow.fqn),
@@ -417,6 +425,12 @@ pub(super) fn check_on_invoke_invariants(
                 step: step.name.clone(),
                 action: format!("invoke {}.{} violated `{}`", port.comp, port.name, inv.name),
                 state_summary: summarize_state(model, base_state),
+                snapshot: Some(build_trace_snapshot(
+                    model,
+                    base_state,
+                    port_lock_fqns(model, port),
+                    BTreeMap::new(),
+                )),
             });
             collector.record_bfs(
                 key,
@@ -428,6 +442,8 @@ pub(super) fn check_on_invoke_invariants(
                         inv.fqn, port.comp, port.name
                     ),
                     steps,
+                    truncated: dropped > 0,
+                    dropped_prefix_steps: dropped,
                 },
                 states_explored,
             );
@@ -777,6 +793,7 @@ pub(super) fn apply_port_env(
                         base.actors[actor_idx].attempt + 1
                     ),
                     state_summary: summary,
+                    snapshot: None,
                 },
             ));
             continue;

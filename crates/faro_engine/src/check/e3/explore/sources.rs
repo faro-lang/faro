@@ -1,6 +1,6 @@
 //! Quiescence checks, successor generation, and event-source/auto-env transitions for `E3`.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::check::e3::model::{
     CompiledInvTrigger, CompiledTransitionKind, CounterDef, FlowModel, SourceDef,
@@ -8,8 +8,11 @@ use crate::check::e3::model::{
 use crate::check::e3::{Counterexample, TraceStep};
 
 use super::actor::step_actor;
-use super::invariants::{check_quiescence, eval_pred, find_normal_transition, summarize_state};
-use super::scenarios::reconstruct_trace;
+use super::invariants::{
+    build_trace_snapshot, check_quiescence, eval_pred, find_normal_transition, port_lock_fqns,
+    summarize_state,
+};
+use super::scenarios::reconstruct_trace_with_snapshots;
 use super::{
     ActorPc, ActorState, ParentLink, SourceState, State, StepProvenance, SuccEdge,
     ViolationCollector, fqn_owner_ns, new_actor,
@@ -298,12 +301,13 @@ pub(super) fn generate_successors(
     // 3. Advance each active actor in canonical order.
     let mut active_count = 0usize;
     let mut blocked_count = 0usize;
+    let mut waiting_on: BTreeMap<usize, String> = BTreeMap::new();
     for actor_idx in 0..state.actors.len() {
         if matches!(state.actors[actor_idx].pc, ActorPc::Done(_)) {
             continue;
         }
         active_count += 1;
-        let mut actor_blocked = false;
+        let mut blocked_lock = None;
         step_actor(
             model,
             state,
@@ -317,14 +321,17 @@ pub(super) fn generate_successors(
             collector,
             terminal_exits,
             escalated_exits,
-            &mut actor_blocked,
+            &mut blocked_lock,
             &mut out,
         );
         if collector.should_stop(states_explored) {
             return out;
         }
-        if actor_blocked {
+        if let Some(l_idx) = blocked_lock {
             blocked_count += 1;
+            if let Some(lock_def) = model.locks.get(l_idx) {
+                waiting_on.insert(actor_idx, lock_def.fqn.clone());
+            }
         }
     }
 
@@ -336,7 +343,8 @@ pub(super) fn generate_successors(
         && blocked_count == active_count
         && !collector.has_key("lock_cycle")
     {
-        let mut steps = reconstruct_trace(node_idx, trace_nodes, max_trace);
+        let (mut steps, dropped) =
+            reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
         steps.push(TraceStep {
             actor: 0,
             owner_ns: fqn_owner_ns(&model.flows[0].fqn),
@@ -344,6 +352,7 @@ pub(super) fn generate_successors(
             step: "deadlock".to_owned(),
             action: format!("mutual lock deadlock across {active_count} active actors"),
             state_summary: summarize_state(model, state),
+            snapshot: Some(build_trace_snapshot(model, state, Vec::new(), waiting_on)),
         });
         let cex = Counterexample {
             code: "E_LOCK_ORDER_CYCLE",
@@ -351,6 +360,8 @@ pub(super) fn generate_successors(
                 "mutual lock deadlock: all {active_count} active actors are blocked waiting on locks held by peers"
             ),
             steps,
+            truncated: dropped > 0,
+            dropped_prefix_steps: dropped,
         };
         collector.record_bfs("lock_cycle".to_owned(), None, cex, states_explored);
     }
@@ -471,6 +482,7 @@ pub(super) fn append_source_transitions(
                     step: "dispatch".to_owned(),
                     action: format!("source `{}` dispatched slot 0", src.name),
                     state_summary: summary,
+                    snapshot: None,
                 },
                 StepProvenance::Source,
             ));
@@ -521,7 +533,8 @@ pub(super) fn check_source_dispatch_on_invoke(
             continue;
         }
         if !eval_pred(&inv.pred, model, state, None) {
-            let mut steps = reconstruct_trace(node_idx, trace_nodes, max_trace);
+            let (mut steps, dropped) =
+                reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
             steps.push(TraceStep {
                 actor: 0,
                 owner_ns: fqn_owner_ns(&src.fqn),
@@ -529,6 +542,12 @@ pub(super) fn check_source_dispatch_on_invoke(
                 step: step_name.to_owned(),
                 action: format!("invoke {}.{} violated `{}`", port.comp, port.name, inv.name),
                 state_summary: summarize_state(model, state),
+                snapshot: Some(build_trace_snapshot(
+                    model,
+                    state,
+                    port_lock_fqns(model, port),
+                    BTreeMap::new(),
+                )),
             });
             collector.record_bfs(
                 key,
@@ -540,6 +559,8 @@ pub(super) fn check_source_dispatch_on_invoke(
                         inv.fqn, port.comp, port.name
                     ),
                     steps,
+                    truncated: dropped > 0,
+                    dropped_prefix_steps: dropped,
                 },
                 states_explored,
             );
@@ -682,6 +703,7 @@ pub(super) fn append_source_redelivery(
                         step: "redeliver_timeout".to_owned(),
                         action: format!("source `{}` redelivered unacked slot 0", src.name),
                         state_summary: summary,
+                        snapshot: None,
                     },
                     StepProvenance::Source,
                 ));
@@ -703,7 +725,8 @@ pub(super) fn build_source_counter_overflow_cex(
     let (machine_name, cdef, updated_i16) = counter;
     let (step_name, phase_label) = phase;
     let (node_idx, trace_nodes, max_trace) = trace;
-    let mut steps = reconstruct_trace(node_idx, trace_nodes, max_trace);
+    let (mut steps, dropped) =
+        reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
     steps.push(TraceStep {
         actor: 0,
         owner_ns: fqn_owner_ns(&src.fqn),
@@ -714,6 +737,7 @@ pub(super) fn build_source_counter_overflow_cex(
             cdef.name, cdef.lo, cdef.hi
         ),
         state_summary: summarize_state(model, next),
+        snapshot: Some(build_trace_snapshot(model, next, Vec::new(), BTreeMap::new())),
     });
     Counterexample {
         code: "E_COUNTER_OVERFLOW",
@@ -722,6 +746,8 @@ pub(super) fn build_source_counter_overflow_cex(
             cdef.name, cdef.lo, cdef.hi, src.name
         ),
         steps,
+        truncated: dropped > 0,
+        dropped_prefix_steps: dropped,
     }
 }
 
@@ -757,6 +783,7 @@ pub(super) fn append_source_duplicate(
                 step: "duplicate_deliver".to_owned(),
                 action: format!("source `{}` delivered duplicate of slot 0", src.name),
                 state_summary: summary,
+                snapshot: None,
             },
             StepProvenance::Source,
         ));
@@ -831,6 +858,7 @@ pub(super) fn append_auto_env_transitions(
                                 m.states[usize::from(*to)]
                             ),
                             state_summary: summary,
+                            snapshot: None,
                         },
                         StepProvenance::AutoEnv { machine_idx: m_idx },
                     ));

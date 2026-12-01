@@ -415,6 +415,7 @@ pub fn collect_flow_scenarios_scoped(
                     prev_idx: node_idx,
                     step: edge.step,
                     provenance: edge.provenance,
+                    state: edge.state.clone(),
                 }));
                 if track_source_graph {
                     rev_edges.push(Vec::new());
@@ -466,22 +467,53 @@ pub fn collect_flow_scenarios_scoped(
     }
 }
 
-pub(super) fn reconstruct_trace(
+pub(super) fn reconstruct_trace_with_snapshots(
+    model: &FlowModel,
     mut node_idx: usize,
     nodes: &[Option<ParentLink>],
     max_trace: usize,
-) -> Vec<TraceStep> {
+) -> (Vec<TraceStep>, usize) {
     let mut rev = Vec::new();
     while let Some(Some(link)) = nodes.get(node_idx) {
-        rev.push(link.step.clone());
+        rev.push(link);
         node_idx = link.prev_idx;
     }
     rev.reverse();
-    if rev.len() > max_trace {
-        let drop_n = rev.len() - max_trace;
-        rev.drain(..drop_n);
+    let dropped = rev.len().saturating_sub(max_trace);
+    if dropped > 0 {
+        rev.drain(..dropped);
     }
-    rev
+    let steps = rev
+        .into_iter()
+        .map(|link| {
+            let mut step = link.step.clone();
+            if step.snapshot.is_none() {
+                let step_locks = match link.provenance {
+                    StepProvenance::FlowPort { port_idx, .. } => model
+                        .ports
+                        .get(port_idx)
+                        .map(|p| {
+                            p.acquires_locks
+                                .iter()
+                                .filter_map(|&l| model.locks.get(l).map(|ld| ld.fqn.clone()))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    StepProvenance::FlowCrash { .. }
+                    | StepProvenance::Source
+                    | StepProvenance::AutoEnv { .. } => Vec::new(),
+                };
+                step.snapshot = Some(super::invariants::build_trace_snapshot(
+                    model,
+                    &link.state,
+                    step_locks,
+                    BTreeMap::new(),
+                ));
+            }
+            step
+        })
+        .collect();
+    (steps, dropped)
 }
 
 pub(super) fn reconstruct_trace_with_prov(

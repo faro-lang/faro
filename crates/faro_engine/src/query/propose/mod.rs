@@ -252,7 +252,10 @@ pub struct ListProposalsOutput {
 /// Options controlling [`approve_proposal`].
 #[derive(Debug, Clone)]
 pub struct ApproveOptions {
+    /// Override both `VIOLATED` and `UNKNOWN` verdicts (CLI `--force`).
     pub force: bool,
+    /// Override `UNKNOWN` verdicts while still refusing `VIOLATED` proposals atomically under lock.
+    pub allow_unknown: bool,
     pub note: Option<String>,
     pub max_states: usize,
 }
@@ -261,6 +264,7 @@ impl Default for ApproveOptions {
     fn default() -> Self {
         Self {
             force: false,
+            allow_unknown: false,
             note: None,
             max_states: 100_000,
         }

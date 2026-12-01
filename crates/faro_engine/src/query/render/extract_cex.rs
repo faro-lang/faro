@@ -235,6 +235,14 @@ pub(super) fn extract_counterexamples(
                             }
                             _ => s.state_summary.clone(),
                         };
+                        let snapshot = if step_visible
+                            && step_viewer.is_none()
+                            && !scope.has_boundary_constraints()
+                        {
+                            s.snapshot.clone()
+                        } else {
+                            None
+                        };
                         CexStepView {
                             index: i + 1,
                             actor: s.actor,
@@ -244,6 +252,7 @@ pub(super) fn extract_counterexamples(
                             svg_step_id,
                             action,
                             state_summary,
+                            snapshot,
                         }
                     })
                     .collect();
@@ -254,6 +263,8 @@ pub(super) fn extract_counterexamples(
                     code: cex.code.to_owned(),
                     message: msg,
                     core,
+                    truncated: cex.truncated,
+                    dropped_prefix_steps: cex.dropped_prefix_steps,
                     steps,
                 });
                 next_idx += 1;
@@ -283,6 +294,8 @@ pub(super) fn extract_counterexamples(
                 code: f.code.clone(),
                 message: f.message.clone(),
                 core: f.core.clone(),
+                truncated: false,
+                dropped_prefix_steps: 0,
                 steps,
             });
         }
@@ -497,5 +510,6 @@ fn parse_compact_cex_line(index: usize, flow_fqn: &str, line: &str) -> CexStepVi
         svg_step_id,
         action,
         state_summary: String::new(),
+        snapshot: None,
     }
 }

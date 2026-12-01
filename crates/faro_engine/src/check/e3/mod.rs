@@ -17,7 +17,7 @@ use crate::diag::Diagnostic;
 pub const DEFAULT_POST_VIOLATION_STATES: usize = 4_096;
 
 /// Deterministic execution bounds for `E3` exploration (G13: counter-based, never wall-clock).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ProofOptions {
     /// Hard cap on distinct canonical states explored per flow before returning `UNKNOWN(state_cap)`.
     pub max_states: usize,
@@ -53,6 +53,32 @@ pub enum VerdictStatus {
     Unknown(String),
 }
 
+/// Snapshot of a single state machine instance (`instance 0`) at an `E3` trace step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraceMachineState {
+    pub fqn: String,
+    pub name: String,
+    pub state: String,
+    pub counters: BTreeMap<String, i8>,
+}
+
+/// Ground-truth `E3` world snapshot captured after a [`TraceStep`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TraceSnapshot {
+    /// Active state machines (`instance 0`) in deterministic FQN order.
+    pub machines: Vec<TraceMachineState>,
+    /// Locks still held after the step, keyed by owning actor index (`actor -> [lock_fqn]`).
+    pub held_locks: BTreeMap<usize, Vec<String>>,
+    /// Locks transiently acquired during this step (e.g., atomic port locks released at step end).
+    pub step_locks_used: Vec<String>,
+    /// Blocked actors waiting on a lock (`actor -> lock_fqn`), populated on self/mutual deadlock.
+    pub waiting_on: BTreeMap<usize, String>,
+    /// Active actor-local obligations keyed by actor index (`actor -> [obligation_fqn]`).
+    pub actor_obligations: BTreeMap<usize, Vec<String>>,
+    /// Active partition-scoped obligations (`[obligation_fqn]`).
+    pub partition_obligations: Vec<String>,
+}
+
 /// A single observable step in a canonical shortest counterexample trace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraceStep {
@@ -62,6 +88,8 @@ pub struct TraceStep {
     pub step: String,
     pub action: String,
     pub state_summary: String,
+    /// Structured ground-truth world snapshot captured by `E3` after this step.
+    pub snapshot: Option<TraceSnapshot>,
 }
 
 /// Shortest counterexample trace witnessing a violation.
@@ -70,6 +98,10 @@ pub struct Counterexample {
     pub code: &'static str,
     pub message: String,
     pub steps: Vec<TraceStep>,
+    /// `true` when `steps` was clipped to [`ProofOptions::max_trace_steps`] by dropping prefix steps.
+    pub truncated: bool,
+    /// Number of leading trace steps dropped when `truncated` is `true`.
+    pub dropped_prefix_steps: usize,
 }
 
 /// A port permission restriction derived from missing machine transitions (Decision 1 / `V1`).

@@ -20,8 +20,8 @@ use super::extract_contracts::extract_contracts;
 use super::extract_flows::extract_flows;
 use super::extract_machines::extract_machines;
 pub(super) use super::extract_sanitize::{
-    render_attrs_for_viewer, sanitize_code_expr_for_viewer, sanitize_code_expr_for_viewer_ext,
-    sanitize_diag_for_scope,
+    extract_diagnostics, render_attrs_for_viewer, sanitize_code_expr_for_viewer,
+    sanitize_code_expr_for_viewer_ext, sanitize_diag_for_scope,
 };
 pub(super) use super::extract_scope::{
     BOUNDARY_VIEWER_NS, ScopeFilter, build_scope_filter, diag_in_scope, diag_targets_flow,
@@ -43,7 +43,7 @@ pub(super) fn extract_catalog_document(
     let owned_proof: Option<FullProofReport>;
     let owned_check: Option<CheckReport>;
     let fresh_expanded: Option<ExpandedCatalog>;
-    let (expanded, diag_catalog, diagnostics, e3_opt, proved) = if req.prove {
+    let (expanded, diag_catalog, diagnostics, smt_opt, e3_opt, proved) = if req.prove {
         if let Some(p) = cached_proof {
             // Re-expand `raw_catalog` so non-normative prose edits (`description`, assumption
             // text) reflect immediately while keeping `p.expanded.catalog` aligned with
@@ -52,7 +52,14 @@ pub(super) fn extract_catalog_document(
             let fe = fresh_expanded
                 .as_ref()
                 .ok_or_else(|| RenderError::new("E_INTERNAL", "missing expanded catalog"))?;
-            (fe, &p.expanded.catalog, &p.diagnostics, Some(&p.e3), true)
+            (
+                fe,
+                &p.expanded.catalog,
+                &p.diagnostics,
+                Some(&p.smt),
+                Some(&p.e3),
+                true,
+            )
         } else {
             owned_proof = Some(crate::check::prove_catalog(
                 raw_catalog,
@@ -68,6 +75,7 @@ pub(super) fn extract_catalog_document(
                 &p.expanded,
                 &p.expanded.catalog,
                 &p.diagnostics,
+                Some(&p.smt),
                 Some(&p.e3),
                 true,
             )
@@ -81,6 +89,7 @@ pub(super) fn extract_catalog_document(
             &c.expanded,
             &c.expanded.catalog,
             &c.diagnostics,
+            None,
             None,
             false,
         )
@@ -98,6 +107,7 @@ pub(super) fn extract_catalog_document(
         &resolved,
         None,
         diagnostics,
+        smt_opt,
         e3_opt,
         proved,
         &raw_catalog.manifest.name,
@@ -189,6 +199,7 @@ pub(super) fn extract_proposal_document(
             &resolved,
             before_res.as_ref(),
             &verif.diagnostics,
+            None,
             verif.e3.as_ref(),
             verif.e3.is_some(),
             &record.catalog_name,
@@ -221,6 +232,7 @@ pub(super) fn extract_proposal_document(
             &resolved,
             before_res.as_ref(),
             &proof.diagnostics,
+            Some(&proof.smt),
             Some(&proof.e3),
             true,
             &record.catalog_name,
@@ -254,6 +266,7 @@ pub(super) fn extract_proposal_document(
             &resolved,
             before_res.as_ref(),
             &check.diagnostics,
+            None,
             None,
             false,
             &record.catalog_name,
@@ -332,6 +345,12 @@ pub(super) fn extract_proposal_document(
             escalated_exits: record.escalated_exits,
             terminal_exits: record.terminal_exits,
             scope_label: format!("proposal {}", record.id),
+            smt_solver: None,
+            smt_skipped_queries: 0,
+            design_only_invariants: Vec::new(),
+            vacuity_checked: false,
+            vacuity_passed: 0,
+            vacuity_total: 0,
             assumptions: Vec::new(),
             trusted_contracts: Vec::new(),
             unknowns: Vec::new(),
@@ -342,6 +361,8 @@ pub(super) fn extract_proposal_document(
         flows: Vec::new(),
         machines: Vec::new(),
         counterexamples,
+        diagnostics: Vec::new(),
+        e3_short_circuited: false,
         truncation_notes: Vec::new(),
     }
 }
@@ -355,6 +376,7 @@ fn build_document_core(
     resolved: &ResolvedCatalog,
     before_resolved: Option<&ResolvedCatalog>,
     diagnostics: &[(String, Diagnostic)],
+    smt: Option<&crate::check::e2_smt::SmtReport>,
     e3: Option<&crate::check::e3::ProofReport>,
     proved: bool,
     catalog_name: &str,
@@ -437,6 +459,7 @@ fn build_document_core(
         resolved,
         diagnostics,
         &rel_to_ns,
+        smt,
         e3,
         proved,
         catalog_name,
@@ -445,6 +468,7 @@ fn build_document_core(
         scope,
         proposal.as_ref(),
     );
+    let diag_views = extract_diagnostics(diag_catalog, resolved, diagnostics, &rel_to_ns, scope);
 
     RenderDocument {
         banner,
@@ -454,6 +478,8 @@ fn build_document_core(
         flows,
         machines,
         counterexamples,
+        diagnostics: diag_views,
+        e3_short_circuited,
         truncation_notes: Vec::new(),
     }
 }
@@ -530,6 +556,7 @@ fn build_banner(
     resolved: &ResolvedCatalog,
     diagnostics: &[(String, Diagnostic)],
     rel_to_ns: &BTreeMap<String, String>,
+    smt: Option<&crate::check::e2_smt::SmtReport>,
     e3: Option<&crate::check::e3::ProofReport>,
     proved: bool,
     catalog_name: &str,
@@ -559,6 +586,7 @@ fn build_banner(
     let mut any_violated = error_count > 0;
     let mut first_unknown: Option<String> = None;
     let mut trusted_set: BTreeSet<TrustedContractEntry> = BTreeSet::new();
+    let mut design_only_set: BTreeSet<String> = BTreeSet::new();
     let mut unknowns: BTreeSet<String> = BTreeSet::new();
 
     if let Some(rep) = e3 {
@@ -570,6 +598,9 @@ fn build_banner(
             let flow_viewer = scope.effective_viewer_for(flow_ns, Some(&v.flow_fqn));
             escalated_exits += v.escalated_exits;
             terminal_exits += v.terminal_exits;
+            for inv in &v.design_only_invariants {
+                design_only_set.insert(inv.clone());
+            }
             match &v.status {
                 crate::check::e3::VerdictStatus::Proved => {}
                 crate::check::e3::VerdictStatus::Violated => any_violated = true,
@@ -744,6 +775,29 @@ fn build_banner(
         |p| format!("proposal {} ({})", p.id, p.status),
     );
 
+    let (smt_solver, smt_skipped_queries) = smt.map_or((None, 0), |s| {
+        let skipped = s
+            .queries
+            .iter()
+            .filter(|q| {
+                matches!(
+                    &q.result,
+                    crate::check::e2_smt::SmtResult::Unknown(r) if r == "no_solver"
+                )
+            })
+            .count();
+        (Some(s.solver.clone()), skipped)
+    });
+    let (vacuity_checked, vacuity_passed, vacuity_total) = e3.map_or((false, 0, 0), |rep| {
+        if rep.vacuity.is_empty() {
+            (false, 0, 0)
+        } else {
+            let total = rep.vacuity.len();
+            let passed = rep.vacuity.iter().filter(|v| v.killed_by.is_some()).count();
+            (true, passed, total)
+        }
+    });
+
     VerdictBanner {
         catalog_name: catalog_name.to_owned(),
         base_digest: base_digest.to_owned(),
@@ -754,6 +808,12 @@ fn build_banner(
         escalated_exits,
         terminal_exits,
         scope_label,
+        smt_solver,
+        smt_skipped_queries,
+        design_only_invariants: design_only_set.into_iter().collect(),
+        vacuity_checked,
+        vacuity_passed,
+        vacuity_total,
         assumptions,
         trusted_contracts: trusted_set.into_iter().collect(),
         unknowns: unknowns.into_iter().collect(),

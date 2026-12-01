@@ -158,14 +158,16 @@ pub(super) fn extract_flows(
                     .is_none_or(|cv| scope.is_vis_allowed_for(cv, &p.ns, Some(&cfqn), eff_viewer));
                 comp_ok && scope.is_vis_allowed_for(&p.vis, &p.ns, Some(&pfqn), eff_viewer)
             };
-            let entry_port_visible = resolved
-                .resolve_port(ns, &flow.target)
-                .is_none_or(port_vis_ok);
+            let resolved_entry = resolved.resolve_port(ns, &flow.target);
+            let entry_port_visible = resolved_entry.is_none_or(port_vis_ok);
             let entry_port = if entry_port_visible {
                 render_ref(&flow.target)
             } else {
                 "<internal>".to_owned()
             };
+            let entry_component_fqn = resolved_entry
+                .filter(|_| entry_port_visible)
+                .map(|p| format!("{}::{}", p.ns, p.comp));
 
             let ordered_steps = collect_flow_steps_with_role(flow);
             let flow_cross_viewer = eff_viewer.is_some_and(|v| v != ns);
@@ -211,6 +213,9 @@ pub(super) fn extract_flows(
                     "<internal>".to_owned()
                 };
                 let callee_fqn = raw_callee_fqn.filter(|_| callee_visible);
+                let callee_component_fqn = resolved_callee
+                    .filter(|_| callee_visible)
+                    .map(|p| format!("{}::{}", p.ns, p.comp));
 
                 let mut is_external = resolved_callee.is_some_and(|p| p.has_external);
                 let mut locks_acquired = Vec::new();
@@ -282,6 +287,7 @@ pub(super) fn extract_flows(
                     step_id: svg_step_id,
                     name: st.name.clone(),
                     callee: callee_text,
+                    callee_component_fqn,
                     is_compensate: *is_comp,
                     is_external,
                     retry_max,
@@ -595,6 +601,7 @@ pub(super) fn extract_flows(
                                 step_id: format!("{ns}::{}::{}", flow.name, bst.name),
                                 name: bst.name.clone(),
                                 callee: render_ref(&bst.tail.callee),
+                                callee_component_fqn: None,
                                 is_compensate: b_is_comp,
                                 is_external: false,
                                 retry_max: bst
@@ -619,6 +626,7 @@ pub(super) fn extract_flows(
                     FlowMode::Normative => "normative".to_owned(),
                 },
                 entry_port,
+                entry_component_fqn,
                 description: flow.description.clone(),
                 concurrency: flow
                     .concurrency
@@ -657,6 +665,7 @@ pub(super) fn extract_flows(
                     step_id: format!("{bns}::{}::{}", bfl.name, st.name),
                     name: st.name.clone(),
                     callee: render_ref(&st.tail.callee),
+                    callee_component_fqn: None,
                     is_compensate: is_comp,
                     is_external: false,
                     retry_max: st
@@ -676,6 +685,7 @@ pub(super) fn extract_flows(
                     FlowMode::Normative => "normative".to_owned(),
                 },
                 entry_port: render_ref(&bfl.target),
+                entry_component_fqn: None,
                 description: bfl.description.clone(),
                 concurrency: bfl.concurrency.as_deref().map(render_attr_items),
                 enforces: bfl

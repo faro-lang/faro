@@ -21,6 +21,9 @@ It provides a shared, deterministic medium between humans and coding agents acro
 - **Fixed grammar, extensible semantics:** Built-in libraries (`std::props`, `std::patterns`, `std::bus`, `std::http`) expand deterministically into the frozen Core Kernel without inventing custom parser keywords.
 - **Zero `#[allow(dead_code)]`:** Never add `#[allow(dead_code)]` or `#![allow(dead_code)]`. Delete unused code or wire it for real use.
 - **Modular file size (<= 1,000 non-test lines):** Keep non-test source files at or below 1,000 lines.
+- **Boundary with `faro-studio` (engine vs. visual workbench):**
+  - **`faro-lang`** owns the `.faro` language (`faro_syntax`), verification/query/proposal semantics (`faro_engine`), native CLI/MCP (`faro_cli`), and **zero-dependency public Rust bridge interfaces** (e.g., `TraceSnapshot`, `query::render::{model, extract_*_document}`, `ApproveOptions::allow_unknown`, `WorkbenchSession::baseline_proof_with_options`) that allow host applications to inspect and manipulate engine state without duplicating or re-simulating engine internals.
+  - **`faro-studio`** (separate private repo) owns visualization, interactive UI, plain-English presentation, `serde`/HTTP/web hosting, localhost/web security, and commercial team/enterprise workflows. Never pull HTTP/web/UI/serialization dependencies (`axum`, `tokio`, `serde`, React, etc.) into `faro_syntax` or `faro_engine`.
 
 ## Validation & Quality Gates
 

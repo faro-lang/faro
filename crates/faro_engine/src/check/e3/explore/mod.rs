@@ -86,6 +86,7 @@ struct ParentLink {
     prev_idx: usize,
     step: TraceStep,
     provenance: StepProvenance,
+    state: State,
 }
 
 pub(super) struct ViolationCollector {
@@ -317,6 +318,7 @@ pub(crate) fn explore_model_filtered(
                     prev_idx: node_idx,
                     step: edge.step,
                     provenance: edge.provenance,
+                    state: edge.state.clone(),
                 }));
                 if track_source_graph {
                     rev_edges.push(Vec::new());

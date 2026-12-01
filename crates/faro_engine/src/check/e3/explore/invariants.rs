@@ -1,15 +1,15 @@
 //! Transition commit, invariant evaluation, delta/obligation/lock helpers, and state summaries for `E3`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::e3::model::{
     CmpOp, CompiledFlow, CompiledInvTrigger, CompiledSimpleTarget, CompiledStep,
     CompiledStepTarget, CompiledTransitionKind, FlowModel, MachineDef, PortDef, SigmaPred,
 };
-use crate::check::e3::{Counterexample, TraceStep};
+use crate::check::e3::{Counterexample, TraceMachineState, TraceSnapshot, TraceStep};
 
 use super::actor::release_port_locks;
-use super::scenarios::reconstruct_trace;
+use super::scenarios::reconstruct_trace_with_snapshots;
 use super::{ActorPc, ActorState, ExitKind, ParentLink, State, ViolationCollector, fqn_owner_ns};
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -75,6 +75,7 @@ pub(super) fn finish_transition(
                     step: step.name.clone(),
                     action,
                     state_summary: summary,
+                    snapshot: None,
                 },
             )
         }
@@ -117,6 +118,7 @@ pub(super) fn finish_transition(
                 *escalated_exits += 1;
             }
 
+            let step_locks = port_lock_fqns(model, port);
             check_terminal_exit(
                 model,
                 &next,
@@ -125,6 +127,7 @@ pub(super) fn finish_transition(
                 &action,
                 flow,
                 &step.name,
+                &step_locks,
                 node_idx,
                 trace_nodes,
                 max_trace,
@@ -143,6 +146,7 @@ pub(super) fn finish_transition(
                     step: step.name.clone(),
                     action,
                     state_summary: summary,
+                    snapshot: None,
                 },
             )
         }
@@ -158,6 +162,7 @@ pub(super) fn check_terminal_exit(
     action: &str,
     flow: &CompiledFlow,
     step_name: &str,
+    step_locks: &[String],
     node_idx: usize,
     trace_nodes: &[Option<ParentLink>],
     max_trace: usize,
@@ -179,7 +184,8 @@ pub(super) fn check_terminal_exit(
             continue;
         }
         if !eval_pred(&inv.pred, model, state, Some(actor_idx)) {
-            let mut steps = reconstruct_trace(node_idx, trace_nodes, max_trace);
+            let (mut steps, dropped) =
+                reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
             steps.push(TraceStep {
                 actor: actor_idx,
                 owner_ns: fqn_owner_ns(&flow.fqn),
@@ -187,6 +193,12 @@ pub(super) fn check_terminal_exit(
                 step: step_name.to_owned(),
                 action: format!("{action} -> exit violated `{}`", inv.name),
                 state_summary: summarize_state(model, state),
+                snapshot: Some(build_trace_snapshot(
+                    model,
+                    state,
+                    step_locks.to_vec(),
+                    BTreeMap::new(),
+                )),
             });
             collector.record_bfs(
                 key,
@@ -195,6 +207,8 @@ pub(super) fn check_terminal_exit(
                     code: "E_OBLIGATION_LEAK",
                     message: format!("terminal exit violated invariant `{}`", inv.fqn),
                     steps,
+                    truncated: dropped > 0,
+                    dropped_prefix_steps: dropped,
                 },
                 states_explored,
             );
@@ -214,7 +228,8 @@ pub(super) fn check_terminal_exit(
                     if collector.has_key(&key) {
                         continue;
                     }
-                    let mut steps = reconstruct_trace(node_idx, trace_nodes, max_trace);
+                    let (mut steps, dropped) =
+                        reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
                     steps.push(TraceStep {
                         actor: actor_idx,
                         owner_ns: fqn_owner_ns(&flow.fqn),
@@ -222,6 +237,12 @@ pub(super) fn check_terminal_exit(
                         step: step_name.to_owned(),
                         action: format!("{action} -> leaked `{}`", obl.name),
                         state_summary: summarize_state(model, state),
+                        snapshot: Some(build_trace_snapshot(
+                            model,
+                            state,
+                            step_locks.to_vec(),
+                            BTreeMap::new(),
+                        )),
                     });
                     collector.record_bfs(
                         key,
@@ -233,6 +254,8 @@ pub(super) fn check_terminal_exit(
                                 obl.fqn
                             ),
                             steps,
+                            truncated: dropped > 0,
+                            dropped_prefix_steps: dropped,
                         },
                         states_explored,
                     );
@@ -270,13 +293,17 @@ pub(super) fn check_always_invariants(
             continue;
         }
         if !eval_pred(&inv.pred, model, state, None) {
+            let (steps, dropped) =
+                reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
             collector.record_bfs(
                 key,
                 Some(&inv.fqn),
                 Counterexample {
                     code: "E_INVARIANT_VIOLATED",
                     message: format!("always invariant `{}` violated", inv.fqn),
-                    steps: reconstruct_trace(node_idx, trace_nodes, max_trace),
+                    steps,
+                    truncated: dropped > 0,
+                    dropped_prefix_steps: dropped,
                 },
                 states_explored,
             );
@@ -312,13 +339,17 @@ pub(super) fn check_quiescence(
             continue;
         }
         if !eval_pred(&inv.pred, model, state, None) {
+            let (steps, dropped) =
+                reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
             collector.record_bfs(
                 key,
                 Some(&inv.fqn),
                 Counterexample {
                     code: "E_INVARIANT_VIOLATED",
                     message: format!("quiescence invariant `{}` violated", inv.fqn),
-                    steps: reconstruct_trace(node_idx, trace_nodes, max_trace),
+                    steps,
+                    truncated: dropped > 0,
+                    dropped_prefix_steps: dropped,
                 },
                 states_explored,
             );
@@ -337,6 +368,8 @@ pub(super) fn check_quiescence(
                 if collector.has_key(&key) {
                     continue;
                 }
+                let (steps, dropped) =
+                    reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
                 collector.record_bfs(
                     key,
                     None,
@@ -346,7 +379,9 @@ pub(super) fn check_quiescence(
                             "partition obligation `{}` still active at quiescence",
                             obl.fqn
                         ),
-                        steps: reconstruct_trace(node_idx, trace_nodes, max_trace),
+                        steps,
+                        truncated: dropped > 0,
+                        dropped_prefix_steps: dropped,
                     },
                     states_explored,
                 );
@@ -380,7 +415,13 @@ pub(super) fn apply_deltas(
         next.machine_counters[m_idx][inst][c_idx] =
             i8::try_from(next_i16).unwrap_or(if next_i16 < 0 { i8::MIN } else { i8::MAX });
         if target_inv_fqn.is_none() && out_of_bounds {
-            let mut steps = reconstruct_trace(node_idx, trace_nodes, max_trace);
+            let (mut steps, dropped) =
+                reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
+            let step_locks = model
+                .ports
+                .get(step.callee_port)
+                .map(|p| port_lock_fqns(model, p))
+                .unwrap_or_default();
             steps.push(TraceStep {
                 actor: actor_idx,
                 owner_ns: fqn_owner_ns(&flow.fqn),
@@ -391,6 +432,12 @@ pub(super) fn apply_deltas(
                     model.machines[m_idx].name, cdef.name, cdef.lo, cdef.hi
                 ),
                 state_summary: summarize_state(model, next),
+                snapshot: Some(build_trace_snapshot(
+                    model,
+                    next,
+                    step_locks,
+                    BTreeMap::new(),
+                )),
             });
             return Some(Counterexample {
                 code: "E_COUNTER_OVERFLOW",
@@ -399,6 +446,8 @@ pub(super) fn apply_deltas(
                     model.machines[m_idx].name, cdef.name, cdef.lo, cdef.hi
                 ),
                 steps,
+                truncated: dropped > 0,
+                dropped_prefix_steps: dropped,
             });
         }
     }
@@ -427,6 +476,8 @@ pub(super) fn check_deterministic_escalation(
                                 step.name, dst_port.comp, dst_port.name
                             ),
                             steps: Vec::new(),
+                            truncated: false,
+                            dropped_prefix_steps: 0,
                         },
                     );
                 }
@@ -740,4 +791,104 @@ pub(super) fn summarize_state(model: &FlowModel, state: &State) -> String {
         }
     }
     parts.join(", ")
+}
+
+pub(super) fn port_lock_fqns(model: &FlowModel, port: &PortDef) -> Vec<String> {
+    let mut locks: Vec<String> = port
+        .acquires_locks
+        .iter()
+        .filter_map(|&l| model.locks.get(l).map(|ld| ld.fqn.clone()))
+        .collect();
+    locks.sort();
+    locks.dedup();
+    locks
+}
+
+pub(super) fn build_trace_snapshot(
+    model: &FlowModel,
+    state: &State,
+    mut step_locks_used: Vec<String>,
+    waiting_on: BTreeMap<usize, String>,
+) -> TraceSnapshot {
+    let mut used_machines = BTreeSet::new();
+    for f in &model.flows {
+        for s in &f.steps {
+            for m_idx in find_driving_machines(model, s.callee_port) {
+                used_machines.insert(m_idx);
+            }
+        }
+    }
+    if let Some(src) = &model.source {
+        used_machines.insert(src.slot_machine_idx);
+    }
+
+    let mut machines = Vec::new();
+    for m_idx in used_machines {
+        let m = &model.machines[m_idx];
+        let st_idx = usize::from(state.machine_states[m_idx][0]);
+        let st_name = m.states.get(st_idx).map_or("?", String::as_str).to_owned();
+        let mut counters = BTreeMap::new();
+        for (ci, c) in m.counters.iter().enumerate() {
+            counters.insert(c.name.clone(), state.machine_counters[m_idx][0][ci]);
+        }
+        machines.push(TraceMachineState {
+            fqn: m.fqn.clone(),
+            name: m.name.clone(),
+            state: st_name,
+            counters,
+        });
+    }
+    machines.sort_by(|a, b| a.fqn.cmp(&b.fqn));
+
+    let mut held_locks: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    for (l_idx, slot) in state.locks.iter().enumerate() {
+        if let Some((owner, depth, span_held)) = *slot
+            && (depth > 0 || span_held)
+            && let Some(lock_def) = model.locks.get(l_idx)
+        {
+            held_locks
+                .entry(usize::from(owner))
+                .or_default()
+                .push(lock_def.fqn.clone());
+        }
+    }
+    for list in held_locks.values_mut() {
+        list.sort();
+        list.dedup();
+    }
+
+    step_locks_used.sort();
+    step_locks_used.dedup();
+
+    let mut actor_obligations: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    for (actor_idx, actor) in state.actors.iter().enumerate() {
+        let mut active = Vec::new();
+        for (o_idx, obl) in model.obligations.iter().enumerate() {
+            if !obl.partition_scope && o_idx < 64 && (actor.obligations & (1u64 << o_idx)) != 0 {
+                active.push(obl.fqn.clone());
+            }
+        }
+        if !active.is_empty() {
+            active.sort();
+            actor_obligations.insert(actor_idx, active);
+        }
+    }
+
+    let mut partition_obligations = Vec::new();
+    for (o_idx, obl) in model.obligations.iter().enumerate() {
+        if obl.partition_scope && o_idx < 64 && (state.partition_obligations & (1u64 << o_idx)) != 0
+        {
+            partition_obligations.push(obl.fqn.clone());
+        }
+    }
+    partition_obligations.sort();
+
+    TraceSnapshot {
+        machines,
+        held_locks,
+        step_locks_used,
+        waiting_on,
+        actor_obligations,
+        partition_obligations,
+    }
 }

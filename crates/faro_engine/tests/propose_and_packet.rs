@@ -322,6 +322,7 @@ fn approve_cas_conflict_and_lock_contention_preserve_disk() {
         "P-0001",
         &ApproveOptions {
             force: false,
+            allow_unknown: false,
             note: Some("Shipped P1".to_owned()),
             max_states: 100_000,
         },
@@ -440,6 +441,7 @@ fn approve_blocks_violated_and_unknown_without_force() {
         &u_rec.id,
         &ApproveOptions {
             force: false,
+            allow_unknown: false,
             note: None,
             max_states: 1,
         },
@@ -453,6 +455,7 @@ fn approve_blocks_violated_and_unknown_without_force() {
         &v_rec.id,
         &ApproveOptions {
             force: true,
+            allow_unknown: false,
             note: Some("Forced for test".to_owned()),
             max_states: 100_000,
         },
@@ -598,6 +601,7 @@ fn packet_readonly_checklist_draft_drift_and_visibility() {
         &p1.id,
         &ApproveOptions {
             force: false,
+            allow_unknown: false,
             note: Some("Fence late refunds by idem key".to_owned()),
             max_states: 100_000,
         },
