@@ -1,8 +1,10 @@
 //! Stateless, deterministic query engine (`faro_slice`, `faro_what_if`, op-line patcher,
 //! and in-memory proof cache) over [`crate::catalog::Catalog`].
 
+pub mod guide;
 pub mod packet;
 pub mod patch;
+pub mod pool;
 pub mod propose;
 mod refs;
 pub mod render;

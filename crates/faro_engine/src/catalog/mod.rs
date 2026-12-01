@@ -1,6 +1,8 @@
 //! Multi-file `.faro` catalog discovery (`faro.toml`), file↔namespace validation, and semantic digest.
 
-use std::collections::BTreeMap;
+mod discover;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +13,9 @@ use crate::syntax::ast::{
     CompMemberKind, ComponentDecl, File, FlowBody, FlowDecl, MachineKind, MachineMember,
     MacroBodyItem, PortBodyItem, TopEntryKind,
 };
+
+pub(crate) use discover::inspect_manifest_dir;
+pub use discover::{CatalogDiscovery, CatalogResolveError, DiscoveredCatalog};
 
 /// Parsed `faro.toml` catalog manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +46,8 @@ pub struct Catalog {
     pub root_dir: PathBuf,
     pub files: BTreeMap<String, CatalogFile>,
     pub diagnostics: Vec<(String, Diagnostic)>,
+    /// Source maps retained for files carrying parse/lex diagnostics (even when AST parsing yields `None`).
+    pub(crate) diagnostic_source_maps: BTreeMap<String, SourceMap>,
 }
 
 impl Catalog {
@@ -54,33 +61,46 @@ impl Catalog {
         find_catalog_dir(start)
     }
 
+    /// Parses a `faro.toml` manifest string into a [`CatalogManifest`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error message if the manifest syntax is invalid or missing `[catalog] name`.
+    pub fn parse_manifest_str(src: &str) -> Result<CatalogManifest, String> {
+        parse_manifest(src)
+    }
+
     /// Loads a catalog from a directory containing `faro.toml` (or searching upward).
     ///
     /// # Errors
     ///
-    /// Returns an error message if `faro.toml` cannot be found, read, or parsed.
+    /// Returns an error message if `faro.toml` cannot be found, read, or parsed, or if
+    /// `manifest.root` does not exist or escapes `catalog_dir`.
     pub fn load(start_dir: &Path) -> Result<Self, String> {
         let catalog_dir = find_catalog_dir(start_dir)?;
         let manifest_path = catalog_dir.join("faro.toml");
         let manifest_src = fs::read_to_string(&manifest_path)
             .map_err(|e| format!("failed to read {}: {e}", manifest_path.display()))?;
         let manifest = parse_manifest(&manifest_src)?;
-        let root_dir = catalog_dir.join(&manifest.root);
-        if !root_dir.is_dir() {
-            return Err(format!(
-                "catalog root directory does not exist: {}",
-                root_dir.display()
-            ));
-        }
+        let (root_dir, canon_cat) = validate_root_dir(&catalog_dir, &manifest)?;
 
         let proposals_dir = catalog_dir.join(".faro").join("proposals");
         let out_dir = catalog_dir.join(".faro").join("out");
         let mut paths = Vec::new();
-        collect_faro_paths(&root_dir, &proposals_dir, &out_dir, &mut paths)?;
+        let mut visited = BTreeSet::new();
+        collect_faro_paths(
+            &root_dir,
+            &canon_cat,
+            &proposals_dir,
+            &out_dir,
+            &mut visited,
+            &mut paths,
+        )?;
         paths.sort();
 
         let mut files: BTreeMap<String, CatalogFile> = BTreeMap::new();
         let mut diagnostics = Vec::new();
+        let mut diagnostic_source_maps: BTreeMap<String, SourceMap> = BTreeMap::new();
 
         for abs_path in paths {
             let rel = abs_path
@@ -96,6 +116,9 @@ impl Catalog {
                 .map_err(|e| format!("failed to read {}: {e}", abs_path.display()))?;
             let source_map = SourceMap::new(&source);
             let parsed = syntax::parse_file(&source);
+            if !parsed.diagnostics.is_empty() {
+                diagnostic_source_maps.insert(rel_path.clone(), source_map.clone());
+            }
             for diag in parsed.diagnostics {
                 diagnostics.push((rel_path.clone(), diag));
             }
@@ -149,6 +172,7 @@ impl Catalog {
             root_dir,
             files,
             diagnostics,
+            diagnostic_source_maps,
         })
     }
 
@@ -157,9 +181,13 @@ impl Catalog {
     pub fn from_sources(name: &str, sources: &[(&str, &str)]) -> Self {
         let mut files: BTreeMap<String, CatalogFile> = BTreeMap::new();
         let mut diagnostics = Vec::new();
+        let mut diagnostic_source_maps: BTreeMap<String, SourceMap> = BTreeMap::new();
         for &(rel_path, source) in sources {
             let source_map = SourceMap::new(source);
             let parsed = syntax::parse_file(source);
+            if !parsed.diagnostics.is_empty() {
+                diagnostic_source_maps.insert(rel_path.to_owned(), source_map.clone());
+            }
             for diag in parsed.diagnostics {
                 diagnostics.push((rel_path.to_owned(), diag));
             }
@@ -212,7 +240,29 @@ impl Catalog {
             root_dir: PathBuf::from(".faro"),
             files,
             diagnostics,
+            diagnostic_source_maps,
         }
+    }
+
+    /// Resolves a byte offset in `rel_path` to a 1-based `(line, col)` tuple using retained
+    /// parse diagnostic source maps or loaded [`CatalogFile`] source maps.
+    #[must_use]
+    pub fn diagnostic_line_col(
+        &self,
+        rel_path: &str,
+        byte_offset: usize,
+    ) -> Option<(usize, usize)> {
+        if let Some(sm) = self.diagnostic_source_maps.get(rel_path) {
+            let lc = sm.line_col(byte_offset);
+            return Some((lc.line, lc.col));
+        }
+        self.files
+            .values()
+            .find(|cf| cf.rel_path == rel_path)
+            .map(|cf| {
+                let lc = cf.source_map.line_col(byte_offset);
+                (lc.line, lc.col)
+            })
     }
 
     /// Returns `<catalog_dir>/.faro/proposals` when this catalog was loaded from disk.
@@ -264,6 +314,31 @@ impl Catalog {
     }
 }
 
+fn validate_root_dir(
+    catalog_dir: &Path,
+    manifest: &CatalogManifest,
+) -> Result<(PathBuf, PathBuf), String> {
+    let root_dir = catalog_dir.join(&manifest.root);
+    if !root_dir.is_dir() {
+        return Err(format!(
+            "catalog root directory does not exist: {}",
+            root_dir.display()
+        ));
+    }
+    let canon_cat = fs::canonicalize(catalog_dir)
+        .map_err(|e| format!("failed to canonicalize {}: {e}", catalog_dir.display()))?;
+    let canon_root = fs::canonicalize(&root_dir)
+        .map_err(|e| format!("failed to canonicalize {}: {e}", root_dir.display()))?;
+    if !canon_root.starts_with(&canon_cat) {
+        return Err(format!(
+            "catalog root directory `{}` escapes catalog directory `{}`",
+            manifest.root,
+            catalog_dir.display()
+        ));
+    }
+    Ok((root_dir, canon_cat))
+}
+
 fn find_catalog_dir(start: &Path) -> Result<PathBuf, String> {
     if !start.exists() {
         return Err(format!("catalog path `{}` does not exist", start.display()));
@@ -301,7 +376,7 @@ fn find_catalog_dir(start: &Path) -> Result<PathBuf, String> {
     }
 }
 
-fn parse_manifest(src: &str) -> Result<CatalogManifest, String> {
+pub(crate) fn parse_manifest(src: &str) -> Result<CatalogManifest, String> {
     let mut section = String::new();
     let mut name = None;
     let mut faro_version = None;
@@ -343,21 +418,48 @@ fn parse_manifest(src: &str) -> Result<CatalogManifest, String> {
 
 fn collect_faro_paths(
     dir: &Path,
+    canon_cat: &Path,
     proposals_dir: &Path,
     out_dir: &Path,
+    visited: &mut BTreeSet<PathBuf>,
     out: &mut Vec<PathBuf>,
 ) -> Result<(), String> {
+    let canon_dir = fs::canonicalize(dir)
+        .map_err(|e| format!("failed to canonicalize {}: {e}", dir.display()))?;
+    if !canon_dir.starts_with(canon_cat) {
+        return Err(format!(
+            "catalog subdirectory `{}` escapes catalog directory `{}`",
+            dir.display(),
+            canon_cat.display()
+        ));
+    }
+    if !visited.insert(canon_dir) {
+        return Ok(());
+    }
     let entries =
         fs::read_dir(dir).map_err(|e| format!("failed to read {}: {e}", dir.display()))?;
+    let mut children = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|e| format!("directory entry error: {e}"))?;
-        let path = entry.path();
+        children.push(entry.path());
+    }
+    children.sort();
+    for path in children {
         if path.is_dir() {
             if path == proposals_dir || path == out_dir {
                 continue;
             }
-            collect_faro_paths(&path, proposals_dir, out_dir, out)?;
+            collect_faro_paths(&path, canon_cat, proposals_dir, out_dir, visited, out)?;
         } else if path.extension().and_then(|s| s.to_str()) == Some("faro") {
+            let canon_file = fs::canonicalize(&path)
+                .map_err(|e| format!("failed to canonicalize {}: {e}", path.display()))?;
+            if !canon_file.starts_with(canon_cat) {
+                return Err(format!(
+                    "catalog file `{}` escapes catalog directory `{}`",
+                    path.display(),
+                    canon_cat.display()
+                ));
+            }
             out.push(path);
         }
     }

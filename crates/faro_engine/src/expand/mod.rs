@@ -308,6 +308,7 @@ pub fn expand_catalog(catalog: &Catalog) -> ExpandedCatalog {
             root_dir: catalog.root_dir.clone(),
             files: expanded_files,
             diagnostics: diagnostics.clone(),
+            diagnostic_source_maps: catalog.diagnostic_source_maps.clone(),
         },
         origins,
         diagnostics,

@@ -15,12 +15,13 @@ All commands are exposed by the single native `faro` binary (`crates/faro_cli`).
 | **`prove`** | `faro prove [--vacuity] [--assumption-sensitivity] [--format line\|json] [dir]` | Run full `E0`–`E3` + `z3` (`E2b`) verification with counterexamples. |
 | **`expand`** | `faro expand [catalog_dir] [ns]` | Print library-expanded Core Kernel `.faro` for the whole catalog or one namespace. |
 | **`slice`** | `faro slice [dir] --target <fqn> [--radius 0..2] [--max-tokens N] [--format line\|json]` | Extract a token-budgeted architectural slice (supports `@boundary`). |
-| **`what-if`** | `faro what-if [dir] [--default-ns <ns>] --op "<op-line>"... [--format line\|json]` | Run stateless in-memory speculative verification over op-lines. |
+| **`what-if`** | `faro what-if [dir] [--default-ns <ns>] [--vacuity] [--op "<op-line>"...] [--format line\|json]` | Run stateless in-memory speculative verification over op-lines (or full empty-ops catalog audit when no ops are supplied). |
 | **`propose`** | `faro propose [dir] --base <digest> --title "<t>" --op "<op>"...` | Create a governed pending proposal under `.faro/proposals/` with CAS `base_digest`. |
 | **`proposal`** | `faro proposal <list\|show\|render\|approve\|reject> [args]` | Manage pending proposals (`approve [--force]`, `reject [--reason "..."]`, `render --format html\|mermaid`). |
 | **`packet`** | `faro packet [dir] --target <fqn> --kind <kind> [--max-tokens N] [--format line\|json]` | Export `blueprint` (recommended, read-only), `checklist` (read-only), `work_package`, `scenarios`, or `ddl`. |
 | **`render`** | `faro render [dir] [--target <fqn>] [--format html\|mermaid] [--out <file>]` | Render offline self-contained HTML (with inline failure explanations) or Mermaid markdown. |
-| **`mcp`** | `faro mcp [catalog_dir]` | Start the stdio JSON-RPC 2.0 MCP server (`faro_slice`, `faro_what_if`, `faro_propose`, `faro_packet`). |
+| **`guide`** | `faro guide [topic] [--max-tokens N] [--format line\|json]` | Print the version-locked `.faro` syntax, semantics, `std::*`, op-line, MCP, or reverse-engineering guide. |
+| **`mcp`** | `faro mcp [dir] [--root <dir>]... [--max-sessions N]` | Start the multi-root stdio JSON-RPC 2.0 MCP server (`faro_guide`, `faro_catalogs`, `faro_slice`, `faro_what_if`, `faro_propose`, `faro_packet`); works without `faro.toml` on startup. |
 | **`bench`** | `faro bench [dir] [--iters N] [--format line\|json]` | Run deterministic warm latency benchmarks across `prove`, `what-if`, and `slice`. |
 
 ## Exit Codes

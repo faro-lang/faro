@@ -131,6 +131,7 @@ pub struct WhatIfRequest {
     pub depth: WhatIfDepth,
     pub max_states: usize,
     pub check_repairs: CheckRepairsMode,
+    pub check_vacuity: bool,
     pub assume_lift: Vec<String>,
     pub assume_add: Vec<String>,
     pub assume_rank: bool,
@@ -149,6 +150,7 @@ impl Default for WhatIfRequest {
             depth: WhatIfDepth::Prove,
             max_states: 100_000,
             check_repairs: CheckRepairsMode::Off,
+            check_vacuity: false,
             assume_lift: Vec::new(),
             assume_add: Vec::new(),
             assume_rank: false,
@@ -156,6 +158,19 @@ impl Default for WhatIfRequest {
             max_tokens: 2000,
             format: OutputFormat::Line,
         }
+    }
+}
+
+impl WhatIfRequest {
+    /// Returns `true` when this request specifies no patch operations and no assumption overrides
+    /// (empty-ops audit mode).
+    #[must_use]
+    pub fn is_empty_audit(&self) -> bool {
+        self.shared.is_empty()
+            && self.variants.values().all(Vec::is_empty)
+            && self.assume_lift.is_empty()
+            && self.assume_add.is_empty()
+            && !self.assume_rank
     }
 }
 
@@ -443,7 +458,12 @@ pub fn run_what_if_session(session: &mut WorkbenchSession, req: &WhatIfRequest) 
             (rep.diagnostics.clone(), rep.expanded.clone())
         }
         WhatIfDepth::Prove => {
-            let rep = session.baseline_proof(req.max_states);
+            let rep = session.baseline_proof_with_options(crate::check::e3::ProofOptions {
+                max_states: req.max_states,
+                max_trace_steps: 8,
+                check_vacuity: req.check_vacuity,
+                ..crate::check::e3::ProofOptions::default()
+            });
             (rep.diagnostics.clone(), rep.expanded.clone())
         }
     };

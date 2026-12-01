@@ -1,6 +1,6 @@
 faro 0.1
 namespace Faro::Host
-description "Thin CLI (faro prove, proposal) and MCP (faro_slice, faro_what_if, faro_propose, faro_packet) host adapters over pure faro_lang core."
+description "Thin CLI (faro prove, guide, proposal) and multi-root MCP (faro_guide, faro_catalogs, faro_slice, faro_what_if, faro_propose, faro_packet) host adapters over pure faro_lang core."
 
 import Faro::Syntax as Syntax
 import Faro::Catalog as Catalog
@@ -195,7 +195,21 @@ pub component cli_host deps [Catalog::catalog_loader, Engine::static_checker, En
 }
 
 pub component mcp_server deps [Syntax::parser, Catalog::catalog_loader, Engine::static_checker, Engine::model_checker, Query::query_engine, workbench_cache] {
-  description "Token-disciplined stdio MCP server answering faro_slice, faro_what_if, faro_propose, and faro_packet queries."
+  description "Token-disciplined multi-root stdio MCP server answering faro_guide, faro_catalogs, faro_slice, faro_what_if, faro_propose, and faro_packet queries."
+
+  pub port handleGuide(topic: Text(1..64, bytes), max_tokens: Int(80..100_000)) -> Unit
+    effects [pure]
+    atomic none
+  {
+    description "Returns a version-locked, token-budgeted .faro language, semantics, op-line, MCP, or reverse-engineering guide without requiring a catalog."
+  }
+
+  pub port handleCatalogs(max_tokens: Int(80..100_000)) -> Unit
+    effects [pure]
+    atomic none
+  {
+    description "Lists configured or MCP client workspace roots and discovered faro.toml catalogs within max_tokens."
+  }
 
   pub port handleSlice(
     root_path: Text(1..4096, bytes),

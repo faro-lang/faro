@@ -74,24 +74,75 @@ Now prove the fixed spec (and the full multi-service `acme-platform` catalog):
 
 ## Connecting Coding Agents via MCP (`faro mcp`)
 
-Add `faro` to Claude Code, Cursor, Antigravity, or any MCP client over stdio JSON-RPC 2.0:
+`faro mcp` runs a zero-network stdio JSON-RPC 2.0 MCP server (`protocolVersion: "2024-11-05"`) that works across **zero, one, or multiple open repositories** — and starts cleanly even when a repo has no `faro.toml` yet.
+
+### 1. Register `faro` Once (Recommended — Global Multi-Repo Setup)
+
+**Antigravity / Cursor / Claude Desktop / Windsurf (JSON config):**
 
 ```json
 {
   "mcpServers": {
     "faro": {
       "command": "/absolute/path/to/faro/target/release/faro",
-      "args": ["mcp", "/absolute/path/to/your-catalog"]
+      "args": ["mcp"]
     }
   }
 }
 ```
 
-Exposes 4 token-budgeted tools with byte-identical CLI parity:
-- **`faro_slice`** — Token-budgeted architectural slice (`full` or `@boundary`)
-- **`faro_what_if`** — Stateless speculative op-line verification and 3-way variant comparison
-- **`faro_propose`** — Governed pending proposals with compare-and-swap (`base_digest`)
-- **`faro_packet`** — Exports `blueprint` (recommended), `checklist`, `work_package`, `scenarios`, or Postgres `ddl`
+**Claude Code (CLI):**
+
+```bash
+claude mcp add faro -- /absolute/path/to/faro/target/release/faro mcp
+```
+
+IDEs that implement MCP `roots/list` automatically share your open workspace folders with `faro mcp` (including live updates via `notifications/roots/list_changed`).
+
+### 2. Optional Startup Flags (`--root`, Single Catalog, `--max-sessions`)
+
+For MCP clients that do not advertise workspace `roots`, or when you want to pin explicit directories:
+
+```bash
+# Multi-root allowlist (repeatable --root)
+./target/release/faro mcp --root /abs/path/to/payments-api --root /abs/path/to/orders-svc
+
+# Single catalog directory (or subdirectory inside a catalog)
+./target/release/faro mcp /abs/path/to/your-catalog
+
+# Optional: override LRU cached catalog limit (default: 16)
+./target/release/faro mcp --root /abs/path/to/monorepo --max-sessions 32
+```
+
+### 3. The 6 Exposed MCP Tools
+
+| Tool | Purpose |
+| :--- | :--- |
+| **`faro_guide`** | Version-locked, token-budgeted guide to `.faro` (`overview`, `syntax`, `semantics`, `std`, `ops`, `reverse_engineer`, `examples`, `mcp`). Works even before any `faro.toml` exists. CLI mirror: `faro guide [topic]`. |
+| **`faro_catalogs`** | Lists open workspace roots and discovered `faro.toml` catalogs (with onboarding hints for repos without `.faro` specs yet). |
+| **`faro_slice`** | Token-budgeted architectural slice (`full` or `@boundary`) returning `base` digest and local IDs. |
+| **`faro_what_if`** | Stateless speculative dry-run of 0–3 op-line patch variants, or **empty-ops audit mode** (omitting ops automatically returns all findings, `line:col` parse/lex diagnostics, and optional `check_vacuity: true`). |
+| **`faro_propose`** | Governed write path: validates `base` digest CAS and op-lines, re-verifies, and persists a pending proposal under `.faro/proposals/` for human `faro proposal approve`. |
+| **`faro_packet`** | Exports `blueprint` (recommended), `checklist`, `work_package`, `scenarios`, or Postgres `ddl`. |
+
+### 4. Common Agent Workflows
+
+- **Reverse-engineer an existing codebase into `.faro` (no `faro.toml` yet):**
+  1. Agent calls `faro_guide(topic: "reverse_engineer")` and `faro_guide(topic: "examples")` to learn `.faro` syntax, verification semantics, and code-to-spec mapping.
+  2. Agent writes `faro.toml` + `.faro/<namespace>.faro` in the target repo.
+  3. Agent validates immediately via `faro_what_if(catalog: "/abs/path/to/repo", depth: "prove", check_vacuity: true)` (or CLI `faro prove --vacuity`).
+- **Work across multiple repositories in one IDE session:**
+  - Call `faro_catalogs` to see all discovered catalogs across your open roots.
+  - Pass `"catalog": "/abs/path/to/repo"` (or any file/subdirectory inside that repo) on `faro_slice`, `faro_what_if`, `faro_propose`, or `faro_packet`. If only one catalog exists, `catalog` can be omitted; if multiple exist, omitting `catalog` safely returns `E_AMBIGUOUS_CATALOG` listing all candidates.
+
+### 5. CLI Quick Reference for Guide & Audit
+
+```bash
+./target/release/faro guide                          # Overview + topic index
+./target/release/faro guide reverse_engineer         # Code-to-.faro modeling guide
+./target/release/faro guide syntax --format json     # Machine-readable cheat sheet
+./target/release/faro what-if examples/faro-self --vacuity
+```
 
 ---
 

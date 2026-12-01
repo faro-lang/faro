@@ -5,6 +5,7 @@ pub mod mcp;
 
 mod cmd_bench;
 mod cmd_core;
+mod cmd_guide;
 mod cmd_proposal;
 mod cmd_query;
 mod cmd_render;
@@ -16,6 +17,7 @@ use faro_engine::query::OutputFormat;
 
 use cmd_bench::run_bench_cmd;
 use cmd_core::{run_check, run_expand, run_fmt, run_parse, run_prove};
+use cmd_guide::run_guide_cmd;
 use cmd_proposal::run_proposal_cmd;
 use cmd_query::{run_mcp_cmd, run_packet_cmd, run_propose_cmd, run_slice_cmd, run_what_if_cmd};
 use cmd_render::run_render_cmd;
@@ -54,6 +56,7 @@ where
         Some("proposal") => run_proposal_cmd(&collected[1..], stdout, stderr),
         Some("packet") => run_packet_cmd(&collected[1..], stdout, stderr),
         Some("render") => run_render_cmd(&collected[1..], stdout, stderr),
+        Some("guide") => run_guide_cmd(&collected[1..], stdout, stderr),
         Some("mcp") => run_mcp_cmd(&collected[1..], stdout, stderr),
         Some("bench") => run_bench_cmd(&collected[1..], stdout, stderr),
         Some(unknown) => {
@@ -114,7 +117,11 @@ fn print_help<W: Write>(out: &mut W) {
     );
     let _ = writeln!(
         out,
-        "  mcp [catalog_dir]              Start stdio JSON-RPC 2.0 MCP server"
+        "  guide [topic] [flags]          Print version-locked .faro language & workflow guide"
+    );
+    let _ = writeln!(
+        out,
+        "  mcp [dir] [--root <dir>]...    Start stdio JSON-RPC 2.0 MCP server (multi-root)"
     );
     let _ = writeln!(
         out,
@@ -574,7 +581,7 @@ mod tests {
             .and_then(|v| v.get("tools"))
             .and_then(json::JsonValue::as_array)
             .expect("tools array");
-        assert_eq!(tools.len(), 4);
+        assert_eq!(tools.len(), 6);
         let r5 = json::parse_json(&out_lines[4]).expect("what_if reply");
         let content_txt = r5
             .get("result")
@@ -1389,7 +1396,7 @@ mod tests {
         let base7 = short_digest(&cat.semantic_digest());
         let mut session = WorkbenchSession::new(cat);
 
-        // tools/list returns all 4 v0.1 tools
+        // tools/list returns all 6 MCP tools
         let list_reply = mcp::handle_jsonrpc_line(
             &mut session,
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
@@ -1400,7 +1407,7 @@ mod tests {
             .and_then(|r| r.get("tools"))
             .and_then(json::JsonValue::as_array)
             .expect("tools array");
-        assert_eq!(tools.len(), 4);
+        assert_eq!(tools.len(), 6);
 
         // faro_what_if -> extract evidence ID -> faro_propose -> approve -> faro_packet
         let wi_req = format!(

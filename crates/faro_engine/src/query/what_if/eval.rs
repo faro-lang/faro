@@ -7,7 +7,7 @@ use crate::check::e0_resolve::{self, ResolvedCatalog, collect_flow_steps};
 use crate::check::e2_interval::E2Report;
 use crate::check::e2_smt::SmtReport;
 use crate::check::e3::{ProofOptions, VerdictStatus};
-use crate::diag::{Diagnostic, Severity};
+use crate::diag::{Diagnostic, Severity, SourceMap};
 use crate::expand::{ExpandedCatalog, OriginSpan};
 use crate::query::patch::{PatchError, apply_ops};
 use crate::query::sensitivity::{
@@ -116,7 +116,8 @@ pub(super) fn evaluate_variant_core(
     }
 
     let digest_after = scratch.semantic_digest();
-    let mut verification = run_verification(&scratch, req.depth, req.max_states);
+    let mut verification =
+        run_verification_with_vacuity(&scratch, req.depth, req.max_states, req.check_vacuity);
     let mut suppressed_unwired = lifted_fqns.clone();
     suppressed_unwired.extend(collateral_fqns.iter().cloned());
     verification.diagnostics =
@@ -128,12 +129,14 @@ pub(super) fn evaluate_variant_core(
         removed: base.cycles.difference(&new_cycles).cloned().collect(),
     };
 
-    let (mut findings, preexisting_count, block_count, warn_count, locks_over_io) = build_findings(
-        &verification.diagnostics,
-        base.diag_keys,
-        &verification.cex_map,
-        req.include_preexisting,
-    );
+    let (mut findings, preexisting_count, block_count, warn_count, locks_over_io) =
+        build_findings_with_maps(
+            &verification.diagnostics,
+            base.diag_keys,
+            &verification.cex_map,
+            req.include_preexisting,
+            Some(&scratch.diagnostic_source_maps),
+        );
 
     let exp_resolved = e0_resolve::resolve_catalog(&verification.expanded.catalog);
     let mut var_sites = collect_wired_assumption_sites(
@@ -682,11 +685,21 @@ pub(super) fn extract_unknown_reason_tag(msg: &str) -> &str {
 }
 
 /// Runs `check_catalog` (`Impact`) or full `E0`–`E3` verification (`Prove`) on `catalog`.
-#[allow(clippy::too_many_lines)]
 pub fn run_verification(
     catalog: &Catalog,
     depth: WhatIfDepth,
     max_states: usize,
+) -> VerificationOutput {
+    run_verification_with_vacuity(catalog, depth, max_states, false)
+}
+
+/// Runs `check_catalog` (`Impact`) or full `E0`–`E3` verification (`Prove`) with optional vacuity.
+#[allow(clippy::too_many_lines)]
+pub fn run_verification_with_vacuity(
+    catalog: &Catalog,
+    depth: WhatIfDepth,
+    max_states: usize,
+    check_vacuity: bool,
 ) -> VerificationOutput {
     match depth {
         WhatIfDepth::Impact => {
@@ -726,7 +739,7 @@ pub fn run_verification(
                 ProofOptions {
                     max_states,
                     max_trace_steps: 8,
-                    check_vacuity: false,
+                    check_vacuity,
                     exhaustive_reachability: false,
                     ..ProofOptions::default()
                 },
@@ -831,6 +844,16 @@ pub fn build_findings(
     cex_map: &BTreeMap<String, Vec<String>>,
     include_preexisting: bool,
 ) -> (Vec<WhatIfFinding>, usize, usize, usize, usize) {
+    build_findings_with_maps(diags, base_keys, cex_map, include_preexisting, None)
+}
+
+pub fn build_findings_with_maps(
+    diags: &[(String, Diagnostic)],
+    base_keys: &BTreeMap<String, usize>,
+    cex_map: &BTreeMap<String, Vec<String>>,
+    include_preexisting: bool,
+    source_maps: Option<&BTreeMap<String, SourceMap>>,
+) -> (Vec<WhatIfFinding>, usize, usize, usize, usize) {
     let mut raw = Vec::new();
     let mut preexisting = 0usize;
     let mut block_count = 0usize;
@@ -869,7 +892,15 @@ pub fn build_findings(
             }
         };
         let cex = cex_map.get(&d.message).cloned().unwrap_or_default();
-        raw.push((sev, d.code, path.clone(), d.message.clone(), is_new, cex));
+        let loc = if (d.code == "E_PARSE" || d.code.starts_with("E_LEX_"))
+            && let Some(sm) = source_maps.and_then(|m| m.get(path.as_str()))
+        {
+            let lc = sm.line_col(d.span.start);
+            format!("{path}:{}:{}", lc.line, lc.col)
+        } else {
+            path.clone()
+        };
+        raw.push((sev, d.code, loc, d.message.clone(), is_new, cex));
     }
 
     raw.sort_by(|a, b| {

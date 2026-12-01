@@ -1,12 +1,13 @@
 //! Agent workbench CLI subcommands (`slice`, `what-if`, `propose`, `packet`, `mcp`).
 
-use std::io::{self, Write};
-use std::path::Path;
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use faro_engine::catalog::Catalog;
 use faro_engine::query::WorkbenchSession;
 use faro_engine::query::packet::{PacketFormat, PacketRequest};
+use faro_engine::query::pool::{PoolConfig, WorkbenchPool};
 use faro_engine::query::propose::{ApprovalMode, ProposalEvidence, ProposeRequest};
 use faro_engine::query::slice::{SliceRequest, SliceView};
 use faro_engine::query::what_if::{CheckRepairsMode, WhatIfDepth, WhatIfRequest};
@@ -224,6 +225,10 @@ pub fn run_what_if_cmd<Out: Write, Err: Write>(
                 req.include_preexisting = true;
                 Ok(1)
             }
+            "--vacuity" => {
+                req.check_vacuity = true;
+                Ok(1)
+            }
             "--format" => take_flag_value(args, i, "--format").and_then(|v| {
                 req.format = parse_output_format(v)?;
                 Ok(2)
@@ -246,6 +251,9 @@ pub fn run_what_if_cmd<Out: Write, Err: Write>(
                 return ExitCode::FAILURE;
             }
         }
+    }
+    if req.is_empty_audit() {
+        req.include_preexisting = true;
     }
     let catalog = match Catalog::load(Path::new(dir)) {
         Ok(c) => c,
@@ -276,40 +284,102 @@ pub fn run_what_if_cmd<Out: Write, Err: Write>(
     }
 }
 
-/// Runs `faro mcp`, serving the stdio JSON-RPC 2.0 MCP workbench server.
+/// Runs `faro mcp`, serving the stdio JSON-RPC 2.0 MCP workbench server across zero, one, or
+/// multiple workspace roots.
 pub fn run_mcp_cmd<Out: Write, Err: Write>(
     args: &[String],
     stdout: &mut Out,
     stderr: &mut Err,
 ) -> ExitCode {
-    let mut dir = ".";
-    let mut dir_set = false;
-    for arg in args {
-        if arg.starts_with('-') {
-            let _ = writeln!(stderr, "error: unknown flag `{arg}` for `faro mcp`");
-            return ExitCode::FAILURE;
-        }
-        if dir_set {
-            let _ = writeln!(
-                stderr,
-                "error: unexpected positional argument `{arg}` for `faro mcp`"
-            );
-            return ExitCode::FAILURE;
-        }
-        dir = arg.as_str();
-        dir_set = true;
-    }
-    let catalog = match Catalog::load(Path::new(dir)) {
+    let stdin = io::stdin();
+    run_mcp_cmd_with_reader(args, stdin.lock(), stdout, stderr)
+}
+
+pub fn run_mcp_cmd_with_reader<R: BufRead, Out: Write, Err: Write>(
+    args: &[String],
+    reader: R,
+    stdout: &mut Out,
+    stderr: &mut Err,
+) -> ExitCode {
+    let config = match parse_mcp_pool_config(args) {
         Ok(c) => c,
         Err(msg) => {
             let _ = writeln!(stderr, "error: {msg}");
             return ExitCode::FAILURE;
         }
     };
-    let mut session = WorkbenchSession::new(catalog);
-    let stdin = io::stdin();
-    mcp::serve_mcp(&mut session, stdin.lock(), stdout);
+    let mut pool = WorkbenchPool::new(&config);
+    mcp::serve_mcp_pool(&mut pool, reader, stdout);
     ExitCode::SUCCESS
+}
+
+fn parse_mcp_pool_config(args: &[String]) -> Result<PoolConfig, String> {
+    let mut config = PoolConfig::default();
+    let mut positional: Option<&str> = None;
+    let mut raw_roots: Vec<PathBuf> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let step = match args[i].as_str() {
+            "--root" => {
+                let val = take_flag_value(args, i, "--root")?;
+                raw_roots.push(PathBuf::from(val));
+                2
+            }
+            "--max-sessions" => {
+                let val = take_flag_value(args, i, "--max-sessions")?;
+                let n: usize = val.parse().ok().filter(|&n| n >= 1).ok_or_else(|| {
+                    format!("invalid `--max-sessions` value `{val}` (expected >= 1)")
+                })?;
+                config.max_sessions = n;
+                2
+            }
+            other if !other.starts_with('-') => {
+                if positional.is_some() {
+                    return Err(format!(
+                        "unexpected positional argument `{other}` for `faro mcp`"
+                    ));
+                }
+                positional = Some(other);
+                1
+            }
+            unknown => return Err(format!("unknown flag `{unknown}` for `faro mcp`")),
+        };
+        i += step;
+    }
+
+    if let Some(dir_str) = positional {
+        let dir_path = Path::new(dir_str);
+        if !dir_path.exists() {
+            return Err(format!("catalog path `{dir_str}` does not exist"));
+        }
+        let canon = std::fs::canonicalize(dir_path)
+            .map_err(|e| format!("failed to resolve `{dir_str}`: {e}"))?;
+        // Preserve backwards compatibility for `faro mcp <catalog_dir>` and `faro mcp <subdir>`
+        // inside an existing catalog: treat the resolved manifest directory as the default
+        // catalog so omitted `catalog` arguments do not fail on deep repository trees.
+        if let Ok(found) = Catalog::find_dir(&canon) {
+            let canon_cat = std::fs::canonicalize(&found).unwrap_or(found);
+            config.default_catalog = Some(canon_cat.clone());
+            config.cli_roots.push(canon_cat);
+        } else {
+            if !canon.is_dir() {
+                return Err(format!("catalog path `{dir_str}` is not a directory"));
+            }
+            config.cli_roots.push(canon);
+        }
+    }
+
+    for root in raw_roots {
+        if !root.exists() {
+            return Err(format!("root path `{}` does not exist", root.display()));
+        }
+        if !root.is_dir() {
+            return Err(format!("root path `{}` is not a directory", root.display()));
+        }
+        config.cli_roots.push(root);
+    }
+
+    Ok(config)
 }
 
 /// Runs `faro propose`, persisting a governed proposal artifact under `base_digest` CAS.
@@ -536,5 +606,72 @@ pub fn run_packet_cmd<Out: Write, Err: Write>(
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json::{JsonValue, parse_json};
+
+    #[test]
+    fn positional_mcp_catalog_survives_deep_repository_dirs() {
+        let dir = std::env::temp_dir().join(format!("faro_cli_pos_deep_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".faro/app")).expect("create .faro");
+        std::fs::create_dir_all(dir.join("src/a/b/c/d/e/f/g/h")).expect("create deep dirs");
+        std::fs::write(
+            dir.join("faro.toml"),
+            "[catalog]\nname = \"deep_repo\"\nfaro = \"0.1\"\nroot = \".faro\"\n\n[libs]\nstd = \"0.1\"\n",
+        )
+        .expect("write faro.toml");
+        std::fs::write(
+            dir.join(".faro/app/api.faro"),
+            "faro 0.1\nnamespace App::Api\ndescription \"Deep repo catalog.\"\n\npub component api {\n  pub port ping() -> Unit\n    effects [pure]\n    atomic none\n  {\n    description \"Ping.\"\n  }\n}\n",
+        )
+        .expect("write faro");
+
+        let input = [
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"faro_slice","arguments":{}}}"#,
+        ]
+        .join("\n");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_mcp_cmd_with_reader(
+            &[dir.to_string_lossy().into_owned()],
+            io::Cursor::new(input.as_bytes()),
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, ExitCode::SUCCESS);
+        assert!(
+            err.is_empty(),
+            "unexpected stderr: {}",
+            String::from_utf8_lossy(&err)
+        );
+        let replies: Vec<JsonValue> = String::from_utf8(out)
+            .expect("utf8")
+            .lines()
+            .map(|l| parse_json(l).expect("json"))
+            .collect();
+        assert_eq!(replies.len(), 2);
+        let is_err = replies[1]
+            .get("result")
+            .and_then(|r| r.get("isError"))
+            .and_then(JsonValue::as_bool)
+            .unwrap_or(false);
+        assert!(!is_err, "unexpected tool error: {:?}", replies[1]);
+        let text = replies[1]
+            .get("result")
+            .and_then(|r| r.get("content"))
+            .and_then(JsonValue::as_array)
+            .and_then(|a| a.first())
+            .and_then(|c| c.get("text"))
+            .and_then(JsonValue::as_str)
+            .expect("text");
+        assert!(text.contains("App::Api"), "got: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
