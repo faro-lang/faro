@@ -1,6 +1,7 @@
 //! Multi-file `.faro` catalog discovery (`faro.toml`), file↔namespace validation, and semantic digest.
 
 mod discover;
+mod overlay;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -16,6 +17,7 @@ use crate::syntax::ast::{
 
 pub(crate) use discover::inspect_manifest_dir;
 pub use discover::{CatalogDiscovery, CatalogResolveError, DiscoveredCatalog};
+pub use overlay::{CachedDiskEntry, normalize_existing_ancestor};
 
 /// Parsed `faro.toml` catalog manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,8 +48,12 @@ pub struct Catalog {
     pub root_dir: PathBuf,
     pub files: BTreeMap<String, CatalogFile>,
     pub diagnostics: Vec<(String, Diagnostic)>,
-    /// Source maps retained for files carrying parse/lex diagnostics (even when AST parsing yields `None`).
+    /// Source maps retained for files carrying load/parse diagnostics (even when not inserted into `files`).
     pub(crate) diagnostic_source_maps: BTreeMap<String, SourceMap>,
+    /// Source text retained for files carrying load/parse diagnostics (needed for UTF-16 range conversion).
+    pub(crate) diagnostic_sources: BTreeMap<String, String>,
+    /// Absolute file paths retained for files carrying load/parse diagnostics.
+    pub(crate) diagnostic_abs_paths: BTreeMap<String, PathBuf>,
 }
 
 impl Catalog {
@@ -76,6 +82,7 @@ impl Catalog {
     ///
     /// Returns an error message if `faro.toml` cannot be found, read, or parsed, or if
     /// `manifest.root` does not exist or escapes `catalog_dir`.
+    #[allow(clippy::too_many_lines)]
     pub fn load(start_dir: &Path) -> Result<Self, String> {
         let catalog_dir = find_catalog_dir(start_dir)?;
         let manifest_path = catalog_dir.join("faro.toml");
@@ -101,6 +108,8 @@ impl Catalog {
         let mut files: BTreeMap<String, CatalogFile> = BTreeMap::new();
         let mut diagnostics = Vec::new();
         let mut diagnostic_source_maps: BTreeMap<String, SourceMap> = BTreeMap::new();
+        let mut diagnostic_sources: BTreeMap<String, String> = BTreeMap::new();
+        let mut diagnostic_abs_paths: BTreeMap<String, PathBuf> = BTreeMap::new();
 
         for abs_path in paths {
             let rel = abs_path
@@ -116,18 +125,22 @@ impl Catalog {
                 .map_err(|e| format!("failed to read {}: {e}", abs_path.display()))?;
             let source_map = SourceMap::new(&source);
             let parsed = syntax::parse_file(&source);
-            if !parsed.diagnostics.is_empty() {
-                diagnostic_source_maps.insert(rel_path.clone(), source_map.clone());
-            }
+            let mut had_diag = !parsed.diagnostics.is_empty();
             for diag in parsed.diagnostics {
                 diagnostics.push((rel_path.clone(), diag));
             }
             let Some(file) = parsed.value else {
+                if had_diag {
+                    diagnostic_source_maps.insert(rel_path.clone(), source_map);
+                    diagnostic_sources.insert(rel_path.clone(), source);
+                    diagnostic_abs_paths.insert(rel_path, abs_path);
+                }
                 continue;
             };
             let namespace = file.namespace.segments.join("::");
 
             if !namespace_matches_path(&file.namespace.segments, &rel_path) {
+                had_diag = true;
                 diagnostics.push((
                     rel_path.clone(),
                     Diagnostic::error(
@@ -139,8 +152,11 @@ impl Catalog {
             }
 
             if let Some(existing) = files.get(&namespace) {
+                diagnostic_source_maps.insert(rel_path.clone(), source_map);
+                diagnostic_sources.insert(rel_path.clone(), source);
+                diagnostic_abs_paths.insert(rel_path.clone(), abs_path);
                 diagnostics.push((
-                    rel_path.clone(),
+                    rel_path,
                     Diagnostic::error(
                         "E_DUPLICATE_NAMESPACE",
                         Span::new(0, 0),
@@ -151,6 +167,12 @@ impl Catalog {
                     ),
                 ));
                 continue;
+            }
+
+            if had_diag {
+                diagnostic_source_maps.insert(rel_path.clone(), source_map.clone());
+                diagnostic_sources.insert(rel_path.clone(), source.clone());
+                diagnostic_abs_paths.insert(rel_path.clone(), abs_path.clone());
             }
 
             files.insert(
@@ -173,6 +195,8 @@ impl Catalog {
             files,
             diagnostics,
             diagnostic_source_maps,
+            diagnostic_sources,
+            diagnostic_abs_paths,
         })
     }
 
@@ -182,20 +206,26 @@ impl Catalog {
         let mut files: BTreeMap<String, CatalogFile> = BTreeMap::new();
         let mut diagnostics = Vec::new();
         let mut diagnostic_source_maps: BTreeMap<String, SourceMap> = BTreeMap::new();
+        let mut diagnostic_sources: BTreeMap<String, String> = BTreeMap::new();
+        let mut diagnostic_abs_paths: BTreeMap<String, PathBuf> = BTreeMap::new();
         for &(rel_path, source) in sources {
             let source_map = SourceMap::new(source);
             let parsed = syntax::parse_file(source);
-            if !parsed.diagnostics.is_empty() {
-                diagnostic_source_maps.insert(rel_path.to_owned(), source_map.clone());
-            }
+            let mut had_diag = !parsed.diagnostics.is_empty();
             for diag in parsed.diagnostics {
                 diagnostics.push((rel_path.to_owned(), diag));
             }
             let Some(file) = parsed.value else {
+                if had_diag {
+                    diagnostic_source_maps.insert(rel_path.to_owned(), source_map);
+                    diagnostic_sources.insert(rel_path.to_owned(), source.to_owned());
+                    diagnostic_abs_paths.insert(rel_path.to_owned(), PathBuf::from(rel_path));
+                }
                 continue;
             };
             let namespace = file.namespace.segments.join("::");
             if !namespace_matches_path(&file.namespace.segments, rel_path) {
+                had_diag = true;
                 diagnostics.push((
                     rel_path.to_owned(),
                     Diagnostic::error(
@@ -206,6 +236,9 @@ impl Catalog {
                 ));
             }
             if files.contains_key(&namespace) {
+                diagnostic_source_maps.insert(rel_path.to_owned(), source_map);
+                diagnostic_sources.insert(rel_path.to_owned(), source.to_owned());
+                diagnostic_abs_paths.insert(rel_path.to_owned(), PathBuf::from(rel_path));
                 diagnostics.push((
                     rel_path.to_owned(),
                     Diagnostic::error(
@@ -215,6 +248,11 @@ impl Catalog {
                     ),
                 ));
                 continue;
+            }
+            if had_diag {
+                diagnostic_source_maps.insert(rel_path.to_owned(), source_map.clone());
+                diagnostic_sources.insert(rel_path.to_owned(), source.to_owned());
+                diagnostic_abs_paths.insert(rel_path.to_owned(), PathBuf::from(rel_path));
             }
             files.insert(
                 namespace.clone(),
@@ -241,6 +279,8 @@ impl Catalog {
             files,
             diagnostics,
             diagnostic_source_maps,
+            diagnostic_sources,
+            diagnostic_abs_paths,
         }
     }
 
@@ -483,7 +523,14 @@ pub(crate) fn strip_non_semantic(file: &File) -> File {
         entry.comments.clear();
         match &mut entry.kind {
             TopEntryKind::Datastore(d) => d.description = None,
-            TopEntryKind::Schema(s) => s.description = None,
+            TopEntryKind::Schema(s) => {
+                s.description = None;
+                for m in &mut s.members {
+                    if let crate::syntax::ast::SchemaMember::Column(col) = m {
+                        col.span = Span::default();
+                    }
+                }
+            }
             TopEntryKind::Type(t) => t.description = None,
             TopEntryKind::SpecFn(s) => s.description = None,
             TopEntryKind::Lock(d) | TopEntryKind::Obligation(d) | TopEntryKind::Source(d) => {
@@ -503,10 +550,12 @@ pub(crate) fn strip_non_semantic(file: &File) -> File {
             TopEntryKind::Assumptions(items) => {
                 for a in items {
                     a.text.clear();
+                    a.span = Span::default();
                 }
             }
             TopEntryKind::Assumption(a) => {
                 a.text.clear();
+                a.span = Span::default();
             }
             TopEntryKind::Use(_) | TopEntryKind::Import(_) => {}
         }
@@ -518,6 +567,7 @@ fn strip_component(comp: &mut ComponentDecl) {
     comp.description = None;
     for m in &mut comp.members {
         m.comments.clear();
+        m.span = Span::default();
         match &mut m.kind {
             CompMemberKind::Port(p) => {
                 if let Some(items) = &mut p.tail.body {

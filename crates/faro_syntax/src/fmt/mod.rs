@@ -14,15 +14,15 @@ use crate::syntax::token::Comment;
 mod render;
 
 use render::{
-    port_clause_rank, render_attr, render_attr_item, render_attr_val, render_call_arg,
-    render_field_path, render_import_spec, render_inv_scope, render_literal, render_lock_span,
-    render_param, render_params, render_paths, render_pattern_call, render_port_clause,
-    render_step_outcome, render_step_target, render_variant_obls, render_vis_prefix,
+    port_clause_rank, render_attr_item, render_attr_val, render_call_arg, render_import_spec,
+    render_inv_scope, render_literal, render_lock_span, render_param, render_paths,
+    render_pattern_call, render_step_outcome, render_step_target, render_variant_obls,
     render_wildcard,
 };
 pub use render::{
-    render_attr_items, render_expr, render_inv_scope as render_inv_scope_summary, render_path,
-    render_ref, render_transition, render_type_expr,
+    render_attr, render_attr_items, render_expr, render_field_path,
+    render_inv_scope as render_inv_scope_summary, render_params, render_path, render_port_clause,
+    render_ref, render_transition, render_type_expr, render_vis_prefix,
 };
 
 const MAX_WIDTH: usize = 100;

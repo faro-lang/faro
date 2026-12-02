@@ -188,7 +188,10 @@ pub fn collect_structural_items(
                                         "column".to_owned(),
                                         format!("{ns}::{}.{}", s.name, col.name),
                                     ),
-                                    format!("{col:?}"),
+                                    format!(
+                                        "{}:{:?}:{:?}:{:?}",
+                                        col.name, col.ty, col.default, col.attrs
+                                    ),
                                 );
                             }
                             SchemaMember::TableKey { kind, columns } => {
@@ -352,14 +355,14 @@ pub fn collect_structural_items(
                 TopEntryKind::Assumption(a) => {
                     out.insert(
                         ("assumption".to_owned(), format!("{ns}::{}", a.name)),
-                        format!("{meta:?}:{a:?}"),
+                        format!("{meta:?}:{:?}:{}:{}", a.vis, a.name, a.text),
                     );
                 }
                 TopEntryKind::Assumptions(list) => {
                     for a in list {
                         out.insert(
                             ("assumption".to_owned(), format!("{ns}::{}", a.name)),
-                            format!("{meta:?}:{a:?}"),
+                            format!("{meta:?}:{:?}:{}:{}", a.vis, a.name, a.text),
                         );
                     }
                 }

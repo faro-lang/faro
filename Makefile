@@ -4,7 +4,7 @@ COVERAGE_MIN := 90
 COVERAGE_IGNORE := crates/faro_cli/src/main\.rs
 DOCS_PORT ?= 9098
 
-.PHONY: help build build-release check fmt fmt-check lint test coverage bench ci verify-gates verify-determinism verify-eval docs docs-serve clean
+.PHONY: help build build-release check fmt fmt-check lint test coverage bench ci verify-gates verify-determinism verify-eval docs docs-serve jetbrains-plugin clean
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -70,6 +70,17 @@ docs-serve: build ## Verify snippets and serve Faro Learn locally at http://loca
 	python3 -B learn/scripts/verify_snippets.py --faro-bin target/debug/faro
 	@if [ ! -d learn/node_modules ]; then pnpm --dir learn install --frozen-lockfile; fi
 	ASTRO_TELEMETRY_DISABLED=1 pnpm --dir learn exec astro dev --port $(DOCS_PORT) --host 127.0.0.1
+
+jetbrains-plugin: ## Build and test the JetBrains Rider plugin (uses Rider JBR or JAVA_HOME)
+	@java_home="$${JAVA_HOME:-}"; \
+	if [ -z "$$java_home" ] && [ -d "/Applications/Rider.app/Contents/jbr/Contents/Home" ]; then \
+		java_home="/Applications/Rider.app/Contents/jbr/Contents/Home"; \
+	fi; \
+	if [ -n "$$java_home" ]; then \
+		JAVA_HOME="$$java_home" PATH="$$java_home/bin:$$PATH" ./editors/jetbrains/gradlew -p editors/jetbrains test buildPlugin; \
+	else \
+		./editors/jetbrains/gradlew -p editors/jetbrains test buildPlugin; \
+	fi
 
 clean: ## Remove Cargo build, coverage, and Learn site build artifacts
 	env -u CARGO_TARGET_DIR cargo clean

@@ -98,6 +98,7 @@ pub struct AssumptionEntry {
     pub vis: Option<Visibility>,
     pub name: String,
     pub text: String,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,6 +139,7 @@ pub struct ColumnDecl {
     pub ty: TypeExpr,
     pub default: Option<Literal>,
     pub attrs: Vec<ColAttr>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,6 +293,7 @@ pub struct CompMember {
     pub attrs: Vec<Attr>,
     pub vis: Option<Visibility>,
     pub kind: CompMemberKind,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

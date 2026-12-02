@@ -8,6 +8,7 @@ pub use faro_syntax::{
 pub mod catalog;
 pub mod check;
 pub mod expand;
+pub mod ide;
 pub mod json;
 pub mod query;
 

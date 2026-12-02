@@ -427,7 +427,7 @@ pub fn short_digest(digest: &str) -> String {
 /// Stat-only metadata fingerprint entry for a catalog file (includes inode & ctime on Unix so
 /// equal-length atomic renames within the same mtime tick still bust the fingerprint).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct DiskFileStat {
+pub(crate) struct DiskFileStat {
     modified: Option<SystemTime>,
     len: u64,
     inode: u64,
@@ -705,7 +705,7 @@ impl WorkbenchSession {
     }
 }
 
-fn collect_disk_fingerprint(
+pub(crate) fn collect_disk_fingerprint(
     catalog_dir: &Path,
     root_dir: &Path,
 ) -> BTreeMap<PathBuf, DiskFileStat> {

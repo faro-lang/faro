@@ -1,7 +1,9 @@
 //! Thin CLI and MCP host adapter over [`faro_engine`].
 
 pub use faro_engine::json;
+pub mod lsp;
 pub mod mcp;
+pub mod uri;
 
 mod cmd_bench;
 mod cmd_core;
@@ -58,6 +60,7 @@ where
         Some("render") => run_render_cmd(&collected[1..], stdout, stderr),
         Some("guide") => run_guide_cmd(&collected[1..], stdout, stderr),
         Some("mcp") => run_mcp_cmd(&collected[1..], stdout, stderr),
+        Some("lsp") => lsp::run_lsp_cmd(&collected[1..], stdout, stderr),
         Some("bench") => run_bench_cmd(&collected[1..], stdout, stderr),
         Some(unknown) => {
             let _ = writeln!(stderr, "error: unknown command '{unknown}'");
@@ -122,6 +125,10 @@ fn print_help<W: Write>(out: &mut W) {
     let _ = writeln!(
         out,
         "  mcp [dir] [--root <dir>]...    Start stdio JSON-RPC 2.0 MCP server (multi-root)"
+    );
+    let _ = writeln!(
+        out,
+        "  lsp [--stdio]                  Start stdio LSP 3.17 language server for IDEs"
     );
     let _ = writeln!(
         out,

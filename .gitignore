@@ -17,6 +17,11 @@ learn/node_modules/
 learn/.astro/
 learn/_site/
 
+# JetBrains Rider plugin Gradle build caches & outputs
+editors/jetbrains/.gradle/
+editors/jetbrains/.intellijPlatform/
+editors/jetbrains/build/
+
 # Python caches
 __pycache__/
 **/__pycache__/

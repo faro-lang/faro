@@ -1,0 +1,28 @@
+<idea-plugin>
+    <id>dev.farolang.jetbrains</id>
+    <name>Faro</name>
+    <vendor url="https://faro-lang.github.io/faro/">Faro</vendor>
+    <description><![CDATA[
+        Language support for <code>.faro</code> architecture, schema, contract, and flow specifications:
+        syntax highlighting via TextMate, semantic tokens, context-aware completion, live E0–E2a diagnostics,
+        hover documentation, Go-to-Definition, formatting, and Structure View (Rider 2025.3+) powered by
+        <code>faro lsp</code>.
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>org.jetbrains.plugins.textmate</depends>
+    <depends optional="true" config-file="faro-lsp.xml">com.intellij.modules.lsp</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <textmate.bundleProvider
+            implementation="dev.farolang.jetbrains.textmate.FaroTextMateBundleProvider"/>
+        <applicationService
+            serviceImplementation="dev.farolang.jetbrains.settings.FaroSettingsState"/>
+        <applicationConfigurable
+            parentId="tools"
+            instance="dev.farolang.jetbrains.settings.FaroSettingsConfigurable"
+            id="dev.farolang.jetbrains.settings"
+            displayName="Faro"/>
+        <notificationGroup id="Faro" displayType="BALLOON"/>
+    </extensions>
+</idea-plugin>

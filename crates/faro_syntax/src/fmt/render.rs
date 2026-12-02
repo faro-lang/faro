@@ -21,7 +21,9 @@ pub(super) const fn port_clause_rank(clause: &PortClause) -> u8 {
     }
 }
 
-pub(super) fn render_vis_prefix(vis: Option<&Visibility>) -> String {
+/// Renders an optional declaration visibility prefix (e.g. `"pub "`, `"internal "`).
+#[must_use]
+pub fn render_vis_prefix(vis: Option<&Visibility>) -> String {
     match vis {
         None => String::new(),
         Some(Visibility::Internal) => "internal ".to_owned(),
@@ -40,7 +42,9 @@ pub(super) fn render_paths(paths: &[Path]) -> String {
     paths.iter().map(render_path).collect::<Vec<_>>().join(", ")
 }
 
-pub(super) fn render_field_path(fp: &FieldPath) -> String {
+/// Renders a dotted field path (`Path.field1.field2`).
+#[must_use]
+pub fn render_field_path(fp: &FieldPath) -> String {
     let mut s = render_path(&fp.path);
     for f in &fp.fields {
         s.push('.');
@@ -171,7 +175,9 @@ pub(super) fn render_range(r: &RangeSpec) -> String {
     }
 }
 
-pub(super) fn render_params(params: &[Param]) -> String {
+/// Renders a comma-separated port or `spec fn` parameter list.
+#[must_use]
+pub fn render_params(params: &[Param]) -> String {
     params
         .iter()
         .map(render_param)
@@ -201,7 +207,9 @@ pub fn render_inv_scope(scope: &InvScope) -> String {
     }
 }
 
-pub(super) fn render_port_clause(clause: &PortClause) -> String {
+/// Renders a single port clause (`fails`, `env`, `effects`, `atomic`, or `idempotent`).
+#[must_use]
+pub fn render_port_clause(clause: &PortClause) -> String {
     match clause {
         PortClause::Fails(specs) => {
             let list = specs
@@ -389,7 +397,9 @@ pub(super) fn render_outcome_arms(arms: &[OutcomeArm]) -> String {
         .join(", ")
 }
 
-pub(super) fn render_attr(attr: &Attr) -> String {
+/// Renders a declaration attribute (`@name` or `@name(...)`).
+#[must_use]
+pub fn render_attr(attr: &Attr) -> String {
     let base = format!("@{}", attr.path.join("::"));
     attr.args.as_ref().map_or_else(
         || base.clone(),

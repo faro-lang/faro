@@ -197,6 +197,7 @@ pub(super) fn apply_add(
                     ty: ty.clone(),
                     default: default.clone(),
                     attrs: attrs.clone(),
+                    span: crate::diag::Span::default(),
                 }));
             } else {
                 applied = false;
@@ -210,6 +211,7 @@ pub(super) fn apply_add(
                     vis: Some(Visibility::Internal),
                     name: item,
                     text: text.clone(),
+                    span: crate::diag::Span::default(),
                 }),
             ));
         }
@@ -370,6 +372,7 @@ pub(super) fn apply_add(
                         name: port_name.clone(),
                         tail: tail.clone(),
                     }),
+                    span: crate::diag::Span::default(),
                 });
             } else {
                 applied = false;

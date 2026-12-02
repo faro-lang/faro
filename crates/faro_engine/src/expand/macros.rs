@@ -670,5 +670,6 @@ pub(super) fn make_bus_port(spec: BusPortSpec<'_>) -> CompMember {
                 body: Some(spec.body),
             },
         }),
+        span: crate::diag::Span::default(),
     }
 }

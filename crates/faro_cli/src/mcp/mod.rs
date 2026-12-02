@@ -5,7 +5,6 @@
 
 mod parse;
 mod schema;
-mod uri;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -18,12 +17,12 @@ use faro_engine::query::pool::{PoolError, WorkbenchPool, render_single_catalog};
 use faro_engine::query::{OutputFormat, WorkbenchSession};
 
 use crate::json::{JsonValue, parse_json};
+use crate::uri::parse_file_uri;
 use parse::{
     parse_catalogs_request, parse_guide_request, parse_packet_request, parse_propose_request,
     parse_slice_request, parse_what_if_request,
 };
 use schema::{initialize_result, tools_list_result};
-use uri::parse_file_uri;
 
 enum McpBackend<'a> {
     Single(&'a mut WorkbenchSession),

@@ -666,6 +666,7 @@ impl<'a> FileExpander<'a> {
                 &cfg.max_attempts,
                 cfg.terminal,
             )),
+            span: entry.span,
         }];
         comp_members.extend(build_bus_ports(
             &mac.name,
@@ -757,6 +758,7 @@ impl<'a> FileExpander<'a> {
             attrs: Vec::new(),
             vis: vis.clone(),
             kind: CompMemberKind::Machine(build_webhook_lifecycle(&lifecycle_name, &cfg.partition)),
+            span: entry.span,
         }];
         comp_members.extend(build_webhook_ports(
             &mac.name,

@@ -62,6 +62,29 @@ impl JsonValue {
         }
     }
 
+    /// Extracts an exact `u32` if `self` is a finite non-negative integer [`JsonValue::Number`].
+    #[must_use]
+    pub fn as_u32(&self) -> Option<u32> {
+        self.as_usize().and_then(|v| u32::try_from(v).ok())
+    }
+
+    /// Extracts an exact signed integer within IEEE-754 `f64`'s lossless range (`±(2^53 - 1)`).
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn as_i64(&self) -> Option<i64> {
+        match self {
+            Self::Number(n)
+                if n.is_finite()
+                    && n.fract() == 0.0
+                    && *n >= -MAX_SAFE_F64_INT
+                    && *n <= MAX_SAFE_F64_INT =>
+            {
+                Some(*n as i64)
+            }
+            _ => None,
+        }
+    }
+
     /// Extracts an array slice if `self` is [`JsonValue::Array`].
     #[must_use]
     pub const fn as_array(&self) -> Option<&[Self]> {

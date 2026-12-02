@@ -14,8 +14,12 @@ use crate::expand::{self, ExpandedCatalog};
 /// Combined result of running static checks (`expand` → `E0` → `E1` → `E2a`) on a [`Catalog`].
 #[derive(Debug, Clone)]
 pub struct CheckReport {
+    /// Deterministic SHA-256 semantic digest (empty string when computed via
+    /// [`check_catalog_without_digest`]).
     pub semantic_digest: String,
     pub expanded: ExpandedCatalog,
+    /// `E0` symbol, port, machine, and namespace-alias resolution output.
+    pub resolved: e0_resolve::ResolvedCatalog,
     pub e2: e2_interval::E2Report,
     pub diagnostics: Vec<(String, Diagnostic)>,
 }
@@ -74,7 +78,22 @@ impl FullProofReport {
 /// Runs the pure-Rust static pipeline (`expand` → `E0` → `E1` → `E2a`) deterministically.
 #[must_use]
 pub fn check_catalog(catalog: &Catalog) -> CheckReport {
-    let semantic_digest = catalog.semantic_digest();
+    check_catalog_inner(catalog, catalog.semantic_digest())
+}
+
+/// Runs the pure-Rust static pipeline (`expand` → `E0` → `E1` → `E2a`) without computing
+/// [`Catalog::semantic_digest`], avoiding AST cloning and canonical formatting on hot IDE keystrokes.
+///
+/// # Warning
+///
+/// The returned [`CheckReport::semantic_digest`] is intentionally empty (`""`) and **must not**
+/// be used for CAS comparisons, proposal lockfiles, or digest-keyed caches.
+#[must_use]
+pub fn check_catalog_without_digest(catalog: &Catalog) -> CheckReport {
+    check_catalog_inner(catalog, String::new())
+}
+
+fn check_catalog_inner(catalog: &Catalog, semantic_digest: String) -> CheckReport {
     let expanded = expand::expand_catalog(catalog);
     let mut diagnostics = expanded.diagnostics.clone();
 
@@ -90,6 +109,7 @@ pub fn check_catalog(catalog: &Catalog) -> CheckReport {
     CheckReport {
         semantic_digest,
         expanded,
+        resolved,
         e2,
         diagnostics,
     }

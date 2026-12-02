@@ -4,7 +4,7 @@ import starlight from '@astrojs/starlight';
 import { remarkFaroSnippets } from './plugins/remark-faro-snippets.mjs';
 
 const faroGrammar = JSON.parse(
-  fs.readFileSync(new URL('./grammars/faro.tmLanguage.json', import.meta.url), 'utf8')
+  fs.readFileSync(new URL('../editors/grammars/faro.tmLanguage.json', import.meta.url), 'utf8')
 );
 
 export default defineConfig({

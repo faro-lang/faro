@@ -1,0 +1,6 @@
+<idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <platform.lsp.serverSupportProvider
+            implementation="dev.farolang.jetbrains.lsp.FaroLspServerSupportProvider"/>
+    </extensions>
+</idea-plugin>

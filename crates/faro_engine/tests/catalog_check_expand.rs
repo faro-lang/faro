@@ -249,6 +249,7 @@ fn catches_mutants_p3_x1_and_x2() {
                 }]))]),
             },
         }),
+        span: faro_engine::diag::Span::default(),
     };
     faro_engine::expand::validate_m1_assumptions(
         &[],

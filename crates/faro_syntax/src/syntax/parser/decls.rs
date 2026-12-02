@@ -1,6 +1,6 @@
 //! Top-level declaration parsing (datastores, schemas, types, invariants, components).
 
-use crate::diag::Diagnostic;
+use crate::diag::{Diagnostic, Span};
 use crate::syntax::ast::{
     AssumptionEntry, ColAttr, ColumnDecl, CompMember, CompMemberKind, ComponentDecl, DatastoreDecl,
     InvScope, InvariantBody, InvariantDecl, NamedAttrDecl, Path, PortDecl, SchemaDecl,
@@ -37,12 +37,19 @@ impl Parser {
         self.expect(TokenKind::LBrace, "`{`")?;
         let entries = self.parse_recovered_list(
             |p| {
+                let start = p.peek(0).span.start;
                 let vis = p.parse_opt_vis()?;
                 let name = p.expect_ident()?;
                 p.expect(TokenKind::Colon, "`:`")?;
                 let text = p.expect_str()?;
+                let end = p.tokens[p.pos.saturating_sub(1)].span.end;
                 p.eat(TokenKind::Semi);
-                Ok(AssumptionEntry { vis, name, text })
+                Ok(AssumptionEntry {
+                    vis,
+                    name,
+                    text,
+                    span: Span::new(start, end),
+                })
             },
             |toks, i| {
                 matches!(
@@ -57,14 +64,17 @@ impl Parser {
     }
 
     pub(super) fn parse_assumption_tail(&mut self) -> PResult<AssumptionEntry> {
+        let start = self.peek(0).span.start;
         self.expect(TokenKind::KwAssumption, "`assumption`")?;
         let name = self.expect_ident()?;
         self.expect(TokenKind::Colon, "`:`")?;
         let text = self.expect_str()?;
+        let end = self.tokens[self.pos.saturating_sub(1)].span.end;
         Ok(AssumptionEntry {
             vis: None,
             name,
             text,
+            span: Span::new(start, end),
         })
     }
 
@@ -130,6 +140,7 @@ impl Parser {
             self.expect(TokenKind::RParen, "`)`")?;
             SchemaMember::TableKey { kind, columns }
         } else {
+            let start = self.peek(0).span.start;
             let name = self.expect_word()?;
             self.expect(TokenKind::Colon, "`:`")?;
             let ty = self.parse_type_expr()?;
@@ -139,11 +150,13 @@ impl Parser {
                 None
             };
             let attrs = self.parse_col_attrs()?;
+            let end = self.tokens[self.pos.saturating_sub(1)].span.end;
             SchemaMember::Column(ColumnDecl {
                 name,
                 ty,
                 default,
                 attrs,
+                span: Span::new(start, end),
             })
         };
         let _ = self.eat(TokenKind::Comma) || self.eat(TokenKind::Semi);
@@ -368,6 +381,7 @@ impl Parser {
     }
 
     pub(super) fn parse_comp_member(&mut self) -> PResult<CompMember> {
+        let start = self.peek(0).span.start;
         let comments = self.take_comments();
         let mut attrs = Vec::new();
         while self.at(TokenKind::AtIdent) {
@@ -399,11 +413,13 @@ impl Parser {
         } else {
             return Err(self.error_here("expected `machine`, `port`, or macro call in component"));
         };
+        let end = self.tokens[self.pos.saturating_sub(1)].span.end;
         Ok(CompMember {
             comments,
             attrs,
             vis,
             kind,
+            span: Span::new(start, end),
         })
     }
 }
