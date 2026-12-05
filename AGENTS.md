@@ -25,6 +25,15 @@ It provides a shared, deterministic medium between humans and coding agents acro
   - **`faro-lang`** owns the `.faro` language (`faro_syntax`), verification/query/proposal semantics (`faro_engine`), native CLI/MCP (`faro_cli`), and **zero-dependency public Rust bridge interfaces** (e.g., `TraceSnapshot`, `query::render::{model, extract_*_document}`, `ApproveOptions::allow_unknown`, `WorkbenchSession::baseline_proof_with_options`) that allow host applications to inspect and manipulate engine state without duplicating or re-simulating engine internals.
   - **`faro-studio`** (separate private repo) owns visualization, interactive UI, plain-English presentation, `serde`/HTTP/web hosting, localhost/web security, and commercial team/enterprise workflows. Never pull HTTP/web/UI/serialization dependencies (`axum`, `tokio`, `serde`, React, etc.) into `faro_syntax` or `faro_engine`.
 
+## Roadmap & Session Handoff (`docs/roadmap/`)
+
+Before planning or implementing multi-slice work, read the live roadmap and session tracker:
+
+- `docs/roadmap/progress.md` — live session snapshot, what is next, known issues, and next-session handoff prompt
+- `docs/roadmap/roadmap.md` — unified `M0`–`M7` milestone scope and definition of done
+- `docs/roadmap/milestones/` — active milestone slice checklists (`m1.md`, …) and locked `§0` rules
+- `docs/lang/03-faro-v0.2-syntax-spec.md` — locked `.faro` `v0.2` language, EBNF, defaults, `what-if`, and `E3` SQL specification
+
 ## Validation & Quality Gates
 
 Feature work is **not done** until all quality gates pass cleanly from the repository root:
