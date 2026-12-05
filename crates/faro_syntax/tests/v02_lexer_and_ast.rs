@@ -1,5 +1,7 @@
+use faro_syntax::LANGUAGE_VERSION;
 use faro_syntax::diag::{Diagnostic, Span};
-use faro_syntax::v02::ast::{
+use faro_syntax::syntax::ParseResult;
+use faro_syntax::syntax::ast::{
     AttrItem, AttrKey, AttrVal, BaseType, BinaryOp, ColumnDecl, CompMember, CompMemberKind,
     ComponentDecl, CounterDecl, CounterOp, CounterUpdate, DatastoreDecl, ErrChannel, Expr,
     ExternFnDecl, FieldDecl, FieldPath, File, ForeignKeyDecl, ImportGroupItem, ImportSpec,
@@ -10,13 +12,12 @@ use faro_syntax::v02::ast::{
     TextUnit, TopEntry, TopEntryKind, TransitionRhs, TransitionRule, TransitionTarget,
     TransitionTrigger, TypeDecl, TypeExpr, TypeRhs, UnaryOp, Visibility,
 };
-use faro_syntax::v02::ast_flow::{
+use faro_syntax::syntax::ast_flow::{
     CallArg, CatchAction, CatchArm, CatchBlock, CompensateSection, ConcurrencyBlock, FlowDecl,
     FlowStepItem, ScopedBlock, StepBlock, StepDecl, StepTransfer, TerminalTransfer,
 };
-use faro_syntax::v02::lexer::{escape_str_lit, lex, unescape_str_lit};
-use faro_syntax::v02::token::{Comment, TokenKind};
-use faro_syntax::v02::{LANGUAGE_VERSION, ParseResult};
+use faro_syntax::syntax::lexer::{escape_str_lit, lex, unescape_str_lit};
+use faro_syntax::syntax::token::{Comment, TokenKind};
 
 #[test]
 fn reserved_keywords_exact_41_and_word_rule() {

@@ -6,20 +6,20 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use faro_engine::v02::catalog::Catalog;
-use faro_engine::v02::check::check_catalog;
-use faro_engine::v02::check::e0_resolve::resolve_catalog;
-use faro_engine::v02::expand::expand_catalog;
-use faro_engine::v02::query::OutputFormat;
-use faro_engine::v02::query::patch::apply_ops;
-use faro_engine::v02::query::refs::{
+use faro_engine::catalog::Catalog;
+use faro_engine::check::check_catalog;
+use faro_engine::check::e0_resolve::resolve_catalog;
+use faro_engine::expand::expand_catalog;
+use faro_engine::query::OutputFormat;
+use faro_engine::query::patch::apply_ops;
+use faro_engine::query::refs::{
     expr_mentions_ident, find_column_references, find_counter_references, find_machine_references,
     find_port_references, find_schema_references, find_top_item_references,
 };
-use faro_engine::v02::query::slice::{SliceInclude, SliceRequest, SliceView, run_slice};
-use faro_syntax::v02::opline::parse_line;
+use faro_engine::query::slice::{SliceInclude, SliceRequest, SliceView, run_slice};
+use faro_syntax::syntax::opline::parse_line;
 
-fn parse_ops(lines: &[&str]) -> Vec<faro_syntax::v02::opline::OpLine> {
+fn parse_ops(lines: &[&str]) -> Vec<faro_syntax::syntax::opline::OpLine> {
     lines
         .iter()
         .map(|l| {
@@ -36,7 +36,7 @@ fn parse_ops(lines: &[&str]) -> Vec<faro_syntax::v02::opline::OpLine> {
 
 fn expect_patch_err(
     cat: &Catalog,
-    origins: &BTreeMap<String, faro_engine::v02::expand::OriginSpan>,
+    origins: &BTreeMap<String, faro_engine::expand::OriginSpan>,
     default_ns: Option<&str>,
     line: &str,
 ) {
@@ -512,9 +512,9 @@ pub flow main_flow for svc.work {
     // Exercise `expr_mentions_ident` across Expr & AttrVal variants via parsed expressions.
     let parsed_file = &cat.files["App::Refs"].file;
     for entry in &parsed_file.entries {
-        if let faro_syntax::v02::ast::TopEntryKind::Component(c) = &entry.kind {
+        if let faro_syntax::syntax::ast::TopEntryKind::Component(c) = &entry.kind {
             for m in &c.members {
-                if let faro_syntax::v02::ast::CompMemberKind::Port(p) = &m.kind
+                if let faro_syntax::syntax::ast::CompMemberKind::Port(p) = &m.kind
                     && let Some(b) = &p.body
                 {
                     if let Some(req) = &b.requires {

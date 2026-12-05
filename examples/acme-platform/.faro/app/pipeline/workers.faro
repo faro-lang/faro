@@ -1,183 +1,245 @@
-faro 0.1
-namespace App::Pipeline::Workers
-description "Recurring telemetry workers with falsifiable dedup, 2-slot bag, and DLQ conservation."
+faro 0.2
 
-import App::Pipeline::Events as Events
-use std::patterns::{tx_rw, stutter_on_err}
+/// Recurring telemetry workers with falsifiable dedup, 2-slot bag, and DLQ conservation.
+namespace App::Pipeline::Workers
+
+import App::Pipeline::Events
+use std::patterns::tx_rw
 use std::props::bounded_counter
 
-internal datastore warehouse_db: relational(
-  isolation: snapshot(assumes: A_warehouse_snapshot),
-  commit_outcome: known_rollback(assumes: A_warehouse_rollback_known)
-) {
-  description "Analytical staging DB storing deduplication ledger and normalized sensor metrics."
-}
-
-assumptions {
-  internal A_worker_no_crash:
+relaxations {
+  worker_no_crash:
     "Worker turn completes in-memory error routing unless broker or warehouse env faults fire."
-  internal A_worker_fairness:
+  worker_fairness:
     "Bounded DB retries and recurring source dispatches progress under weak fairness."
-  internal A_warehouse_snapshot:
+  warehouse_snapshot:
     "warehouse_db executes claim and metric transactions under snapshot isolation."
-  internal A_warehouse_rollback_known:
+  warehouse_rollback_known:
     "Failed warehouse_db transactions roll back cleanly without silent late commits."
 }
 
-internal type CalibratedMetric = { scaled_reading: Decimal(12, 4, rounding: half_even), quality_score: Int(0..100) } {
-  description "Decoded and sensor-calibrated fixed-point telemetry measurement."
+[
+  isolation: snapshot(relaxed_by: warehouse_snapshot),
+  commit_outcome: known_rollback(relaxed_by: warehouse_rollback_known),
+]
+datastore warehouse_db: relational {
+  [writable_by_components: [dedup_ledger]]
+  schema dedup_claims {
+    [pk] event_id: Events::EventId
+    status: Enum['Claimed', 'Committed', 'Poisoned']
+  }
+
+  [writable_by_components: [warehouse_writer]]
+  schema normalized_metrics {
+    [pk] row_id: Id<warehouse_db.normalized_metrics>
+    event_id: Events::EventId
+    device_id: Events::DeviceId
+    scaled_reading: Decimal(12, 4, rounding: half_even)
+    quality_score: Int(0..100)
+    processed_at: Instant(ms)
+  }
 }
 
-internal schema dedup_claims @ warehouse_db (owner: dedup_ledger, partition: event_id) {
-  description "Idempotency ledger guarding append-only warehouse_writer against duplicate frames."
-  event_id: Events::EventId @pk
-  status: Enum['Claimed', 'Committed', 'Poisoned']
-}
-
-internal schema normalized_metrics @ warehouse_db (owner: warehouse_writer, partition: event_id) {
-  description "Append-only sensor readings; duplicate inserts occur if dedup_ledger is bypassed!"
-  row_id: Id<normalized_metrics> @pk
-  event_id: Events::EventId
-  device_id: Events::DeviceId
+struct CalibratedMetric {
   scaled_reading: Decimal(12, 4, rounding: half_even)
   quality_score: Int(0..100)
-  processed_at: Instant(ms)
 }
 
-internal lock event_dedup_lock(partition: event_id, reentrant: false, rank: 1) {
-  description "Per-event row lock serializing concurrent redeliveries of the same event_id."
+[per: warehouse_db.dedup_claims.event_id, reentrant: false, rank: 1]
+lock event_dedup_lock
+
+pub invariant at_most_one_warehouse_write {
+  bounded_counter(warehouse_writer.WarehouseWriteLifecycle.committed_writes, 0..1)
 }
 
-pub invariant at_most_one_warehouse_write by [enrichment_worker, warehouse_writer] always =
-  bounded_counter(WarehouseWriteLifecycle.committed_writes, 0..1)
-
-internal component frame_decoder {
-  description "Pure black-box binary CRC-32 verifier and fixed-point sensor calibration unit."
-
-  internal port decodeAndCalibrate(
-    raw_frame: Bytes(1..65_536),
-    sample_count: Int(1..1000)
-  ) -> CalibratedMetric
-    fails ['CorruptFrameCrc', 'UnsupportedWireVersion']
-    effects [pure]
-    atomic none
-  {
-    description "Validates binary frame CRC-32 header and normalizes to Decimal(12,4,half_even)."
-    requires: in.sample_count >= 1
-    ensures_ok: out.quality_score in 0..100
+component frame_decoder {
+  port decodeAndCalibrate(raw_frame: Bytes(1..65_536), sample_count: Int(1..1000)) {
+    requires: input.sample_count >= 1
+    returns {
+      ok: CalibratedMetric,
+      logic_err: ['CorruptFrameCrc', 'UnsupportedWireVersion'],
+    }
+    ensures: result.quality_score in 0..100
   }
 }
 
-internal component dedup_ledger modifies [dedup_claims] {
-  description "Falsifiable deduplication gate; removing s1_claim_dedup breaks committed_writes<=1."
-
-  internal machine DedupLifecycle(
-    partition: event_id,
-    stored_in: dedup_claims.status,
-    absent: 'Unseen',
-    initial: 'Unseen'
-  ) {
-    @stutter_on_err(claimEvent#'AlreadyProcessed': ['Committed', 'Poisoned'], claimEvent#'ConcurrentDeliveryActive': ['Claimed'])
-    t_claim: 'Unseen' -> 'Claimed' via claimEvent
-    t_commit: ['Unseen', 'Claimed'] -> 'Committed' via markCommitted
-    t_release: ['Unseen', 'Claimed', 'Committed', 'Poisoned'] -> 'Unseen' via releaseClaim
-    t_poison: ['Unseen', 'Claimed', 'Poisoned'] -> 'Poisoned' via markPoisoned
+component dedup_ledger {
+  [per: warehouse_db.dedup_claims.event_id, stored_in: warehouse_db.dedup_claims.status, absent: 'Unseen']
+  machine DedupLifecycle {
+    t_dup_done: ['Committed', 'Poisoned'] -> self on claimEvent.logic_err('AlreadyProcessed')
+    t_dup_active: 'Claimed' -> self on claimEvent.logic_err('ConcurrentDeliveryActive')
+    t_claim: 'Unseen' -> 'Claimed' on claimEvent
+    t_commit: ['Unseen', 'Claimed'] -> 'Committed' on markCommitted
+    t_release: ['Unseen', 'Claimed', 'Committed', 'Poisoned'] -> 'Unseen' on releaseClaim
+    t_poison: ['Unseen', 'Claimed', 'Poisoned'] -> 'Poisoned' on markPoisoned
   }
 
-  @tx_rw(dedup_claims, lock: event_dedup_lock, env: 'WarehouseUnavailable')
-  internal port claimEvent(event_id: Events::EventId) -> Unit
-    fails ['AlreadyProcessed', 'ConcurrentDeliveryActive']
+  @tx_rw(warehouse_db.dedup_claims, lock: event_dedup_lock, env_err: 'WarehouseUnavailable')
+  port claimEvent(event_id: Events::EventId) {
+    returns {
+      ok: void,
+      logic_err: ['AlreadyProcessed', 'ConcurrentDeliveryActive'],
+    }
+  }
 
-  @tx_rw(dedup_claims, lock: event_dedup_lock, env: 'WarehouseUnavailable')
-  internal port markCommitted(event_id: Events::EventId) -> Unit
+  @tx_rw(warehouse_db.dedup_claims, lock: event_dedup_lock, env_err: 'WarehouseUnavailable')
+  port markCommitted(event_id: Events::EventId)
 
-  @tx_rw(dedup_claims, lock: event_dedup_lock, env: 'WarehouseUnavailable')
-  internal port releaseClaim(event_id: Events::EventId) -> Unit
-    idempotent(key: [event_id])
+  @tx_rw(warehouse_db.dedup_claims, lock: event_dedup_lock, env_err: 'WarehouseUnavailable')
+  [idempotent_by: [event_id]]
+  port releaseClaim(event_id: Events::EventId)
 
-  @tx_rw(dedup_claims, lock: event_dedup_lock, env: 'WarehouseUnavailable')
-  internal port markPoisoned(event_id: Events::EventId) -> Unit
-    idempotent(key: [event_id])
+  @tx_rw(warehouse_db.dedup_claims, lock: event_dedup_lock, env_err: 'WarehouseUnavailable')
+  [idempotent_by: [event_id]]
+  port markPoisoned(event_id: Events::EventId)
 }
 
-internal component warehouse_writer modifies [normalized_metrics] {
-  description "Unconstrained append-only metric writer; relies on dedup_ledger for idempotency!"
-
-  internal machine WarehouseWriteLifecycle(
-    partition: event_id,
-    states: ['Empty', 'Written'],
-    initial: 'Empty'
-  ) {
-    ghost counter committed_writes: Int(0..4) = 0
-    @stutter_on_err(appendMetric#'WarehouseThrottled': ['Empty', 'Written'])
-    t_first_write: 'Empty' -> 'Written' via appendMetric delta(committed_writes: +1)
-    t_dup_write: 'Written' -> 'Written' via appendMetric delta(committed_writes: +1)
+component warehouse_writer {
+  [per: warehouse_db.normalized_metrics.event_id, states: ['Empty', 'Written']]
+  machine WarehouseWriteLifecycle {
+    counter committed_writes: Int(0..4) = 0
+    t_throttled: ['Empty', 'Written'] -> self on appendMetric.logic_err('WarehouseThrottled')
+    t_first_write: 'Empty' -> 'Written' on appendMetric { committed_writes += 1 }
+    t_dup_write: 'Written' -> 'Written' on appendMetric { committed_writes += 1 }
   }
 
-  internal port appendMetric(
+  [writes: [warehouse_db.normalized_metrics], atomic: db_txn(warehouse_db)]
+  port appendMetric(
     event_id: Events::EventId,
     device_id: Events::DeviceId,
     metric: CalibratedMetric,
-    now_ms: Instant(ms)
-  ) -> Unit
-    fails ['WarehouseThrottled']
-    env ['WarehouseUnavailable']
-    effects [writes(normalized_metrics)]
-    atomic db_txn(warehouse_db)
-}
-
-pub component enrichment_worker deps [Events::RawTelemetry, Events::BackpressureSignal, frame_decoder, dedup_ledger, warehouse_writer] {
-  description "Recurring consumer deduplicating at-least-once deliveries and enforcing DLQ safety."
-
-  pub port processFrame(msg: Events::RawTelemetry::Payload, now_ms: Instant(ms)) -> Unit
-    fails ['DuplicateSkipped', 'FrameRequeued', 'FrameDeadLettered']
-    env ['BrokerUnavailable', 'WarehouseUnavailable']
-    atomic none
-  {
-    description "Processes one dispatched RawTelemetry slot with inline backpressure record emit."
-    assumes: [Events::A_broker_durable, Events::A_dlq_durable, Events::A_broker_fairness]
+    now_ms: Instant(ms),
+  ) {
+    returns {
+      ok: void,
+      logic_err: ['WarehouseThrottled'],
+      env_err: ['WarehouseUnavailable'],
+    }
   }
 }
 
-pub source telemetry_dispatch(
+[deps: [Events::RawTelemetry, Events::BackpressureSignal, frame_decoder, dedup_ledger, warehouse_writer]]
+pub component enrichment_worker {
+  [relaxed_by: [Events::broker_durable, Events::dlq_durable, Events::broker_fairness]]
+  pub port processFrame(msg: Events::RawTelemetry::Payload, now_ms: Instant(ms)) {
+    returns {
+      ok: void,
+      logic_err: ['DuplicateSkipped', 'FrameRequeued', 'FrameDeadLettered'],
+      env_err: ['BrokerUnavailable', 'WarehouseUnavailable'],
+    }
+  }
+}
+
+[
   invokes: enrichment_worker.processFrame,
-  slots: Events::RawTelemetry::Lifecycle,
+  slots: Events::RawTelemetry.Lifecycle,
   dispatch: Events::RawTelemetry.consume,
-  partition: event_id,
+  per: Events::RawTelemetry::Payload.event_id,
   max_events: 2,
   max_duplicates: 1,
   ordering: unordered,
   recurring: true,
-  assumes: [Events::A_broker_durable, Events::A_broker_fairness]
-) {
-  description "Recurring environment source dispatching a 2-message unordered bag with 1 duplicate."
-}
+  relaxed_by: [Events::broker_durable, Events::broker_fairness],
+]
+pub source telemetry_dispatch
 
-flow process_telemetry_flow: exemplary for enrichment_worker.processFrame {
-  description "Proves recurring k=2 at-least-once idempotency, retry-cap DLQ, and inline feedback."
-  concurrency(
-    partition_key: event_id,
+[enforces: [at_most_one_warehouse_write, Events::RawTelemetry::NoSilentDrop]]
+flow process_telemetry_flow for enrichment_worker.processFrame {
+  concurrency {
+    per: input.msg.event_id,
     conflicts: [process_telemetry_flow],
     max_actors: 2,
-    crash_model: none(assumes: A_worker_no_crash),
-    liveness: fair(assumes: A_worker_fairness),
-    assumes: * + [Events::A_broker_durable, Events::A_dlq_durable, Events::A_broker_fairness]
-  )
-  enforces [at_most_one_warehouse_write, Events::RawTelemetry::NoSilentDrop]
-  steps {
-    s1_claim_dedup: dedup_ledger.claimEvent(event_id: req.msg.event_id) on_fail { 'AlreadyProcessed' => d1_ack_duplicate, 'ConcurrentDeliveryActive' => err('DuplicateSkipped') } on_env { 'WarehouseUnavailable' => c6_nack_bus }
-    s2_decode: calibrated = frame_decoder.decodeAndCalibrate(raw_frame: req.msg.raw_frame, sample_count: req.msg.sample_count) on_fail { 'CorruptFrameCrc' => c2_mark_poisoned, 'UnsupportedWireVersion' => c2_mark_poisoned }
-    s3_append_metric: warehouse_writer.appendMetric(event_id: req.msg.event_id, device_id: req.msg.device_id, metric: calibrated, now_ms: req.now_ms) retry(env: ['WarehouseUnavailable'], max_attempts: 2) on_fail { 'WarehouseThrottled' => c1_emit_backpressure } on_env { 'WarehouseUnavailable' => c3_release_and_nack }
-    s4_mark_committed: dedup_ledger.markCommitted(event_id: req.msg.event_id) retry(env: ['WarehouseUnavailable'], max_attempts: 2) on_env { 'WarehouseUnavailable' => c4_ack_after_write }
-    s5_ack_bus: Events::RawTelemetry.ack(event_id: req.msg.event_id) -> ok() ?env['BrokerUnavailable']
+    crash_model: none(relaxed_by: worker_no_crash),
+    liveness: fair(relaxed_by: worker_fairness),
   }
+
+  steps {
+    s1_claim_dedup: dedup_ledger.claimEvent(event_id: input.msg.event_id)
+      catch {
+        'AlreadyProcessed' => goto d1_ack_duplicate
+        'ConcurrentDeliveryActive' => return logic_err('DuplicateSkipped')
+        'WarehouseUnavailable' => goto c6_nack_bus
+      }
+
+    s2_decode: let calibrated = frame_decoder.decodeAndCalibrate(
+      raw_frame: input.msg.raw_frame,
+      sample_count: input.msg.sample_count,
+    )
+      catch {
+        'CorruptFrameCrc' | 'UnsupportedWireVersion' => goto c2_mark_poisoned
+      }
+
+    s3_append_metric: warehouse_writer.appendMetric(
+      event_id: input.msg.event_id,
+      device_id: input.msg.device_id,
+      metric: calibrated,
+      now_ms: input.now_ms,
+    )
+      retry(on: ['WarehouseUnavailable'], max_attempts: 2)
+      catch {
+        'WarehouseThrottled' => goto c1_emit_backpressure
+        'WarehouseUnavailable' => goto c3_release_and_nack
+      }
+
+    s4_mark_committed: dedup_ledger.markCommitted(event_id: input.msg.event_id)
+      retry(on: ['WarehouseUnavailable'], max_attempts: 2)
+      catch {
+        'WarehouseUnavailable' => goto c4_ack_after_write
+      }
+
+    s5_ack_bus: Events::RawTelemetry.ack(event_id: input.msg.event_id)
+      catch {
+        'BrokerUnavailable' => rethrow
+      }
+      return ok()
+  }
+
   compensate {
-    d1_ack_duplicate: Events::RawTelemetry.ack(event_id: req.msg.event_id) -> err('DuplicateSkipped') ?env['BrokerUnavailable']
-    c4_ack_after_write: Events::RawTelemetry.ack(event_id: req.msg.event_id) -> ok() on_env { 'BrokerUnavailable' => c5_send_dlq }
-    c1_emit_backpressure: Events::BackpressureSignal.publish(msg: { shard_id: req.msg.shard_id, cooldown_ms: 5000, observed_lag: 1000 }) -> c3_release_and_nack on_env { 'BrokerUnavailable' => c3_release_and_nack }
-    c2_mark_poisoned: dedup_ledger.markPoisoned(event_id: req.msg.event_id) retry(env: ['WarehouseUnavailable'], max_attempts: 2) -> c5_send_dlq on_env { 'WarehouseUnavailable' => c5_send_dlq }
-    c3_release_and_nack: dedup_ledger.releaseClaim(event_id: req.msg.event_id) retry(env: ['WarehouseUnavailable'], max_attempts: 2) -> c6_nack_bus on_env { 'WarehouseUnavailable' => c5_send_dlq }
-    c5_send_dlq: Events::RawTelemetry.dead_letter(msg: req.msg, reason: "poison_frame_or_max_attempts_exhausted") -> err('FrameDeadLettered')
-    c6_nack_bus: Events::RawTelemetry.nack(event_id: req.msg.event_id) -> err('FrameRequeued') ?env['BrokerUnavailable'] on_fail { 'MaxRetriesExhausted' => c2_mark_poisoned }
+    d1_ack_duplicate: Events::RawTelemetry.ack(event_id: input.msg.event_id)
+      catch {
+        'BrokerUnavailable' => rethrow
+      }
+      return logic_err('DuplicateSkipped')
+
+    c4_ack_after_write: Events::RawTelemetry.ack(event_id: input.msg.event_id)
+      catch {
+        'BrokerUnavailable' => goto c5_send_dlq
+      }
+      return ok()
+
+    c1_emit_backpressure: Events::BackpressureSignal.publish(
+      msg: { shard_id: input.msg.shard_id, cooldown_ms: 5000, observed_lag: 1000 },
+    )
+      catch {
+        'BrokerUnavailable' => goto c3_release_and_nack
+      }
+      goto c3_release_and_nack
+
+    c2_mark_poisoned: dedup_ledger.markPoisoned(event_id: input.msg.event_id)
+      retry(on: ['WarehouseUnavailable'], max_attempts: 2)
+      catch {
+        'WarehouseUnavailable' => goto c5_send_dlq
+      }
+      goto c5_send_dlq
+
+    c3_release_and_nack: dedup_ledger.releaseClaim(event_id: input.msg.event_id)
+      retry(on: ['WarehouseUnavailable'], max_attempts: 2)
+      catch {
+        'WarehouseUnavailable' => goto c5_send_dlq
+      }
+      goto c6_nack_bus
+
+    c5_send_dlq: Events::RawTelemetry.dead_letter(
+      msg: input.msg,
+      reason: "poison_frame_or_max_attempts_exhausted",
+    )
+      return logic_err('FrameDeadLettered')
+
+    c6_nack_bus: Events::RawTelemetry.nack(event_id: input.msg.event_id)
+      catch {
+        'BrokerUnavailable' => rethrow
+        'MaxRetriesExhausted' => goto c2_mark_poisoned
+      }
+      return logic_err('FrameRequeued')
   }
 }

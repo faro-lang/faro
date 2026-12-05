@@ -10,38 +10,38 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use faro_syntax::diag::Utf16Position;
-use faro_syntax::v02::{fmt, parse_file, parse_opline};
+use faro_syntax::{fmt, parse_file, parse_opline};
 
-use faro_engine::v02::catalog::Catalog;
-use faro_engine::v02::catalog::overlay::normalize_existing_ancestor;
-use faro_engine::v02::check::e3::{ProofOptions, VerdictStatus};
-use faro_engine::v02::ide::{CompletionKind, IdeSeverity, IdeWorkspace, SymbolTagKind};
-use faro_engine::v02::query::guide::{
+use faro_engine::catalog::Catalog;
+use faro_engine::catalog::overlay::normalize_existing_ancestor;
+use faro_engine::check::e3::{ProofOptions, VerdictStatus};
+use faro_engine::ide::{CompletionKind, IdeSeverity, IdeWorkspace, SymbolTagKind};
+use faro_engine::query::guide::{
     EXAMPLE_FARO_SOURCE, EXAMPLE_MANIFEST, EXAMPLE_OPLINES, GuideRequest, GuideTopic, run_guide,
 };
-use faro_engine::v02::query::packet::{
+use faro_engine::query::packet::{
     PacketFormat, PacketRequest, build_postgres_ddl_for_catalog, run_packet,
 };
-use faro_engine::v02::query::patch::apply_ops;
-use faro_engine::v02::query::pool::{PoolConfig, WorkbenchPool};
-use faro_engine::v02::query::propose::{
+use faro_engine::query::patch::apply_ops;
+use faro_engine::query::pool::{PoolConfig, WorkbenchPool};
+use faro_engine::query::propose::{
     ApprovalMode, ApproveOptions, ProposalStatus, ProposeRequest, approve_proposal, list_proposals,
     reject_proposal, run_propose, show_proposal,
 };
-use faro_engine::v02::query::refs::{
+use faro_engine::query::refs::{
     find_port_references, find_schema_references, find_top_item_references,
 };
-use faro_engine::v02::query::render::model::FlowBlockKind;
-use faro_engine::v02::query::render::{
+use faro_engine::query::render::model::FlowBlockKind;
+use faro_engine::query::render::{
     RenderFormat, RenderLens, RenderRequest, extract_catalog_document, extract_proposal_document,
     render_catalog, render_proposal,
 };
-use faro_engine::v02::query::sensitivity::AssumptionSensitivityStatus;
-use faro_engine::v02::query::slice::{SliceInclude, SliceRequest, SliceView};
-use faro_engine::v02::query::what_if::{
+use faro_engine::query::sensitivity::AssumptionSensitivityStatus;
+use faro_engine::query::slice::{SliceInclude, SliceRequest, SliceView};
+use faro_engine::query::what_if::{
     CheckRepairsMode, WhatIfDepth, WhatIfRequest, discover_bench_targets,
 };
-use faro_engine::v02::query::{OutputFormat, WorkbenchSession};
+use faro_engine::query::{OutputFormat, WorkbenchSession};
 
 static TMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -466,7 +466,7 @@ fn must_fail_row7_what_if_scoped_blocks_and_pattern_owned() {
     assert_eq!(v_unwrap.verdict, "BOUNDED_OK(k=2,p=1)");
 
     // Mutating a `@webhook`-synthesized node directly must return `E_PATTERN_OWNED` with `callsite`.
-    let expanded = faro_engine::v02::expand_catalog(session.catalog());
+    let expanded = faro_engine::expand_catalog(session.catalog());
     let synth_fqn = expanded
         .origins
         .iter()
@@ -501,7 +501,7 @@ fn must_fail_row7_what_if_scoped_blocks_and_pattern_owned() {
 fn guide_example_parses_formats_idempotently_and_proves_vacuity_clean() {
     let manifest = faro_engine::catalog::manifest::parse_manifest(
         EXAMPLE_MANIFEST,
-        faro_engine::v02::LANGUAGE_VERSION,
+        faro_engine::LANGUAGE_VERSION,
     )
     .expect("EXAMPLE_MANIFEST must parse");
     assert_eq!(manifest.faro_version, "0.2");
@@ -522,7 +522,7 @@ fn guide_example_parses_formats_idempotently_and_proves_vacuity_clean() {
 
     let catalog =
         Catalog::from_sources(&manifest.name, &[("app/billing.faro", EXAMPLE_FARO_SOURCE)]);
-    let proof = faro_engine::v02::prove_catalog(
+    let proof = faro_engine::prove_catalog(
         &catalog,
         ProofOptions {
             check_vacuity: true,
@@ -658,8 +658,8 @@ fn slice_refs_sensitivity_and_what_if_repairs_and_stale_base() {
     assert!(budget_slice.errors.iter().any(|e| e.code == "E_BUDGET"));
 
     // Reference finder across nested schema, port, lock, and relaxation.
-    let expanded = faro_engine::v02::expand_catalog(session.catalog());
-    let resolved = faro_engine::v02::check::e0_resolve::resolve_catalog(&expanded.catalog);
+    let expanded = faro_engine::expand_catalog(session.catalog());
+    let resolved = faro_engine::check::e0_resolve::resolve_catalog(&expanded.catalog);
     let schema_refs = find_schema_references(
         &expanded.catalog,
         &resolved,
@@ -1084,7 +1084,7 @@ pub flow run_bad for svc.finish {
 }
 ";
     let catalog = Catalog::from_sources("cex_demo", &[("app/cex.faro", broken_src)]);
-    let proof = faro_engine::v02::prove_catalog(&catalog, ProofOptions::default());
+    let proof = faro_engine::prove_catalog(&catalog, ProofOptions::default());
     let fv = proof
         .e3
         .flow_verdicts

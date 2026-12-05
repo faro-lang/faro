@@ -1,12 +1,14 @@
-//! Outcome conditions, unsupported-feature detection, and attribute extraction helpers for `E3`.
+//! Outcome conditions, unsupported-feature detection, and attribute extraction helpers for `v0.2` `E3`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::syntax::ast::{AttrItem, AttrKey, AttrVal, BinaryOp, Expr, Literal};
+use faro_syntax::syntax::ast::{
+    AttrItem, AttrKey, AttrVal, BinaryOp, Expr, FieldPath, Literal, Path,
+};
 
 use super::{
-    CompiledFlow, CompiledInvTrigger, CompiledInvariant, CompiledTransitionKind, MachineDef,
-    OutcomeCond, PortDef, SigmaPred, SourceDef,
+    CompiledFlow, CompiledInvariant, CompiledTransitionKind, MachineDef, OutcomeCond, PortDef,
+    SigmaPred, SourceDef,
 };
 
 pub(super) fn compile_outcome_cond(
@@ -20,10 +22,10 @@ pub(super) fn compile_outcome_cond(
             left,
             right,
         } => {
-            let Expr::Ref(r) = expr_unwrap_ref(left)? else {
+            let Expr::FieldPath(fp) = expr_unwrap_fp(left)? else {
                 return None;
             };
-            let sname = r.field_path.path.segments.first()?;
+            let sname = fp.path.segments.first()?;
             let &step_idx = steps.get(sname.as_str())?;
             if let Expr::Literal(Literal::Tag(tag)) = right.as_ref() {
                 return Some(OutcomeCond {
@@ -34,10 +36,10 @@ pub(super) fn compile_outcome_cond(
             None
         }
         Expr::InList { expr: lhs, items } => {
-            let Expr::Ref(r) = lhs.as_ref() else {
+            let Expr::FieldPath(fp) = expr_unwrap_fp(lhs)? else {
                 return None;
             };
-            let sname = r.field_path.path.segments.first()?;
+            let sname = fp.path.segments.first()?;
             let &step_idx = steps.get(sname.as_str())?;
             let tags = items
                 .iter()
@@ -52,10 +54,10 @@ pub(super) fn compile_outcome_cond(
     }
 }
 
-pub(super) const fn expr_unwrap_ref(e: &Expr) -> Option<&Expr> {
+pub(super) const fn expr_unwrap_fp(e: &Expr) -> Option<&Expr> {
     match e {
-        Expr::Ref(_) => Some(e),
-        Expr::Paren(inner) => expr_unwrap_ref(inner),
+        Expr::FieldPath(_) => Some(e),
+        Expr::Paren(inner) => expr_unwrap_fp(inner),
         _ => None,
     }
 }
@@ -86,16 +88,20 @@ pub(super) fn collect_ensures_bool_fields(expr: &Expr, fields: &mut Vec<String>)
             left,
             right,
         } => {
-            if let Expr::Ref(r) = left.as_ref()
-                && r.field_path.path.segments.first().map(String::as_str) == Some("out")
-                && r.field_path.fields.len() == 1
-                && matches!(right.as_ref(), Expr::Literal(Literal::Bool(true)))
-            {
-                let f = &r.field_path.fields[0];
-                if !fields.contains(f) {
-                    fields.push(f.clone());
+            let check = |side_fp: &Expr, side_lit: &Expr, fields: &mut Vec<String>| {
+                if let Expr::FieldPath(fp) = side_fp
+                    && fp.path.segments.as_slice() == ["result"]
+                    && fp.fields.len() == 1
+                    && matches!(side_lit, Expr::Literal(Literal::Bool(true)))
+                {
+                    let f = &fp.fields[0];
+                    if !fields.contains(f) {
+                        fields.push(f.clone());
+                    }
                 }
-            }
+            };
+            check(left, right, fields);
+            check(right, left, fields);
         }
         _ => {}
     }
@@ -168,6 +174,11 @@ pub(super) fn detect_flow_unsupported_reason(
     has_unresolved_port: bool,
     extra_unsupported: Option<&'static str>,
 ) -> Option<String> {
+    if let Some(r) = extra_unsupported
+        && r == "m3_tx_semantics_pending"
+    {
+        return Some(r.to_owned());
+    }
     if let Some(r) = actor_cap_reason {
         return Some(r.to_owned());
     }
@@ -205,10 +216,10 @@ pub(super) fn detect_flow_unsupported_reason(
         if src.max_duplicates > 0 && max_actors < 2 {
             return Some("source_bound_cap".to_owned());
         }
-        if invariants.iter().any(|inv| {
-            inv.trigger == CompiledInvTrigger::OnInvoke(src.dispatch_port_idx)
-                && pred_uses_input_fact(&inv.pred)
-        }) {
+        if ports
+            .get(src.dispatch_port_idx)
+            .is_some_and(|p| p.requires_preds.iter().any(pred_uses_input_fact))
+        {
             return Some("unresolved_source".to_owned());
         }
         called_ports.insert(src.dispatch_port_idx);
@@ -225,32 +236,27 @@ pub(super) fn detect_flow_unsupported_reason(
         if let Some(r) = port.unsupported_reason {
             return Some(r.to_owned());
         }
-        if let Some(g) = &port.ok_when
-            && let Some(r) = pred_unsupported_reason(g)
-        {
-            return Some(r.to_owned());
-        }
-        for (_, guard) in &port.fails {
-            if let Some(g) = guard
-                && let Some(r) = pred_unsupported_reason(g)
-            {
+        for req_p in &port.requires_preds {
+            if let Some(r) = pred_unsupported_reason(req_p) {
                 return Some(r.to_owned());
             }
+            collect_pred_machines(req_p, &mut used_machines);
         }
-        let any_obl_overflow = port
-            .creates_on_ok
-            .iter()
-            .chain(port.discharges_on_ok.iter())
-            .chain(port.discharges_on_fail.values().flatten())
-            .chain(port.discharges_if_active_on_ok.iter())
-            .chain(port.creates_on_fail.values().flatten())
-            .chain(port.creates_on_env.values().flatten())
-            .any(|&o| o >= 64)
-            || port
-                .transforms_on_ok
-                .iter()
-                .any(|(fs, t)| *t >= 64 || fs.iter().any(|&f| f >= 64));
-        if any_obl_overflow {
+        if let Some(g) = &port.ok_when {
+            if let Some(r) = pred_unsupported_reason(g) {
+                return Some(r.to_owned());
+            }
+            collect_pred_machines(g, &mut used_machines);
+        }
+        for (_, guard) in &port.logic_err {
+            if let Some(g) = guard {
+                if let Some(r) = pred_unsupported_reason(g) {
+                    return Some(r.to_owned());
+                }
+                collect_pred_machines(g, &mut used_machines);
+            }
+        }
+        if port_has_obligation_cap_overflow(port) {
             return Some("obligation_cap".to_owned());
         }
     }
@@ -268,9 +274,12 @@ pub(super) fn detect_flow_unsupported_reason(
         let driven = mach.transitions.iter().any(|t| match &t.kind {
             CompiledTransitionKind::Normal { via_port, .. }
             | CompiledTransitionKind::Env { via_port, .. } => called_ports.contains(via_port),
-            CompiledTransitionKind::AutoEnv { .. } => false,
+            CompiledTransitionKind::Timer { .. } => false,
         });
-        let owner_called_broken_tr = called_comps.contains(&mach.comp_fqn)
+        let owner_called_broken_tr = mach
+            .comp_fqn
+            .as_ref()
+            .is_some_and(|cfqn| called_comps.contains(cfqn))
             && matches!(
                 mach.unsupported_reason,
                 Some("unresolved_port" | "unresolved_state_tag")
@@ -295,6 +304,24 @@ pub(super) fn detect_flow_unsupported_reason(
     }
 
     None
+}
+
+pub(super) fn port_has_obligation_cap_overflow(port: &PortDef) -> bool {
+    port.creates_on_ok
+        .iter()
+        .chain(port.discharges_on_ok.iter())
+        .chain(port.discharges_if_active_on_ok.iter())
+        .chain(port.creates_on_logic_err.values().flatten())
+        .chain(port.creates_on_env_err.values().flatten())
+        .chain(port.discharges_on_logic_err.values().flatten())
+        .chain(port.discharges_on_env_err.values().flatten())
+        .chain(port.discharges_if_active_on_logic_err.values().flatten())
+        .chain(port.discharges_if_active_on_env_err.values().flatten())
+        .any(|&o| o >= 64)
+        || port
+            .transforms_on_ok
+            .iter()
+            .any(|(fs, t)| *t >= 64 || fs.iter().any(|&f| f >= 64))
 }
 
 pub(super) fn pred_uses_counter(pred: &SigmaPred) -> bool {
@@ -340,11 +367,13 @@ pub(super) fn extract_word_attr(attrs: &[AttrItem], key: &str) -> Option<String>
     for item in attrs {
         if let AttrItem::Named {
             key: AttrKey::Word(k),
-            value: AttrVal::Expr(Expr::Ref(r)),
+            value: AttrVal::Expr(Expr::FieldPath(fp)),
         } = item
             && k == key
+            && fp.fields.is_empty()
+            && fp.path.segments.len() == 1
         {
-            return r.field_path.path.segments.first().cloned();
+            return Some(fp.path.segments[0].clone());
         }
     }
     None
@@ -385,13 +414,14 @@ pub(super) fn extract_tag_list_attr(attrs: &[AttrItem], key: &str) -> Vec<String
 }
 
 pub(super) fn parse_source_bounds(attrs: &[AttrItem]) -> Result<(u8, u8, bool), &'static str> {
-    let max_events = parse_bounded_source_attr(attrs, "max_events", 1, 2, 1)?;
+    // `03` §4 real-world defaults: `max_events: 2`, `max_duplicates: 0`, `recurring: false`.
+    let max_events = parse_bounded_source_attr(attrs, "max_events", 1, 2, 2)?;
     let max_duplicates = parse_bounded_source_attr(attrs, "max_duplicates", 0, 1, 0)?;
     let recurring = parse_bool_source_attr(attrs, "recurring", false)?;
     Ok((max_events, max_duplicates, recurring))
 }
 
-pub(super) fn parse_bounded_source_attr(
+fn parse_bounded_source_attr(
     attrs: &[AttrItem],
     key: &str,
     min: i64,
@@ -427,7 +457,7 @@ pub(super) fn parse_bounded_source_attr(
     u8::try_from(v).map_err(|_| "source_bound_cap")
 }
 
-pub(super) fn parse_bool_source_attr(
+fn parse_bool_source_attr(
     attrs: &[AttrItem],
     key: &str,
     default: bool,
@@ -452,11 +482,8 @@ pub(super) fn parse_bool_source_attr(
     Ok(found.unwrap_or(default))
 }
 
-pub(super) fn find_single_untagged_attr_ref(
-    attrs: &[AttrItem],
-    key: &str,
-) -> Result<Option<crate::syntax::ast::Ref>, ()> {
-    let mut found: Option<crate::syntax::ast::Ref> = None;
+pub(super) fn find_single_attr_fp(attrs: &[AttrItem], key: &str) -> Result<Option<FieldPath>, ()> {
+    let mut found: Option<FieldPath> = None;
     for item in attrs {
         if let AttrItem::Named {
             key: AttrKey::Word(k),
@@ -467,41 +494,76 @@ pub(super) fn find_single_untagged_attr_ref(
             if found.is_some() {
                 return Err(());
             }
-            let AttrVal::Expr(Expr::Ref(r)) = value else {
+            let AttrVal::Expr(Expr::FieldPath(fp)) = value else {
                 return Err(());
             };
-            if r.tag.is_some() {
-                return Err(());
-            }
-            found = Some(r.clone());
+            found = Some(fp.clone());
         }
     }
     Ok(found)
 }
 
-pub(super) fn find_attr_ref(attrs: &[AttrItem], key: &str) -> Option<crate::syntax::ast::Ref> {
+pub(super) fn find_attr_fp(attrs: &[AttrItem], key: &str) -> Option<FieldPath> {
     for item in attrs {
         if let AttrItem::Named {
             key: AttrKey::Word(k),
-            value: AttrVal::Expr(Expr::Ref(r)),
+            value: AttrVal::Expr(Expr::FieldPath(fp)),
         } = item
             && k == key
         {
-            return Some(r.clone());
+            return Some(fp.clone());
         }
     }
     None
 }
 
-pub(super) fn extract_paths_from_val(val: &AttrVal) -> Vec<crate::syntax::ast::Path> {
+pub(super) fn extract_paths_from_val(val: &AttrVal) -> Vec<Path> {
     match val {
-        AttrVal::Expr(Expr::Ref(r)) => vec![r.field_path.path.clone()],
+        AttrVal::Expr(Expr::FieldPath(fp)) if fp.fields.is_empty() => vec![fp.path.clone()],
         AttrVal::List { items, .. } => items.iter().flat_map(extract_paths_from_val).collect(),
         _ => Vec::new(),
     }
 }
 
-pub(super) fn extract_assumes_inside_call(val: &AttrVal) -> Vec<crate::syntax::ast::Path> {
+/// Extracts relaxation paths from `val`, expanding `...local` spreads to all local relaxations
+/// declared in `ns`.
+pub(super) fn extract_relaxation_paths_in_ns(
+    resolved: &crate::check::e0_resolve::ResolvedCatalog,
+    ns: &str,
+    val: &AttrVal,
+) -> Vec<Path> {
+    match val {
+        AttrVal::Expr(Expr::FieldPath(fp)) if fp.fields.is_empty() => vec![fp.path.clone()],
+        AttrVal::Spread(fp) if fp.fields.is_empty() && fp.path.segments.as_slice() == ["local"] => {
+            resolved
+                .symbols
+                .get(ns)
+                .map(|syms| {
+                    syms.iter()
+                        .filter(|(_, s)| {
+                            s.kind == crate::check::e0_resolve::SymbolKind::Relaxation
+                                && s.def_ns == ns
+                        })
+                        .map(|(name, _)| Path {
+                            segments: vec![name.clone()],
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+        AttrVal::List { items, .. } => items
+            .iter()
+            .flat_map(|it| extract_relaxation_paths_in_ns(resolved, ns, it))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+pub(super) fn extract_relaxed_by_inside_call(
+    resolved: &crate::check::e0_resolve::ResolvedCatalog,
+    ns: &str,
+    val: &AttrVal,
+) -> Vec<Path> {
     let AttrVal::Expr(Expr::Call { args, .. }) = val else {
         return Vec::new();
     };
@@ -511,9 +573,9 @@ pub(super) fn extract_assumes_inside_call(val: &AttrVal) -> Vec<crate::syntax::a
             key: AttrKey::Word(k),
             value,
         } = a
-            && k == "assumes"
+            && k == "relaxed_by"
         {
-            out.extend(extract_paths_from_val(value));
+            out.extend(extract_relaxation_paths_in_ns(resolved, ns, value));
         }
     }
     out

@@ -1,9 +1,10 @@
-//! Type expressions, attribute lists, wildcard sets, and Pratt `FaroExpr` parsing.
+//! Type expressions, attribute lists, spreads/wildcards, and Pratt `FaroExpr` parsing
+//! for `.faro` v0.2 (`docs/lang/03-faro-v0.2-syntax-spec.md` §5).
 
+use crate::diag::Span;
 use crate::syntax::ast::{
-    Attr, AttrItem, AttrKey, AttrVal, BaseType, BinaryOp, Expr, InstantUnit, ListValSuffix,
-    Literal, NamedTypeProj, Path, PatternCall, RangeSpec, RecordField, TextUnit, TransitionTarget,
-    TypeExpr, UnaryOp, WildcardOp, WildcardSet,
+    AttrItem, AttrKey, AttrVal, BaseType, BinaryOp, Expr, InstantUnit, Literal, MacroAttr,
+    PatternCall, RangeSpec, TextUnit, TypeExpr, UnaryOp,
 };
 use crate::syntax::parser::{PResult, Parser};
 use crate::syntax::token::TokenKind;
@@ -16,15 +17,21 @@ impl Parser {
     }
 
     fn parse_base_type(&mut self) -> PResult<BaseType> {
-        if self.at(TokenKind::Ident) && !self.at_offset(1, TokenKind::ColonColon) {
+        if self.eat(TokenKind::KwVoid) {
+            return Ok(BaseType::Void);
+        }
+        if self.at(TokenKind::Ident)
+            && !self.at_offset(1, TokenKind::ColonColon)
+            && !self.at_offset(1, TokenKind::Dot)
+        {
             match self.peek(0).text.as_str() {
-                "Unit" => {
-                    self.bump();
-                    return Ok(BaseType::Unit);
-                }
                 "Bool" => {
                     self.bump();
                     return Ok(BaseType::Bool);
+                }
+                "Uuid" => {
+                    self.bump();
+                    return Ok(BaseType::Uuid);
                 }
                 "Int" => return self.parse_int_type(),
                 "Decimal" => return self.parse_decimal_type(),
@@ -32,9 +39,10 @@ impl Parser {
                 "Bytes" => return self.parse_bytes_type(),
                 "Instant" => return self.parse_instant_type(),
                 "Enum" => return self.parse_enum_type(),
-                "Id" => return self.parse_generic_path_type(BaseType::Id),
-                "Row" => return self.parse_generic_path_type(BaseType::Row),
+                "Id" => return self.parse_generic_field_path_type(BaseType::Id),
+                "Row" => return self.parse_generic_field_path_type(BaseType::Row),
                 "Pick" => return self.parse_pick_type(),
+                "Fk" => return self.parse_fk_type(),
                 "List" => return self.parse_list_type(),
                 "Map" => return self.parse_map_type(),
                 "Option" => return self.parse_option_type(),
@@ -45,19 +53,12 @@ impl Parser {
             return self.parse_record_type();
         }
         if self.at(TokenKind::Ident) {
-            let path = self.parse_path()?;
-            let projection = if self.eat(TokenKind::LBracket) {
-                let fields = self.parse_ident_list()?;
-                self.expect(TokenKind::RBracket, "`]`")?;
-                Some(NamedTypeProj::Fields(fields))
-            } else if self.eat(TokenKind::Dot) {
-                Some(NamedTypeProj::Member(self.expect_word()?))
-            } else {
-                None
-            };
-            return Ok(BaseType::Named { path, projection });
+            return Ok(BaseType::Named(self.parse_field_path()?));
         }
-        Err(self.error_here("expected type expression"))
+        Err(self.error_here(format!(
+            "expected type expression, found `{}`",
+            self.current_label()
+        )))
     }
 
     fn parse_int_type(&mut self) -> PResult<BaseType> {
@@ -140,27 +141,38 @@ impl Parser {
         Ok(BaseType::Enum(tags))
     }
 
-    fn parse_generic_path_type<F>(&mut self, wrap: F) -> PResult<BaseType>
+    fn parse_generic_field_path_type<F>(&mut self, wrap: F) -> PResult<BaseType>
     where
-        F: FnOnce(Path) -> BaseType,
+        F: FnOnce(crate::syntax::ast::FieldPath) -> BaseType,
     {
         self.bump();
         self.expect(TokenKind::Lt, "`<`")?;
-        let path = self.parse_path()?;
+        let fp = self.parse_field_path()?;
         self.expect(TokenKind::Gt, "`>`")?;
-        Ok(wrap(path))
+        Ok(wrap(fp))
     }
 
     fn parse_pick_type(&mut self) -> PResult<BaseType> {
         self.bump();
         self.expect(TokenKind::Lt, "`<`")?;
-        let schema = self.parse_path()?;
+        let schema = self.parse_field_path()?;
         self.expect(TokenKind::Comma, "`,`")?;
         self.expect(TokenKind::LBracket, "`[`")?;
         let fields = self.parse_ident_list()?;
         self.expect(TokenKind::RBracket, "`]`")?;
         self.expect(TokenKind::Gt, "`>`")?;
         Ok(BaseType::Pick { schema, fields })
+    }
+
+    fn parse_fk_type(&mut self) -> PResult<BaseType> {
+        self.bump();
+        self.expect(TokenKind::Lt, "`<`")?;
+        let schema = self.parse_field_path()?;
+        self.expect(TokenKind::LParen, "`(`")?;
+        let column = self.expect_ident()?;
+        self.expect(TokenKind::RParen, "`)`")?;
+        self.expect(TokenKind::Gt, "`>`")?;
+        Ok(BaseType::Fk { schema, column })
     }
 
     fn parse_list_type(&mut self) -> PResult<BaseType> {
@@ -206,16 +218,17 @@ impl Parser {
     fn parse_record_type(&mut self) -> PResult<BaseType> {
         let mut fields = Vec::new();
         while !self.at(TokenKind::RBrace) && !self.at(TokenKind::Eof) {
-            let name = self.expect_word()?;
-            self.expect(TokenKind::Colon, "`:`")?;
-            let ty = self.parse_type_expr()?;
-            fields.push(RecordField { name, ty });
-            if !self.eat(TokenKind::Comma) {
+            if self.check_trailing_doc_before(&[TokenKind::RBrace, TokenKind::Eof]) {
                 break;
             }
+            fields.push(self.parse_field_decl()?);
         }
+        let trailing_comments = self.take_comments();
         self.expect(TokenKind::RBrace, "`}`")?;
-        Ok(BaseType::Record(fields))
+        Ok(BaseType::Record {
+            fields,
+            trailing_comments,
+        })
     }
 
     pub(crate) fn parse_signed_int(&mut self) -> PResult<String> {
@@ -245,12 +258,19 @@ impl Parser {
         Ok(RangeSpec { lo, hi })
     }
 
-    pub(crate) fn parse_attr(&mut self) -> PResult<Attr> {
-        let head = self.expect(TokenKind::AtIdent, "`@attribute`")?.text;
-        let mut path = vec![head.trim_start_matches('@').to_owned()];
+    /// Parses `@Path` (`AT_IDENT ("::" Word)*`) returning the segment names (without `@`) and start byte.
+    pub(crate) fn parse_at_path(&mut self) -> PResult<(Vec<String>, usize)> {
+        let head_tok = self.expect(TokenKind::AtIdent, "`@macro`")?;
+        let start = head_tok.span.start;
+        let mut path = vec![head_tok.text.trim_start_matches('@').to_owned()];
         while self.eat(TokenKind::ColonColon) {
             path.push(self.expect_word()?);
         }
+        Ok((path, start))
+    }
+
+    pub(crate) fn parse_macro_attr(&mut self) -> PResult<MacroAttr> {
+        let (path, start) = self.parse_at_path()?;
         let args = if self.eat(TokenKind::LParen) {
             let list = if self.at(TokenKind::RParen) {
                 Vec::new()
@@ -262,10 +282,16 @@ impl Parser {
         } else {
             None
         };
-        Ok(Attr { path, args })
+        let end = self.prev_end(start);
+        Ok(MacroAttr {
+            path,
+            args,
+            span: Span::new(start, end),
+        })
     }
 
     pub(crate) fn parse_pattern_call(&mut self) -> PResult<PatternCall> {
+        let start = self.peek(0).span.start;
         let path = self.parse_path()?;
         self.expect(TokenKind::LParen, "`(`")?;
         let args = if self.at(TokenKind::RParen) {
@@ -274,7 +300,12 @@ impl Parser {
             self.parse_attr_list()?
         };
         self.expect(TokenKind::RParen, "`)`")?;
-        Ok(PatternCall { path, args })
+        let end = self.prev_end(start);
+        Ok(PatternCall {
+            path,
+            args,
+            span: Span::new(start, end),
+        })
     }
 
     pub(crate) fn parse_attr_list(&mut self) -> PResult<Vec<AttrItem>> {
@@ -282,7 +313,7 @@ impl Parser {
         while self.eat(TokenKind::Comma) {
             if matches!(
                 self.peek(0).kind,
-                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace
+                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace | TokenKind::Eof
             ) {
                 break;
             }
@@ -291,28 +322,27 @@ impl Parser {
         Ok(items)
     }
 
+    /// Left-factored `AttrItem ::= FieldPath ":" AttrVal | Word ":" AttrVal | AttrVal` (`R4(d)`).
     fn parse_attr_item(&mut self) -> PResult<AttrItem> {
-        // Word ":" AttrVal
         if self.peek(0).kind.is_word() && self.at_offset(1, TokenKind::Colon) {
             let word = self.expect_word()?;
-            self.bump();
+            self.bump(); // `:`
             let value = self.parse_attr_val()?;
             return Ok(AttrItem::Named {
                 key: AttrKey::Word(word),
                 value,
             });
         }
-        // Left-factored outcome key `FieldPath "#" TAG_LIT ":" AttrVal` (V8)
-        if self.at(TokenKind::Ident) {
+        if self.at(TokenKind::Ident)
+            && matches!(self.peek(1).kind, TokenKind::Dot | TokenKind::ColonColon)
+        {
             let saved = self.pos;
             if let Ok(fp) = self.parse_field_path()
-                && self.eat(TokenKind::Hash)
-                && let Ok(tag) = self.expect_tag()
                 && self.eat(TokenKind::Colon)
             {
                 let value = self.parse_attr_val()?;
                 return Ok(AttrItem::Named {
-                    key: AttrKey::Outcome(fp, tag),
+                    key: AttrKey::FieldPath(fp),
                     value,
                 });
             }
@@ -334,23 +364,18 @@ impl Parser {
                 }
             }
             self.expect(TokenKind::RBracket, "`]`")?;
-            let suffix = if self.eat(TokenKind::Arrow) {
-                Some(ListValSuffix::Arrow(self.parse_transition_target()?))
-            } else if self.eat(TokenKind::FatArrow) {
-                Some(ListValSuffix::FatArrow(self.parse_path()?))
+            let fat_arrow = if self.eat(TokenKind::FatArrow) {
+                Some(self.parse_path()?)
             } else {
                 None
             };
-            return Ok(AttrVal::List { items, suffix });
+            return Ok(AttrVal::List { items, fat_arrow });
         }
-        if self.at(TokenKind::TagLit) && self.at_offset(1, TokenKind::Arrow) {
-            let from = self.expect_tag()?;
-            self.bump();
-            let to = self.parse_transition_target()?;
-            return Ok(AttrVal::TagTransition { from, to });
+        if self.eat(TokenKind::Ellipsis) {
+            return Ok(AttrVal::Spread(self.parse_field_path()?));
         }
-        if self.at(TokenKind::Star) {
-            return Ok(AttrVal::Wildcard(self.parse_wildcard_set()?));
+        if self.eat(TokenKind::Star) {
+            return Ok(AttrVal::Wildcard);
         }
         if self.eat(TokenKind::LBrace) {
             let mut fields = Vec::new();
@@ -366,44 +391,18 @@ impl Parser {
             self.expect(TokenKind::RBrace, "`}`")?;
             return Ok(AttrVal::Record(fields));
         }
-        if (self.at(TokenKind::IntLit) && self.at_offset(1, TokenKind::DotDot))
-            || (self.at(TokenKind::Minus)
-                && self.at_offset(1, TokenKind::IntLit)
-                && self.at_offset(2, TokenKind::DotDot))
-            || self.at(TokenKind::DotDot)
-        {
+        if self.starts_range_spec() {
             return Ok(AttrVal::Range(self.parse_range_spec()?));
         }
         Ok(AttrVal::Expr(self.parse_expr()?))
     }
 
-    fn parse_transition_target(&mut self) -> PResult<TransitionTarget> {
-        if self.at(TokenKind::TagLit) {
-            Ok(TransitionTarget::Tag(self.expect_tag()?))
-        } else if self.at_ctx("self") {
-            self.bump();
-            Ok(TransitionTarget::SelfState)
-        } else {
-            Err(self.error_here("expected state tag or `self`"))
-        }
-    }
-
-    pub(crate) fn parse_wildcard_set(&mut self) -> PResult<WildcardSet> {
-        self.expect(TokenKind::Star, "`*`")?;
-        let mut ops = Vec::new();
-        while self.at(TokenKind::Minus) || self.at(TokenKind::Plus) {
-            let op = if self.eat(TokenKind::Minus) {
-                WildcardOp::Sub
-            } else {
-                self.bump();
-                WildcardOp::Add
-            };
-            self.expect(TokenKind::LBracket, "`[`")?;
-            let paths = self.parse_path_list()?;
-            self.expect(TokenKind::RBracket, "`]`")?;
-            ops.push((op, paths));
-        }
-        Ok(WildcardSet { ops })
+    fn starts_range_spec(&self) -> bool {
+        self.at(TokenKind::DotDot)
+            || (self.at(TokenKind::IntLit) && self.at_offset(1, TokenKind::DotDot))
+            || (self.at(TokenKind::Minus)
+                && self.at_offset(1, TokenKind::IntLit)
+                && self.at_offset(2, TokenKind::DotDot))
     }
 
     pub(crate) fn parse_expr(&mut self) -> PResult<Expr> {
@@ -466,7 +465,7 @@ impl Parser {
                 right: Box::new(right),
             });
         }
-        if self.at_ctx("in") {
+        if self.at_ctx("in") && !self.at_offset(1, TokenKind::Colon) {
             self.bump();
             if self.eat(TokenKind::LBracket) {
                 let mut items = vec![self.parse_in_list_item()?];
@@ -604,7 +603,7 @@ impl Parser {
                 Ok(Expr::Paren(Box::new(inner)))
             }
             TokenKind::Ident => {
-                let reference = self.parse_ref()?;
+                let fp = self.parse_field_path()?;
                 if self.eat(TokenKind::LParen) {
                     let args = if self.at(TokenKind::RParen) {
                         Vec::new()
@@ -612,15 +611,15 @@ impl Parser {
                         self.parse_attr_list()?
                     };
                     self.expect(TokenKind::RParen, "`)`")?;
-                    Ok(Expr::Call {
-                        callee: reference,
-                        args,
-                    })
+                    Ok(Expr::Call { callee: fp, args })
                 } else {
-                    Ok(Expr::Ref(reference))
+                    Ok(Expr::FieldPath(fp))
                 }
             }
-            _ => Err(self.error_here("expected expression")),
+            _ => Err(self.error_here(format!(
+                "expected expression, found `{}`",
+                self.current_label()
+            ))),
         }
     }
 
@@ -642,7 +641,10 @@ impl Parser {
                 self.bump();
                 Ok(Literal::None)
             }
-            _ => Err(self.error_here("expected literal")),
+            _ => Err(self.error_here(format!(
+                "expected literal, found `{}`",
+                self.current_label()
+            ))),
         }
     }
 
@@ -657,7 +659,7 @@ impl Parser {
         Ok(items)
     }
 
-    pub(crate) fn parse_path_list(&mut self) -> PResult<Vec<Path>> {
+    pub(crate) fn parse_path_list(&mut self) -> PResult<Vec<crate::syntax::ast::Path>> {
         let mut items = vec![self.parse_path()?];
         while self.eat(TokenKind::Comma) {
             if !self.at(TokenKind::Ident) {

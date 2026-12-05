@@ -1,13 +1,15 @@
-//! Proposal creation (`run_propose`), listing (`list_proposals`), and inspection (`show_proposal`).
+//! Proposal creation (`run_propose`), listing (`list_proposals`), and inspection (`show_proposal`)
+//! for `.faro` v0.2.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use faro_syntax::diag::Severity;
+use faro_syntax::fmt::format_file;
+
 use crate::catalog::Catalog;
 use crate::check::e0_resolve;
-use crate::diag::Severity;
-use crate::fmt;
 use crate::query::patch::{PatchError, apply_ops};
 use crate::query::render::render_proposal_html_bytes;
 use crate::query::what_if::{
@@ -21,7 +23,10 @@ use super::diff::{
     validate_proposal_id,
 };
 use super::render::{make_error_propose_result, render_propose_success, render_unified_diff};
-use super::store::{allocate_and_persist_proposal, load_proposal_file, proposal_file_path};
+use super::store::{
+    allocate_and_persist_proposal, check_contained_artifact_dir, ensure_non_symlink_file,
+    load_proposal_by_id, load_proposal_file,
+};
 use super::{
     ApprovalMode, ListProposalsOutput, MIN_PROPOSE_JSON_TOKENS, MIN_PROPOSE_TOKENS,
     PROPOSAL_SCHEMA_VERSION, ProposalFinding, ProposalLockGuard, ProposalRecord,
@@ -30,19 +35,27 @@ use super::{
 
 /// Result of re-applying a stored [`ProposalRecord`] against the current disk catalog.
 pub enum LiveDiffOutcome {
-    /// Disk matches the recorded base and re-applied digests match `digest_after` / `after_source_digest`.
+    /// Disk matches the recorded base and re-applied digests match stored digests.
     Matched {
+        /// Catalog loaded before applying proposal ops.
         before: Box<Catalog>,
+        /// Catalog after applying proposal ops.
         after: Box<Catalog>,
+        /// Unified diffs keyed by relative path.
         unified_diffs: BTreeMap<String, String>,
     },
     /// Disk matched base and ops applied, but re-applied digests diverged from the stored record.
     Tampered {
+        /// Unified diffs computed before detecting divergence.
         unified_diffs: BTreeMap<String, String>,
+        /// Tamper/mismatch explanation.
         message: String,
     },
     /// Disk moved, catalog failed to load, or ops could not be re-applied cleanly.
-    Stale { warning: Option<String> },
+    Stale {
+        /// Optional staleness warning message.
+        warning: Option<String>,
+    },
 }
 
 /// Shared live-diff and tamper/digest verifier used by `show_proposal`, `reject_proposal`,
@@ -93,10 +106,10 @@ pub fn try_reapply_for_live_diff(catalog_dir: &Path, record: &ProposalRecord) ->
         return LiveDiffOutcome::Stale { warning };
     }
 
-    let expanded = crate::expand_catalog(&catalog);
+    let expanded = crate::expand::expand_catalog(&catalog);
     let mut parsed_ops = Vec::with_capacity(record.ops.len());
     for line in &record.ops {
-        let parsed = crate::parse_opline(line);
+        let parsed = faro_syntax::syntax::opline::parse_line(line);
         if let Some(op) = parsed.value
             && parsed.diagnostics.is_empty()
         {
@@ -131,10 +144,10 @@ pub fn try_reapply_for_live_diff(catalog_dir: &Path, record: &ProposalRecord) ->
 
     let mut unified_diffs = BTreeMap::new();
     for (ns, after_cf) in &patched.files {
-        let formatted_after = fmt::format_file(&after_cf.file);
+        let formatted_after = format_file(&after_cf.file);
         let (formatted_before, before_src) = catalog.files.get(ns).map_or_else(
             || (String::new(), ""),
-            |b| (fmt::format_file(&b.file), b.source.as_str()),
+            |b| (format_file(&b.file), b.source.as_str()),
         );
         if formatted_before != formatted_after {
             unified_diffs.insert(
@@ -177,9 +190,6 @@ pub fn try_reapply_for_live_diff(catalog_dir: &Path, record: &ProposalRecord) ->
 }
 
 /// Executes `faro_propose` against a resident [`WorkbenchSession`].
-///
-/// Persists a pending `.faro/proposals/P-nnnn.json` record and `.faro/proposals/P-nnnn.html`
-/// visual diff artifact atomically under `.faro/proposals/.lock` when validation succeeds.
 #[allow(clippy::too_many_lines)]
 pub fn run_propose(session: &mut WorkbenchSession, req: &ProposeRequest) -> ProposeResult {
     if let Err(msg) = session.refresh_from_disk() {
@@ -222,7 +232,7 @@ pub fn run_propose(session: &mut WorkbenchSession, req: &ProposeRequest) -> Prop
             &base_digest,
             ProposeError::new(
                 "E_UNSUPPORTED_APPROVAL",
-                "approval mode `auto_if_non_normative` is not enabled in v0.1; use `human`",
+                "approval mode `auto_if_non_normative` is not enabled in v0.2; use `human`",
             ),
             Vec::new(),
             req.max_tokens,
@@ -336,11 +346,10 @@ pub fn run_propose(session: &mut WorkbenchSession, req: &ProposeRequest) -> Prop
         );
     }
 
-    // Parse all ops at once (Rule R4).
     let mut parsed_ops = Vec::with_capacity(req.ops.len());
     let mut parse_errors = Vec::new();
     for (idx, line) in req.ops.iter().enumerate() {
-        let parsed = crate::parse_opline(line);
+        let parsed = faro_syntax::syntax::opline::parse_line(line);
         if let Some(op) = parsed.value
             && parsed.diagnostics.is_empty()
         {
@@ -457,9 +466,8 @@ pub fn run_propose(session: &mut WorkbenchSession, req: &ProposeRequest) -> Prop
     let after_source_digest =
         compute_after_source_digest(&raw_catalog, &patched, &diff.touched_files);
 
-    let proposals_dir = workspace_dir.join(".faro").join("proposals");
-    let _lock = match ProposalLockGuard::acquire_with_retry(
-        &proposals_dir,
+    let lock = match ProposalLockGuard::acquire_with_retry(
+        &workspace_dir,
         std::time::Duration::from_secs(5),
     ) {
         Ok(guard) => guard,
@@ -474,6 +482,7 @@ pub fn run_propose(session: &mut WorkbenchSession, req: &ProposeRequest) -> Prop
             );
         }
     };
+    let proposals_dir = lock.proposals_dir();
 
     let mut record = ProposalRecord {
         schema_version: PROPOSAL_SCHEMA_VERSION,
@@ -504,15 +513,15 @@ pub fn run_propose(session: &mut WorkbenchSession, req: &ProposeRequest) -> Prop
         applied_files: Vec::new(),
     };
 
-    if let Err(err) = allocate_and_persist_proposal(&proposals_dir, &mut record, |rec| {
-        render_proposal_html_bytes(
+    if let Err(err) = allocate_and_persist_proposal(proposals_dir, &mut record, |rec| {
+        Ok(render_proposal_html_bytes(
             Some(&raw_catalog),
             Some(&patched),
             rec,
             Some(&verification),
             None,
             None,
-        )
+        ))
     }) {
         return make_error_propose_result(
             &catalog_name,
@@ -540,9 +549,6 @@ pub fn run_propose(session: &mut WorkbenchSession, req: &ProposeRequest) -> Prop
 
 /// Lists proposals under `<catalog_dir>/.faro/proposals/` sorted deterministically by ID.
 ///
-/// Malformed `P-nnnn.json` files are reported in [`ListProposalsOutput::errors`] instead of
-/// failing the entire listing.
-///
 /// # Errors
 ///
 /// Returns an error string if the proposals directory cannot be read.
@@ -550,10 +556,11 @@ pub fn list_proposals(
     catalog_dir: &Path,
     status_filter: Option<ProposalStatus>,
 ) -> Result<ListProposalsOutput, String> {
-    let proposals_dir = catalog_dir.join(".faro").join("proposals");
-    if !proposals_dir.exists() {
+    let Some(proposals_dir) = check_contained_artifact_dir(catalog_dir, &[".faro", "proposals"])
+        .map_err(|e| e.message)?
+    else {
         return Ok(ListProposalsOutput::default());
-    }
+    };
     let mut filenames = Vec::new();
     let entries = fs::read_dir(&proposals_dir)
         .map_err(|e| format!("failed to read `{}`: {e}", proposals_dir.display()))?;
@@ -571,6 +578,10 @@ pub fn list_proposals(
     let mut out = ListProposalsOutput::default();
     for name in filenames {
         let path = proposals_dir.join(&name);
+        if let Err(err) = ensure_non_symlink_file(&path) {
+            out.errors.push((name, err.message));
+            continue;
+        }
         match load_proposal_file(&path) {
             Ok(rec) => {
                 if status_filter.is_none_or(|f| rec.status == f) {
@@ -583,15 +594,13 @@ pub fn list_proposals(
     Ok(out)
 }
 
-/// Loads a single proposal and computes deterministic unified `.faro` diffs against the current disk catalog.
+/// Loads a single proposal and computes deterministic unified `.faro` diffs against disk.
 ///
 /// # Errors
 ///
 /// Returns an error string if `id` is invalid or the proposal JSON cannot be loaded.
 pub fn show_proposal(catalog_dir: &Path, id: &str) -> Result<ProposalShowOutput, String> {
-    validate_proposal_id(id)?;
-    let path = proposal_file_path(catalog_dir, id);
-    let record = load_proposal_file(&path)?;
+    let record = load_proposal_by_id(catalog_dir, id).map_err(|e| e.message)?;
 
     let (unified_diffs, stale_warning) = match try_reapply_for_live_diff(catalog_dir, &record) {
         LiveDiffOutcome::Matched { unified_diffs, .. } => (unified_diffs, None),

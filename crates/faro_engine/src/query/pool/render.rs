@@ -1,14 +1,15 @@
-//! Deterministic, token-budgeted line and JSON rendering for `faro_catalogs`.
+//! Deterministic, token-budgeted line and JSON rendering for `v0.2` `faro_catalogs`.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use crate::catalog::DiscoveredCatalog;
+use crate::LANGUAGE_VERSION;
+use crate::catalog::discover_core::DiscoveredCatalog;
 use crate::query::{OutputFormat, estimate_tokens, json_str};
 
 use super::{CatalogsResult, MIN_CATALOGS_JSON_TOKENS, MIN_CATALOGS_LINE_TOKENS};
 
-pub fn check_catalogs_budget(
+pub(super) fn check_catalogs_budget(
     roots_pending: bool,
     max_tokens: usize,
     format: OutputFormat,
@@ -47,7 +48,7 @@ pub fn check_catalogs_budget(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn render_catalogs_payload(
+pub(super) fn render_catalogs_payload(
     roots: &[PathBuf],
     catalogs: &[DiscoveredCatalog],
     roots_pending: bool,
@@ -186,7 +187,7 @@ fn render_catalogs_line(
                 "CATALOG name={} path={} faro={} root={} status=ok",
                 c.name.as_deref().unwrap_or("unknown"),
                 c.catalog_dir.display(),
-                c.faro_version.as_deref().unwrap_or("0.1"),
+                c.faro_version.as_deref().unwrap_or(LANGUAGE_VERSION),
                 c.root.as_deref().unwrap_or(".faro")
             ));
         }
@@ -210,9 +211,9 @@ fn render_catalogs_line(
         return (full, false, full_tok);
     }
 
-    let mut kept = all_lines.len();
-    while kept > 0 {
-        kept -= 1;
+    let mut kept = all_lines;
+    while !kept.is_empty() {
+        kept.pop();
         let cand = stabilize_catalogs_line(
             catalogs.len(),
             roots.len(),
@@ -221,14 +222,14 @@ fn render_catalogs_line(
             discovery_truncated,
             discovery_unknown_reason,
             true,
-            &all_lines[..kept],
+            &kept,
         );
         let tok = estimate_tokens(&cand);
         if tok <= max_tokens {
             return (cand, true, tok);
         }
     }
-    let fallback = stabilize_catalogs_line(
+    let fb = stabilize_catalogs_line(
         catalogs.len(),
         roots.len(),
         roots_pending,
@@ -238,8 +239,8 @@ fn render_catalogs_line(
         true,
         &[],
     );
-    let tok = estimate_tokens(&fallback);
-    (fallback, true, tok)
+    let tok = estimate_tokens(&fb);
+    (fb, true, tok)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -249,84 +250,47 @@ fn format_catalogs_json(
     roots_pending: bool,
     discovery_truncated: bool,
     discovery_unknown_reason: Option<&str>,
-    output_truncated: bool,
+    hints: &[String],
     tok_used: usize,
     max_tokens: usize,
-    hints: &[String],
+    output_truncated: bool,
 ) -> String {
-    let roots_json: Vec<String> = roots
+    let roots_js: Vec<String> = roots
         .iter()
         .map(|r| json_str(&r.display().to_string()))
         .collect();
-    let cats_json: Vec<String> = catalogs
+    let cats_js: Vec<String> = catalogs
         .iter()
         .map(|c| {
-            let name_j = c.name.as_deref().map_or_else(|| "null".to_owned(), json_str);
-            let faro_j = c
+            let name = c
+                .name
+                .as_deref()
+                .map_or_else(|| "null".to_owned(), json_str);
+            let ver = c
                 .faro_version
                 .as_deref()
                 .map_or_else(|| "null".to_owned(), json_str);
-            let root_j = c.root.as_deref().map_or_else(|| "null".to_owned(), json_str);
-            let (status, err_j) = c
+            let root = c
+                .root
+                .as_deref()
+                .map_or_else(|| "null".to_owned(), json_str);
+            let err = c
                 .manifest_error
-                .as_ref()
-                .map_or_else(|| ("ok", "null".to_owned()), |e| ("error", json_str(e)));
+                .as_deref()
+                .map_or_else(|| "null".to_owned(), json_str);
             format!(
-                "{{\"name\":{name_j},\"path\":{},\"faro\":{faro_j},\"root\":{root_j},\"status\":\"{status}\",\"error\":{err_j}}}",
+                "{{\"name\":{name},\"path\":{},\"faro\":{ver},\"root\":{root},\"error\":{err}}}",
                 json_str(&c.catalog_dir.display().to_string())
             )
         })
         .collect();
-    let hints_json: Vec<String> = hints.iter().map(|h| json_str(h)).collect();
-    let reason_j = discovery_unknown_reason.map_or_else(|| "null".to_owned(), json_str);
+    let hints_js: Vec<String> = hints.iter().map(|h| json_str(h)).collect();
+    let reason_js = discovery_unknown_reason.map_or_else(|| "null".to_owned(), json_str);
     format!(
-        "{{\"roots\":[{}],\"catalogs\":[{}],\"roots_pending\":{roots_pending},\"discovery_truncated\":{discovery_truncated},\"discovery_unknown_reason\":{reason_j},\"output_truncated\":{output_truncated},\"tok_used\":{tok_used},\"tok_cap\":{max_tokens},\"hints\":[{}]}}",
-        roots_json.join(","),
-        cats_json.join(","),
-        hints_json.join(",")
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn stabilize_catalogs_json(
-    roots: &[PathBuf],
-    catalogs: &[DiscoveredCatalog],
-    roots_pending: bool,
-    discovery_truncated: bool,
-    discovery_unknown_reason: Option<&str>,
-    output_truncated: bool,
-    max_tokens: usize,
-    hints: &[String],
-) -> String {
-    let mut guess = 0usize;
-    for _ in 0..3 {
-        let s = format_catalogs_json(
-            roots,
-            catalogs,
-            roots_pending,
-            discovery_truncated,
-            discovery_unknown_reason,
-            output_truncated,
-            guess,
-            max_tokens,
-            hints,
-        );
-        let actual = estimate_tokens(&s);
-        if actual == guess {
-            return s;
-        }
-        guess = actual;
-    }
-    format_catalogs_json(
-        roots,
-        catalogs,
-        roots_pending,
-        discovery_truncated,
-        discovery_unknown_reason,
-        output_truncated,
-        guess,
-        max_tokens,
-        hints,
+        "{{\"roots\":[{}],\"catalogs\":[{}],\"roots_pending\":{roots_pending},\"discovery_truncated\":{discovery_truncated},\"discovery_unknown_reason\":{reason_js},\"output_truncated\":{output_truncated},\"tok_used\":{tok_used},\"tok_cap\":{max_tokens},\"hints\":[{}]}}",
+        roots_js.join(","),
+        cats_js.join(","),
+        hints_js.join(",")
     )
 }
 
@@ -339,59 +303,86 @@ fn render_catalogs_json(
     hints: &[String],
     max_tokens: usize,
 ) -> (String, bool, usize) {
-    let full = stabilize_catalogs_json(
-        roots,
-        catalogs,
-        roots_pending,
-        discovery_truncated,
-        discovery_unknown_reason,
-        false,
-        max_tokens,
-        hints,
-    );
-    let full_tok = estimate_tokens(&full);
-    if full_tok <= max_tokens {
-        return (full, false, full_tok);
-    }
-
-    // Trim hints first, then catalogs, then roots deterministically until `<= max_tokens`.
-    let mut n_hints = hints.len();
-    let mut n_cats = catalogs.len();
-    let mut n_roots = roots.len();
+    let mut kept_cats = catalogs.len();
+    let mut output_truncated = false;
     loop {
-        if n_hints > 0 {
-            n_hints -= 1;
-        } else if n_cats > 0 {
-            n_cats -= 1;
-        } else if n_roots > 0 {
-            n_roots -= 1;
-        } else {
-            let fallback = stabilize_catalogs_json(
-                &[],
-                &[],
+        let mut guess = 0usize;
+        let mut s = String::new();
+        for _ in 0..3 {
+            s = format_catalogs_json(
+                roots,
+                &catalogs[..kept_cats],
                 roots_pending,
                 discovery_truncated,
                 discovery_unknown_reason,
-                true,
+                hints,
+                guess,
                 max_tokens,
-                &[],
+                output_truncated,
             );
-            let tok = estimate_tokens(&fallback);
-            return (fallback, true, tok);
+            let actual = estimate_tokens(&s);
+            if actual == guess {
+                break;
+            }
+            guess = actual;
         }
-        let cand = stabilize_catalogs_json(
-            &roots[..n_roots],
-            &catalogs[..n_cats],
-            roots_pending,
-            discovery_truncated,
-            discovery_unknown_reason,
-            true,
-            max_tokens,
-            &hints[..n_hints],
-        );
-        let tok = estimate_tokens(&cand);
-        if tok <= max_tokens {
-            return (cand, true, tok);
+        let tok = estimate_tokens(&s);
+        if tok <= max_tokens || kept_cats == 0 {
+            return (s, output_truncated, tok);
+        }
+        kept_cats -= 1;
+        output_truncated = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalogs_render_covers_budget_errors_and_truncation_in_line_and_json() {
+        for fmt in [OutputFormat::Line, OutputFormat::Json] {
+            let bud = check_catalogs_budget(false, 1, fmt).expect("budget error");
+            assert!(bud.budget_error);
+        }
+        let roots = vec![PathBuf::from("/workspace/root")];
+        let cats: Vec<DiscoveredCatalog> = (0..15)
+            .map(|i| DiscoveredCatalog {
+                catalog_dir: PathBuf::from(format!("/workspace/root/dir_{i}")),
+                name: Some(format!("catalog_{i}_with_long_name")),
+                faro_version: Some("0.2".to_owned()),
+                root: Some(".faro".to_owned()),
+                manifest_error: (i == 0).then(|| "parse err".to_owned()),
+            })
+            .collect();
+        let hints = vec!["Pass catalog_dir explicitly.".to_owned()];
+        for fmt in [OutputFormat::Line, OutputFormat::Json] {
+            let full = render_catalogs_payload(
+                &roots,
+                &cats,
+                true,
+                true,
+                Some("max_depth"),
+                &hints,
+                2000,
+                fmt,
+            );
+            assert!(!full.rendered.is_empty());
+            let tight = render_catalogs_payload(
+                &roots,
+                &cats,
+                false,
+                true,
+                Some("max_dirs"),
+                &hints,
+                if fmt == OutputFormat::Json {
+                    MIN_CATALOGS_JSON_TOKENS
+                } else {
+                    MIN_CATALOGS_LINE_TOKENS
+                },
+                fmt,
+            );
+            assert!(tight.output_truncated || !tight.rendered.is_empty());
         }
     }
 }

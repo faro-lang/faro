@@ -10,20 +10,20 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use faro_syntax::diag::SourceMap;
 
+use faro_engine::catalog::Catalog;
+use faro_engine::check::e3::ProofOptions;
+use faro_engine::ide::IdeWorkspace;
 use faro_engine::json::JsonValue;
-use faro_engine::v02::catalog::Catalog;
-use faro_engine::v02::check::e3::ProofOptions;
-use faro_engine::v02::ide::IdeWorkspace;
-use faro_engine::v02::query::guide::{GuideRequest, GuideTopic, run_guide};
-use faro_engine::v02::query::packet::{
+use faro_engine::query::guide::{GuideRequest, GuideTopic, run_guide};
+use faro_engine::query::packet::{
     PacketFormat, PacketItemKind, PacketRequest, build_postgres_ddl_for_catalog, run_packet,
 };
-use faro_engine::v02::query::propose::{
+use faro_engine::query::propose::{
     ApproveOptions, ProposalRecord, ProposeRequest, approve_proposal, reject_proposal, run_propose,
 };
-use faro_engine::v02::query::render::{RenderFormat, RenderLens, RenderRequest};
-use faro_engine::v02::query::slice::{SliceInclude, SliceRequest, SliceView};
-use faro_engine::v02::query::{OutputFormat, WorkbenchSession};
+use faro_engine::query::render::{RenderFormat, RenderLens, RenderRequest};
+use faro_engine::query::slice::{SliceInclude, SliceRequest, SliceView};
+use faro_engine::query::{OutputFormat, WorkbenchSession};
 
 static TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -522,7 +522,7 @@ fn slice_views_reexports_truncation_and_propose_all_error_and_state_paths() {
         assert_eq!(r_parse.error.as_ref().map(|e| e.code), Some("E_OP_PARSE"));
 
         // `E_PATTERN_OWNED` (editing generated webhook child with `callsite`!).
-        let expanded = faro_engine::v02::expand_catalog(session.catalog());
+        let expanded = faro_engine::expand_catalog(session.catalog());
         let synth_fqn = expanded
             .origins
             .iter()

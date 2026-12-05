@@ -480,3 +480,111 @@ fn lsp_framing_and_envelope_edge_cases() {
     ));
     assert!(init_rp[0].get("result").is_some());
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn r2_lsp_incremental_workspace_folders_and_render_symlink_guard() {
+    let base = std::env::temp_dir().join(format!("faro_r2_cli_reg_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let ws1 = base.join("ws1");
+    let ws2 = base.join("ws2");
+    let outside = base.join("outside");
+    std::fs::create_dir_all(ws1.join("src/app")).expect("ws1");
+    std::fs::create_dir_all(ws2.join("src/app")).expect("ws2");
+    std::fs::create_dir_all(&outside).expect("outside");
+
+    let toml = "[catalog]\nname = \"c\"\nfaro = \"0.2\"\nroot = \"src\"\n\n[libs]\nstd = \"0.2\"\n";
+    std::fs::write(ws1.join("faro.toml"), toml).expect("toml1");
+    std::fs::write(ws2.join("faro.toml"), toml).expect("toml2");
+    let a1 = ws1.join("src/app/a.faro");
+    let b1 = ws1.join("src/app/b.faro");
+    let b1_src = "faro 0.2\nnamespace App::B\nimport App::A as A\npub component cli {\n    pub port run()\n}\npub flow f for cli.run {\n    steps {\n        s1: A::svc.ping()\n    }\n}\n";
+    std::fs::write(
+        &a1,
+        "faro 0.2\nnamespace App::A\npub component svc {\n    pub port ping()\n}\n",
+    )
+    .expect("a1");
+    std::fs::write(&b1, b1_src).expect("b1");
+
+    // 1. Incremental `didChangeWorkspaceFolders`: adding ws2 must retain ws1; removing ws1+ws2
+    // must evict catalogs and fail closed.
+    let mut srv = faro_cli::lsp::LspServer::new();
+    let ws1_uri = path_to_file_uri(&ws1);
+    let ws2_uri = path_to_file_uri(&ws2);
+    let b1_uri = path_to_file_uri(&b1);
+    let init = srv.handle_message(&format!(
+        r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"workspaceFolders":[{{"uri":"{ws1_uri}","name":"ws1"}}]}}}}"#
+    ));
+    let triggers = init[0]
+        .get("result")
+        .and_then(|r| r.get("capabilities"))
+        .and_then(|c| c.get("completionProvider"))
+        .and_then(|cp| cp.get("triggerCharacters"))
+        .and_then(JsonValue::as_array)
+        .expect("triggerCharacters");
+    assert!(
+        triggers.iter().any(|t| t.as_str() == Some("["))
+            && triggers.iter().all(|t| t.as_str() != Some("#")),
+        "v0.2 completion triggerCharacters must include `[` and not v0.1 `#`: {triggers:?}"
+    );
+    srv.handle_message(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
+    srv.handle_message(&format!(
+        r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{b1_uri}","languageId":"faro","version":1,"text":{}}}}}}}"#,
+        faro_engine::query::json_str(b1_src)
+    ));
+    // Add ws2 incrementally -> ws1 must STILL be retained!
+    srv.handle_message(&format!(
+        r#"{{"jsonrpc":"2.0","method":"workspace/didChangeWorkspaceFolders","params":{{"event":{{"added":[{{"uri":"{ws2_uri}","name":"ws2"}}],"removed":[]}}}}}}"#
+    ));
+    let def_kept = srv.handle_message(&format!(
+        r#"{{"jsonrpc":"2.0","id":2,"method":"textDocument/definition","params":{{"textDocument":{{"uri":"{b1_uri}"}},"position":{{"line":8,"character":21}}}}}}"#
+    ));
+    assert!(
+        def_kept[0]
+            .get("result")
+            .is_some_and(|v| !matches!(v, JsonValue::Null)),
+        "incremental add of ws2 must retain ws1 root for go-to-definition: {:?}",
+        def_kept[0]
+    );
+    // Remove ws1 -> cross-file def inside ws1 must now fail closed (null)!
+    srv.handle_message(&format!(
+        r#"{{"jsonrpc":"2.0","method":"workspace/didChangeWorkspaceFolders","params":{{"event":{{"added":[],"removed":[{{"uri":"{ws1_uri}","name":"ws1"}}]}}}}}}"#
+    ));
+    let def_evicted = srv.handle_message(&format!(
+        r#"{{"jsonrpc":"2.0","id":3,"method":"textDocument/definition","params":{{"textDocument":{{"uri":"{b1_uri}"}},"position":{{"line":8,"character":21}}}}}}"#
+    ));
+    assert_eq!(
+        def_evicted[0].get("result"),
+        Some(&JsonValue::Null),
+        "removing ws1 must evict ws1 catalog and fail closed: {:?}",
+        def_evicted[0]
+    );
+
+    // 2. `faro render` rejects symlinked `.faro/out` directory with E_SYMLINK_ESCAPE.
+    #[cfg(unix)]
+    {
+        std::fs::create_dir_all(ws1.join(".faro")).expect(".faro");
+        std::os::unix::fs::symlink(&outside, ws1.join(".faro/out")).expect("symlink out");
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let code = faro_cli::run(
+            &[
+                "faro".to_owned(),
+                "render".to_owned(),
+                ws1.to_string_lossy().into_owned(),
+                "--format".to_owned(),
+                "html".to_owned(),
+            ],
+            &mut stdout,
+            &mut stderr,
+        );
+        assert_eq!(code, ExitCode::FAILURE);
+        let err_s = String::from_utf8_lossy(&stderr);
+        assert!(
+            err_s.contains("E_SYMLINK_ESCAPE"),
+            "faro render must reject symlinked .faro/out with E_SYMLINK_ESCAPE; got: {err_s}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&base);
+}

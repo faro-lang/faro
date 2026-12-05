@@ -1,16 +1,17 @@
-//! Transition commit, invariant evaluation, delta/obligation/lock helpers, and state summaries for `E3`.
+//! Transition commit, invariant checks, counter delta application, and deterministic escalation checks for `v0.2` `E3`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::check::e3::model::{
-    CmpOp, CompiledFlow, CompiledInvTrigger, CompiledSimpleTarget, CompiledStep,
-    CompiledStepTarget, CompiledTransitionKind, FlowModel, MachineDef, PortDef, SigmaPred,
+    CompiledFlow, CompiledInvTrigger, CompiledSimpleTarget, CompiledStep, FlowModel,
 };
-use crate::check::e3::{Counterexample, TraceMachineState, TraceSnapshot, TraceStep};
+use crate::check::e3::{Counterexample, TraceStep};
 
-use super::actor::release_port_locks;
+use super::actor_locks::{release_actor_locks, release_exited_lock_scopes, release_port_locks};
+use super::eval_pred::{eval_pred, is_obl_active};
 use super::scenarios::reconstruct_trace_with_snapshots;
-use super::{ActorPc, ActorState, ExitKind, ParentLink, State, ViolationCollector, fqn_owner_ns};
+use super::trace_snapshot::{build_trace_snapshot, port_lock_fqns, summarize_state};
+use super::{ActorPc, ExitKind, ParentLink, State, ViolationCollector, fqn_owner_ns};
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn finish_transition(
@@ -34,29 +35,12 @@ pub(super) fn finish_transition(
     let step = &flow.steps[from_step];
     let actor_u8 = u8::try_from(actor_idx).unwrap_or(0);
 
-    // V3: clear `span_held` when leaving all `hold_locks` spans for a lock (preserving any outer
-    // port-level acquisition depth `d > 0`).
-    let next_step_opt = match target {
-        CompiledSimpleTarget::Step(s) => Some(*s),
+    let next_step_ref = match target {
+        CompiledSimpleTarget::Step(s) => flow.steps.get(*s),
         _ => None,
     };
-    for (l_idx, slot) in next.locks.iter_mut().enumerate() {
-        if let Some((owner, depth, true)) = *slot
-            && owner == actor_u8
-        {
-            let still_in_span = next_step_opt.is_some_and(|ns| {
-                flow.hold_locks.iter().any(|sp| {
-                    sp.lock_idx == l_idx
-                        && from_step != sp.to_step
-                        && sp.covered_steps.contains(&from_step)
-                        && sp.covered_steps.contains(&ns)
-                })
-            });
-            if !still_in_span {
-                *slot = (depth > 0).then_some((owner, depth, false));
-            }
-        }
-    }
+    release_exited_lock_scopes(step, next_step_ref, actor_u8, &mut next.locks);
+
     let port = &model.ports[step.callee_port];
     release_port_locks(port, actor_u8, &mut next.locks);
 
@@ -79,11 +63,13 @@ pub(super) fn finish_transition(
                 },
             )
         }
-        CompiledSimpleTarget::Ok | CompiledSimpleTarget::Err(_) | CompiledSimpleTarget::Env(_) => {
+        CompiledSimpleTarget::Ok
+        | CompiledSimpleTarget::LogicErr(_)
+        | CompiledSimpleTarget::EnvErr(_) => {
             let exit_kind = match target {
                 CompiledSimpleTarget::Ok => ExitKind::Ok,
-                CompiledSimpleTarget::Err(t) => ExitKind::Err(t.clone()),
-                CompiledSimpleTarget::Env(t) => ExitKind::Env(t.clone()),
+                CompiledSimpleTarget::LogicErr(t) => ExitKind::LogicErr(t.clone()),
+                CompiledSimpleTarget::EnvErr(t) => ExitKind::EnvErr(t.clone()),
                 CompiledSimpleTarget::Step(_) => unreachable!(),
             };
             next.actors[actor_idx].pc = ActorPc::Done(exit_kind.clone());
@@ -96,7 +82,7 @@ pub(super) fn finish_transition(
             {
                 if slot == 0
                     && (is_callee_env_fault || had_callee_env)
-                    && matches!(target, CompiledSimpleTarget::Env(_))
+                    && matches!(target, CompiledSimpleTarget::EnvErr(_))
                 {
                     ss.last_wave_callee_env = true;
                 }
@@ -111,8 +97,7 @@ pub(super) fn finish_transition(
 
             *terminal_exits += 1;
             let has_escalated_obl = (0..model.obligations.len()).any(|o| {
-                model.obligations[o].terminal_allowed_on_err
-                    && is_obl_active(model, &next, actor_idx, o)
+                model.obligations[o].allow_open_on_err && is_obl_active(model, &next, actor_idx, o)
             });
             if has_escalated_obl {
                 *escalated_exits += 1;
@@ -171,7 +156,7 @@ pub(super) fn check_terminal_exit(
     collector: &mut ViolationCollector,
 ) {
     for inv in &model.invariants {
-        if inv.trigger != CompiledInvTrigger::TerminalExit {
+        if inv.trigger != CompiledInvTrigger::FlowExit {
             continue;
         }
         if let Some(want) = target_inv_fqn
@@ -205,7 +190,7 @@ pub(super) fn check_terminal_exit(
                 Some(&inv.fqn),
                 Counterexample {
                     code: "E_OBLIGATION_LEAK",
-                    message: format!("terminal exit violated invariant `{}`", inv.fqn),
+                    message: format!("flow exit violated invariant `{}`", inv.fqn),
                     steps,
                     truncated: dropped > 0,
                     dropped_prefix_steps: dropped,
@@ -222,7 +207,7 @@ pub(super) fn check_terminal_exit(
         let mask = state.actors[actor_idx].obligations;
         for (o_idx, obl) in model.obligations.iter().enumerate() {
             if !obl.partition_scope && o_idx < 64 && (mask & (1u64 << o_idx)) != 0 {
-                let allowed = obl.terminal_allowed_on_err && !matches!(exit_kind, ExitKind::Ok);
+                let allowed = obl.allow_open_on_err && !matches!(exit_kind, ExitKind::Ok);
                 if !allowed {
                     let key = format!("obl:{}", obl.fqn);
                     if collector.has_key(&key) {
@@ -376,7 +361,7 @@ pub(super) fn check_quiescence(
                     Counterexample {
                         code: "E_OBLIGATION_LEAK",
                         message: format!(
-                            "partition obligation `{}` still active at quiescence",
+                            "async obligation `{}` still active at quiescence",
                             obl.fqn
                         ),
                         steps,
@@ -442,7 +427,7 @@ pub(super) fn apply_deltas(
             return Some(Counterexample {
                 code: "E_COUNTER_OVERFLOW",
                 message: format!(
-                    "ghost counter `{}.{}` reached {next_i16} outside {}..{}",
+                    "verification counter `{}.{}` reached {next_i16} outside {}..{}",
                     model.machines[m_idx].name, cdef.name, cdef.lo, cdef.hi
                 ),
                 steps,
@@ -460,7 +445,7 @@ pub(super) fn check_deterministic_escalation(
 ) {
     for flow in &model.flows {
         for step in &flow.steps {
-            for (tag, target) in &step.on_fail {
+            for (tag, target) in &step.on_logic_err {
                 if let CompiledSimpleTarget::Step(dst) = target
                     && let Some(dst_step) = flow.steps.get(*dst)
                     && let Some(dst_port) = model.ports.get(dst_step.callee_port)
@@ -472,7 +457,7 @@ pub(super) fn check_deterministic_escalation(
                         Counterexample {
                             code: "E_DETERMINISTIC_ESCALATION",
                             message: format!(
-                                "step `{}` escalates deterministic fail {tag} directly to `{}.{}`",
+                                "step `{}` escalates deterministic logic_err {tag} directly to `{}.{}`",
                                 step.name, dst_port.comp, dst_port.name
                             ),
                             steps: Vec::new(),
@@ -483,412 +468,5 @@ pub(super) fn check_deterministic_escalation(
                 }
             }
         }
-    }
-}
-
-pub(super) fn find_driving_machines(model: &FlowModel, port_idx: usize) -> Vec<usize> {
-    let mut out = Vec::new();
-    for (m_idx, m) in model.machines.iter().enumerate() {
-        let touches = m.transitions.iter().any(|t| match &t.kind {
-            CompiledTransitionKind::Normal { via_port, .. }
-            | CompiledTransitionKind::Env { via_port, .. } => *via_port == port_idx,
-            CompiledTransitionKind::AutoEnv { .. } => false,
-        });
-        if touches {
-            out.push(m_idx);
-        }
-    }
-    out
-}
-
-pub(super) type TransitionEffect = (Option<u8>, Vec<(usize, i8)>);
-
-pub(super) fn find_normal_transition(
-    model: &FlowModel,
-    state: &State,
-    m_idx: usize,
-    inst: usize,
-    port_idx: usize,
-    via_err: Option<&str>,
-) -> Option<TransitionEffect> {
-    let cur_st = state.machine_states[m_idx][inst];
-    let cur_bit = 1u32 << cur_st;
-    for tr in &model.machines[m_idx].transitions {
-        if (tr.from_mask & cur_bit) == 0 {
-            continue;
-        }
-        if let CompiledTransitionKind::Normal {
-            to,
-            via_port,
-            via_err: tr_err,
-            guard,
-            deltas,
-        } = &tr.kind
-            && *via_port == port_idx
-            && tr_err.as_deref() == via_err
-            && guard
-                .as_ref()
-                .is_none_or(|g| eval_pred_inst(g, model, state, None, inst))
-        {
-            return Some((*to, deltas.clone()));
-        }
-    }
-    None
-}
-
-pub(super) fn has_env_applied_branch(m: &MachineDef, port_idx: usize, env_tag: &str) -> bool {
-    m.transitions.iter().any(|t| {
-        matches!(
-            &t.kind,
-            CompiledTransitionKind::Env {
-                via_port,
-                env_tag: et,
-                has_applied: true
-            } if *via_port == port_idx && et == env_tag
-        )
-    })
-}
-
-pub(super) fn port_idem_active(model: &FlowModel, port: &PortDef) -> bool {
-    port.is_idempotent
-        && port
-            .idempotent_assumes
-            .iter()
-            .all(|a| model.active_assumes.contains(a))
-}
-
-pub(super) fn eval_pred(
-    pred: &SigmaPred,
-    model: &FlowModel,
-    state: &State,
-    actor: Option<usize>,
-) -> bool {
-    eval_pred_inst(pred, model, state, actor, 0)
-}
-
-pub(super) fn eval_pred_inst(
-    pred: &SigmaPred,
-    model: &FlowModel,
-    state: &State,
-    actor: Option<usize>,
-    inst: usize,
-) -> bool {
-    match pred {
-        SigmaPred::True => true,
-        SigmaPred::Not(p) => !eval_pred_inst(p, model, state, actor, inst),
-        SigmaPred::And(a, b) => {
-            eval_pred_inst(a, model, state, actor, inst)
-                && eval_pred_inst(b, model, state, actor, inst)
-        }
-        SigmaPred::Or(a, b) => {
-            eval_pred_inst(a, model, state, actor, inst)
-                || eval_pred_inst(b, model, state, actor, inst)
-        }
-        SigmaPred::Implies(a, b) => {
-            !eval_pred_inst(a, model, state, actor, inst)
-                || eval_pred_inst(b, model, state, actor, inst)
-        }
-        SigmaPred::MachineStateEq {
-            machine_idx,
-            state: target,
-        } => {
-            let slot = inst.min(state.machine_states[*machine_idx].len().saturating_sub(1));
-            state.machine_states[*machine_idx][slot] == *target
-        }
-        SigmaPred::MachineStateIn {
-            machine_idx,
-            states,
-        } => {
-            let slot = inst.min(state.machine_states[*machine_idx].len().saturating_sub(1));
-            states.contains(&state.machine_states[*machine_idx][slot])
-        }
-        SigmaPred::CounterCmp {
-            machine_idx,
-            counter_idx,
-            op,
-            value,
-        } => {
-            let slot = inst.min(state.machine_counters[*machine_idx].len().saturating_sub(1));
-            let cur = state.machine_counters[*machine_idx][slot][*counter_idx];
-            match op {
-                CmpOp::Eq => cur == *value,
-                CmpOp::Ne => cur != *value,
-                CmpOp::Lt => cur < *value,
-                CmpOp::Le => cur <= *value,
-                CmpOp::Gt => cur > *value,
-                CmpOp::Ge => cur >= *value,
-            }
-        }
-        SigmaPred::CounterInRange {
-            machine_idx,
-            counter_idx,
-            lo,
-            hi,
-        } => {
-            let slot = inst.min(state.machine_counters[*machine_idx].len().saturating_sub(1));
-            let cur = state.machine_counters[*machine_idx][slot][*counter_idx];
-            cur >= *lo && cur <= *hi
-        }
-        SigmaPred::ObligationActive {
-            obligation_idx,
-            any_actor,
-        } => {
-            if model.obligations[*obligation_idx].partition_scope {
-                *obligation_idx < 64
-                    && (state.partition_obligations & (1u64 << obligation_idx)) != 0
-            } else if *any_actor || actor.is_none() {
-                state.actors.iter().any(|a| {
-                    *obligation_idx < 64 && (a.obligations & (1u64 << obligation_idx)) != 0
-                })
-            } else {
-                let a_idx = actor.unwrap_or(0);
-                *obligation_idx < 64
-                    && (state.actors[a_idx].obligations & (1u64 << obligation_idx)) != 0
-            }
-        }
-        SigmaPred::InputBoolFact { param, field } => {
-            let Some(a_idx) = actor else {
-                return false;
-            };
-            let actor_state = &state.actors[a_idx];
-            let ActorPc::Step(step_u16) = actor_state.pc else {
-                return false;
-            };
-            let Some(flow) = model.flows.get(usize::from(actor_state.flow_idx)) else {
-                return false;
-            };
-            let Some(step) = flow.steps.get(usize::from(step_u16)) else {
-                return false;
-            };
-            let Some(var_name) = step.arg_bindings.get(param) else {
-                return false;
-            };
-            actor_state
-                .data_facts
-                .contains(&format!("{var_name}.{field}"))
-        }
-        SigmaPred::Unsupported(_) => false,
-    }
-}
-
-pub(super) fn resolve_step_target(
-    target: &CompiledStepTarget,
-    actor: &ActorState,
-) -> CompiledSimpleTarget {
-    match target {
-        CompiledStepTarget::Simple(t) => t.clone(),
-        CompiledStepTarget::Conditional { arms, else_target } => {
-            for (cond, tgt) in arms {
-                let key = u16::try_from(cond.step_idx).unwrap_or(0);
-                if let Some((_, val)) = actor.tracked_outcomes.iter().find(|(s, _)| *s == key)
-                    && cond.tags.iter().any(|t| t == val)
-                {
-                    return tgt.clone();
-                }
-            }
-            else_target.clone()
-        }
-    }
-}
-
-pub(super) fn set_tracked_outcome(actor: &mut ActorState, step_idx: usize, val: &str) {
-    let key = u16::try_from(step_idx).unwrap_or(0);
-    if let Some((_, existing)) = actor.tracked_outcomes.iter_mut().find(|(s, _)| *s == key) {
-        val.clone_into(existing);
-    } else {
-        actor.tracked_outcomes.push((key, val.to_owned()));
-        actor.tracked_outcomes.sort_by_key(|(s, _)| *s);
-    }
-}
-
-pub(super) fn apply_obligations_create(
-    model: &FlowModel,
-    state: &mut State,
-    actor_idx: usize,
-    obls: &[usize],
-) {
-    for &o in obls {
-        set_obl(model, state, actor_idx, o);
-    }
-}
-
-pub(super) fn apply_obligations_discharge(
-    model: &FlowModel,
-    state: &mut State,
-    actor_idx: usize,
-    obls: &[usize],
-) {
-    for &o in obls {
-        clear_obl(model, state, actor_idx, o);
-    }
-}
-
-pub(super) fn is_obl_active(model: &FlowModel, state: &State, actor_idx: usize, o: usize) -> bool {
-    if o >= 64 {
-        return false;
-    }
-    if model.obligations[o].partition_scope {
-        (state.partition_obligations & (1u64 << o)) != 0
-    } else {
-        (state.actors[actor_idx].obligations & (1u64 << o)) != 0
-    }
-}
-
-pub(super) fn set_obl(model: &FlowModel, state: &mut State, actor_idx: usize, o: usize) {
-    if o >= 64 {
-        return;
-    }
-    if model.obligations[o].partition_scope {
-        state.partition_obligations |= 1u64 << o;
-    } else {
-        state.actors[actor_idx].obligations |= 1u64 << o;
-    }
-}
-
-pub(super) fn clear_obl(model: &FlowModel, state: &mut State, actor_idx: usize, o: usize) {
-    if o >= 64 {
-        return;
-    }
-    if model.obligations[o].partition_scope {
-        state.partition_obligations &= !(1u64 << o);
-    } else {
-        state.actors[actor_idx].obligations &= !(1u64 << o);
-    }
-}
-
-pub(super) fn release_actor_locks(locks: &mut [Option<(u8, u8, bool)>], actor_u8: u8) {
-    for slot in locks {
-        if matches!(*slot, Some((owner, _, _)) if owner == actor_u8) {
-            *slot = None;
-        }
-    }
-}
-
-pub(super) fn summarize_state(model: &FlowModel, state: &State) -> String {
-    let mut parts = Vec::new();
-    let mut used_machines = BTreeSet::new();
-    for f in &model.flows {
-        for s in &f.steps {
-            for m_idx in find_driving_machines(model, s.callee_port) {
-                used_machines.insert(m_idx);
-            }
-        }
-    }
-    for m_idx in used_machines {
-        let m = &model.machines[m_idx];
-        let st_idx = usize::from(state.machine_states[m_idx][0]);
-        let st_name = m.states.get(st_idx).map_or("?", String::as_str);
-        if m.counters.is_empty() {
-            parts.push(format!("{}={st_name}", m.name));
-        } else {
-            let cs: Vec<String> = m
-                .counters
-                .iter()
-                .enumerate()
-                .map(|(ci, c)| format!("{}={}", c.name, state.machine_counters[m_idx][0][ci]))
-                .collect();
-            parts.push(format!("{}={st_name}({})", m.name, cs.join(",")));
-        }
-    }
-    parts.join(", ")
-}
-
-pub(super) fn port_lock_fqns(model: &FlowModel, port: &PortDef) -> Vec<String> {
-    let mut locks: Vec<String> = port
-        .acquires_locks
-        .iter()
-        .filter_map(|&l| model.locks.get(l).map(|ld| ld.fqn.clone()))
-        .collect();
-    locks.sort();
-    locks.dedup();
-    locks
-}
-
-pub(super) fn build_trace_snapshot(
-    model: &FlowModel,
-    state: &State,
-    mut step_locks_used: Vec<String>,
-    waiting_on: BTreeMap<usize, String>,
-) -> TraceSnapshot {
-    let mut used_machines = BTreeSet::new();
-    for f in &model.flows {
-        for s in &f.steps {
-            for m_idx in find_driving_machines(model, s.callee_port) {
-                used_machines.insert(m_idx);
-            }
-        }
-    }
-    if let Some(src) = &model.source {
-        used_machines.insert(src.slot_machine_idx);
-    }
-
-    let mut machines = Vec::new();
-    for m_idx in used_machines {
-        let m = &model.machines[m_idx];
-        let st_idx = usize::from(state.machine_states[m_idx][0]);
-        let st_name = m.states.get(st_idx).map_or("?", String::as_str).to_owned();
-        let mut counters = BTreeMap::new();
-        for (ci, c) in m.counters.iter().enumerate() {
-            counters.insert(c.name.clone(), state.machine_counters[m_idx][0][ci]);
-        }
-        machines.push(TraceMachineState {
-            fqn: m.fqn.clone(),
-            name: m.name.clone(),
-            state: st_name,
-            counters,
-        });
-    }
-    machines.sort_by(|a, b| a.fqn.cmp(&b.fqn));
-
-    let mut held_locks: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-    for (l_idx, slot) in state.locks.iter().enumerate() {
-        if let Some((owner, depth, span_held)) = *slot
-            && (depth > 0 || span_held)
-            && let Some(lock_def) = model.locks.get(l_idx)
-        {
-            held_locks
-                .entry(usize::from(owner))
-                .or_default()
-                .push(lock_def.fqn.clone());
-        }
-    }
-    for list in held_locks.values_mut() {
-        list.sort();
-        list.dedup();
-    }
-
-    step_locks_used.sort();
-    step_locks_used.dedup();
-
-    let mut actor_obligations: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-    for (actor_idx, actor) in state.actors.iter().enumerate() {
-        let mut active = Vec::new();
-        for (o_idx, obl) in model.obligations.iter().enumerate() {
-            if !obl.partition_scope && o_idx < 64 && (actor.obligations & (1u64 << o_idx)) != 0 {
-                active.push(obl.fqn.clone());
-            }
-        }
-        if !active.is_empty() {
-            active.sort();
-            actor_obligations.insert(actor_idx, active);
-        }
-    }
-
-    let mut partition_obligations = Vec::new();
-    for (o_idx, obl) in model.obligations.iter().enumerate() {
-        if obl.partition_scope && o_idx < 64 && (state.partition_obligations & (1u64 << o_idx)) != 0
-        {
-            partition_obligations.push(obl.fqn.clone());
-        }
-    }
-    partition_obligations.sort();
-
-    TraceSnapshot {
-        machines,
-        held_locks,
-        step_locks_used,
-        waiting_on,
-        actor_obligations,
-        partition_obligations,
     }
 }

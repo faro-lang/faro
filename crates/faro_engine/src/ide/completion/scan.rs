@@ -1,33 +1,76 @@
-//! Lexical trigger scanners, block-context detection, and static keyword/type tables for
-//! `.faro` completion.
+//! Lexical trigger scanners, block-context detection, and static keyword/type/attribute tables
+//! for `.faro` v0.2 completion.
 
 use std::collections::BTreeMap;
 
+use faro_syntax::syntax::lexer::lex;
+use faro_syntax::syntax::token::{Token, TokenKind};
+
 use crate::check::e0_resolve::SymbolKind;
-use crate::syntax::lexer::lex;
-use crate::syntax::token::{Token, TokenKind};
 
 use super::super::workspace::OpenDocument;
 use super::super::{CompletionItem, CompletionKind, MAX_COMPLETIONS};
 
-pub(super) const BUILTIN_ATTRS: &[(&str, &str)] = &[
-    ("@boundary", "Marks a namespace or component boundary"),
-    ("@pk", "Primary key column or table constraint"),
-    ("@uk", "Unique key column or table constraint"),
-    ("@fk", "Foreign key reference to another schema column"),
+pub(super) const MACRO_DECORATORS: &[(&str, &str)] = &[
     (
-        "@stutter_on_err",
-        "Expands self-loop error transitions on a state machine",
+        "@idempotent_external",
+        "Idempotent external side-effect port macro",
     ),
-    ("@no_reentry", "Disallows reentrant entry into a transition"),
-    ("@retry_loop", "Models bounded retry transitions"),
-    ("@single_writer", "Single-writer serialization attribute"),
-    ("@idempotent", "Idempotent port execution metadata"),
+    ("@message", "Async message bus topic & consumer macro"),
+    ("@reconcile_outbox", "Outbox reconciliation port macro"),
+    ("@tx_ro", "Read-only database transaction port macro"),
+    ("@tx_rw", "Read-write database transaction port macro"),
+    ("@webhook", "Verified HTTP webhook ingress macro"),
+];
+
+pub(super) const BRACKET_ATTRS: &[(&str, &str)] = &[
+    ("pk", "Primary key column"),
+    ("unique", "Unique key column"),
+    ("auto_increment", "Identity / auto-increment column"),
+    ("deferrable", "Deferrable foreign key constraint"),
+    ("writable_by_components", "Schema write allowlist"),
+    ("commit_outcome", "Datastore commit uncertainty model"),
+    ("reads", "Schemas read by this port"),
+    ("writes", "Schemas written by this port"),
+    ("external", "External side-effect targets"),
+    ("effects", "Port side-effect declarations"),
+    ("acquires", "Locks acquired by this port"),
+    ("releases", "Locks released by this port"),
+    ("atomic", "Atomicity mode (db_txn, lock, single_writer)"),
+    ("idempotent", "Idempotency guarantee"),
+    ("idempotent_by", "Idempotency key parameters"),
+    ("relaxed_by", "Named relaxation opt-outs"),
+    (
+        "without_relaxations",
+        "Exclude inherited namespace relaxations",
+    ),
+    ("pure", "Side-effect-free pure port"),
+    ("nondet", "Nondeterministic port"),
+    ("compensation", "Compensating action port"),
+    ("deps", "Synchronous component dependencies"),
+    ("async_deps", "Asynchronous component dependencies"),
+    ("initial", "Initial state of a state machine"),
+    ("stored_in", "Backing datastore schema column"),
+    ("enforces", "Invariants enforced by this flow"),
+    ("invokes", "Flow invoked by this event source"),
+    ("on_error", "Source error handling policy"),
+    ("rank", "Lock acquisition rank"),
+    ("scope", "Obligation scope (flow | partition)"),
+    ("allow_open_on_err", "Allow escalation obligation on error"),
+    ("unless_relaxed_by", "Inhibit transition under relaxation"),
+    ("per", "Flow concurrency partition key"),
+    ("conflicts", "Flow concurrency conflict groups"),
+    ("max_actors", "Bounded concurrency actor count"),
+    ("crash_model", "Actor crash model"),
+    ("liveness", "Flow liveness requirement"),
 ];
 
 pub(super) const STD_LIBRARIES: &[(&str, &str)] = &[
     ("std::props", "Standard safety & liveness invariant helpers"),
-    ("std::patterns", "Standard state machine pattern expanders"),
+    (
+        "std::patterns",
+        "Standard state machine & port pattern expanders",
+    ),
     ("std::bus", "Standard async message bus macros"),
     ("std::http", "Standard HTTP webhook ingress macros"),
 ];
@@ -37,35 +80,43 @@ pub(super) const STD_LIB_ITEMS: &[(&str, &[(&str, &str)])] = &[
         "std::props",
         &[
             ("bounded_counter", "Counter stays within inclusive range"),
-            (
-                "conservation_table",
-                "Maps machine state to ghost counter value",
-            ),
+            ("conservation_table", "Maps machine state to counter value"),
             (
                 "no_active_obligations",
                 "Requires all listed obligations discharged",
             ),
+            ("require_states", "Requires machine state membership"),
         ],
     ),
     (
         "std::patterns",
-        &[("stutter_on_err", "Self-loop on port failure outcome")],
+        &[
+            ("two_phase_lease", "Two-phase lease state machine pattern"),
+            ("tx_ro", "Read-only database transaction port pattern"),
+            ("tx_rw", "Read-write database transaction port pattern"),
+            (
+                "idempotent_external",
+                "Idempotent external side-effect port pattern",
+            ),
+            ("reconcile_outbox", "Outbox reconciliation port pattern"),
+        ],
     ),
     (
         "std::bus",
-        &[("message!", "Async message bus topic & consumer macro")],
+        &[("message", "Async message bus topic & consumer macro")],
     ),
     (
         "std::http",
-        &[("webhook!", "Verified HTTP webhook ingress macro")],
+        &[("webhook", "Verified HTTP webhook ingress macro")],
     ),
 ];
 
 pub(super) const BUILTIN_TYPE_LIST: &[(&str, &str)] = &[
-    ("Int", "Bounded integer type, e.g. Int(0..100)"),
+    ("Uuid", "Native UUID primary key / identifier type"),
+    ("Int", "Bounded integer type, e.g. Int(1..)"),
     ("Text", "Bounded string type, e.g. Text(1..128, bytes)"),
     ("Bool", "Boolean literal type"),
-    ("Unit", "Empty unit return type"),
+    ("void", "Empty void return type"),
     ("Decimal", "Fixed-precision decimal with rounding mode"),
     ("Bytes", "Bounded binary payload, e.g. Bytes(1..65536)"),
     ("Instant", "Timestamp in ms or us, e.g. Instant(ms)"),
@@ -73,9 +124,13 @@ pub(super) const BUILTIN_TYPE_LIST: &[(&str, &str)] = &[
         "Enum",
         "Closed tag enumeration, e.g. Enum['Open', 'Closed']",
     ),
-    ("Id", "Opaque primary-key identifier, e.g. Id<orders>"),
-    ("Row", "Full row projection of a schema, e.g. Row<orders>"),
+    ("Id", "Opaque primary-key identifier, e.g. Id<db.orders>"),
+    (
+        "Row",
+        "Full row projection of a schema, e.g. Row<db.orders>",
+    ),
     ("Pick", "Subset projection of schema columns"),
+    ("Fk", "Typed foreign-key column, e.g. Fk<db.orders(id)>"),
     ("Option", "Optional wrapper type (canonical form T?)"),
     ("List", "Bounded homogeneous list, e.g. List<T>(0..64)"),
     ("Map", "Bounded key-value map, e.g. Map<K, V>(0..64)"),
@@ -87,84 +142,66 @@ pub(super) const TOP_KEYWORDS: &[&str] = &[
     "use",
     "pub",
     "internal",
+    "relaxations",
     "datastore",
-    "assumptions",
-    "assumption",
-    "schema",
+    "struct",
     "type",
-    "spec",
+    "extern",
     "lock",
     "obligation",
     "source",
     "invariant",
+    "machine",
     "component",
     "flow",
-    "description",
 ];
 
-pub(super) const COMP_KEYWORDS: &[&str] = &[
-    "pub",
-    "internal",
-    "port",
-    "compensation",
-    "machine",
-    "description",
-    "deps",
-    "async_deps",
-    "modifies",
-];
+pub(super) const DATASTORE_KEYWORDS: &[&str] = &["pub", "internal", "schema"];
 
-pub(super) const PORT_KEYWORDS: &[&str] = &[
-    "fails",
-    "env",
-    "effects",
-    "atomic",
-    "idempotent",
-    "description",
-    "requires",
-    "ok_when",
-    "ensures_ok",
-    "assumes",
-    "creates_on_ok",
-    "creates_on_fail",
-    "creates_on_env",
-    "discharges_on_ok",
-    "discharges_on_fail",
-    "discharges_if_active_on_ok",
-    "transforms_on_ok",
+pub(super) const SCHEMA_KEYWORDS: &[&str] = &["pk", "unique", "fk"];
+
+pub(super) const COMP_KEYWORDS: &[&str] = &["pub", "internal", "port", "machine"];
+
+pub(super) const PORT_KEYWORDS: &[&str] = &["requires", "returns", "ensures"];
+
+pub(super) const RETURNS_KEYWORDS: &[&str] = &[
+    "ok",
+    "logic_err",
+    "env_err",
+    "when",
+    "creates",
+    "discharges",
+    "discharges_if_active",
+    "transforms",
 ];
 
 pub(super) const FLOW_KEYWORDS: &[&str] = &[
-    "description",
-    "assumes",
+    "concurrency",
     "steps",
     "compensate",
-    "concurrency",
-    "enforces",
-    "hold_locks",
-    "when",
-    "else",
-    "on_fail",
-    "on_env",
+    "transaction",
+    "lock",
+    "let",
     "retry",
+    "catch",
+    "rethrow",
+    "goto",
+    "return",
+    "if",
+    "else",
 ];
 
-pub(super) const MACHINE_KEYWORDS: &[&str] = &[
-    "description",
-    "ghost",
-    "counter",
-    "from",
-    "to",
-    "via",
-    "delta",
-    "inhibited_under",
-];
+pub(super) const MACHINE_KEYWORDS: &[&str] =
+    &["counter", "on", "when", "uncertain", "timer", "self"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BlockContext {
     TopLevel,
+    Datastore,
+    Schema,
     Component,
     Port,
+    Returns,
     Flow,
     Machine,
     MacroHeader(&'static str),
@@ -199,7 +236,62 @@ pub(super) fn scan_at_prefix(prefix_src: &str) -> Option<(usize, &str)> {
     None
 }
 
-pub(super) fn scan_tag_trigger(prefix_src: &str) -> Option<(usize, &str, Option<String>)> {
+/// Detects completion inside a `[...]` prefix bracket attribute key slot.
+pub(super) fn scan_bracket_attr_key(prefix_src: &str) -> Option<(usize, &str)> {
+    let bytes = prefix_src.as_bytes();
+    let mut i = bytes.len();
+    while i > 0 && is_ident_byte(bytes[i - 1]) {
+        i -= 1;
+    }
+    let word_start = i;
+    while i > 0 && bytes[i - 1].is_ascii_whitespace() {
+        i -= 1;
+    }
+    if i == 0 || !matches!(bytes[i - 1], b'[' | b',') {
+        return None;
+    }
+    // Verify an unclosed `[` exists on the current bracket group.
+    let mut depth = 0i32;
+    let mut open_pos = None;
+    for (idx, &b) in bytes[..i].iter().enumerate().rev() {
+        match b {
+            b']' => depth += 1,
+            b'[' => {
+                if depth == 0 {
+                    open_pos = Some(idx);
+                    break;
+                }
+                depth -= 1;
+            }
+            b'{' | b'}' => break,
+            _ => {}
+        }
+    }
+    open_pos?;
+    // Ensure we are not inside a value list like `[reads: [db.s, ` by rejecting if a `:` precedes
+    // between `open_pos` and the current slot without an intervening `,` at top level.
+    let inside = &prefix_src[open_pos? + 1..i];
+    let mut paren = 0i32;
+    let mut inner_brack = 0i32;
+    let mut saw_colon = false;
+    for &b in inside.as_bytes() {
+        match b {
+            b'(' => paren += 1,
+            b')' => paren -= 1,
+            b'[' => inner_brack += 1,
+            b']' => inner_brack -= 1,
+            b':' if paren == 0 && inner_brack == 0 => saw_colon = true,
+            b',' if paren == 0 && inner_brack == 0 => saw_colon = false,
+            _ => {}
+        }
+    }
+    if saw_colon || inner_brack > 0 || paren > 0 {
+        return None;
+    }
+    Some((word_start, &prefix_src[word_start..]))
+}
+
+pub(super) fn scan_tag_trigger(prefix_src: &str) -> Option<(usize, &str)> {
     let bytes = prefix_src.as_bytes();
     let mut i = bytes.len();
     while i > 0 && (is_ident_byte(bytes[i - 1]) || bytes[i - 1] == b'-' || bytes[i - 1] == b'.') {
@@ -207,37 +299,18 @@ pub(super) fn scan_tag_trigger(prefix_src: &str) -> Option<(usize, &str, Option<
     }
     if i > 0 && bytes[i - 1] == b'\'' {
         let quote_pos = i - 1;
-        if quote_pos > 0 && bytes[quote_pos - 1] == b'#' {
-            let hash_pos = quote_pos - 1;
-            let callee = scan_preceding_ref(&prefix_src[..hash_pos]);
-            return Some((hash_pos, &prefix_src[hash_pos..], callee));
-        }
-        return Some((quote_pos, &prefix_src[quote_pos..], None));
-    }
-    if i == bytes.len() && i > 0 && bytes[i - 1] == b'#' {
-        let hash_pos = i - 1;
-        let callee = scan_preceding_ref(&prefix_src[..hash_pos]);
-        return Some((hash_pos, "#", callee));
+        return Some((quote_pos, &prefix_src[quote_pos..]));
     }
     None
 }
 
-fn scan_preceding_ref(s: &str) -> Option<String> {
-    let bytes = s.as_bytes();
-    let mut i = bytes.len();
-    while i > 0 && (is_ident_byte(bytes[i - 1]) || bytes[i - 1] == b':' || bytes[i - 1] == b'.') {
-        i -= 1;
-    }
-    let slice = &s[i..];
-    (!slice.is_empty()).then(|| slice.to_owned())
-}
-
 pub(super) fn scan_import_line(prefix_src: &str) -> Option<(&'static str, String, String)> {
-    let line = prefix_src
+    let raw_line = prefix_src
         .rsplit('\n')
         .next()
         .unwrap_or(prefix_src)
         .trim_start();
+    let line = strip_optional_vis_prefix(raw_line);
     let (mode, rest) = if let Some(r) = line.strip_prefix("import ") {
         ("import", r.trim_start())
     } else if let Some(r) = line.strip_prefix("use ") {
@@ -260,6 +333,19 @@ pub(super) fn scan_import_line(prefix_src: &str) -> Option<(&'static str, String
     Some((mode, String::new(), rest.to_owned()))
 }
 
+fn strip_optional_vis_prefix(line: &str) -> &str {
+    if let Some(rest) = line.strip_prefix("pub(") {
+        if let Some((_, after)) = rest.split_once(')') {
+            return after.trim_start();
+        }
+    } else if let Some(rest) = line.strip_prefix("pub ") {
+        return rest.trim_start();
+    }
+    line
+}
+
+/// Scans dot-chains including `db.partial`, `db.schema.partial`, `comp.partial`, and
+/// `Ns::comp.partial`, returning `(lhs_before_last_dot, partial)`.
 pub(super) fn scan_dot_chain(prefix_src: &str) -> Option<(String, String)> {
     let bytes = prefix_src.as_bytes();
     let mut i = bytes.len();
@@ -272,10 +358,13 @@ pub(super) fn scan_dot_chain(prefix_src: &str) -> Option<(String, String)> {
     let partial = prefix_src[i..].to_owned();
     let dot_pos = i - 1;
     let mut j = dot_pos;
-    while j > 0 && (is_ident_byte(bytes[j - 1]) || bytes[j - 1] == b':') {
+    while j > 0 && (is_ident_byte(bytes[j - 1]) || bytes[j - 1] == b':' || bytes[j - 1] == b'.') {
+        if bytes[j - 1] == b'.' && j >= 2 && bytes[j - 2] == b'.' {
+            break;
+        }
         j -= 1;
     }
-    let lhs = &prefix_src[j..dot_pos];
+    let lhs = prefix_src[j..dot_pos].trim_matches([':', '.']);
     if lhs.is_empty() {
         None
     } else {
@@ -343,20 +432,23 @@ pub(super) fn detect_block_context(prefix_src: &str) -> BlockContext {
     let mut paren_depth = 0usize;
     let mut active_macro: Option<&'static str> = None;
 
-    for (i, tok) in toks.iter().enumerate() {
+    for tok in &toks {
         match tok.kind {
+            TokenKind::KwDatastore => pending = BlockContext::Datastore,
+            TokenKind::KwSchema => pending = BlockContext::Schema,
             TokenKind::KwComponent => pending = BlockContext::Component,
             TokenKind::KwPort => pending = BlockContext::Port,
-            TokenKind::KwFlow => pending = BlockContext::Flow,
+            TokenKind::KwReturns => pending = BlockContext::Returns,
+            TokenKind::KwFlow | TokenKind::KwSteps | TokenKind::KwCompensate => {
+                pending = BlockContext::Flow;
+            }
             TokenKind::KwMachine => pending = BlockContext::Machine,
-            TokenKind::Bang => {
-                if let Some(prev) = i.checked_sub(1).and_then(|k| toks.get(k)) {
-                    active_macro = match prev.text.as_str() {
-                        "message" => Some("std::bus::message"),
-                        "webhook" => Some("std::http::webhook"),
-                        _ => None,
-                    };
-                }
+            TokenKind::AtIdent => {
+                active_macro = match tok.text.as_str() {
+                    "@message" => Some("std::bus::message"),
+                    "@webhook" => Some("std::http::webhook"),
+                    _ => None,
+                };
             }
             TokenKind::LParen => paren_depth += 1,
             TokenKind::RParen => {
@@ -391,12 +483,12 @@ const fn is_ident_byte(b: u8) -> bool {
 pub(super) const fn symbol_to_completion_kind(kind: SymbolKind) -> CompletionKind {
     match kind {
         SymbolKind::NamespaceAlias => CompletionKind::Module,
-        SymbolKind::Datastore | SymbolKind::Schema => CompletionKind::Struct,
+        SymbolKind::Datastore | SymbolKind::Struct => CompletionKind::Struct,
         SymbolKind::Type => CompletionKind::TypeParameter,
         SymbolKind::Component => CompletionKind::Interface,
         SymbolKind::Machine => CompletionKind::Enum,
-        SymbolKind::Flow | SymbolKind::SpecFn => CompletionKind::Method,
-        SymbolKind::Assumption
+        SymbolKind::Flow | SymbolKind::ExternFn => CompletionKind::Method,
+        SymbolKind::Relaxation
         | SymbolKind::Lock
         | SymbolKind::Obligation
         | SymbolKind::Source

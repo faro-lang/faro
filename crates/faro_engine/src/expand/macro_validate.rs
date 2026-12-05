@@ -1,47 +1,51 @@
-//! Macro signature validation (`LibrarySignature`) and `M1` assumption checks.
+//! `v0.2` generator macro signature validation (`LibrarySignature`), `payload.<field>` validation,
+//! and `M1` hidden-assumption checks (`E_LIB_HIDDEN_ASSUMPTION`).
 
 use std::collections::BTreeSet;
 
-use crate::diag::{Diagnostic, Span};
-use crate::syntax::ast::{
-    AssumesSpec, AttrItem, AttrKey, AttrVal, BaseType, CompMember, CompMemberKind, Expr, Literal,
-    MacroBodyItem, MacroCall, Path, PortBodyItem, TypeExpr,
+use faro_syntax::diag::{Diagnostic, Span};
+use faro_syntax::syntax::ast::{
+    AttrItem, AttrKey, AttrVal, BaseType, CompMember, CompMemberKind, Expr, Literal, MacroBodyKind,
+    MacroDecl, Path, TypeExpr,
 };
 
-use super::macros::attr_val_simple_word;
-use super::patterns::{attr_val_as_path, attr_val_as_paths, find_named};
+use super::patterns::{
+    attr_val_as_field_path, attr_val_as_path, attr_val_as_paths, attr_val_simple_word, find_named,
+};
 use super::{LibraryAttrKind, LibraryBodyKind, LibrarySignature};
 
+/// Validates header attributes, `{ ... }` body fields, and `payload.<field>` references on a
+/// built-in `v0.2` generator macro call (`@webhook` / `@message`).
 #[allow(clippy::too_many_lines)]
-pub(super) fn validate_macro_signature(
+pub fn validate_macro_signature(
     sig: &LibrarySignature,
-    mac: &MacroCall,
+    mac: &MacroDecl,
     span: Span,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let allowed = sig.attr_names.join(", ");
     let mut seen: BTreeSet<&str> = BTreeSet::new();
-    for attr in &mac.attrs {
+    for attr in &mac.args {
         match attr {
             AttrItem::Positional(_) => {
                 diagnostics.push(Diagnostic::error(
                     "E_ATTR_TYPE",
                     span,
                     format!(
-                        "`{}! {}` expects named attributes (allowed: {allowed})",
+                        "`@{} {}` expects named attributes (allowed: {allowed})",
                         sig.path, mac.name
                     ),
                 ));
             }
             AttrItem::Named {
-                key: AttrKey::Outcome(..),
+                key: AttrKey::FieldPath(_),
                 ..
             } => {
                 diagnostics.push(Diagnostic::error(
                     "E_ATTR_TYPE",
                     span,
                     format!(
-                        "`{}! {}` expects simple attribute names (allowed: {allowed})",
+                        "`@{} {}` expects simple attribute names (allowed: {allowed})",
                         sig.path, mac.name
                     ),
                 ));
@@ -55,7 +59,7 @@ pub(super) fn validate_macro_signature(
                         "E_UNKNOWN_ATTR",
                         span,
                         format!(
-                            "unknown attribute `{k}` on `{}! {}` (allowed: {allowed})",
+                            "unknown attribute `{k}` on `@{} {}` (allowed: {allowed})",
                             sig.path, mac.name
                         ),
                     ));
@@ -65,7 +69,7 @@ pub(super) fn validate_macro_signature(
                     diagnostics.push(Diagnostic::error(
                         "E_ATTR_TYPE",
                         span,
-                        format!("duplicate attribute `{k}` on `{}! {}`", sig.path, mac.name),
+                        format!("duplicate attribute `{k}` on `@{} {}`", sig.path, mac.name),
                     ));
                     continue;
                 }
@@ -81,16 +85,12 @@ pub(super) fn validate_macro_signature(
                     LibraryAttrKind::Bool => {
                         matches!(value, AttrVal::Expr(Expr::Literal(Literal::Bool(_))))
                     }
-                    LibraryAttrKind::FieldRef => matches!(
-                        value,
-                        AttrVal::Expr(Expr::Ref(r))
-                            if r.tag.is_none() && r.field_path.path.segments.len() == 1
-                    ),
+                    LibraryAttrKind::FieldRef => attr_val_as_field_path(value).is_some(),
                     LibraryAttrKind::SymbolRef => attr_val_as_path(value).is_some(),
                     LibraryAttrKind::SymbolRefList => match value {
                         AttrVal::List {
                             items,
-                            suffix: None,
+                            fat_arrow: None,
                         } => items.iter().all(|it| attr_val_as_path(it).is_some()),
                         _ => attr_val_as_path(value).is_some(),
                     },
@@ -100,7 +100,7 @@ pub(super) fn validate_macro_signature(
                         "E_ATTR_TYPE",
                         span,
                         format!(
-                            "invalid value for attribute `{k}` on `{}! {}`",
+                            "invalid value for attribute `{k}` on `@{} {}`",
                             sig.path, mac.name
                         ),
                     ));
@@ -111,7 +111,7 @@ pub(super) fn validate_macro_signature(
                         "E_LIB_HIDDEN_ASSUMPTION",
                         span,
                         format!(
-                            "`{}! {}` requires explicit non-empty `assumes: [...]` argument (M1)",
+                            "`@{} {}` requires explicit non-empty `relaxed_by: [...]` argument (M1)",
                             sig.path, mac.name
                         ),
                     ));
@@ -124,12 +124,12 @@ pub(super) fn validate_macro_signature(
         if param.required && !seen.contains(param.name) {
             let msg = if param.missing_code == "E_LIB_HIDDEN_ASSUMPTION" {
                 format!(
-                    "`{}! {}` requires explicit non-empty `assumes: [...]` argument (M1)",
+                    "`@{} {}` requires explicit non-empty `relaxed_by: [...]` argument (M1)",
                     sig.path, mac.name
                 )
             } else {
                 format!(
-                    "missing required attribute `{}` on `{}! {}`",
+                    "missing required attribute `{}` on `@{} {}`",
                     param.name, sig.path, mac.name
                 )
             };
@@ -144,95 +144,47 @@ pub(super) fn validate_macro_signature(
 
     if let Some(items) = &mac.body {
         for item in items {
-            match item {
-                MacroBodyItem::Description(_) => {
-                    let Some(spec) = sig.body_fields.iter().find(|b| b.name == "description")
-                    else {
-                        diagnostics.push(Diagnostic::error(
-                            "E_UNKNOWN_ATTR",
-                            span,
-                            format!(
-                                "unknown body item `description` on `{}! {}` (allowed: {allowed_body_str})",
-                                sig.path, mac.name
-                            ),
-                        ));
-                        continue;
-                    };
-                    if !seen_body.insert(spec.name) {
-                        diagnostics.push(Diagnostic::error(
-                            "E_ATTR_TYPE",
-                            span,
-                            format!(
-                                "duplicate body item `description` on `{}! {}`",
-                                sig.path, mac.name
-                            ),
-                        ));
-                    }
-                }
-                MacroBodyItem::Field { name, ty } => {
-                    let Some(spec) = sig.body_fields.iter().find(|b| b.name == name.as_str())
-                    else {
-                        diagnostics.push(Diagnostic::error(
-                            "E_UNKNOWN_ATTR",
-                            span,
-                            format!(
-                                "unknown body field `{name}` on `{}! {}` (allowed: {allowed_body_str})",
-                                sig.path, mac.name
-                            ),
-                        ));
-                        continue;
-                    };
-                    if !seen_body.insert(spec.name) {
-                        diagnostics.push(Diagnostic::error(
-                            "E_ATTR_TYPE",
-                            span,
-                            format!(
-                                "duplicate body field `{name}` on `{}! {}`",
-                                sig.path, mac.name
-                            ),
-                        ));
-                        continue;
-                    }
-                    if spec.kind != LibraryBodyKind::TypeField {
-                        diagnostics.push(Diagnostic::error(
-                            "E_ATTR_TYPE",
-                            span,
-                            format!(
-                                "invalid kind for body field `{name}` on `{}! {}`",
-                                sig.path, mac.name
-                            ),
-                        ));
-                        continue;
-                    }
-                    if name == "payload" {
+            let Some(spec) = sig
+                .body_fields
+                .iter()
+                .find(|b| b.name == item.name.as_str())
+            else {
+                diagnostics.push(Diagnostic::error(
+                    "E_UNKNOWN_ATTR",
+                    item.span,
+                    format!(
+                        "unknown body field `{}` on `@{} {}` (allowed: {allowed_body_str})",
+                        item.name, sig.path, mac.name
+                    ),
+                ));
+                continue;
+            };
+            if !seen_body.insert(spec.name) {
+                diagnostics.push(Diagnostic::error(
+                    "E_ATTR_TYPE",
+                    item.span,
+                    format!(
+                        "duplicate body field `{}` on `@{} {}`",
+                        item.name, sig.path, mac.name
+                    ),
+                ));
+                continue;
+            }
+            match (&item.kind, spec.kind) {
+                (MacroBodyKind::Field(ty), LibraryBodyKind::TypeField) => {
+                    if item.name == "payload" {
                         payload_ty = Some(ty);
                     }
                 }
-                MacroBodyItem::Assign { name, .. } => {
-                    if let Some(spec) = sig.body_fields.iter().find(|b| b.name == name.as_str()) {
-                        seen_body.insert(spec.name);
-                        let expected = match spec.kind {
-                            LibraryBodyKind::Description => "expected `description \"...\"`",
-                            LibraryBodyKind::TypeField => "expected typed field",
-                        };
-                        diagnostics.push(Diagnostic::error(
-                            "E_ATTR_TYPE",
-                            span,
-                            format!(
-                                "invalid kind for body field `{name}` on `{}! {}` ({expected})",
-                                sig.path, mac.name
-                            ),
-                        ));
-                    } else {
-                        diagnostics.push(Diagnostic::error(
-                            "E_UNKNOWN_ATTR",
-                            span,
-                            format!(
-                                "unknown body field `{name}` on `{}! {}` (allowed: {allowed_body_str})",
-                                sig.path, mac.name
-                            ),
-                        ));
-                    }
+                (MacroBodyKind::Assign(_), LibraryBodyKind::TypeField) => {
+                    diagnostics.push(Diagnostic::error(
+                        "E_ATTR_TYPE",
+                        item.span,
+                        format!(
+                            "body field `{}` on `@{} {}` expects typed declaration (`{}: Type`)",
+                            item.name, sig.path, mac.name, item.name
+                        ),
+                    ));
                 }
             }
         }
@@ -244,133 +196,86 @@ pub(super) fn validate_macro_signature(
                 "E_ATTR_TYPE",
                 span,
                 format!(
-                    "missing required body field `{}` on `{}! {}`",
+                    "missing required body field `{}` on `@{} {}`",
                     spec.name, sig.path, mac.name
                 ),
             ));
         }
     }
 
-    if let Some(mut cur_ty) = payload_ty {
-        let mut is_optional = cur_ty.optional;
-        while let BaseType::Option(inner) = &cur_ty.base {
-            is_optional = true;
-            cur_ty = inner;
-            is_optional |= cur_ty.optional;
-        }
-        if let BaseType::Record(record_fields) = &cur_ty.base {
-            for param in sig
-                .params
-                .iter()
-                .filter(|p| matches!(p.kind, LibraryAttrKind::FieldRef))
+    // Validate `payload.<field>` references in `per:` and `dedup_key:` against inline record payloads.
+    if let Some(ty) = payload_ty {
+        for attr_name in ["per", "dedup_key"] {
+            if let Some(val) = find_named(&mac.args, attr_name)
+                && let Some(fp) = attr_val_as_field_path(val)
+                && fp.path.segments.len() == 1
+                && fp.path.segments[0] == "payload"
+                && !fp.fields.is_empty()
+                && !record_type_has_field_path(ty, &fp.fields)
             {
-                if let Some(AttrVal::Expr(Expr::Ref(r))) = find_named(&mac.attrs, param.name)
-                    && r.tag.is_none()
-                    && r.field_path.path.segments.len() == 1
-                {
-                    if param.name == "partition"
-                        && r.field_path.fields.is_empty()
-                        && r.field_path.path.segments[0] == "global"
-                    {
-                        continue;
-                    }
-                    let mut full_chain: Vec<&str> =
-                        Vec::with_capacity(1 + r.field_path.fields.len());
-                    full_chain.push(r.field_path.path.segments[0].as_str());
-                    full_chain.extend(r.field_path.fields.iter().map(String::as_str));
-                    let stripped_chain: Option<Vec<&str>> = (r.field_path.path.segments[0]
-                        == "payload"
-                        && !r.field_path.fields.is_empty())
-                    .then(|| r.field_path.fields.iter().map(String::as_str).collect());
-                    if is_optional {
-                        let display_chain = stripped_chain.as_deref().unwrap_or(&full_chain);
-                        diagnostics.push(Diagnostic::error(
-                            "E_ATTR_TYPE",
-                            span,
-                            format!(
-                                "attribute `{}` cannot project field `{}` through optional inline record payload on `{}! {}`",
-                                param.name,
-                                display_chain.join("."),
-                                sig.path,
-                                mac.name
-                            ),
-                        ));
-                        continue;
-                    }
-                    let exists = record_field_chain_exists(record_fields, &full_chain)
-                        || stripped_chain
-                            .as_deref()
-                            .is_some_and(|c| record_field_chain_exists(record_fields, c));
-                    if !exists {
-                        let display_chain = stripped_chain.as_deref().unwrap_or(&full_chain);
-                        diagnostics.push(Diagnostic::error(
-                            "E_ATTR_TYPE",
-                            span,
-                            format!(
-                                "attribute `{}` references unknown payload field `{}` on `{}! {}`",
-                                param.name,
-                                display_chain.join("."),
-                                sig.path,
-                                mac.name
-                            ),
-                        ));
-                    }
-                }
+                diagnostics.push(Diagnostic::error(
+                    "E_ATTR_TYPE",
+                    span,
+                    format!(
+                        "`{attr_name}: payload.{}` does not match any field of `payload` on `@{} {}`",
+                        fp.fields.join("."),
+                        sig.path,
+                        mac.name
+                    ),
+                ));
             }
         }
     }
 }
 
-pub(super) fn record_field_chain_exists(
-    mut fields: &[crate::syntax::ast::RecordField],
-    chain: &[&str],
-) -> bool {
-    for (idx, seg) in chain.iter().enumerate() {
-        let Some(field) = fields.iter().find(|f| f.name == *seg) else {
-            return false;
-        };
-        if idx + 1 < chain.len() {
-            if field.ty.optional {
-                return false;
-            }
-            let BaseType::Record(nested) = &field.ty.base else {
-                return false;
-            };
-            fields = nested;
-        }
+fn record_type_has_field_path(ty: &TypeExpr, fields: &[String]) -> bool {
+    let Some((first, rest)) = fields.split_first() else {
+        return true;
+    };
+    let BaseType::Record {
+        fields: rec_fields, ..
+    } = &ty.base
+    else {
+        // Non-record named/alias payload types are validated later by E0 once resolved.
+        return true;
+    };
+    let Some(found) = rec_fields.iter().find(|f| f.name == *first) else {
+        return false;
+    };
+    if rest.is_empty() {
+        true
+    } else {
+        record_type_has_field_path(&found.ty, rest)
     }
-    !chain.is_empty()
 }
 
-/// Validates Rule `M1`: every assumption referenced by synthesized ports must come from caller args.
-pub fn validate_m1_assumptions(
-    caller_assumes: &[Path],
+/// Validates `M1` post-expansion invariant: synthesized component ports must not smuggle
+/// undeclared relaxations outside `caller_relaxed_by`.
+pub fn validate_m1_relaxations(
+    caller_relaxed_by: &[Path],
     members: &[CompMember],
     span: Span,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let allowed: BTreeSet<String> = caller_assumes
+    let allowed: BTreeSet<String> = caller_relaxed_by
         .iter()
         .map(|p| p.segments.join("::"))
         .collect();
     for member in members {
-        if let CompMemberKind::Port(port) = &member.kind
-            && let Some(body) = &port.tail.body
-        {
-            for item in body {
-                if let PortBodyItem::Assumes(AssumesSpec::List(paths)) = item {
-                    for p in paths {
-                        let key = p.segments.join("::");
-                        if !allowed.contains(&key) {
-                            diagnostics.push(Diagnostic::error(
-                                "E_LIB_HIDDEN_ASSUMPTION",
-                                span,
-                                format!(
-                                    "library expansion injected undeclared assumption `{key}` (M1)"
-                                ),
-                            ));
-                        }
-                    }
+        if !matches!(member.kind, CompMemberKind::Port(_)) {
+            continue;
+        }
+        if let Some(val) = find_named(&member.bracket_attrs, "relaxed_by") {
+            for p in attr_val_as_paths(val) {
+                let key = p.segments.join("::");
+                if !allowed.contains(&key) {
+                    diagnostics.push(Diagnostic::error(
+                        "E_LIB_HIDDEN_ASSUMPTION",
+                        span,
+                        format!(
+                            "macro expansion introduced undeclared relaxation `{key}` not in caller `relaxed_by` (M1)"
+                        ),
+                    ));
                 }
             }
         }

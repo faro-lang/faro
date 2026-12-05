@@ -1,18 +1,42 @@
-//! `E1` deterministic graph checker: all 4 cycle classes + cross-datastore FK check.
+//! `E1` deterministic graph checker for `.faro` v0.2: all 4 cycle classes, cross-datastore FK
+//! check, inferred component writes, nested scoped `lock(l)` rank ordering, and `W_EXTERNAL_IO_IN_TXN`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::catalog::Catalog;
-use crate::check::e0_resolve::{
-    ResolvedCatalog, SymbolKind, build_flow_step_adj, collect_flow_steps, collect_span_steps,
-};
-use crate::check::graph_cycles::find_elementary_cycles;
-use crate::diag::{Diagnostic, Span};
-use crate::syntax::ast::{
-    AttrItem, AttrKey, AttrVal, ColAttr, Effect, Expr, SchemaMember, TopEntryKind,
-};
+use faro_syntax::diag::{Diagnostic, Span};
+use faro_syntax::syntax::ast::TopEntryKind;
 
-/// Runs all `E1` structural graph analyses deterministically over an expanded [`Catalog`].
+use crate::catalog::Catalog;
+use crate::check::e0_resolve::flows_cfg::{build_flow_step_adj, collect_flat_flow};
+use crate::check::e0_resolve::visibility_helpers::format_field_path;
+use crate::check::e0_resolve::{PortAtomic, ResolvedCatalog};
+use crate::check::graph_cycles::find_elementary_cycles;
+use crate::expand::patterns::{attr_val_as_field_path, attr_val_as_paths, find_named};
+
+/// Computes inferred schema writes per component FQN (`ns::comp -> {ns::db.schema}`) directly from
+/// port `[writes: [...]]` attributes (retiring v0.1 component `modifies`).
+#[must_use]
+pub fn inferred_component_writes(resolved: &ResolvedCatalog) -> BTreeMap<String, BTreeSet<String>> {
+    let mut writes: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (ns, comps) in &resolved.ports {
+        for (cname, ports) in comps {
+            let comp_fqn = format!("{ns}::{cname}");
+            for port in ports.values() {
+                for target in &port.writes {
+                    if let Some(schema) = resolved.resolve_schema(ns, target) {
+                        writes.entry(comp_fqn.clone()).or_default().insert(format!(
+                            "{}::{}.{}",
+                            schema.ns, schema.datastore, schema.name
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    writes
+}
+
+/// Runs all `v0.2` `E1` structural graph and transaction-I/O analyses deterministically.
 #[must_use]
 pub fn check_graphs(catalog: &Catalog, resolved: &ResolvedCatalog) -> Vec<(String, Diagnostic)> {
     let mut diags = Vec::new();
@@ -20,6 +44,7 @@ pub fn check_graphs(catalog: &Catalog, resolved: &ResolvedCatalog) -> Vec<(Strin
     check_component_cycles(catalog, resolved, &mut diags);
     check_schema_fk_graph(catalog, resolved, &mut diags);
     check_lock_order_graph(catalog, resolved, &mut diags);
+    check_external_io_in_txn(catalog, resolved, &mut diags);
     diags
 }
 
@@ -53,8 +78,7 @@ fn check_namespace_import_cycles(catalog: &Catalog, diags: &mut Vec<(String, Dia
     }
 }
 
-/// 2. `E_COMPONENT_CYCLE`: `deps`, sync flow calls, and async `publish`/`source` edges
-///    (respecting explicit `async_deps [...]` opt-in).
+/// 2. `E_COMPONENT_CYCLE`: `[deps]`, sync flow calls, and async `source` edges (`[async_deps]` opt-in).
 fn check_component_cycles(
     catalog: &Catalog,
     resolved: &ResolvedCatalog,
@@ -63,8 +87,6 @@ fn check_component_cycles(
     let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut async_exempt: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut comp_rel: BTreeMap<String, String> = BTreeMap::new();
-    // Map `worker -> topics consumed via source(slots: Topic::Lifecycle)` so consumer ack/nack/dlq
-    // calls on an incoming topic are not mistaken for a feedback publish cycle.
     let consumed_topics = collect_source_bindings(catalog, resolved);
 
     for (ns, cf) in &catalog.files {
@@ -75,18 +97,22 @@ fn check_component_cycles(
                     comp_rel.insert(src.clone(), cf.rel_path.clone());
                     let adj = edges.entry(src.clone()).or_default();
                     let consumed = consumed_topics.get(&src);
-                    for dep in &comp.deps {
-                        if let Some((dns, dname)) = resolved.resolve_item(ns, dep) {
-                            let target = format!("{dns}::{dname}");
-                            if !consumed.is_some_and(|set| set.contains(&target)) {
-                                adj.insert(target);
+                    if let Some(deps_val) = find_named(&entry.bracket_attrs, "deps") {
+                        for dep in attr_val_as_paths(deps_val) {
+                            if let Some((dns, dname)) = resolved.resolve_item(ns, &dep) {
+                                let target = format!("{dns}::{dname}");
+                                if !consumed.is_some_and(|set| set.contains(&target)) {
+                                    adj.insert(target);
+                                }
                             }
                         }
                     }
                     let exempt = async_exempt.entry(src).or_default();
-                    for adep in &comp.async_deps {
-                        if let Some((dns, dname)) = resolved.resolve_item(ns, adep) {
-                            exempt.insert(format!("{dns}::{dname}"));
+                    if let Some(adeps_val) = find_named(&entry.bracket_attrs, "async_deps") {
+                        for adep in attr_val_as_paths(adeps_val) {
+                            if let Some((dns, dname)) = resolved.resolve_item(ns, &adep) {
+                                exempt.insert(format!("{dns}::{dname}"));
+                            }
                         }
                     }
                 }
@@ -97,8 +123,9 @@ fn check_component_cycles(
                     let caller = format!("{}::{}", entry_port.ns, entry_port.comp);
                     let consumed = consumed_topics.get(&caller);
                     let adj = edges.entry(caller.clone()).or_default();
-                    for step in collect_flow_steps(flow) {
-                        if let Some(callee) = resolved.resolve_port(ns, &step.tail.callee) {
+                    let flat = collect_flat_flow(flow);
+                    for info in &flat.steps {
+                        if let Some(callee) = resolved.resolve_port(ns, &info.step.callee) {
                             let target = format!("{}::{}", callee.ns, callee.comp);
                             let is_consumer_ack = consumed.is_some_and(|set| set.contains(&target))
                                 && callee.name != "publish";
@@ -113,7 +140,6 @@ fn check_component_cycles(
         }
     }
 
-    // Add `Topic -> worker` edges from `source` declarations unless `worker` opted into `async_deps`.
     for (worker, topics) in &consumed_topics {
         for topic in topics {
             let is_exempt = async_exempt
@@ -151,22 +177,26 @@ fn collect_source_bindings(
     let mut consumed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for (ns, cf) in &catalog.files {
         for entry in &cf.file.entries {
-            let TopEntryKind::Source(src_decl) = &entry.kind else {
+            if !matches!(entry.kind, TopEntryKind::Source(_)) {
+                continue;
+            }
+            let Some(inv) =
+                find_named(&entry.bracket_attrs, "invokes").and_then(attr_val_as_field_path)
+            else {
                 continue;
             };
-            let Some(inv) = find_attr_ref(&src_decl.attrs, "invokes") else {
-                continue;
-            };
-            let Some(sl) = find_attr_ref(&src_decl.attrs, "slots") else {
+            let Some(sl) =
+                find_named(&entry.bracket_attrs, "slots").and_then(attr_val_as_field_path)
+            else {
                 continue;
             };
             let worker_port = if let Some(wp) = resolved.resolve_port(ns, &inv) {
                 wp
-            } else if inv.field_path.fields.is_empty()
-                && let Some((fns, fname)) = resolved.resolve_item(ns, &inv.field_path.path)
+            } else if inv.fields.is_empty()
+                && let Some((fns, fname)) = resolved.resolve_item(ns, &inv.path)
                 && let Some(cf_target) = catalog.files.get(&fns)
                 && let Some(flow) = cf_target.file.entries.iter().find_map(|e| match &e.kind {
-                    TopEntryKind::Flow(f) if f.name == fname => Some(f),
+                    TopEntryKind::Flow(f) if f.name == fname => Some(f.as_ref()),
                     _ => None,
                 })
                 && let Some(wp) = resolved.resolve_port(&fns, &flow.target)
@@ -176,57 +206,20 @@ fn collect_source_bindings(
                 continue;
             };
             let worker = format!("{}::{}", worker_port.ns, worker_port.comp);
-            let owner_comp = if sl.field_path.fields.is_empty() {
-                resolved
-                    .resolve_item(ns, &sl.field_path.path)
-                    .and_then(|(mns, mname)| {
-                        resolved
-                            .machines
-                            .get(&mns)
-                            .and_then(|m| m.get(&mname))
-                            .map(|(comp, _)| format!("{mns}::{comp}"))
-                    })
-                    .or_else(|| {
-                        let segs = &sl.field_path.path.segments;
-                        if segs.len() >= 2 {
-                            let topic_path = crate::syntax::ast::Path {
-                                segments: segs[..segs.len() - 1].to_vec(),
-                            };
-                            resolved
-                                .resolve_item(ns, &topic_path)
-                                .map(|(tns, tname)| format!("{tns}::{tname}"))
-                        } else {
-                            None
-                        }
-                    })
-            } else if sl.field_path.fields.len() == 1 {
-                resolved
-                    .resolve_item(ns, &sl.field_path.path)
-                    .and_then(|(cns, cname)| {
-                        let is_comp = resolved
-                            .symbols
-                            .get(&cns)
-                            .and_then(|t| t.get(&cname))
-                            .is_some_and(|s| s.kind == SymbolKind::Component);
-                        let owns_machine = resolved
-                            .machines
-                            .get(&cns)
-                            .and_then(|m| m.get(&sl.field_path.fields[0]))
-                            .is_some_and(|(owner, _)| owner == &cname);
-                        (is_comp && owns_machine).then(|| format!("{cns}::{cname}"))
-                    })
-            } else {
-                None
-            };
-            if let Some(comp_fqn) = owner_comp {
-                consumed.entry(worker).or_default().insert(comp_fqn);
+            if let Some(mc) = resolved.resolve_machine(ns, &sl)
+                && let Some(owner_comp) = &mc.owner_comp
+            {
+                consumed
+                    .entry(worker)
+                    .or_default()
+                    .insert(format!("{}::{owner_comp}", mc.ns));
             }
         }
     }
     consumed
 }
 
-/// 3. `E_SCHEMA_FK_CYCLE` & `E_CROSS_DATASTORE_FK`.
+/// 3. `E_SCHEMA_FK_CYCLE` & `E_CROSS_DATASTORE_FK` (covers both `Fk<...>` columns and composite `fk(...)`).
 fn check_schema_fk_graph(
     catalog: &Catalog,
     resolved: &ResolvedCatalog,
@@ -235,54 +228,40 @@ fn check_schema_fk_graph(
     let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut schema_rel: BTreeMap<String, String> = BTreeMap::new();
 
-    for (ns, cf) in &catalog.files {
-        for entry in &cf.file.entries {
-            let TopEntryKind::Schema(schema) = &entry.kind else {
-                continue;
-            };
-            let src_id = format!("{ns}::{}", schema.name);
-            schema_rel.insert(src_id.clone(), cf.rel_path.clone());
-            let src_ds = resolved
-                .schema_datastores
-                .get(ns)
-                .and_then(|m| m.get(&schema.name));
-
-            for member in &schema.members {
-                let SchemaMember::Column(col) = member else {
+    for (ns, schemas) in &resolved.schemas {
+        let rel_path = catalog
+            .files
+            .get(ns)
+            .map(|cf| cf.rel_path.clone())
+            .unwrap_or_default();
+        for (key, schema) in schemas {
+            let src_id = format!("{ns}::{key}");
+            schema_rel.insert(src_id.clone(), rel_path.clone());
+            for fk in &schema.fks {
+                let Some(target) = resolved.resolve_schema(ns, &fk.target_schema) else {
                     continue;
                 };
-                for attr in &col.attrs {
-                    let ColAttr::Fk { target, deferrable } = attr else {
-                        continue;
-                    };
-                    let Some((tns, tschema)) = resolved.resolve_item(ns, &target.path) else {
-                        continue;
-                    };
-                    let dst_ds = resolved
-                        .schema_datastores
-                        .get(&tns)
-                        .and_then(|m| m.get(&tschema));
-                    if let (Some(a), Some(b)) = (src_ds, dst_ds)
-                        && a != b
-                    {
-                        diags.push((
-                            cf.rel_path.clone(),
-                            Diagnostic::error(
-                                "E_CROSS_DATASTORE_FK",
-                                entry.span,
-                                format!(
-                                    "column `{}.{}` references `{tns}::{tschema}` in different datastore (`{a}` vs `{b}`)",
-                                    schema.name, col.name
-                                ),
+                if schema.datastore_fqn != target.datastore_fqn {
+                    diags.push((
+                        rel_path.clone(),
+                        Diagnostic::error(
+                            "E_CROSS_DATASTORE_FK",
+                            fk.span,
+                            format!(
+                                "schema `{key}` foreign key references `{}.{}` in different datastore (`{}` vs `{}`)",
+                                target.datastore,
+                                target.name,
+                                schema.datastore_fqn,
+                                target.datastore_fqn
                             ),
-                        ));
-                    }
-                    if !col.ty.optional && !deferrable {
-                        edges
-                            .entry(src_id.clone())
-                            .or_default()
-                            .insert(format!("{tns}::{tschema}"));
-                    }
+                        ),
+                    ));
+                }
+                if !fk.optional && !fk.deferrable {
+                    edges.entry(src_id.clone()).or_default().insert(format!(
+                        "{}::{}.{}",
+                        target.ns, target.datastore, target.name
+                    ));
                 }
             }
         }
@@ -304,7 +283,7 @@ fn check_schema_fk_graph(
     }
 }
 
-/// 4. `E_LOCK_ORDER_CYCLE`: checks both lock acquisition graph cycles and rank inversions.
+/// 4. `E_LOCK_ORDER_CYCLE`: intra-port locks, nested scoped `lock(l)` blocks, and CFG `acquires`/`releases`.
 #[allow(clippy::too_many_lines)]
 fn check_lock_order_graph(
     catalog: &Catalog,
@@ -361,7 +340,7 @@ fn check_lock_order_graph(
         }
     };
 
-    // 4a. Intra-port sequential lock acquisitions (`effects [acquires(...), ...]` + `atomic lock(...)`).
+    // 4a. Intra-port sequential lock acquisitions (`[acquires]`/`[releases]` + `[atomic: lock(...)]`).
     for (ns, cf) in &catalog.files {
         let Some(comps) = resolved.ports.get(ns) else {
             continue;
@@ -370,40 +349,13 @@ fn check_lock_order_graph(
             for (pname, port) in pmap {
                 let ctx_key = format!("port:{ns}::{cname}.{pname}");
                 let ctx_label = format!("port `{cname}.{pname}`");
-                let mut held_in_port: BTreeSet<String> = BTreeSet::new();
-                for eff in &port.effects {
-                    match eff {
-                        Effect::Acquires(p) => {
-                            if let Some((ans, aname)) = resolved.resolve_item(&port.ns, p) {
-                                let acq_id = format!("{ans}::{aname}");
-                                for held in &held_in_port {
-                                    record_edge(
-                                        held,
-                                        &acq_id,
-                                        &cf.rel_path,
-                                        port.span,
-                                        &ctx_key,
-                                        &ctx_label,
-                                        diags,
-                                    );
-                                }
-                                held_in_port.insert(acq_id);
-                            }
-                        }
-                        Effect::Releases(p) => {
-                            if let Some((rns, rname)) = resolved.resolve_item(&port.ns, p) {
-                                held_in_port.remove(&format!("{rns}::{rname}"));
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                for lp in &port.atomic_locks {
-                    if let Some((ans, aname)) = resolved.resolve_item(&port.ns, lp) {
+                let mut held: BTreeSet<String> = BTreeSet::new();
+                for acq in &port.acquires {
+                    if let Some((ans, aname)) = resolved.resolve_item(&port.ns, acq) {
                         let acq_id = format!("{ans}::{aname}");
-                        for held in &held_in_port {
+                        for h in &held {
                             record_edge(
-                                held,
+                                h,
                                 &acq_id,
                                 &cf.rel_path,
                                 port.span,
@@ -412,59 +364,54 @@ fn check_lock_order_graph(
                                 diags,
                             );
                         }
+                        held.insert(acq_id);
+                    }
+                }
+                if let PortAtomic::Lock(lp) = &port.atomic
+                    && let Some((ans, aname)) = resolved.resolve_item(&port.ns, lp)
+                {
+                    let acq_id = format!("{ans}::{aname}");
+                    for h in &held {
+                        record_edge(
+                            h,
+                            &acq_id,
+                            &cf.rel_path,
+                            port.span,
+                            &ctx_key,
+                            &ctx_label,
+                            diags,
+                        );
                     }
                 }
             }
         }
     }
 
-    // 4b. Flow-level `hold_locks` spans + monotone CFG fixed point over port `acquires`/`releases`.
+    // 4b. Flow-level nested `lock(l) { ... }` blocks + CFG-propagated port `acquires`/`releases`.
     for (ns, cf) in &catalog.files {
         for entry in &cf.file.entries {
             let TopEntryKind::Flow(flow) = &entry.kind else {
                 continue;
             };
-            let steps = collect_flow_steps(flow);
-            let step_map: BTreeMap<&str, _> = steps.iter().map(|s| (s.name.as_str(), *s)).collect();
+            let flat = collect_flat_flow(flow);
             let flow_key = format!("flow:{ns}::{}", flow.name);
             let flow_label = format!("flow `{}`", flow.name);
 
-            let mut resolved_spans: Vec<(String, String, BTreeSet<String>)> = Vec::new();
-            for span in &flow.hold_locks {
-                let Some((lns, lname)) = resolved.resolve_item(ns, &span.lock) else {
+            // Nested scoped `lock(outer) { ... lock(inner) { ... } }` edges.
+            for b in &flat.blocks {
+                if b.is_transaction {
                     continue;
-                };
-                let Some(covered_vec) =
-                    collect_span_steps(flow, &step_map, &span.from_step, &span.to_step)
-                else {
-                    continue;
-                };
-                let held_id = format!("{lns}::{lname}");
-                let covered_set: BTreeSet<String> = covered_vec.iter().cloned().collect();
-
-                for step_name in &covered_vec {
-                    let Some(step) = step_map.get(step_name.as_str()) else {
-                        continue;
-                    };
-                    let Some(callee) = resolved.resolve_port(ns, &step.tail.callee) else {
-                        continue;
-                    };
-                    let acq_paths = callee
-                        .effects
-                        .iter()
-                        .filter_map(|eff| match eff {
-                            Effect::Acquires(p) => Some(p),
-                            _ => None,
-                        })
-                        .chain(callee.atomic_locks.iter());
-                    for acq_path in acq_paths {
-                        if let Some((ans, aname)) = resolved.resolve_item(&callee.ns, acq_path) {
-                            let acq_id = format!("{ans}::{aname}");
+                }
+                if let Some((ins, iname)) = resolved.resolve_item(ns, &b.block.target.path) {
+                    let inner_id = format!("{ins}::{iname}");
+                    for outer_fp in &b.enclosing_locks {
+                        if let Some((ons, oname)) = resolved.resolve_item(ns, &outer_fp.path) {
+                            let outer_id = format!("{ons}::{oname}");
                             record_edge(
-                                &held_id,
-                                &acq_id,
+                                &outer_id,
+                                &inner_id,
                                 &cf.rel_path,
-                                entry.span,
+                                b.block.span,
                                 &flow_key,
                                 &flow_label,
                                 diags,
@@ -472,50 +419,69 @@ fn check_lock_order_graph(
                         }
                     }
                 }
-                resolved_spans.push((held_id, span.from_step.clone(), covered_set));
             }
 
-            // Record lock-order edges between overlapping `hold_locks` spans in the same flow.
-            for (i, (held_i, from_i, cov_i)) in resolved_spans.iter().enumerate() {
-                for (j, (held_j, from_j, _)) in resolved_spans.iter().enumerate() {
-                    if i == j || held_i == held_j {
-                        continue;
-                    }
-                    if cov_i.contains(from_j) && (from_i != from_j || i < j) {
-                        record_edge(
-                            held_i,
-                            held_j,
-                            &cf.rel_path,
-                            entry.span,
-                            &flow_key,
-                            &flow_label,
-                            diags,
-                        );
-                    }
-                }
-            }
-
-            // Propagate may-held port `acquires` sets (minus `releases`) across the flow CFG.
-            let adj = build_flow_step_adj(flow, &step_map, None);
+            // Monotone CFG fixed point for port-acquired locks + enclosing scoped `lock(l)` blocks.
+            let adj = build_flow_step_adj(flow, &flat);
             let mut may_held_in: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
-            let mut changed = true;
-            let max_passes = step_map.len().saturating_add(1).max(1);
+            let max_passes = flat.steps.len().saturating_add(1).max(1);
             for _ in 0..max_passes {
-                if !changed {
-                    break;
-                }
-                changed = false;
-                for (&sname, &step) in &step_map {
+                let mut changed = false;
+                for info in &flat.steps {
+                    let sname = info.step.name.as_str();
                     let mut cur_held = may_held_in.get(sname).cloned().unwrap_or_default();
-                    // Entering a `hold_locks` span while holding port-acquired locks.
-                    for (span_lock, from_s, _) in &resolved_spans {
-                        if from_s == sname {
-                            for held in &cur_held {
+                    let mut scoped_held: BTreeSet<String> = BTreeSet::new();
+                    for lfp in &info.enclosing_locks {
+                        if let Some((lns, lname)) = resolved.resolve_item(ns, &lfp.path) {
+                            let lid = format!("{lns}::{lname}");
+                            for h in &cur_held {
                                 record_edge(
-                                    held,
-                                    span_lock,
+                                    h,
+                                    &lid,
                                     &cf.rel_path,
-                                    entry.span,
+                                    info.step.span,
+                                    &flow_key,
+                                    &flow_label,
+                                    diags,
+                                );
+                            }
+                            scoped_held.insert(lid);
+                        }
+                    }
+
+                    if let Some(callee) = resolved.resolve_port(ns, &info.step.callee) {
+                        for acq in &callee.acquires {
+                            if let Some((ans, aname)) = resolved.resolve_item(&callee.ns, acq) {
+                                let acq_id = format!("{ans}::{aname}");
+                                for h in cur_held.iter().chain(scoped_held.iter()) {
+                                    record_edge(
+                                        h,
+                                        &acq_id,
+                                        &cf.rel_path,
+                                        info.step.span,
+                                        &flow_key,
+                                        &flow_label,
+                                        diags,
+                                    );
+                                }
+                                cur_held.insert(acq_id);
+                            }
+                        }
+                        for rel in &callee.releases {
+                            if let Some((rns, rname)) = resolved.resolve_item(&callee.ns, rel) {
+                                cur_held.remove(&format!("{rns}::{rname}"));
+                            }
+                        }
+                        if let PortAtomic::Lock(lp) = &callee.atomic
+                            && let Some((ans, aname)) = resolved.resolve_item(&callee.ns, lp)
+                        {
+                            let acq_id = format!("{ans}::{aname}");
+                            for h in cur_held.iter().chain(scoped_held.iter()) {
+                                record_edge(
+                                    h,
+                                    &acq_id,
+                                    &cf.rel_path,
+                                    info.step.span,
                                     &flow_key,
                                     &flow_label,
                                     diags,
@@ -523,53 +489,7 @@ fn check_lock_order_graph(
                             }
                         }
                     }
-                    if let Some(callee) = resolved.resolve_port(ns, &step.tail.callee) {
-                        for eff in &callee.effects {
-                            match eff {
-                                Effect::Acquires(p) => {
-                                    if let Some((ans, aname)) = resolved.resolve_item(&callee.ns, p)
-                                    {
-                                        let acq_id = format!("{ans}::{aname}");
-                                        for held in &cur_held {
-                                            record_edge(
-                                                held,
-                                                &acq_id,
-                                                &cf.rel_path,
-                                                entry.span,
-                                                &flow_key,
-                                                &flow_label,
-                                                diags,
-                                            );
-                                        }
-                                        cur_held.insert(acq_id);
-                                    }
-                                }
-                                Effect::Releases(p) => {
-                                    if let Some((rns, rname)) = resolved.resolve_item(&callee.ns, p)
-                                    {
-                                        cur_held.remove(&format!("{rns}::{rname}"));
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                        for lp in &callee.atomic_locks {
-                            if let Some((ans, aname)) = resolved.resolve_item(&callee.ns, lp) {
-                                let acq_id = format!("{ans}::{aname}");
-                                for held in &cur_held {
-                                    record_edge(
-                                        held,
-                                        &acq_id,
-                                        &cf.rel_path,
-                                        entry.span,
-                                        &flow_key,
-                                        &flow_label,
-                                        diags,
-                                    );
-                                }
-                            }
-                        }
-                    }
+
                     if !cur_held.is_empty()
                         && let Some(nexts) = adj.get(sname)
                     {
@@ -582,6 +502,9 @@ fn check_lock_order_graph(
                             }
                         }
                     }
+                }
+                if !changed {
+                    break;
                 }
             }
         }
@@ -603,12 +526,41 @@ fn check_lock_order_graph(
     }
 }
 
-fn find_attr_ref(attrs: &[AttrItem], key: &str) -> Option<crate::syntax::ast::Ref> {
-    attrs.iter().find_map(|item| match item {
-        AttrItem::Named {
-            key: AttrKey::Word(w),
-            value: AttrVal::Expr(Expr::Ref(r)),
-        } if w == key => Some(r.clone()),
-        _ => None,
-    })
+/// 5. `W_EXTERNAL_IO_IN_TXN` (`03` §3.7): warn when a step inside `transaction(db)` performs external I/O.
+fn check_external_io_in_txn(
+    catalog: &Catalog,
+    resolved: &ResolvedCatalog,
+    diags: &mut Vec<(String, Diagnostic)>,
+) {
+    for (ns, cf) in &catalog.files {
+        for entry in &cf.file.entries {
+            let TopEntryKind::Flow(flow) = &entry.kind else {
+                continue;
+            };
+            let flat = collect_flat_flow(flow);
+            for info in &flat.steps {
+                if info.enclosing_txns.is_empty() {
+                    continue;
+                }
+                if let Some(callee) = resolved.resolve_port(ns, &info.step.callee)
+                    && !callee.external.is_empty()
+                {
+                    diags.push((
+                        cf.rel_path.clone(),
+                        Diagnostic::warning(
+                            "W_EXTERNAL_IO_IN_TXN",
+                            info.step.span,
+                            format!(
+                                "step `{}.{}` invokes external port `{}` inside `transaction({})`",
+                                flow.name,
+                                info.step.name,
+                                format_field_path(&info.step.callee),
+                                format_field_path(info.enclosing_txns[0])
+                            ),
+                        ),
+                    ));
+                }
+            }
+        }
+    }
 }

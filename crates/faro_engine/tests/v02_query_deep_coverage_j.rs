@@ -8,14 +8,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use faro_engine::v02::catalog::Catalog;
-use faro_engine::v02::query::packet::{PacketFormat, PacketRequest, run_packet};
-use faro_engine::v02::query::pool::{PoolConfig, WorkbenchPool};
-use faro_engine::v02::query::propose::{
+use faro_engine::catalog::Catalog;
+use faro_engine::query::packet::{PacketFormat, PacketRequest, run_packet};
+use faro_engine::query::pool::{PoolConfig, WorkbenchPool};
+use faro_engine::query::propose::{
     ApprovalMode, ApproveOptions, ProposeRequest, approve_proposal, list_proposals,
     reject_proposal, run_propose, show_proposal,
 };
-use faro_engine::v02::query::{OutputFormat, WorkbenchSession};
+use faro_engine::query::{OutputFormat, WorkbenchSession};
 use faro_syntax::diag::Span;
 
 static TMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -850,7 +850,7 @@ pub flow good_flow for svc.entry {
         &[("app/unk.faro", clean_unk_src)],
     );
     let unk_cat = Catalog::load(&unk_dir).expect("load unk");
-    let unk_chk = faro_engine::v02::check::check_catalog(&unk_cat);
+    let unk_chk = faro_engine::check::check_catalog(&unk_cat);
     assert!(
         unk_chk.diagnostics.is_empty(),
         "unk_chk diags: {:?}",

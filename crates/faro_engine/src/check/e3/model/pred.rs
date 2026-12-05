@@ -1,49 +1,118 @@
-//! Sigma predicate lowering, symbol resolution, and constant-expression evaluation for `E3`.
+//! Sigma predicate lowering, symbol resolution, and constant-expression evaluation for `v0.2` `E3`.
 
 use std::collections::BTreeSet;
 
-use crate::check::e0_resolve::{ResolvedCatalog, SymbolKind};
-use crate::syntax::ast::{AttrItem, AttrKey, AttrVal, BinaryOp, Expr, Literal, UnaryOp};
+use faro_syntax::syntax::ast::{
+    AttrItem, AttrKey, AttrVal, BinaryOp, Expr, FieldPath, Literal, Path, RangeSpec, UnaryOp,
+};
+
+use crate::check::e0_resolve::{ResolvedCatalog, SymbolKind, visibility_helpers::is_visible};
 
 use super::helpers::parse_i8_bound;
 use super::{Builder, CmpOp, SigmaPred};
+
+/// Extracts a top-level `input.<param>.<field> == true` (or `true == input.<param>.<field>`)
+/// [`SigmaPred::InputBoolFact`] predicate.
+pub(super) fn extract_input_bool_fact(expr: &Expr) -> Option<SigmaPred> {
+    if let Expr::Binary {
+        op: BinaryOp::Eq,
+        left,
+        right,
+    } = strip_parens(expr)
+    {
+        extract_input_bool_fact_sides(left, right)
+    } else {
+        None
+    }
+}
+
+fn extract_input_bool_fact_sides(left: &Expr, right: &Expr) -> Option<SigmaPred> {
+    let extract_fact = |path_side: &Expr, lit_side: &Expr| -> Option<SigmaPred> {
+        if matches!(unwrap_const_lit(lit_side), Some(Literal::Bool(true)))
+            && let Expr::FieldPath(fp) = strip_parens(path_side)
+            && fp.path.segments.as_slice() == ["input"]
+            && fp.fields.len() == 2
+        {
+            Some(SigmaPred::InputBoolFact {
+                param: fp.fields[0].clone(),
+                field: fp.fields[1].clone(),
+            })
+        } else {
+            None
+        }
+    };
+    extract_fact(left, right).or_else(|| extract_fact(right, left))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PredRole {
+    Assertion,
+    GuardPos,
+    GuardNeg,
+}
+
+impl PredRole {
+    const fn flip(self) -> Self {
+        match self {
+            Self::Assertion => Self::Assertion,
+            Self::GuardPos => Self::GuardNeg,
+            Self::GuardNeg => Self::GuardPos,
+        }
+    }
+
+    fn abstract_data_leaf(self) -> SigmaPred {
+        match self {
+            Self::GuardPos => SigmaPred::True,
+            Self::GuardNeg => SigmaPred::Not(Box::new(SigmaPred::True)),
+            Self::Assertion => SigmaPred::Unsupported("unsupported_predicate"),
+        }
+    }
+}
 
 impl Builder<'_> {
     pub(super) fn compile_pred(
         &self,
         ns: &str,
+        owner_comp: Option<&str>,
         default_machine: Option<usize>,
         expr: &Expr,
+        role: PredRole,
     ) -> SigmaPred {
         match expr {
-            Expr::Paren(inner) => self.compile_pred(ns, default_machine, inner),
+            Expr::Paren(inner) => self.compile_pred(ns, owner_comp, default_machine, inner, role),
             Expr::Unary {
                 op: UnaryOp::Not,
                 expr: inner,
-            } => SigmaPred::Not(Box::new(self.compile_pred(ns, default_machine, inner))),
+            } => SigmaPred::Not(Box::new(self.compile_pred(
+                ns,
+                owner_comp,
+                default_machine,
+                inner,
+                role.flip(),
+            ))),
             Expr::Binary {
                 op: BinaryOp::And,
                 left,
                 right,
             } => SigmaPred::And(
-                Box::new(self.compile_pred(ns, default_machine, left)),
-                Box::new(self.compile_pred(ns, default_machine, right)),
+                Box::new(self.compile_pred(ns, owner_comp, default_machine, left, role)),
+                Box::new(self.compile_pred(ns, owner_comp, default_machine, right, role)),
             ),
             Expr::Binary {
                 op: BinaryOp::Or,
                 left,
                 right,
             } => SigmaPred::Or(
-                Box::new(self.compile_pred(ns, default_machine, left)),
-                Box::new(self.compile_pred(ns, default_machine, right)),
+                Box::new(self.compile_pred(ns, owner_comp, default_machine, left, role)),
+                Box::new(self.compile_pred(ns, owner_comp, default_machine, right, role)),
             ),
             Expr::Binary {
                 op: BinaryOp::Implies,
                 left,
                 right,
             } => SigmaPred::Implies(
-                Box::new(self.compile_pred(ns, default_machine, left)),
-                Box::new(self.compile_pred(ns, default_machine, right)),
+                Box::new(self.compile_pred(ns, owner_comp, default_machine, left, role.flip())),
+                Box::new(self.compile_pred(ns, owner_comp, default_machine, right, role)),
             ),
             Expr::Obligation { any_active, target } => self.resolve_obligation(ns, target).map_or(
                 SigmaPred::Unsupported("unresolved_obligation"),
@@ -53,17 +122,19 @@ impl Builder<'_> {
                 },
             ),
             Expr::InRange { expr: lhs, range } => {
-                self.compile_in_range(ns, default_machine, lhs, range)
+                self.compile_in_range(ns, owner_comp, default_machine, lhs, range, role)
             }
-            Expr::InList { expr: lhs, items } => self.compile_in_list(ns, lhs, items),
+            Expr::InList { expr: lhs, items } => {
+                self.compile_in_list(ns, owner_comp, lhs, items, role)
+            }
             Expr::Binary { op, left, right } => {
-                self.compile_comparison(ns, default_machine, *op, left, right)
+                self.compile_comparison(ns, owner_comp, default_machine, *op, left, right, role)
             }
             Expr::Literal(Literal::Bool(true)) => SigmaPred::True,
             Expr::Literal(Literal::Bool(false)) => SigmaPred::Not(Box::new(SigmaPred::True)),
             other => {
-                if self.is_abstract_data_plane_expr(ns, other) {
-                    SigmaPred::True
+                if role != PredRole::Assertion && self.is_abstract_data_plane_expr(ns, other) {
+                    role.abstract_data_leaf()
                 } else {
                     SigmaPred::Unsupported("unsupported_predicate")
                 }
@@ -71,14 +142,17 @@ impl Builder<'_> {
         }
     }
 
-    pub(super) fn compile_in_range(
+    fn compile_in_range(
         &self,
         ns: &str,
+        owner_comp: Option<&str>,
         default_machine: Option<usize>,
         lhs: &Expr,
-        range: &crate::syntax::ast::RangeSpec,
+        range: &RangeSpec,
+        role: PredRole,
     ) -> SigmaPred {
-        if let Some((m_idx, c_idx)) = self.resolve_counter_ref(ns, default_machine, lhs) {
+        if let Some((m_idx, c_idx)) = self.resolve_counter_ref(ns, owner_comp, default_machine, lhs)
+        {
             let mut cap = None;
             let lo = parse_i8_bound(range.lo.as_deref(), 0, &mut cap);
             let hi = parse_i8_bound(range.hi.as_deref(), i8::MAX, &mut cap);
@@ -99,15 +173,22 @@ impl Builder<'_> {
                 SigmaPred::Not(Box::new(SigmaPred::True))
             };
         }
-        if self.is_abstract_data_plane_expr(ns, lhs) {
-            SigmaPred::True
+        if role != PredRole::Assertion && self.is_abstract_data_plane_expr(ns, lhs) {
+            role.abstract_data_leaf()
         } else {
             SigmaPred::Unsupported("unsupported_predicate")
         }
     }
 
-    pub(super) fn compile_in_list(&self, ns: &str, lhs: &Expr, items: &[Literal]) -> SigmaPred {
-        if let Some(m_idx) = self.resolve_machine_state_ref(ns, lhs) {
+    fn compile_in_list(
+        &self,
+        ns: &str,
+        owner_comp: Option<&str>,
+        lhs: &Expr,
+        items: &[Literal],
+        role: PredRole,
+    ) -> SigmaPred {
+        if let Some(m_idx) = self.resolve_machine_state_ref(ns, owner_comp, lhs) {
             let mut states = Vec::new();
             for lit in items {
                 if let Literal::Tag(t) = lit
@@ -134,20 +215,23 @@ impl Builder<'_> {
                 SigmaPred::Not(Box::new(SigmaPred::True))
             };
         }
-        if self.is_abstract_data_plane_expr(ns, lhs) {
-            SigmaPred::True
+        if role != PredRole::Assertion && self.is_abstract_data_plane_expr(ns, lhs) {
+            role.abstract_data_leaf()
         } else {
             SigmaPred::Unsupported("unsupported_predicate")
         }
     }
 
-    pub(super) fn compile_comparison(
+    #[allow(clippy::too_many_arguments)]
+    fn compile_comparison(
         &self,
         ns: &str,
+        owner_comp: Option<&str>,
         default_machine: Option<usize>,
         op: BinaryOp,
         left: &Expr,
         right: &Expr,
+        role: PredRole,
     ) -> SigmaPred {
         let cmp = match op {
             BinaryOp::Eq => CmpOp::Eq,
@@ -157,18 +241,19 @@ impl Builder<'_> {
             BinaryOp::Gt => CmpOp::Gt,
             BinaryOp::Ge => CmpOp::Ge,
             _ => {
-                return if self.is_data_plane_expr(ns, left)
+                return if role != PredRole::Assertion
+                    && self.is_data_plane_expr(ns, left)
                     && self.is_data_plane_expr(ns, right)
                     && (self.has_data_plane_ref(ns, left) || self.has_data_plane_ref(ns, right))
                 {
-                    SigmaPred::True
+                    role.abstract_data_leaf()
                 } else {
                     SigmaPred::Unsupported("unsupported_predicate")
                 };
             }
         };
-        if let Some(m_idx) = self.resolve_machine_state_ref(ns, left) {
-            if let Expr::Literal(Literal::Tag(tag)) = right
+        if let Some(m_idx) = self.resolve_machine_state_ref(ns, owner_comp, left) {
+            if let Some(Literal::Tag(tag)) = unwrap_const_lit(right)
                 && let Some(st) = self.machines[m_idx]
                     .states
                     .iter()
@@ -187,9 +272,11 @@ impl Builder<'_> {
             }
             return SigmaPred::Unsupported("unresolved_state_tag");
         }
-        if let Some((m_idx, c_idx)) = self.resolve_counter_ref(ns, default_machine, left) {
-            if let Expr::Literal(Literal::Int(raw)) = right
-                && let Ok(val) = raw.replace('_', "").parse::<i8>()
+        if let Some((m_idx, c_idx)) =
+            self.resolve_counter_ref(ns, owner_comp, default_machine, left)
+        {
+            if let Some(val_i128) = eval_const_int(right)
+                && let Ok(val) = i8::try_from(val_i128)
             {
                 return SigmaPred::CounterCmp {
                     machine_idx: m_idx,
@@ -200,17 +287,11 @@ impl Builder<'_> {
             }
             return SigmaPred::Unsupported("counter_range_cap");
         }
-        // Generic data-plane verified guards: `in.<param>.<field> == true`.
+        // Generic data-plane verified guards: `input.<param>.<field> == true`.
         if cmp == CmpOp::Eq
-            && let Expr::Ref(r) = left
-            && r.field_path.path.segments.first().map(String::as_str) == Some("in")
-            && r.field_path.fields.len() == 2
-            && matches!(right, Expr::Literal(Literal::Bool(true)))
+            && let Some(fact) = extract_input_bool_fact_sides(left, right)
         {
-            return SigmaPred::InputBoolFact {
-                param: r.field_path.fields[0].clone(),
-                field: r.field_path.fields[1].clone(),
-            };
+            return fact;
         }
         if let Some(v) = eval_const_cmp(cmp, left, right) {
             return if v {
@@ -219,21 +300,22 @@ impl Builder<'_> {
                 SigmaPred::Not(Box::new(SigmaPred::True))
             };
         }
-        if self.is_data_plane_expr(ns, left)
+        if role != PredRole::Assertion
+            && self.is_data_plane_expr(ns, left)
             && self.is_data_plane_expr(ns, right)
             && (self.has_data_plane_ref(ns, left) || self.has_data_plane_ref(ns, right))
         {
-            SigmaPred::True
+            role.abstract_data_leaf()
         } else {
             SigmaPred::Unsupported("unsupported_predicate")
         }
     }
 
-    pub(super) fn is_abstract_data_plane_expr(&self, ns: &str, expr: &Expr) -> bool {
+    fn is_abstract_data_plane_expr(&self, ns: &str, expr: &Expr) -> bool {
         self.is_data_plane_expr(ns, expr) && self.has_data_plane_ref(ns, expr)
     }
 
-    pub(super) fn has_data_plane_ref(&self, ns: &str, expr: &Expr) -> bool {
+    fn has_data_plane_ref(&self, ns: &str, expr: &Expr) -> bool {
         match expr {
             Expr::Literal(_) | Expr::Obligation { .. } | Expr::Record(_) => false,
             Expr::Paren(inner)
@@ -244,25 +326,25 @@ impl Builder<'_> {
             Expr::Binary { left, right, .. } => {
                 self.has_data_plane_ref(ns, left) || self.has_data_plane_ref(ns, right)
             }
-            Expr::Ref(r) => matches!(
-                r.field_path.path.segments.first().map(String::as_str),
-                Some("in" | "out" | "req")
+            Expr::FieldPath(fp) => matches!(
+                fp.path.segments.first().map(String::as_str),
+                Some("input" | "result")
             ),
             Expr::Call { callee, args } => {
                 let is_root = matches!(
-                    callee.field_path.path.segments.first().map(String::as_str),
-                    Some("in" | "out" | "req")
+                    callee.path.segments.first().map(String::as_str),
+                    Some("input" | "result")
                 );
-                let is_spec_fn = resolve_visible_item(self.resolved, ns, &callee.field_path.path)
+                let is_extern_fn = resolve_visible_item(self.resolved, ns, &callee.path)
                     .and_then(|(tns, tname)| {
                         self.resolved
                             .symbols
                             .get(&tns)
                             .and_then(|tbl| tbl.get(&tname))
                     })
-                    .is_some_and(|sym| sym.kind == SymbolKind::SpecFn);
+                    .is_some_and(|sym| sym.kind == SymbolKind::ExternFn);
                 is_root
-                    || is_spec_fn
+                    || is_extern_fn
                     || args.iter().any(|a| match a {
                         AttrItem::Positional(AttrVal::Expr(e))
                         | AttrItem::Named {
@@ -275,7 +357,7 @@ impl Builder<'_> {
         }
     }
 
-    pub(super) fn is_data_plane_expr(&self, ns: &str, expr: &Expr) -> bool {
+    fn is_data_plane_expr(&self, ns: &str, expr: &Expr) -> bool {
         match expr {
             Expr::Literal(_) => true,
             Expr::Paren(inner) | Expr::Some(inner) | Expr::Unary { expr: inner, .. } => {
@@ -287,34 +369,37 @@ impl Builder<'_> {
             Expr::InRange { expr, .. } | Expr::InList { expr, .. } => {
                 self.is_data_plane_expr(ns, expr)
             }
-            Expr::Ref(r) => matches!(
-                r.field_path.path.segments.first().map(String::as_str),
-                Some("in" | "out" | "req")
+            Expr::FieldPath(fp) => matches!(
+                fp.path.segments.first().map(String::as_str),
+                Some("input" | "result")
             ),
             Expr::Call { callee, args } => {
-                let is_builtin = matches!(
-                    callee.field_path.path.segments.first().map(String::as_str),
-                    Some(
-                        "in" | "out"
-                            | "req"
-                            | "min"
+                let is_builtin = callee.fields.is_empty()
+                    && callee.path.segments.len() == 1
+                    && matches!(
+                        callee.path.segments[0].as_str(),
+                        "min"
                             | "max"
                             | "abs"
                             | "len"
                             | "len_bytes"
-                            | "len_chars"
+                            | "len_codepoints"
                             | "unwrap_or"
-                    )
-                );
-                let is_spec_fn = resolve_visible_item(self.resolved, ns, &callee.field_path.path)
+                            | "is_some"
+                            | "is_none"
+                            | "div_floor"
+                            | "div_trunc"
+                            | "mod_euclid"
+                    );
+                let is_extern_fn = resolve_visible_item(self.resolved, ns, &callee.path)
                     .and_then(|(tns, tname)| {
                         self.resolved
                             .symbols
                             .get(&tns)
                             .and_then(|tbl| tbl.get(&tname))
                     })
-                    .is_some_and(|sym| sym.kind == SymbolKind::SpecFn);
-                (is_builtin || is_spec_fn)
+                    .is_some_and(|sym| sym.kind == SymbolKind::ExternFn);
+                (is_builtin || is_extern_fn)
                     && args.iter().all(|a| match a {
                         AttrItem::Positional(AttrVal::Expr(e))
                         | AttrItem::Named {
@@ -331,19 +416,22 @@ impl Builder<'_> {
     pub(super) fn resolve_via_port(
         &self,
         ns: &str,
-        comp_name: &str,
-        via: &crate::syntax::ast::Ref,
+        owner_comp: Option<&str>,
+        via: &FieldPath,
     ) -> Option<usize> {
         if let Some(ps) = self.resolved.resolve_port(ns, via)
-            && (ps.ns == ns || crate::query::is_visible_to(&ps.vis, &ps.ns, ns))
+            && (ps.ns == ns || is_visible(&ps.vis, &ps.ns, ns))
             && let Some(&idx) = self
                 .port_idx
                 .get(&format!("{}::{}.{}", ps.ns, ps.comp, ps.name))
         {
             return Some(idx);
         }
-        if via.field_path.fields.is_empty() && via.field_path.path.segments.len() == 1 {
-            let pname = &via.field_path.path.segments[0];
+        if let Some(comp_name) = owner_comp
+            && via.fields.is_empty()
+            && via.path.segments.len() == 1
+        {
+            let pname = &via.path.segments[0];
             return self
                 .port_idx
                 .get(&format!("{ns}::{comp_name}.{pname}"))
@@ -352,90 +440,89 @@ impl Builder<'_> {
         None
     }
 
-    pub(super) fn resolve_machine(
-        &self,
-        ns: &str,
-        path: &crate::syntax::ast::Path,
-    ) -> Option<usize> {
-        let (m_ns, m_name) = resolve_visible_item(self.resolved, ns, path)?;
-        self.machine_idx.get(&format!("{m_ns}::{m_name}")).copied()
+    pub(super) fn resolve_machine_fp(&self, ns: &str, fp: &FieldPath) -> Option<usize> {
+        self.resolve_machine_fp_in_comp(ns, None, fp)
     }
 
-    pub(super) fn resolve_comp_machine(
+    pub(super) fn resolve_machine_fp_in_comp(
         &self,
         ns: &str,
-        comp_path: &crate::syntax::ast::Path,
-        mname: &str,
+        owner_comp: Option<&str>,
+        fp: &FieldPath,
     ) -> Option<usize> {
-        let (cns, cname) = resolve_visible_item(self.resolved, ns, comp_path)?;
-        if !self
-            .resolved
-            .symbols
-            .get(&cns)
-            .and_then(|t| t.get(&cname))
-            .is_some_and(|s| s.kind == SymbolKind::Component)
+        if let Some(sum) = self.resolved.resolve_machine(ns, fp)
+            && (sum.ns == ns || is_visible(&sum.effective_vis, &sum.ns, ns))
         {
-            return None;
+            let fqn = sum.owner_comp.as_ref().map_or_else(
+                || format!("{}::{}", sum.ns, sum.name),
+                |c| format!("{}::{c}.{}", sum.ns, sum.name),
+            );
+            if let Some(&idx) = self.machine_idx.get(&fqn) {
+                return Some(idx);
+            }
         }
-        let (owner, vis) = self.resolved.machines.get(&cns)?.get(mname)?;
-        if owner == &cname && (cns == ns || crate::query::is_visible_to(vis, &cns, ns)) {
-            return self.machine_idx.get(&format!("{cns}::{mname}")).copied();
+        if let Some(comp_name) = owner_comp
+            && fp.fields.is_empty()
+            && fp.path.segments.len() == 1
+        {
+            let mname = &fp.path.segments[0];
+            return self
+                .machine_idx
+                .get(&format!("{ns}::{comp_name}.{mname}"))
+                .copied();
         }
         None
     }
 
-    pub(super) fn resolve_slots_machine(
+    pub(super) fn resolve_machine_state_ref(
         &self,
         ns: &str,
-        r: &crate::syntax::ast::Ref,
+        owner_comp: Option<&str>,
+        expr: &Expr,
     ) -> Option<usize> {
-        match r.field_path.fields.as_slice() {
-            [] => self.resolve_machine(ns, &r.field_path.path),
-            [mname] => self.resolve_comp_machine(ns, &r.field_path.path, mname),
-            _ => None,
+        let Expr::FieldPath(fp) = strip_parens(expr) else {
+            return None;
+        };
+        if fp.fields.last().map(String::as_str) != Some("state") {
+            return None;
         }
-    }
-
-    pub(super) fn resolve_machine_state_ref(&self, ns: &str, expr: &Expr) -> Option<usize> {
-        let Expr::Ref(r) = expr else { return None };
-        match r.field_path.fields.as_slice() {
-            [f] if f == "state" => self.resolve_machine(ns, &r.field_path.path),
-            [mname, f] if f == "state" => self.resolve_comp_machine(ns, &r.field_path.path, mname),
-            _ => None,
-        }
+        let machine_fp = FieldPath {
+            path: fp.path.clone(),
+            fields: fp.fields[..fp.fields.len() - 1].to_vec(),
+        };
+        self.resolve_machine_fp_in_comp(ns, owner_comp, &machine_fp)
     }
 
     pub(super) fn resolve_counter_ref(
         &self,
         ns: &str,
+        owner_comp: Option<&str>,
         default_machine: Option<usize>,
         expr: &Expr,
     ) -> Option<(usize, usize)> {
-        let Expr::Ref(r) = expr else { return None };
-        if r.field_path.fields.len() == 1 {
-            let m_idx = self.resolve_machine(ns, &r.field_path.path)?;
-            let cname = &r.field_path.fields[0];
-            let c_idx = self.machines[m_idx]
-                .counters
-                .iter()
-                .position(|c| &c.name == cname)?;
-            return Some((m_idx, c_idx));
+        let Expr::FieldPath(fp) = strip_parens(expr) else {
+            return None;
+        };
+        if !fp.fields.is_empty() {
+            let cname = fp.fields.last()?;
+            let machine_fp = FieldPath {
+                path: fp.path.clone(),
+                fields: fp.fields[..fp.fields.len() - 1].to_vec(),
+            };
+            if let Some(m_idx) = self.resolve_machine_fp_in_comp(ns, owner_comp, &machine_fp)
+                && let Some(c_idx) = self.machines[m_idx]
+                    .counters
+                    .iter()
+                    .position(|c| &c.name == cname)
+            {
+                return Some((m_idx, c_idx));
+            }
         }
-        if r.field_path.fields.len() == 2 {
-            let m_idx =
-                self.resolve_comp_machine(ns, &r.field_path.path, &r.field_path.fields[0])?;
-            let cname = &r.field_path.fields[1];
-            let c_idx = self.machines[m_idx]
-                .counters
-                .iter()
-                .position(|c| &c.name == cname)?;
-            return Some((m_idx, c_idx));
-        }
-        if r.field_path.fields.is_empty()
-            && r.field_path.path.segments.len() == 1
+        if fp.fields.is_empty()
+            && fp.path.segments.len() == 1
             && let Some(m_idx) = default_machine
         {
-            let cname = &r.field_path.path.segments[0];
+            let cname = &fp.path.segments[0];
             let c_idx = self.machines[m_idx]
                 .counters
                 .iter()
@@ -445,16 +532,12 @@ impl Builder<'_> {
         None
     }
 
-    pub(super) fn resolve_lock(&self, ns: &str, path: &crate::syntax::ast::Path) -> Option<usize> {
+    pub(super) fn resolve_lock(&self, ns: &str, path: &Path) -> Option<usize> {
         let (lns, lname) = resolve_visible_item(self.resolved, ns, path)?;
         self.lock_idx.get(&format!("{lns}::{lname}")).copied()
     }
 
-    pub(super) fn resolve_obligation(
-        &self,
-        ns: &str,
-        path: &crate::syntax::ast::Path,
-    ) -> Option<usize> {
+    pub(super) fn resolve_obligation(&self, ns: &str, path: &Path) -> Option<usize> {
         let (ons, oname) = resolve_visible_item(self.resolved, ns, path)?;
         self.obl_idx.get(&format!("{ons}::{oname}")).copied()
     }
@@ -462,7 +545,7 @@ impl Builder<'_> {
     pub(super) fn resolve_obligations_checked(
         &self,
         ns: &str,
-        paths: &[crate::syntax::ast::Path],
+        paths: &[Path],
         unsupported: &mut Option<&'static str>,
     ) -> Vec<usize> {
         let mut out = Vec::new();
@@ -476,7 +559,7 @@ impl Builder<'_> {
         out
     }
 
-    pub(super) fn resolve_fqn(&self, ns: &str, path: &crate::syntax::ast::Path) -> String {
+    pub(super) fn resolve_fqn(&self, ns: &str, path: &Path) -> String {
         if let Some((tns, tname)) = self.resolved.resolve_item(ns, path) {
             format!("{tns}::{tname}")
         } else {
@@ -488,13 +571,13 @@ impl Builder<'_> {
 pub(super) fn resolve_visible_item(
     resolved: &ResolvedCatalog,
     ns: &str,
-    path: &crate::syntax::ast::Path,
+    path: &Path,
 ) -> Option<(String, String)> {
     let (tns, tname) = resolved.resolve_item(ns, path)?;
     if tns == ns
         || resolved
             .item_visibility(&tns, &tname)
-            .is_some_and(|dv| crate::query::is_visible_to(dv, &tns, ns))
+            .is_some_and(|dv| is_visible(dv, &tns, ns))
     {
         Some((tns, tname))
     } else {
@@ -502,19 +585,25 @@ pub(super) fn resolve_visible_item(
     }
 }
 
-pub(super) fn unwrap_const_lit(expr: &Expr) -> Option<&Literal> {
-    match expr {
+fn strip_parens(mut expr: &Expr) -> &Expr {
+    while let Expr::Paren(inner) = expr {
+        expr = inner;
+    }
+    expr
+}
+
+fn unwrap_const_lit(expr: &Expr) -> Option<&Literal> {
+    match strip_parens(expr) {
         Expr::Literal(lit) => Some(lit),
-        Expr::Paren(inner) => unwrap_const_lit(inner),
         _ => None,
     }
 }
 
-pub(super) fn parse_const_i128(raw: &str) -> Option<i128> {
+fn parse_const_i128(raw: &str) -> Option<i128> {
     raw.replace('_', "").parse::<i128>().ok()
 }
 
-pub(super) fn eval_const_int(expr: &Expr) -> Option<i128> {
+fn eval_const_int(expr: &Expr) -> Option<i128> {
     match expr {
         Expr::Literal(Literal::Int(raw)) => parse_const_i128(raw),
         Expr::Paren(inner) => eval_const_int(inner),
@@ -526,7 +615,7 @@ pub(super) fn eval_const_int(expr: &Expr) -> Option<i128> {
     }
 }
 
-pub(super) fn eval_const_cmp(op: CmpOp, left: &Expr, right: &Expr) -> Option<bool> {
+fn eval_const_cmp(op: CmpOp, left: &Expr, right: &Expr) -> Option<bool> {
     if let (Some(av), Some(bv)) = (eval_const_int(left), eval_const_int(right)) {
         return Some(match op {
             CmpOp::Eq => av == bv,
@@ -553,7 +642,7 @@ pub(super) fn eval_const_cmp(op: CmpOp, left: &Expr, right: &Expr) -> Option<boo
     }
 }
 
-pub(super) fn eval_const_in_list(lhs: &Expr, items: &[Literal]) -> Option<bool> {
+fn eval_const_in_list(lhs: &Expr, items: &[Literal]) -> Option<bool> {
     if let Some(av) = eval_const_int(lhs) {
         return Some(items.iter().any(|it| match it {
             Literal::Int(b) => parse_const_i128(b) == Some(av),
@@ -564,10 +653,7 @@ pub(super) fn eval_const_in_list(lhs: &Expr, items: &[Literal]) -> Option<bool> 
     Some(items.iter().any(|it| l == it))
 }
 
-pub(super) fn eval_const_in_range(
-    lhs: &Expr,
-    range: &crate::syntax::ast::RangeSpec,
-) -> Option<bool> {
+fn eval_const_in_range(lhs: &Expr, range: &RangeSpec) -> Option<bool> {
     let val = eval_const_int(lhs)?;
     let lo_ok = match range.lo.as_deref() {
         Some(lo) => val >= parse_const_i128(lo)?,
@@ -580,29 +666,31 @@ pub(super) fn eval_const_in_range(
     Some(lo_ok && hi_ok)
 }
 
+/// Parses `retry(on: ['Tag', ...], max_attempts: N)` (`max_attempts` defaults to `2` per `03` §4).
 pub(super) fn parse_step_retry(retry: Option<&[AttrItem]>) -> (BTreeSet<String>, u8) {
     let mut retry_env = BTreeSet::new();
-    let mut max_attempts = 1u8;
-    if let Some(retry_attrs) = retry {
-        for item in retry_attrs {
-            if let AttrItem::Named {
-                key: AttrKey::Word(k),
-                value,
-            } = item
-            {
-                if k == "env" {
-                    if let AttrVal::List { items, .. } = value {
-                        for v in items {
-                            if let AttrVal::Expr(Expr::Literal(Literal::Tag(t))) = v {
-                                retry_env.insert(t.clone());
-                            }
+    let Some(retry_attrs) = retry else {
+        return (retry_env, 1);
+    };
+    let mut max_attempts = 2u8;
+    for item in retry_attrs {
+        if let AttrItem::Named {
+            key: AttrKey::Word(k),
+            value,
+        } = item
+        {
+            if k == "on" {
+                if let AttrVal::List { items, .. } = value {
+                    for v in items {
+                        if let AttrVal::Expr(Expr::Literal(Literal::Tag(t))) = v {
+                            retry_env.insert(t.clone());
                         }
                     }
-                } else if k == "max_attempts"
-                    && let AttrVal::Expr(Expr::Literal(Literal::Int(raw))) = value
-                {
-                    max_attempts = raw.replace('_', "").parse::<u8>().unwrap_or(1).max(1);
                 }
+            } else if k == "max_attempts"
+                && let AttrVal::Expr(Expr::Literal(Literal::Int(raw))) = value
+            {
+                max_attempts = raw.replace('_', "").parse::<u8>().unwrap_or(2).max(1);
             }
         }
     }

@@ -1,8 +1,13 @@
-//! Predicate narrowing, strict-overflow flags, constant/sample evaluation, and range parsing for `E2a`.
+//! Predicate narrowing (`input.`/`result`, `bool_const`, intervals, nullability),
+//! strict-overflow flags, state-in-ensures detection, and range parsing for `v0.2` `E2a`.
 
 use std::collections::BTreeMap;
 
-use crate::syntax::ast::{AttrItem, AttrVal, BinaryOp, Expr, Literal, RangeSpec, UnaryOp};
+use faro_syntax::syntax::ast::{
+    AttrItem, AttrVal, BinaryOp, Expr, FieldPath, Literal, RangeSpec, UnaryOp,
+};
+
+use crate::check::e0_resolve::ResolvedCatalog;
 
 use super::eval::strip_paren_int_lit;
 use super::{Interval, TypeInfo};
@@ -28,6 +33,14 @@ pub(super) fn extract_some_inner(expr: &Expr) -> Option<&Expr> {
     match expr {
         Expr::Paren(inner) => extract_some_inner(inner),
         Expr::Some(inner) => Some(inner),
+        _ => None,
+    }
+}
+
+pub(super) fn extract_bool_lit(expr: &Expr) -> Option<bool> {
+    match expr {
+        Expr::Paren(inner) => extract_bool_lit(inner),
+        Expr::Literal(Literal::Bool(b)) => Some(*b),
         _ => None,
     }
 }
@@ -66,7 +79,7 @@ pub(super) fn finalize_strict_overflow_flags(target: &mut TypeInfo, flags: &Stri
     }
 }
 
-pub(super) fn apply_in_param_int_cmp(
+pub(super) fn apply_int_cmp_to_info(
     op: BinaryOp,
     val: i128,
     info: &mut TypeInfo,
@@ -106,10 +119,12 @@ pub(super) fn apply_in_param_int_cmp(
     };
 }
 
-pub fn refine_in_params_all(exprs: &[&Expr], params: &mut BTreeMap<String, TypeInfo>) {
+/// Refines port `input.*` parameter [`TypeInfo`]s (intervals, nullability, and `bool_const`)
+/// from a slice of `requires` / `ok.when` expressions.
+pub fn refine_input_params_all(exprs: &[&Expr], params: &mut BTreeMap<String, TypeInfo>) {
     let mut flags: BTreeMap<String, StrictOverflowFlags> = BTreeMap::new();
     for expr in exprs {
-        refine_in_params_rec(expr, params, &mut flags);
+        refine_input_params_rec(expr, params, &mut flags);
     }
     for (param, flag) in &flags {
         if let Some(info) = params.get_mut(param) {
@@ -118,60 +133,113 @@ pub fn refine_in_params_all(exprs: &[&Expr], params: &mut BTreeMap<String, TypeI
     }
 }
 
+fn input_path_mut<'a>(
+    params: &'a mut BTreeMap<String, TypeInfo>,
+    path: &[String],
+) -> Option<&'a mut TypeInfo> {
+    let (head, tail) = path.split_first()?;
+    let mut cur = params.get_mut(head)?;
+    for f in tail {
+        cur.optional = false;
+        cur.known_non_null = true;
+        cur = cur.fields.entry(f.clone()).or_default();
+    }
+    Some(cur)
+}
+
 #[allow(clippy::too_many_lines)]
-pub(super) fn refine_in_params_rec(
+fn refine_input_params_rec(
     expr: &Expr,
     params: &mut BTreeMap<String, TypeInfo>,
     flags: &mut BTreeMap<String, StrictOverflowFlags>,
 ) {
     match expr {
-        Expr::Paren(inner) => refine_in_params_rec(inner, params, flags),
+        Expr::Paren(inner) => refine_input_params_rec(inner, params, flags),
+        Expr::Unary {
+            op: UnaryOp::Not,
+            expr: inner,
+        } => {
+            if let Some(path) = extract_input_path(inner)
+                && let Some(info) = input_path_mut(params, &path)
+            {
+                info.optional = false;
+                info.known_non_null = true;
+                info.is_bool = true;
+                info.bool_const = Some(false);
+            }
+        }
+        Expr::FieldPath(_) => {
+            if let Some(path) = extract_input_path(expr)
+                && let Some(info) = input_path_mut(params, &path)
+                && info.is_bool
+            {
+                info.optional = false;
+                info.known_non_null = true;
+                info.bool_const = Some(true);
+            }
+        }
         Expr::Binary {
             op: BinaryOp::And,
             left,
             right,
         } => {
-            refine_in_params_rec(left, params, flags);
-            refine_in_params_rec(right, params, flags);
+            refine_input_params_rec(left, params, flags);
+            refine_input_params_rec(right, params, flags);
         }
         Expr::Binary {
             op: BinaryOp::Ne,
             left,
             right,
         } => {
-            let param = if is_none_lit(right) {
-                extract_in_param(left)
+            let path = if is_none_lit(right) {
+                extract_input_path(left)
             } else if is_none_lit(left) {
-                extract_in_param(right)
+                extract_input_path(right)
             } else {
                 None
             };
-            if let Some(p) = param
-                && let Some(info) = params.get_mut(&p)
+            if let Some(p) = path
+                && let Some(info) = input_path_mut(params, &p)
             {
                 info.optional = false;
                 info.known_non_null = true;
             }
         }
         Expr::Binary { op, left, right } => {
-            if let Some(param) = extract_in_param(left)
+            if let Some(param) = extract_input_param(left)
                 && let Some(val) = eval_const_int(right)
                 && let Some(info) = params.get_mut(&param)
             {
                 let flag = flags.entry(param).or_default();
-                apply_in_param_int_cmp(*op, val, info, flag);
+                apply_int_cmp_to_info(*op, val, info, flag);
             } else if let Some(flipped) = flip_cmp(*op)
-                && let Some(param) = extract_in_param(right)
+                && let Some(param) = extract_input_param(right)
                 && let Some(val) = eval_const_int(left)
                 && let Some(info) = params.get_mut(&param)
             {
                 let flag = flags.entry(param).or_default();
-                apply_in_param_int_cmp(flipped, val, info, flag);
+                apply_int_cmp_to_info(flipped, val, info, flag);
             } else if *op == BinaryOp::Eq {
+                let bool_match = extract_bool_lit(right).map_or_else(
+                    || {
+                        extract_bool_lit(left)
+                            .and_then(|b| extract_input_path(right).map(|p| (p, b)))
+                    },
+                    |b| extract_input_path(left).map(|p| (p, b)),
+                );
+                if let Some((path, b)) = bool_match
+                    && let Some(info) = input_path_mut(params, &path)
+                {
+                    info.optional = false;
+                    info.known_non_null = true;
+                    info.is_bool = true;
+                    info.bool_const = Some(b);
+                    return;
+                }
                 let matched = if is_non_none_value_lit(right) {
-                    extract_in_param(left).map(|p| (p, right.as_ref()))
+                    extract_input_param(left).map(|p| (p, right.as_ref()))
                 } else if is_non_none_value_lit(left) {
-                    extract_in_param(right).map(|p| (p, left.as_ref()))
+                    extract_input_param(right).map(|p| (p, left.as_ref()))
                 } else {
                     None
                 };
@@ -182,13 +250,13 @@ pub(super) fn refine_in_params_rec(
                     info.known_non_null = true;
                     if let Some(val) = extract_some_inner(rhs_expr).and_then(eval_const_int) {
                         let flag = flags.entry(p).or_default();
-                        apply_in_param_int_cmp(BinaryOp::Eq, val, info, flag);
+                        apply_int_cmp_to_info(BinaryOp::Eq, val, info, flag);
                     }
                 }
             }
         }
         Expr::InRange { expr: lhs, range } => {
-            if let Some(param) = extract_in_param(lhs)
+            if let Some(param) = extract_input_param(lhs)
                 && let Some(info) = params.get_mut(&param)
             {
                 info.optional = false;
@@ -207,7 +275,7 @@ pub(super) fn refine_in_params_rec(
         Expr::InList { expr: lhs, items } => {
             if !items.is_empty()
                 && !items.iter().any(|lit| matches!(lit, Literal::None))
-                && let Some(param) = extract_in_param(lhs)
+                && let Some(param) = extract_input_param(lhs)
                 && let Some(info) = params.get_mut(&param)
             {
                 info.optional = false;
@@ -215,14 +283,13 @@ pub(super) fn refine_in_params_rec(
             }
         }
         Expr::Call { callee, args } => {
-            if callee.field_path.path.segments.len() == 1
-                && callee.field_path.path.segments[0] == "is_some"
-                && callee.field_path.fields.is_empty()
-                && callee.tag.is_none()
+            if callee.path.segments.len() == 1
+                && callee.path.segments[0] == "is_some"
+                && callee.fields.is_empty()
                 && args.len() == 1
                 && let AttrItem::Positional(AttrVal::Expr(arg_expr)) = &args[0]
-                && let Some(param) = extract_in_param(arg_expr)
-                && let Some(info) = params.get_mut(&param)
+                && let Some(path) = extract_input_path(arg_expr)
+                && let Some(info) = input_path_mut(params, &path)
             {
                 info.optional = false;
                 info.known_non_null = true;
@@ -232,7 +299,7 @@ pub(super) fn refine_in_params_rec(
     }
 }
 
-pub(super) fn out_target_mut<'a>(ret: &'a mut TypeInfo, field: &str) -> &'a mut TypeInfo {
+pub(super) fn result_target_mut<'a>(ret: &'a mut TypeInfo, field: &str) -> &'a mut TypeInfo {
     if field.is_empty() {
         ret
     } else {
@@ -242,50 +309,11 @@ pub(super) fn out_target_mut<'a>(ret: &'a mut TypeInfo, field: &str) -> &'a mut 
     }
 }
 
-pub(super) fn apply_out_int_cmp(
-    op: BinaryOp,
-    val: i128,
-    target: &mut TypeInfo,
-    flags: &mut StrictOverflowFlags,
-) {
-    if !matches!(
-        op,
-        BinaryOp::Ge | BinaryOp::Gt | BinaryOp::Le | BinaryOp::Lt | BinaryOp::Eq
-    ) {
-        return;
-    }
-    target.optional = false;
-    target.known_non_null = true;
-    if target.int_bound_overflow {
-        return;
-    }
-    let cur = target.int_range.unwrap_or_else(Interval::unbounded);
-    target.int_range = match op {
-        BinaryOp::Ge => Some(cur.intersect(Interval::new(Some(val), None))),
-        BinaryOp::Gt => val.checked_add(1).map_or_else(
-            || {
-                flags.gt_max = true;
-                Some(cur)
-            },
-            |lo| Some(cur.intersect(Interval::new(Some(lo), None))),
-        ),
-        BinaryOp::Le => Some(cur.intersect(Interval::new(None, Some(val)))),
-        BinaryOp::Lt => val.checked_sub(1).map_or_else(
-            || {
-                flags.lt_min = true;
-                Some(cur)
-            },
-            |hi| Some(cur.intersect(Interval::new(None, Some(hi)))),
-        ),
-        BinaryOp::Eq => Some(cur.intersect(Interval::point(val))),
-        _ => Some(cur),
-    };
-}
-
-pub(super) fn refine_out_from_exprs(exprs: &[&Expr], ret: &mut TypeInfo) {
+/// Refines a port's `result` [`TypeInfo`] (intervals, nullability, and `bool_const`) from `ensures:`.
+pub(super) fn refine_result_from_exprs(exprs: &[&Expr], ret: &mut TypeInfo) {
     let mut flags: BTreeMap<String, StrictOverflowFlags> = BTreeMap::new();
     for expr in exprs {
-        refine_out_from_expr_rec(expr, ret, &mut flags);
+        refine_result_from_expr_rec(expr, ret, &mut flags);
     }
     for (field, flag) in &flags {
         let target = if field.is_empty() {
@@ -300,20 +328,42 @@ pub(super) fn refine_out_from_exprs(exprs: &[&Expr], ret: &mut TypeInfo) {
 }
 
 #[allow(clippy::too_many_lines)]
-pub(super) fn refine_out_from_expr_rec(
+fn refine_result_from_expr_rec(
     expr: &Expr,
     ret: &mut TypeInfo,
     flags: &mut BTreeMap<String, StrictOverflowFlags>,
 ) {
     match expr {
-        Expr::Paren(inner) => refine_out_from_expr_rec(inner, ret, flags),
+        Expr::Paren(inner) => refine_result_from_expr_rec(inner, ret, flags),
         Expr::Binary {
             op: BinaryOp::And,
             left,
             right,
         } => {
-            refine_out_from_expr_rec(left, ret, flags);
-            refine_out_from_expr_rec(right, ret, flags);
+            refine_result_from_expr_rec(left, ret, flags);
+            refine_result_from_expr_rec(right, ret, flags);
+        }
+        Expr::Unary {
+            op: UnaryOp::Not,
+            expr: inner,
+        } => {
+            if let Some(field) = extract_result_field(inner) {
+                let target = result_target_mut(ret, &field);
+                target.optional = false;
+                target.known_non_null = true;
+                target.is_bool = true;
+                target.bool_const = Some(false);
+            }
+        }
+        Expr::FieldPath(_) => {
+            if let Some(field) = extract_result_field(expr) {
+                let target = result_target_mut(ret, &field);
+                if target.is_bool {
+                    target.optional = false;
+                    target.known_non_null = true;
+                    target.bool_const = Some(true);
+                }
+            }
         }
         Expr::Binary {
             op: BinaryOp::Ne,
@@ -321,25 +371,25 @@ pub(super) fn refine_out_from_expr_rec(
             right,
         } => {
             let field = if is_none_lit(right) {
-                extract_out_field(left)
+                extract_result_field(left)
             } else if is_none_lit(left) {
-                extract_out_field(right)
+                extract_result_field(right)
             } else {
                 None
             };
             if let Some(f) = field {
-                let target = out_target_mut(ret, &f);
+                let target = result_target_mut(ret, &f);
                 target.optional = false;
                 target.known_non_null = true;
             }
         }
         Expr::Binary { op, left, right } => {
-            let matched = if let Some(field) = extract_out_field(left)
+            let matched = if let Some(field) = extract_result_field(left)
                 && let Some(val) = eval_const_int(right)
             {
                 Some((*op, field, val))
             } else if let Some(flipped) = flip_cmp(*op)
-                && let Some(field) = extract_out_field(right)
+                && let Some(field) = extract_result_field(right)
                 && let Some(val) = eval_const_int(left)
             {
                 Some((flipped, field, val))
@@ -348,31 +398,46 @@ pub(super) fn refine_out_from_expr_rec(
             };
             if let Some((cmp_op, field, val)) = matched {
                 let flag = flags.entry(field.clone()).or_default();
-                let target = out_target_mut(ret, &field);
-                apply_out_int_cmp(cmp_op, val, target, flag);
+                let target = result_target_mut(ret, &field);
+                apply_int_cmp_to_info(cmp_op, val, target, flag);
             } else if *op == BinaryOp::Eq {
+                let bool_match = extract_bool_lit(right).map_or_else(
+                    || {
+                        extract_bool_lit(left)
+                            .and_then(|b| extract_result_field(right).map(|f| (f, b)))
+                    },
+                    |b| extract_result_field(left).map(|f| (f, b)),
+                );
+                if let Some((field, b)) = bool_match {
+                    let target = result_target_mut(ret, &field);
+                    target.optional = false;
+                    target.known_non_null = true;
+                    target.is_bool = true;
+                    target.bool_const = Some(b);
+                    return;
+                }
                 let matched_val = if is_non_none_value_lit(right) {
-                    extract_out_field(left).map(|f| (f, right.as_ref()))
+                    extract_result_field(left).map(|f| (f, right.as_ref()))
                 } else if is_non_none_value_lit(left) {
-                    extract_out_field(right).map(|f| (f, left.as_ref()))
+                    extract_result_field(right).map(|f| (f, left.as_ref()))
                 } else {
                     None
                 };
                 if let Some((field, rhs_expr)) = matched_val {
-                    let target = out_target_mut(ret, &field);
+                    let target = result_target_mut(ret, &field);
                     target.optional = false;
                     target.known_non_null = true;
                     if let Some(val) = extract_some_inner(rhs_expr).and_then(eval_const_int) {
                         let flag = flags.entry(field).or_default();
-                        apply_out_int_cmp(BinaryOp::Eq, val, target, flag);
+                        apply_int_cmp_to_info(BinaryOp::Eq, val, target, flag);
                     }
                 }
             }
         }
         Expr::InRange { expr: lhs, range } => {
-            if let Some(field) = extract_out_field(lhs) {
+            if let Some(field) = extract_result_field(lhs) {
                 let (iv_opt, overflow) = parse_interval(Some(range));
-                let target = out_target_mut(ret, &field);
+                let target = result_target_mut(ret, &field);
                 target.optional = false;
                 target.known_non_null = true;
                 if overflow {
@@ -388,23 +453,22 @@ pub(super) fn refine_out_from_expr_rec(
         Expr::InList { expr: lhs, items } => {
             if !items.is_empty()
                 && !items.iter().any(|lit| matches!(lit, Literal::None))
-                && let Some(field) = extract_out_field(lhs)
+                && let Some(field) = extract_result_field(lhs)
             {
-                let target = out_target_mut(ret, &field);
+                let target = result_target_mut(ret, &field);
                 target.optional = false;
                 target.known_non_null = true;
             }
         }
         Expr::Call { callee, args } => {
-            if callee.field_path.path.segments.len() == 1
-                && callee.field_path.path.segments[0] == "is_some"
-                && callee.field_path.fields.is_empty()
-                && callee.tag.is_none()
+            if callee.path.segments.len() == 1
+                && callee.path.segments[0] == "is_some"
+                && callee.fields.is_empty()
                 && args.len() == 1
                 && let AttrItem::Positional(AttrVal::Expr(arg_expr)) = &args[0]
-                && let Some(field) = extract_out_field(arg_expr)
+                && let Some(field) = extract_result_field(arg_expr)
             {
-                let target = out_target_mut(ret, &field);
+                let target = result_target_mut(ret, &field);
                 target.optional = false;
                 target.known_non_null = true;
             }
@@ -413,14 +477,15 @@ pub(super) fn refine_out_from_expr_rec(
     }
 }
 
-pub(super) fn extract_in_param(expr: &Expr) -> Option<String> {
+/// Extracts `param` from `input.<param>` or bare `<param>` (single-segment).
+pub(super) fn extract_input_param(expr: &Expr) -> Option<String> {
     match expr {
-        Expr::Paren(inner) => extract_in_param(inner),
-        Expr::Ref(r) if r.field_path.path.segments.len() == 1 && r.tag.is_none() => {
-            let root = r.field_path.path.segments[0].as_str();
-            if root == "in" && r.field_path.fields.len() == 1 {
-                Some(r.field_path.fields[0].clone())
-            } else if root != "in" && root != "out" && r.field_path.fields.is_empty() {
+        Expr::Paren(inner) => extract_input_param(inner),
+        Expr::FieldPath(fp) if fp.path.segments.len() == 1 => {
+            let root = fp.path.segments[0].as_str();
+            if root == "input" && fp.fields.len() == 1 {
+                Some(fp.fields[0].clone())
+            } else if root != "input" && root != "result" && fp.fields.is_empty() {
                 Some(root.to_owned())
             } else {
                 None
@@ -430,16 +495,33 @@ pub(super) fn extract_in_param(expr: &Expr) -> Option<String> {
     }
 }
 
-pub(super) fn extract_out_field(expr: &Expr) -> Option<String> {
+/// Extracts `["param", "field", ...]` from `input.<param>(.<field>)*`.
+pub(super) fn extract_input_path(expr: &Expr) -> Option<Vec<String>> {
     match expr {
-        Expr::Paren(inner) => extract_out_field(inner),
-        Expr::Ref(r)
-            if r.field_path.path.segments.len() == 1 && r.field_path.path.segments[0] == "out" =>
-        {
-            if r.field_path.fields.is_empty() {
+        Expr::Paren(inner) => extract_input_path(inner),
+        Expr::FieldPath(fp) if fp.path.segments.len() == 1 => {
+            let root = fp.path.segments[0].as_str();
+            if root == "input" && !fp.fields.is_empty() {
+                Some(fp.fields.clone())
+            } else if root != "input" && root != "result" && fp.fields.is_empty() {
+                Some(vec![root.to_owned()])
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Extracts `""` for `result` or `"field"` for `result.<field>`.
+pub(super) fn extract_result_field(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Paren(inner) => extract_result_field(inner),
+        Expr::FieldPath(fp) if fp.path.segments.len() == 1 && fp.path.segments[0] == "result" => {
+            if fp.fields.is_empty() {
                 Some(String::new())
-            } else if r.field_path.fields.len() == 1 {
-                Some(r.field_path.fields[0].clone())
+            } else if fp.fields.len() == 1 {
+                Some(fp.fields[0].clone())
             } else {
                 None
             }
@@ -511,42 +593,74 @@ pub(super) fn eval_sample_int(
             Some((val, format!("{ll} {sym} {rl} ({val})")))
         }
         _ => {
-            if let Some(param) = extract_in_param(expr)
+            if let Some(param) = extract_input_param(expr)
                 && let Some(&v) = sample.get(&param)
             {
-                return Some((v, format!("in.{param} ({v})")));
+                return Some((v, format!("input.{param} ({v})")));
             }
             None
         }
     }
 }
 
-pub(super) fn expr_references_machine_state(expr: &Expr) -> bool {
+/// Returns `true` when `ensures` illegally references a state machine's `.state` or `obligation.*`.
+///
+/// Permits bounded `counter` equality `result == comp.Machine.stamp` (`03` §3.8 / `M3c`) and never
+/// misclassifies data fields such as `input.address.state` or `result.state`.
+pub(super) fn expr_violates_data_ensures(
+    expr: &Expr,
+    ns: &str,
+    resolved: &ResolvedCatalog,
+) -> bool {
     match expr {
-        Expr::Ref(r) => r.field_path.fields.last().is_some_and(|f| f == "state"),
+        Expr::Obligation { .. } => true,
+        Expr::FieldPath(fp) => field_path_is_machine_state(fp, ns, resolved),
         Expr::Paren(e)
+        | Expr::Some(e)
         | Expr::Unary { expr: e, .. }
         | Expr::InRange { expr: e, .. }
-        | Expr::InList { expr: e, .. } => expr_references_machine_state(e),
+        | Expr::InList { expr: e, .. } => expr_violates_data_ensures(e, ns, resolved),
         Expr::Binary { left, right, .. } => {
-            expr_references_machine_state(left) || expr_references_machine_state(right)
+            expr_violates_data_ensures(left, ns, resolved)
+                || expr_violates_data_ensures(right, ns, resolved)
         }
-        Expr::Call { args, .. } => args.iter().any(|a| {
-            matches!(
-                a,
-                AttrItem::Positional(AttrVal::Expr(e))
+        Expr::Call { callee, args } => {
+            field_path_is_machine_state(callee, ns, resolved)
+                || args.iter().any(|a| match a {
+                    AttrItem::Positional(AttrVal::Expr(e))
                     | AttrItem::Named {
                         value: AttrVal::Expr(e),
                         ..
-                    } if expr_references_machine_state(e)
-            )
-        }),
-        Expr::Record(fields) => fields.iter().any(|(_, v)| expr_references_machine_state(v)),
-        Expr::Some(inner) => expr_references_machine_state(inner),
-        _ => false,
+                    } => expr_violates_data_ensures(e, ns, resolved),
+                    _ => false,
+                })
+        }
+        Expr::Record(fields) => fields
+            .iter()
+            .any(|(_, v)| expr_violates_data_ensures(v, ns, resolved)),
+        Expr::Literal(_) => false,
     }
 }
 
+fn field_path_is_machine_state(fp: &FieldPath, ns: &str, resolved: &ResolvedCatalog) -> bool {
+    if matches!(
+        fp.path.segments.first().map(String::as_str),
+        Some("input" | "result")
+    ) {
+        return false;
+    }
+    if fp.fields.last().map(String::as_str) != Some("state") {
+        return false;
+    }
+    let machine_fp = FieldPath {
+        path: fp.path.clone(),
+        fields: fp.fields[..fp.fields.len().saturating_sub(1)].to_vec(),
+    };
+    resolved.resolve_machine(ns, &machine_fp).is_some() || !fp.fields.is_empty()
+}
+
+/// Parses an optional [`RangeSpec`] into `(Option<Interval>, overflow_flag)`.
+#[must_use]
 pub fn parse_interval(range: Option<&RangeSpec>) -> (Option<Interval>, bool) {
     let Some(r) = range else {
         return (Some(Interval::unbounded()), false);

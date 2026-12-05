@@ -1,14 +1,15 @@
-//! SMT-LIB2 expression encoding, constant overflow checks, and reference extraction for `E2b`.
+//! SMT-LIB2 expression encoding, constant overflow checks, and reference extraction for `v0.2` `E2b`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use crate::check::e2_interval;
-use crate::syntax::ast::{BinaryOp, Expr, Literal, UnaryOp};
+use faro_syntax::syntax::ast::{AttrItem, AttrVal, BinaryOp, Expr, FieldPath, Literal, UnaryOp};
+
+use crate::check::e2_interval::{TypeInfo, refine::parse_interval};
 
 use super::{IntBounds, SmtCtx, type_info_has_int, type_info_has_smt};
 
-pub(super) fn strip_paren_int_lit_smt(expr: &Expr) -> Option<&str> {
+fn strip_paren_int_lit_smt(expr: &Expr) -> Option<&str> {
     match expr {
         Expr::Paren(inner) => strip_paren_int_lit_smt(inner),
         Expr::Literal(Literal::Int(raw)) => Some(raw.as_str()),
@@ -16,13 +17,13 @@ pub(super) fn strip_paren_int_lit_smt(expr: &Expr) -> Option<&str> {
     }
 }
 
-pub(super) enum ConstIntEvalSmt {
+enum ConstIntEvalSmt {
     NonConst,
     Val(i128),
     Overflow,
 }
 
-pub(super) fn eval_const_int_smt(expr: &Expr) -> ConstIntEvalSmt {
+fn eval_const_int_smt(expr: &Expr) -> ConstIntEvalSmt {
     match expr {
         Expr::Paren(inner) => eval_const_int_smt(inner),
         Expr::Literal(Literal::Int(raw)) => raw
@@ -79,7 +80,7 @@ pub(super) fn expr_has_i128_overflow(expr: &Expr) -> bool {
     }
     match expr {
         Expr::InRange { expr: inner, range } => {
-            expr_has_i128_overflow(inner) || e2_interval::parse_interval(Some(range)).1
+            expr_has_i128_overflow(inner) || parse_interval(Some(range)).1
         }
         Expr::InList { expr: inner, items } => {
             expr_has_i128_overflow(inner)
@@ -93,29 +94,25 @@ pub(super) fn expr_has_i128_overflow(expr: &Expr) -> bool {
         }
         Expr::Record(fields) => fields.iter().any(|(_, e)| expr_has_i128_overflow(e)),
         Expr::Call { args, .. } => args.iter().any(|a| match a {
-            crate::syntax::ast::AttrItem::Named { value, .. }
-            | crate::syntax::ast::AttrItem::Positional(value) => attr_val_has_i128_overflow(value),
+            AttrItem::Named { value, .. } | AttrItem::Positional(value) => {
+                attr_val_has_i128_overflow(value)
+            }
         }),
         _ => false,
     }
 }
 
-pub(super) fn attr_val_has_i128_overflow(val: &crate::syntax::ast::AttrVal) -> bool {
+fn attr_val_has_i128_overflow(val: &AttrVal) -> bool {
     match val {
-        crate::syntax::ast::AttrVal::Expr(e) => expr_has_i128_overflow(e),
-        crate::syntax::ast::AttrVal::List { items, .. } => {
-            items.iter().any(attr_val_has_i128_overflow)
-        }
-        crate::syntax::ast::AttrVal::Record(fields) => {
-            fields.iter().any(|(_, v)| attr_val_has_i128_overflow(v))
-        }
-        crate::syntax::ast::AttrVal::Range(r) => e2_interval::parse_interval(Some(r)).1,
-        crate::syntax::ast::AttrVal::TagTransition { .. }
-        | crate::syntax::ast::AttrVal::Wildcard(_) => false,
+        AttrVal::Expr(e) => expr_has_i128_overflow(e),
+        AttrVal::List { items, .. } => items.iter().any(attr_val_has_i128_overflow),
+        AttrVal::Record(fields) => fields.iter().any(|(_, v)| attr_val_has_i128_overflow(v)),
+        AttrVal::Range(r) => parse_interval(Some(r)).1,
+        AttrVal::Spread(_) | AttrVal::Wildcard => false,
     }
 }
 
-pub(super) fn is_none_lit_smt(expr: &Expr) -> bool {
+fn is_none_lit_smt(expr: &Expr) -> bool {
     match expr {
         Expr::Paren(inner) => is_none_lit_smt(inner),
         Expr::Literal(Literal::None) => true,
@@ -123,7 +120,7 @@ pub(super) fn is_none_lit_smt(expr: &Expr) -> bool {
     }
 }
 
-pub(super) fn is_non_none_lit_smt(expr: &Expr) -> bool {
+fn is_non_none_lit_smt(expr: &Expr) -> bool {
     match expr {
         Expr::Paren(inner) => is_non_none_lit_smt(inner),
         Expr::Literal(lit) => !matches!(lit, Literal::None),
@@ -141,7 +138,7 @@ pub(super) fn emit_int_bounds_assert(out: &mut String, var: &str, (lo, hi): IntB
     }
 }
 
-pub(super) fn format_smt_int_literal(raw: &str) -> Option<String> {
+fn format_smt_int_literal(raw: &str) -> Option<String> {
     let clean = raw.trim().replace('_', "");
     if let Some(rest) = clean.strip_prefix('-') {
         if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
@@ -173,7 +170,7 @@ pub(super) fn format_i128_smt(val: i128) -> String {
     }
 }
 
-pub(super) fn eval_smt_int_const(
+fn eval_smt_int_const(
     expr: &Expr,
     ctx: &SmtCtx<'_>,
     mut out_vars: Option<&mut BTreeSet<String>>,
@@ -185,16 +182,15 @@ pub(super) fn eval_smt_int_const(
             op: UnaryOp::Neg,
             expr: inner,
         } => eval_smt_int_const(inner, ctx, out_vars)?.checked_neg(),
-        Expr::Ref(r) if r.tag.is_none() && r.field_path.path.segments.len() == 1 => {
-            if let Some(param) = extract_in_param_name(r) {
+        Expr::FieldPath(fp) if fp.path.segments.len() == 1 => {
+            if let Some(param) = extract_input_param_name(fp) {
                 return ctx.int_in_consts.get(param).copied();
             }
-            if r.field_path.path.segments[0] == "out" && r.field_path.fields.len() <= 1 {
-                let var = r
-                    .field_path
+            if fp.path.segments[0] == "result" && fp.fields.len() <= 1 {
+                let var = fp
                     .fields
                     .first()
-                    .map_or_else(|| "out".to_owned(), |f| format!("out_{f}"));
+                    .map_or_else(|| "result".to_owned(), |f| format!("result_{f}"));
                 let k = ctx.out_consts.get(&var).copied()?;
                 let out_set = out_vars?;
                 out_set.insert(var);
@@ -236,39 +232,38 @@ pub(super) fn split_conjuncts<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
     }
 }
 
-pub(super) fn extract_in_param_name(r: &crate::syntax::ast::Ref) -> Option<&str> {
-    if r.tag.is_some() || r.field_path.path.segments.len() != 1 {
+fn extract_input_param_name(fp: &FieldPath) -> Option<&str> {
+    if fp.path.segments.len() != 1 {
         return None;
     }
-    let root = r.field_path.path.segments[0].as_str();
-    if root == "in" && r.field_path.fields.len() == 1 {
-        Some(r.field_path.fields[0].as_str())
-    } else if root != "in" && root != "out" && r.field_path.fields.is_empty() {
+    let root = fp.path.segments[0].as_str();
+    if root == "input" && fp.fields.len() == 1 {
+        Some(fp.fields[0].as_str())
+    } else if root != "input" && root != "result" && fp.fields.is_empty() {
         Some(root)
     } else {
         None
     }
 }
 
-pub(super) fn extract_enum_ref<'a>(
+fn extract_enum_ref<'a>(
     expr: &Expr,
     ctx: &'a SmtCtx<'a>,
     out_vars: Option<&mut BTreeSet<String>>,
 ) -> Option<(String, &'a [String])> {
     match expr {
         Expr::Paren(inner) => extract_enum_ref(inner, ctx, out_vars),
-        Expr::Ref(r) if r.tag.is_none() && r.field_path.path.segments.len() == 1 => {
-            if let Some(param) = extract_in_param_name(r) {
+        Expr::FieldPath(fp) if fp.path.segments.len() == 1 => {
+            if let Some(param) = extract_input_param_name(fp) {
                 let tags = ctx.enum_in_params.get(param)?;
                 return Some((format!("in_{param}"), tags.as_slice()));
             }
-            if r.field_path.path.segments[0] == "out" && r.field_path.fields.len() <= 1 {
+            if fp.path.segments[0] == "result" && fp.fields.len() <= 1 {
                 let out_set = out_vars?;
-                let var = r
-                    .field_path
+                let var = fp
                     .fields
                     .first()
-                    .map_or_else(|| "out".to_owned(), |f| format!("out_{f}"));
+                    .map_or_else(|| "result".to_owned(), |f| format!("result_{f}"));
                 let tags = ctx.enum_out_vars.get(&var)?;
                 out_set.insert(var.clone());
                 Some((var, tags.as_slice()))
@@ -280,7 +275,7 @@ pub(super) fn extract_enum_ref<'a>(
     }
 }
 
-pub(super) fn extract_tag_lit(expr: &Expr) -> Option<&str> {
+fn extract_tag_lit(expr: &Expr) -> Option<&str> {
     match expr {
         Expr::Paren(inner) => extract_tag_lit(inner),
         Expr::Literal(Literal::Tag(tag)) => Some(tag.as_str()),
@@ -288,21 +283,21 @@ pub(super) fn extract_tag_lit(expr: &Expr) -> Option<&str> {
     }
 }
 
-pub(super) fn resolve_ref_type_info<'a>(
+fn resolve_ref_type_info<'a>(
     root: &str,
     fields: &[String],
-    in_types: &'a BTreeMap<String, e2_interval::TypeInfo>,
-    ret_type: &'a e2_interval::TypeInfo,
-) -> Option<&'a e2_interval::TypeInfo> {
+    in_types: &'a BTreeMap<String, TypeInfo>,
+    ret_type: &'a TypeInfo,
+) -> Option<&'a TypeInfo> {
     match root {
-        "in" => {
+        "input" => {
             let mut cur = in_types.get(fields.first()?)?;
             for f in &fields[1..] {
                 cur = cur.fields.get(f)?;
             }
             Some(cur)
         }
-        "out" => {
+        "result" => {
             let mut cur = ret_type;
             for f in fields {
                 cur = cur.fields.get(f)?;
@@ -321,14 +316,14 @@ pub(super) fn resolve_ref_type_info<'a>(
 
 pub(super) fn expr_mentions_smt_ref(
     expr: &Expr,
-    in_types: &BTreeMap<String, e2_interval::TypeInfo>,
-    ret_type: &e2_interval::TypeInfo,
+    in_types: &BTreeMap<String, TypeInfo>,
+    ret_type: &TypeInfo,
     include_nested_bool_enum: bool,
 ) -> bool {
     match expr {
-        Expr::Ref(r) if r.field_path.path.segments.len() == 1 => {
-            let root = r.field_path.path.segments[0].as_str();
-            if root == "in" && r.field_path.fields.is_empty() {
+        Expr::FieldPath(fp) if fp.path.segments.len() == 1 => {
+            let root = fp.path.segments[0].as_str();
+            if root == "input" && fp.fields.is_empty() {
                 return if include_nested_bool_enum {
                     in_types.values().any(type_info_has_smt)
                 } else {
@@ -338,23 +333,23 @@ pub(super) fn expr_mentions_smt_ref(
                 };
             }
             if include_nested_bool_enum {
-                return resolve_ref_type_info(root, &r.field_path.fields, in_types, ret_type)
+                return resolve_ref_type_info(root, &fp.fields, in_types, ret_type)
                     .is_some_and(type_info_has_smt);
             }
-            if let Some(param) = extract_in_param_name(r)
+            if let Some(param) = extract_input_param_name(fp)
                 && in_types
                     .get(param)
                     .is_some_and(|info| info.is_bool || info.enum_tags.is_some())
             {
                 return true;
             }
-            if root == "out"
-                && resolve_ref_type_info(root, &r.field_path.fields, in_types, ret_type)
+            if root == "result"
+                && resolve_ref_type_info(root, &fp.fields, in_types, ret_type)
                     .is_some_and(type_info_has_smt)
             {
                 return true;
             }
-            resolve_ref_type_info(root, &r.field_path.fields, in_types, ret_type)
+            resolve_ref_type_info(root, &fp.fields, in_types, ret_type)
                 .is_some_and(type_info_has_int)
         }
         Expr::Some(e)
@@ -373,38 +368,33 @@ pub(super) fn expr_mentions_smt_ref(
             .any(|(_, e)| expr_mentions_smt_ref(e, in_types, ret_type, include_nested_bool_enum)),
         Expr::Call { args, .. } => args.iter().any(|a| {
             let val = match a {
-                crate::syntax::ast::AttrItem::Named { value, .. }
-                | crate::syntax::ast::AttrItem::Positional(value) => value,
+                AttrItem::Named { value, .. } | AttrItem::Positional(value) => value,
             };
             attr_val_mentions_smt_ref(val, in_types, ret_type, include_nested_bool_enum)
         }),
-        Expr::Ref(_) | Expr::Literal(_) | Expr::Obligation { .. } => false,
+        Expr::FieldPath(_) | Expr::Literal(_) | Expr::Obligation { .. } => false,
     }
 }
 
-pub(super) fn attr_val_mentions_smt_ref(
-    val: &crate::syntax::ast::AttrVal,
-    in_types: &BTreeMap<String, e2_interval::TypeInfo>,
-    ret_type: &e2_interval::TypeInfo,
+fn attr_val_mentions_smt_ref(
+    val: &AttrVal,
+    in_types: &BTreeMap<String, TypeInfo>,
+    ret_type: &TypeInfo,
     include_nested_bool_enum: bool,
 ) -> bool {
     match val {
-        crate::syntax::ast::AttrVal::Expr(e) => {
-            expr_mentions_smt_ref(e, in_types, ret_type, include_nested_bool_enum)
-        }
-        crate::syntax::ast::AttrVal::List { items, .. } => items
+        AttrVal::Expr(e) => expr_mentions_smt_ref(e, in_types, ret_type, include_nested_bool_enum),
+        AttrVal::List { items, .. } => items
             .iter()
             .any(|v| attr_val_mentions_smt_ref(v, in_types, ret_type, include_nested_bool_enum)),
-        crate::syntax::ast::AttrVal::Record(fields) => fields.iter().any(|(_, v)| {
+        AttrVal::Record(fields) => fields.iter().any(|(_, v)| {
             attr_val_mentions_smt_ref(v, in_types, ret_type, include_nested_bool_enum)
         }),
-        crate::syntax::ast::AttrVal::TagTransition { .. }
-        | crate::syntax::ast::AttrVal::Wildcard(_)
-        | crate::syntax::ast::AttrVal::Range(_) => false,
+        AttrVal::Spread(_) | AttrVal::Wildcard | AttrVal::Range(_) => false,
     }
 }
 
-pub(super) fn expr_to_smt_int(
+fn expr_to_smt_int(
     expr: &Expr,
     ctx: &SmtCtx<'_>,
     mut out_vars: Option<&mut BTreeSet<String>>,
@@ -412,20 +402,19 @@ pub(super) fn expr_to_smt_int(
     match expr {
         Expr::Paren(e) => expr_to_smt_int(e, ctx, out_vars),
         Expr::Literal(Literal::Int(s)) => format_smt_int_literal(s),
-        Expr::Ref(r) if r.tag.is_none() && r.field_path.path.segments.len() == 1 => {
-            if let Some(param) = extract_in_param_name(r) {
+        Expr::FieldPath(fp) if fp.path.segments.len() == 1 => {
+            if let Some(param) = extract_input_param_name(fp) {
                 return ctx
                     .int_in_params
                     .contains(param)
                     .then(|| format!("in_{param}"));
             }
-            if r.field_path.path.segments[0] == "out" && r.field_path.fields.len() <= 1 {
+            if fp.path.segments[0] == "result" && fp.fields.len() <= 1 {
                 let out_set = out_vars?;
-                let var = r
-                    .field_path
+                let var = fp
                     .fields
                     .first()
-                    .map_or_else(|| "out".to_owned(), |f| format!("out_{f}"));
+                    .map_or_else(|| "result".to_owned(), |f| format!("result_{f}"));
                 if !ctx.int_out_vars.contains(&var) {
                     return None;
                 }
@@ -458,8 +447,6 @@ pub(super) fn expr_to_smt_int(
             left,
             right,
         } => {
-            // Under `(set-logic LIA)`, at least one multiplicand must reduce to a concrete
-            // integer constant (literal or point-interval `Int(k..k)` parameter/return).
             let mut left_const_out = BTreeSet::new();
             if let Some(k) =
                 eval_smt_int_const(left, ctx, out_vars.is_some().then_some(&mut left_const_out))
@@ -497,20 +484,19 @@ pub(super) fn expr_to_smt_bool(
     match expr {
         Expr::Paren(e) => expr_to_smt_bool(e, ctx, out_vars),
         Expr::Literal(Literal::Bool(b)) => Some(if *b { "true" } else { "false" }.to_owned()),
-        Expr::Ref(r) if r.tag.is_none() && r.field_path.path.segments.len() == 1 => {
-            if let Some(param) = extract_in_param_name(r) {
+        Expr::FieldPath(fp) if fp.path.segments.len() == 1 => {
+            if let Some(param) = extract_input_param_name(fp) {
                 return ctx
                     .bool_in_params
                     .contains(param)
                     .then(|| format!("in_{param}"));
             }
-            if r.field_path.path.segments[0] == "out" && r.field_path.fields.len() <= 1 {
+            if fp.path.segments[0] == "result" && fp.fields.len() <= 1 {
                 let out_set = out_vars?;
-                let var = r
-                    .field_path
+                let var = fp
                     .fields
                     .first()
-                    .map_or_else(|| "out".to_owned(), |f| format!("out_{f}"));
+                    .map_or_else(|| "result".to_owned(), |f| format!("result_{f}"));
                 if !ctx.bool_out_vars.contains(&var) {
                     return None;
                 }
@@ -635,14 +621,13 @@ pub(super) fn expr_to_smt_bool(
     }
 }
 
-pub(super) fn expr_eq_to_smt(
+fn expr_eq_to_smt(
     op: BinaryOp,
     left: &Expr,
     right: &Expr,
     ctx: &SmtCtx<'_>,
     out_vars: Option<&mut BTreeSet<String>>,
 ) -> Option<String> {
-    // Try integer equality first (using a scratch `out_vars` set so a failed branch never pollutes).
     let mut int_out = BTreeSet::new();
     let int_pair =
         expr_to_smt_int(left, ctx, out_vars.is_some().then_some(&mut int_out)).and_then(|l| {

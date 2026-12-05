@@ -12,17 +12,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use faro_syntax::diag::{SourceMap, Utf16Position};
 
-use faro_engine::v02::catalog::Catalog;
-use faro_engine::v02::catalog::overlay::normalize_existing_ancestor;
-use faro_engine::v02::ide::{IdeWorkspace, SymbolTagKind};
-use faro_engine::v02::query::guide::EXAMPLE_FARO_SOURCE;
-use faro_engine::v02::query::pool::{PoolConfig, WorkbenchPool};
-use faro_engine::v02::query::propose::{
+use faro_engine::catalog::Catalog;
+use faro_engine::catalog::overlay::normalize_existing_ancestor;
+use faro_engine::ide::{IdeWorkspace, SymbolTagKind};
+use faro_engine::query::guide::EXAMPLE_FARO_SOURCE;
+use faro_engine::query::pool::{PoolConfig, WorkbenchPool};
+use faro_engine::query::propose::{
     ApproveOptions, ProposalStatus, ProposeRequest, approve_proposal, list_proposals,
     reject_proposal, run_propose, show_proposal,
 };
-use faro_engine::v02::query::render::{RenderFormat, RenderRequest, render_proposal};
-use faro_engine::v02::query::{OutputFormat, WorkbenchSession};
+use faro_engine::query::render::{RenderFormat, RenderRequest, render_proposal};
+use faro_engine::query::{OutputFormat, WorkbenchSession};
 
 static TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 

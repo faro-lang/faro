@@ -1,12 +1,12 @@
-use faro_syntax::v02::ast::{
+use faro_syntax::parse_file;
+use faro_syntax::syntax::ast::{
     AttrItem, AttrKey, AttrVal, BaseType, BinaryOp, CompMemberKind, CounterOp, ErrChannel, Expr,
     ImportTail, InvariantBody, MachineMember, MachineTail, MacroBodyKind, OblMod, SchemaMemberKind,
     TopEntryKind, TransitionRhs, TransitionTarget, TransitionTrigger, TypeRhs, Visibility,
 };
-use faro_syntax::v02::ast_flow::{
+use faro_syntax::syntax::ast_flow::{
     CatchAction, CompensateSection, FlowStepItem, StepTransfer, TerminalTransfer,
 };
-use faro_syntax::v02::parse_file;
 
 const SPEC_8_1_WEBHOOKS: &str = r#"faro 0.2
 
@@ -303,7 +303,7 @@ flow rotate_password_flow for iam_service.rotate_password {
 }
 ";
 
-fn assert_settlement_components_and_flow(file: &faro_syntax::v02::ast::File) {
+fn assert_settlement_components_and_flow(file: &faro_syntax::syntax::ast::File) {
     let dedup = file
         .entries
         .iter()
@@ -593,7 +593,7 @@ flow full_flow for comp.op {
 // trailing file comment
 "#;
 
-fn assert_full_sample_header_and_types(file: &faro_syntax::v02::ast::File) {
+fn assert_full_sample_header_and_types(file: &faro_syntax::syntax::ast::File) {
     assert_eq!(file.version.as_deref(), Some("0.2.1"));
     assert_eq!(file.header_comments.len(), 1);
     assert_eq!(file.namespace_comments.len(), 2);
@@ -668,7 +668,7 @@ fn assert_full_sample_header_and_types(file: &faro_syntax::v02::ast::File) {
     }
 }
 
-fn assert_full_sample_machines_and_invariants(file: &faro_syntax::v02::ast::File) {
+fn assert_full_sample_machines_and_invariants(file: &faro_syntax::syntax::ast::File) {
     let inv_expr = file
         .entries
         .iter()
@@ -733,7 +733,7 @@ fn assert_full_sample_machines_and_invariants(file: &faro_syntax::v02::ast::File
     }
 }
 
-fn assert_full_sample_comp_and_flow(file: &faro_syntax::v02::ast::File) {
+fn assert_full_sample_comp_and_flow(file: &faro_syntax::syntax::ast::File) {
     let comp = file
         .entries
         .iter()

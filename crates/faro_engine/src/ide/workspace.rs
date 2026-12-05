@@ -1,20 +1,22 @@
-//! Stateful, deterministic [`IdeWorkspace`] managing open document overlays, cached disk
-//! catalogs, fast `E0`–`E2a` static diagnostics, and query dispatch.
+//! Stateful, deterministic [`IdeWorkspace`] managing open `.faro` v0.2 document overlays,
+//! cached disk catalogs, fast `E0`–`E2a` static diagnostics, and query dispatch.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::catalog::{CachedDiskEntry, Catalog, CatalogManifest, normalize_existing_ancestor};
-use crate::check::{CheckReport, check_catalog_without_digest};
-use crate::diag::{Diagnostic, Severity, SourceMap, Span, Utf16Position, Utf16Range};
-use crate::format_source;
-use crate::syntax;
-use crate::syntax::ast::File;
+use faro_syntax::diag::{Diagnostic, Severity, SourceMap, Span, Utf16Position, Utf16Range};
+use faro_syntax::syntax::ast::File;
+use faro_syntax::{fmt, parse_file};
 
+use crate::catalog::Catalog;
+use crate::catalog::manifest::CatalogManifest;
+use crate::catalog::overlay::{CachedDiskEntry, normalize_existing_ancestor};
+use crate::check::{CheckReport, check_catalog_without_digest};
 use crate::query::{DiskFileStat, collect_disk_fingerprint};
 
 use super::completion::compute_completions;
-use super::navigation::{compute_definition, compute_document_symbols, compute_hover};
+use super::hover::compute_hover;
+use super::navigation::{compute_definition, compute_document_symbols};
 use super::semantic_tokens::compute_semantic_tokens;
 use super::{
     CompletionItem, DocumentSymbol, HoverInfo, IdeDiagnostic, IdeLocation, IdeSeverity, TextEdit,
@@ -51,10 +53,12 @@ pub(super) struct StandaloneState {
     pub(super) check: CheckReport,
 }
 
-/// Deterministic, synchronous IDE workspace caching parsed disk catalogs and unsaved overlays.
+/// Deterministic, synchronous IDE workspace caching parsed `.faro` v0.2 disk catalogs and
+/// unsaved editor overlays.
 #[derive(Debug, Default)]
 pub struct IdeWorkspace {
     roots: Vec<PathBuf>,
+    rooted: bool,
     pub(super) open_docs: BTreeMap<PathBuf, OpenDocument>,
     pub(super) catalogs: BTreeMap<PathBuf, CachedCatalogState>,
     pub(super) standalone: BTreeMap<PathBuf, StandaloneState>,
@@ -64,23 +68,43 @@ impl IdeWorkspace {
     /// Creates an empty [`IdeWorkspace`] with the provided workspace root directories.
     #[must_use]
     pub fn new(roots: Vec<PathBuf>) -> Self {
+        let rooted = !roots.is_empty();
         Self {
             roots: roots
                 .into_iter()
                 .map(|r| normalize_existing_ancestor(&r))
                 .collect(),
+            rooted,
             open_docs: BTreeMap::new(),
             catalogs: BTreeMap::new(),
             standalone: BTreeMap::new(),
         }
     }
 
-    /// Replaces the configured workspace roots.
+    /// Replaces the configured workspace roots, evicting any cached catalogs outside the new roots
+    /// and detaching open documents that belonged to evicted catalogs.
     pub fn set_roots(&mut self, roots: Vec<PathBuf>) {
+        self.rooted = true;
         self.roots = roots
             .into_iter()
             .map(|r| normalize_existing_ancestor(&r))
             .collect();
+        self.catalogs
+            .retain(|cat_key, _| self.roots.iter().any(|r| cat_key.starts_with(r)));
+        for (path, doc) in &mut self.open_docs {
+            if let Some(ck) = &doc.catalog_key
+                && (!self.catalogs.contains_key(ck)
+                    || !self.roots.iter().any(|r| path.starts_with(r)))
+            {
+                doc.catalog_key = None;
+            }
+        }
+    }
+
+    /// Returns the normalized workspace roots configured on this workspace.
+    #[must_use]
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.roots
     }
 
     /// Opens an editor document buffer and returns updated diagnostics keyed by normalized path.
@@ -93,7 +117,7 @@ impl IdeWorkspace {
         let norm_path = normalize_existing_ancestor(path);
         let catalog_key = self.ensure_catalog_for_file(&norm_path);
         let source_map = SourceMap::new(&text);
-        let last_good = syntax::parse_file(&text)
+        let last_good = parse_file(&text)
             .value
             .map(|f| (text.clone(), source_map.clone(), f));
         self.open_docs.insert(
@@ -119,7 +143,7 @@ impl IdeWorkspace {
     ) -> BTreeMap<PathBuf, Vec<IdeDiagnostic>> {
         let norm_path = normalize_existing_ancestor(path);
         let source_map = SourceMap::new(&text);
-        let parsed = syntax::parse_file(&text);
+        let parsed = parse_file(&text);
         let parsed_clean = parsed.diagnostics.is_empty();
         let parsed_good = parsed.value.map(|f| (text.clone(), source_map.clone(), f));
 
@@ -167,7 +191,7 @@ impl IdeWorkspace {
         }
     }
 
-    /// Refreshes cached disk entries for every loaded catalog whose `DiskFileStat` fingerprint
+    /// Refreshes cached disk entries for every loaded catalog whose [`DiskFileStat`] fingerprint
     /// changed (e.g. after `didSave` or `workspace/didChangeWatchedFiles`), returning updated
     /// diagnostics for affected catalogs.
     pub fn reload_disk_catalogs(&mut self) -> BTreeMap<PathBuf, Vec<IdeDiagnostic>> {
@@ -256,16 +280,22 @@ impl IdeWorkspace {
         compute_document_symbols(doc)
     }
 
-    /// Formats `path` using canonical [`format_source`], returning `[]` on syntax errors or no-op.
+    /// Formats `path` using canonical `v0.2` [`fmt::format_file`], returning `[]` on syntax
+    /// errors or when already formatted.
     #[must_use]
     pub fn format_document(&self, path: &Path) -> Vec<TextEdit> {
         let norm_path = normalize_existing_ancestor(path);
         let Some(doc) = self.open_docs.get(&norm_path) else {
             return Vec::new();
         };
-        let Ok(formatted) = format_source(&doc.text) else {
+        let parsed = parse_file(&doc.text);
+        if !parsed.diagnostics.is_empty() {
+            return Vec::new();
+        }
+        let Some(file) = parsed.value else {
             return Vec::new();
         };
+        let formatted = fmt::format_file(&file);
         if formatted == doc.text {
             return Vec::new();
         }
@@ -296,16 +326,20 @@ impl IdeWorkspace {
     }
 
     fn ensure_catalog_for_file(&mut self, norm_path: &Path) -> Option<PathBuf> {
-        // First check already loaded catalogs.
+        if self.rooted && !self.roots.iter().any(|r| norm_path.starts_with(r)) {
+            return None;
+        }
         for (cat_key, st) in &self.catalogs {
             if path_inside_catalog_root(norm_path, cat_key, &st.canon_root) {
                 return Some(cat_key.clone());
             }
         }
-        // Discover nearest enclosing `faro.toml` starting from the deepest existing ancestor.
         let probe = existing_ancestor(norm_path)?;
         let cat_dir = Catalog::find_dir(&probe).ok()?;
         let norm_cat = normalize_existing_ancestor(&cat_dir);
+        if self.rooted && !self.roots.iter().any(|r| norm_cat.starts_with(r)) {
+            return None;
+        }
         if let Some(st) = self.catalogs.get(&norm_cat) {
             return path_inside_catalog_root(norm_path, &norm_cat, &st.canon_root)
                 .then_some(norm_cat);
@@ -386,7 +420,6 @@ impl IdeWorkspace {
         let check = check_catalog_without_digest(&catalog);
         let grouped = group_catalog_diagnostics(&catalog, &check);
 
-        // Emit explicit `[]` for previously dirty files whose diagnostics are now cleared.
         let mut out = BTreeMap::new();
         let mut next_published = BTreeSet::new();
         for (file_path, diags) in grouped {
@@ -398,7 +431,6 @@ impl IdeWorkspace {
         for prev in &st.published_files {
             out.entry(prev.clone()).or_default();
         }
-        // Always include open docs in this catalog so newly opened clean files get `[]`.
         for open_path in overlays.keys() {
             out.entry(open_path.clone()).or_default();
         }
@@ -538,8 +570,6 @@ fn diagnostic_visible_range(catalog: &Catalog, rel_path: &str, diag: &Diagnostic
     {
         return r;
     }
-    // Widen zero-width `(0, 0)` diagnostics (`E_NAMESPACE_PATH_MISMATCH`, `E_DUPLICATE_NAMESPACE`,
-    // `E1` cycle errors) to the `namespace ...` line or line 0 so squiggles are clearly visible.
     let src_opt = catalog
         .files
         .values()

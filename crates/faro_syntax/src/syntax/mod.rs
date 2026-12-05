@@ -1,6 +1,8 @@
-//! `.faro` v0.1 syntax layer: lexer, AST, recursive-descent + Pratt parser, and MCP op-lines.
+//! `.faro` v0.2 syntax layer: lexer, AST, LL(2) + Pratt parser, and MCP op-lines
+//! (`docs/lang/03-faro-v0.2-syntax-spec.md`).
 
 pub mod ast;
+pub mod ast_flow;
 mod expr;
 pub mod lexer;
 pub mod opline;
@@ -8,9 +10,10 @@ pub mod parser;
 pub mod token;
 
 use crate::diag::Diagnostic;
-use crate::syntax::ast::{File, OpLine};
+use crate::syntax::ast::File;
+use crate::syntax::opline::OpLine;
 
-/// Result of parsing a `.faro` file or MCP op-line, preserving partial AST + diagnostics.
+/// Result of parsing a `.faro` v0.2 file or MCP op-line, preserving partial AST + diagnostics.
 #[derive(Debug, Clone)]
 pub struct ParseResult<T> {
     pub value: Option<T>,
@@ -18,14 +21,14 @@ pub struct ParseResult<T> {
 }
 
 impl<T> ParseResult<T> {
-    /// Returns `true` when parsing produced zero diagnostics.
+    /// Returns `true` when parsing produced zero diagnostics and a parsed AST value.
     #[must_use]
     pub const fn is_ok(&self) -> bool {
         self.diagnostics.is_empty() && self.value.is_some()
     }
 }
 
-/// Parses a complete `.faro` source file into an AST and diagnostics.
+/// Parses a complete `.faro` v0.2 source file into an AST and diagnostics.
 #[must_use]
 pub fn parse_file(source: &str) -> ParseResult<File> {
     let lexed = lexer::lex(source);

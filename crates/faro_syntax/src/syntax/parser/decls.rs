@@ -1,423 +1,263 @@
-//! Top-level declaration parsing (datastores, schemas, types, invariants, components).
+//! Top-level declaration parsers (`import`, `use`, `relaxations`, `lock`, `obligation`, `source`,
+//! `invariant`, `component`, and generator `MacroDecl`) for `.faro` v0.2.
 
-use crate::diag::{Diagnostic, Span};
+use crate::diag::Span;
 use crate::syntax::ast::{
-    AssumptionEntry, ColAttr, ColumnDecl, CompMember, CompMemberKind, ComponentDecl, DatastoreDecl,
-    InvScope, InvariantBody, InvariantDecl, NamedAttrDecl, Path, PortDecl, SchemaDecl,
-    SchemaMember, SpecFnDecl, TableKeyKind, TypeDecl, TypeRhs,
+    ComponentDecl, ImportGroupItem, ImportSpec, ImportTail, InvariantBody, InvariantDecl,
+    MacroBodyItem, MacroBodyKind, MacroDecl, NamedDecl, RelaxationEntry, RelaxationsDecl,
+    TopEntryKind,
 };
+use crate::syntax::lexer::unescape_str_lit;
+use crate::syntax::parser::{PResult, Parser, is_comp_member_sync, is_macro_body_sync};
 use crate::syntax::token::TokenKind;
 
-use super::{PResult, Parser, is_comp_member_sync, is_schema_member_sync};
-
 impl Parser {
-    pub(super) fn parse_datastore_tail(&mut self) -> PResult<DatastoreDecl> {
-        self.expect(TokenKind::KwDatastore, "`datastore`")?;
-        let name = self.expect_ident()?;
-        self.expect(TokenKind::Colon, "`:`")?;
-        let kind = self.expect_ident()?;
-        self.expect(TokenKind::LParen, "`(`")?;
-        let attrs = if self.at(TokenKind::RParen) {
-            Vec::new()
+    pub(super) fn parse_top_entry_tail(&mut self) -> PResult<TopEntryKind> {
+        match self.peek(0).kind {
+            TokenKind::KwImport => Ok(TopEntryKind::Import(self.parse_import_tail()?)),
+            TokenKind::KwUse => Ok(TopEntryKind::Use(self.parse_use_tail()?)),
+            TokenKind::KwRelaxations => {
+                Ok(TopEntryKind::Relaxations(self.parse_relaxations_tail()?))
+            }
+            TokenKind::KwDatastore => Ok(TopEntryKind::Datastore(self.parse_datastore_tail()?)),
+            TokenKind::KwStruct => Ok(TopEntryKind::Struct(self.parse_struct_tail()?)),
+            TokenKind::KwType => Ok(TopEntryKind::Type(self.parse_type_tail()?)),
+            TokenKind::KwExtern => Ok(TopEntryKind::ExternFn(self.parse_extern_fn_tail()?)),
+            TokenKind::KwLock => Ok(TopEntryKind::Lock(self.parse_named_decl_tail()?)),
+            TokenKind::KwObligation => Ok(TopEntryKind::Obligation(self.parse_named_decl_tail()?)),
+            TokenKind::KwSource => Ok(TopEntryKind::Source(self.parse_named_decl_tail()?)),
+            TokenKind::KwInvariant => Ok(TopEntryKind::Invariant(self.parse_invariant_tail()?)),
+            TokenKind::KwMachine => Ok(TopEntryKind::Machine(self.parse_machine_tail()?)),
+            TokenKind::KwComponent => Ok(TopEntryKind::Component(self.parse_component_tail()?)),
+            TokenKind::KwFlow => Ok(TopEntryKind::Flow(Box::new(self.parse_flow_tail()?))),
+            TokenKind::AtIdent => Ok(TopEntryKind::Macro(self.parse_macro_decl()?)),
+            _ => Err(self.error_here(format!(
+                "expected top-level declaration, found `{}`",
+                self.current_label()
+            ))),
+        }
+    }
+
+    fn parse_import_tail(&mut self) -> PResult<ImportSpec> {
+        self.expect(TokenKind::KwImport, "`import`")?;
+        self.parse_import_spec_after_kw()
+    }
+
+    fn parse_use_tail(&mut self) -> PResult<ImportSpec> {
+        self.expect(TokenKind::KwUse, "`use`")?;
+        self.parse_import_spec_after_kw()
+    }
+
+    fn parse_import_spec_after_kw(&mut self) -> PResult<ImportSpec> {
+        let path = self.parse_path()?;
+        let tail = if self.at_ctx("as") {
+            self.bump();
+            ImportTail::Alias(self.expect_ident()?)
+        } else if self.at(TokenKind::ColonColon) && self.at_offset(1, TokenKind::LBrace) {
+            self.bump();
+            self.bump();
+            let mut items = Vec::new();
+            while !self.at(TokenKind::RBrace) && !self.at(TokenKind::Eof) {
+                let name = self.expect_ident()?;
+                let alias = if self.at_ctx("as") {
+                    self.bump();
+                    Some(self.expect_ident()?)
+                } else {
+                    None
+                };
+                items.push(ImportGroupItem { name, alias });
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RBrace, "`}`")?;
+            ImportTail::Group(items)
         } else {
-            self.parse_attr_list()?
+            ImportTail::Plain
         };
-        self.expect(TokenKind::RParen, "`)`")?;
-        let description = self.parse_opt_desc_block()?;
-        Ok(DatastoreDecl {
-            name,
-            kind,
-            attrs,
-            description,
+        Ok(ImportSpec { path, tail })
+    }
+
+    fn parse_relaxations_tail(&mut self) -> PResult<RelaxationsDecl> {
+        let start = self
+            .expect(TokenKind::KwRelaxations, "`relaxations`")?
+            .span
+            .start;
+        self.expect(TokenKind::LBrace, "`{`")?;
+        let mut entries = Vec::new();
+        while !self.at(TokenKind::RBrace) && !self.at(TokenKind::Eof) {
+            if self.check_trailing_doc_before(&[TokenKind::RBrace, TokenKind::Eof]) {
+                break;
+            }
+            entries.push(self.parse_relaxation_entry()?);
+        }
+        let trailing_comments = self.take_comments();
+        let end = self.expect(TokenKind::RBrace, "`}`")?.span.end;
+        Ok(RelaxationsDecl {
+            entries,
+            trailing_comments,
+            span: Span::new(start, end),
         })
     }
 
-    pub(super) fn parse_assumptions_block(&mut self) -> PResult<Vec<AssumptionEntry>> {
-        self.expect(TokenKind::KwAssumptions, "`assumptions`")?;
-        self.expect(TokenKind::LBrace, "`{`")?;
-        let entries = self.parse_recovered_list(
-            |p| {
-                let start = p.peek(0).span.start;
-                let vis = p.parse_opt_vis()?;
-                let name = p.expect_ident()?;
-                p.expect(TokenKind::Colon, "`:`")?;
-                let text = p.expect_str()?;
-                let end = p.tokens[p.pos.saturating_sub(1)].span.end;
-                p.eat(TokenKind::Semi);
-                Ok(AssumptionEntry {
-                    vis,
-                    name,
-                    text,
-                    span: Span::new(start, end),
-                })
-            },
-            |toks, i| {
-                matches!(
-                    toks[i].kind,
-                    TokenKind::Ident | TokenKind::KwPub | TokenKind::KwInternal
-                )
-            },
-            |p| p.at(TokenKind::RBrace),
-        );
-        self.expect(TokenKind::RBrace, "`}`")?;
-        Ok(entries)
-    }
-
-    pub(super) fn parse_assumption_tail(&mut self) -> PResult<AssumptionEntry> {
-        let start = self.peek(0).span.start;
-        self.expect(TokenKind::KwAssumption, "`assumption`")?;
+    fn parse_relaxation_entry(&mut self) -> PResult<RelaxationEntry> {
+        let (mut comments, description, start) = self.take_doc_and_comments();
+        let vis = self.parse_opt_vis(&mut comments)?;
+        comments.extend(self.take_comments());
         let name = self.expect_ident()?;
         self.expect(TokenKind::Colon, "`:`")?;
-        let text = self.expect_str()?;
-        let end = self.tokens[self.pos.saturating_sub(1)].span.end;
-        Ok(AssumptionEntry {
-            vis: None,
+        let raw_str = self.expect_str()?;
+        let text = unescape_str_lit(&raw_str);
+        if !self.eat(TokenKind::Comma) {
+            self.eat(TokenKind::Semi);
+        }
+        let end = self.prev_end(start);
+        Ok(RelaxationEntry {
+            comments,
+            description,
+            vis,
             name,
             text,
             span: Span::new(start, end),
         })
     }
 
-    pub(super) fn parse_schema_tail(&mut self) -> PResult<SchemaDecl> {
-        self.expect(TokenKind::KwSchema, "`schema`")?;
+    fn parse_named_decl_tail(&mut self) -> PResult<NamedDecl> {
+        let start = self.bump().span.start;
         let name = self.expect_ident()?;
-        let datastore = if self.at(TokenKind::AtIdent) {
-            let first = self.bump().text;
-            let mut segments = vec![first.trim_start_matches('@').to_owned()];
-            while self.at(TokenKind::ColonColon) && self.at_offset(1, TokenKind::Ident) {
-                self.bump();
-                segments.push(self.expect_ident()?);
-            }
-            Some(Path { segments })
-        } else if self.eat(TokenKind::At) {
-            Some(self.parse_path()?)
-        } else {
-            None
-        };
-        let attrs = if self.eat(TokenKind::LParen) {
-            let list = if self.at(TokenKind::RParen) {
-                Vec::new()
-            } else {
-                self.parse_attr_list()?
-            };
-            self.expect(TokenKind::RParen, "`)`")?;
-            list
-        } else {
-            Vec::new()
-        };
-        self.expect(TokenKind::LBrace, "`{`")?;
-        let description = self.parse_opt_description()?;
-        let members =
-            self.parse_recovered_list(Self::parse_schema_member, is_schema_member_sync, |p| {
-                p.at(TokenKind::RBrace)
-            });
-        self.expect(TokenKind::RBrace, "`}`")?;
-        Ok(SchemaDecl {
+        let end = self.prev_end(start);
+        Ok(NamedDecl {
             name,
-            datastore,
-            attrs,
-            description,
-            members,
+            span: Span::new(start, end),
         })
     }
 
-    pub(super) fn parse_schema_member(&mut self) -> PResult<SchemaMember> {
-        let member = if self.at(TokenKind::AtIdent) {
-            let tok = self.bump();
-            let kind = match tok.text.as_str() {
-                "@pk" => TableKeyKind::Pk,
-                "@uk" => TableKeyKind::Uk,
-                other => {
-                    return Err(Diagnostic::error(
-                        "E_PARSE",
-                        tok.span,
-                        format!("expected `@pk` or `@uk` table constraint, found `{other}`"),
-                    ));
-                }
-            };
-            self.expect(TokenKind::LParen, "`(`")?;
-            let columns = self.parse_ident_list()?;
-            self.expect(TokenKind::RParen, "`)`")?;
-            SchemaMember::TableKey { kind, columns }
-        } else {
-            let start = self.peek(0).span.start;
-            let name = self.expect_word()?;
-            self.expect(TokenKind::Colon, "`:`")?;
-            let ty = self.parse_type_expr()?;
-            let default = if self.eat(TokenKind::Eq) {
-                Some(self.parse_literal()?)
-            } else {
-                None
-            };
-            let attrs = self.parse_col_attrs()?;
-            let end = self.tokens[self.pos.saturating_sub(1)].span.end;
-            SchemaMember::Column(ColumnDecl {
-                name,
-                ty,
-                default,
-                attrs,
-                span: Span::new(start, end),
-            })
-        };
-        let _ = self.eat(TokenKind::Comma) || self.eat(TokenKind::Semi);
-        Ok(member)
-    }
-
-    pub(crate) fn parse_col_attrs(&mut self) -> PResult<Vec<ColAttr>> {
-        let mut attrs = Vec::new();
-        while self.at(TokenKind::AtIdent) {
-            match self.peek(0).text.as_str() {
-                "@pk" => {
-                    if self.at_offset(1, TokenKind::LParen) {
-                        break;
-                    }
-                    self.bump();
-                    attrs.push(ColAttr::Pk);
-                }
-                "@uk" => {
-                    if self.at_offset(1, TokenKind::LParen) {
-                        break;
-                    }
-                    self.bump();
-                    attrs.push(ColAttr::Uk);
-                }
-                "@fk" => {
-                    self.bump();
-                    self.expect(TokenKind::LParen, "`(`")?;
-                    let target = self.parse_field_path()?;
-                    let deferrable = if self.eat(TokenKind::Comma) {
-                        self.expect_ctx("deferrable")?;
-                        true
-                    } else {
-                        false
-                    };
-                    self.expect(TokenKind::RParen, "`)`")?;
-                    attrs.push(ColAttr::Fk { target, deferrable });
-                }
-                _ => break,
-            }
-        }
-        Ok(attrs)
-    }
-
-    pub(super) fn parse_type_tail(&mut self) -> PResult<TypeDecl> {
-        self.expect(TokenKind::KwType, "`type`")?;
+    /// Parses `invariant <name> { <PatternCall | FaroExpr> }`.
+    /// Per `R4(c)`, commits to `PatternCall` only when its closing `)` is immediately followed by `}`.
+    fn parse_invariant_tail(&mut self) -> PResult<InvariantDecl> {
+        let start = self
+            .expect(TokenKind::KwInvariant, "`invariant`")?
+            .span
+            .start;
         let name = self.expect_ident()?;
-        self.expect(TokenKind::Eq, "`=`")?;
-        let rhs = self.parse_type_rhs()?;
-        let description = self.parse_opt_desc_block()?;
-        Ok(TypeDecl {
-            name,
-            rhs,
-            description,
-        })
-    }
-
-    pub(crate) fn parse_type_rhs(&mut self) -> PResult<TypeRhs> {
-        if self.at_ctx("opaque") && !self.at_offset(1, TokenKind::ColonColon) {
-            self.bump();
-            Ok(TypeRhs::Opaque)
-        } else if self.at_ctx("distinct")
-            && !matches!(
-                self.peek(1).kind,
-                TokenKind::ColonColon
-                    | TokenKind::LBracket
-                    | TokenKind::Dot
-                    | TokenKind::LBrace
-                    | TokenKind::Eof
-            )
-            && !self.peek(1).at_bol
-        {
-            self.bump();
-            Ok(TypeRhs::Distinct(self.parse_type_expr()?))
-        } else {
-            Ok(TypeRhs::Alias(self.parse_type_expr()?))
-        }
-    }
-
-    pub(super) fn parse_spec_fn_tail(&mut self) -> PResult<SpecFnDecl> {
-        self.expect(TokenKind::KwSpec, "`spec`")?;
-        self.expect_ctx("fn")?;
-        let name = self.expect_ident()?;
-        self.expect(TokenKind::LParen, "`(`")?;
-        let params = if self.at(TokenKind::RParen) {
-            Vec::new()
-        } else {
-            self.parse_param_list()?
-        };
-        self.expect(TokenKind::RParen, "`)`")?;
-        self.expect(TokenKind::Arrow, "`->`")?;
-        let ret = self.parse_type_expr()?;
-        let description = self.parse_opt_desc_block()?;
-        Ok(SpecFnDecl {
-            name,
-            params,
-            ret,
-            description,
-        })
-    }
-
-    pub(super) fn parse_named_attr_tail(&mut self) -> PResult<NamedAttrDecl> {
-        self.bump(); // lock | obligation | source
-        let name = self.expect_ident()?;
-        self.expect(TokenKind::LParen, "`(`")?;
-        let attrs = self.parse_attr_list()?;
-        self.expect(TokenKind::RParen, "`)`")?;
-        let description = self.parse_opt_desc_block()?;
-        Ok(NamedAttrDecl {
-            name,
-            attrs,
-            description,
-        })
-    }
-
-    pub(super) fn parse_invariant_tail(&mut self) -> PResult<InvariantDecl> {
-        self.expect(TokenKind::KwInvariant, "`invariant`")?;
-        let name = self.expect_ident()?;
-        let (by, scope, description, body) = self.parse_invariant_rest(true)?;
+        let (body_comments, body, trailing_comments, end) = self.parse_invariant_body_block()?;
         Ok(InvariantDecl {
             name,
-            by,
-            scope,
-            description,
+            body_comments,
             body,
+            trailing_comments,
+            span: Span::new(start, end),
         })
     }
 
-    pub(crate) fn parse_invariant_rest(
+    pub(crate) fn parse_invariant_body_block(
         &mut self,
-        allow_block: bool,
-    ) -> PResult<(Vec<Path>, InvScope, Option<String>, InvariantBody)> {
-        self.expect_ctx("by")?;
-        self.expect(TokenKind::LBracket, "`[`")?;
-        let by = self.parse_path_list()?;
-        self.expect(TokenKind::RBracket, "`]`")?;
-        let scope = self.parse_inv_scope()?;
-        if self.eat(TokenKind::Colon) {
-            let expr = self.parse_expr()?;
-            Ok((by, scope, None, InvariantBody::Expr(expr)))
-        } else if self.eat(TokenKind::Eq) {
-            let pat = self.parse_pattern_call()?;
-            Ok((by, scope, None, InvariantBody::Pattern(pat)))
-        } else if allow_block && self.eat(TokenKind::LBrace) {
-            let description = self.parse_opt_description()?;
-            let body = if self.at_ctx("assert") {
-                self.bump();
-                self.expect(TokenKind::Colon, "`:`")?;
-                InvariantBody::Expr(self.parse_expr()?)
-            } else if self.eat(TokenKind::Eq) {
-                InvariantBody::Pattern(self.parse_pattern_call()?)
-            } else {
-                return Err(self.error_here("expected `assert:` or `= <PatternCall>`"));
-            };
-            self.expect(TokenKind::RBrace, "`}`")?;
-            Ok((by, scope, description, body))
-        } else {
-            Err(self.error_here("expected `:`, `=`, or `{` after invariant scope"))
-        }
-    }
-
-    pub(super) fn parse_inv_scope(&mut self) -> PResult<InvScope> {
-        if self.at_ctx("always") {
-            self.bump();
-            return Ok(InvScope::Always);
-        }
-        self.expect_ctx("on")?;
-        if self.at_ctx("invoke") {
-            self.bump();
-            Ok(InvScope::OnInvoke(self.parse_ref()?))
-        } else if self.at_ctx("terminal_exit") {
-            self.bump();
-            Ok(InvScope::OnTerminalExit)
-        } else if self.at_ctx("quiescence") {
-            self.bump();
-            Ok(InvScope::OnQuiescence)
-        } else {
-            Err(self.error_here("expected `invoke`, `terminal_exit`, or `quiescence`"))
-        }
-    }
-
-    pub(super) fn parse_component_tail(&mut self) -> PResult<ComponentDecl> {
-        self.expect(TokenKind::KwComponent, "`component`")?;
-        let name = self.expect_ident()?;
-        let mut deps = Vec::new();
-        let mut async_deps = Vec::new();
-        let mut modifies = Vec::new();
-        while self.at_offset(1, TokenKind::LBracket) {
-            if self.at_ctx("deps") {
-                self.bump();
-                self.expect(TokenKind::LBracket, "`[`")?;
-                deps.extend(self.parse_path_list()?);
-                self.expect(TokenKind::RBracket, "`]`")?;
-            } else if self.at_ctx("async_deps") {
-                self.bump();
-                self.expect(TokenKind::LBracket, "`[`")?;
-                async_deps.extend(self.parse_path_list()?);
-                self.expect(TokenKind::RBracket, "`]`")?;
-            } else if self.at_ctx("modifies") {
-                self.bump();
-                self.expect(TokenKind::LBracket, "`[`")?;
-                modifies.extend(self.parse_path_list()?);
-                self.expect(TokenKind::RBracket, "`]`")?;
-            } else {
-                break;
-            }
-        }
+    ) -> PResult<(
+        Vec<crate::syntax::token::Comment>,
+        InvariantBody,
+        Vec<crate::syntax::token::Comment>,
+        usize,
+    )> {
         self.expect(TokenKind::LBrace, "`{`")?;
-        let description = self.parse_opt_description()?;
-        let members =
-            self.parse_recovered_list(Self::parse_comp_member, is_comp_member_sync, |p| {
-                p.at(TokenKind::RBrace)
-            });
-        self.expect(TokenKind::RBrace, "`}`")?;
+        let mut body_comments = self.reject_doc_comments_here();
+        body_comments.extend(self.take_comments());
+        let body = if self.at(TokenKind::Ident) {
+            let saved_pos = self.pos;
+            let saved_diags = self.diagnostics.len();
+            if let Ok(pat) = self.parse_pattern_call()
+                && self.at(TokenKind::RBrace)
+            {
+                InvariantBody::Pattern(pat)
+            } else {
+                self.pos = saved_pos;
+                self.diagnostics.truncate(saved_diags);
+                InvariantBody::Expr(self.parse_expr()?)
+            }
+        } else {
+            InvariantBody::Expr(self.parse_expr()?)
+        };
+        let mut trailing_comments = self.reject_doc_comments_here();
+        trailing_comments.extend(self.take_comments());
+        let end = self.expect(TokenKind::RBrace, "`}`")?.span.end;
+        Ok((body_comments, body, trailing_comments, end))
+    }
+
+    fn parse_component_tail(&mut self) -> PResult<ComponentDecl> {
+        let start = self
+            .expect(TokenKind::KwComponent, "`component`")?
+            .span
+            .start;
+        let name = self.expect_ident()?;
+        self.expect(TokenKind::LBrace, "`{`")?;
+        let members = self.parse_recovered_list(
+            &[TokenKind::RBrace, TokenKind::Eof],
+            Self::parse_comp_member,
+            is_comp_member_sync,
+            |p| p.at(TokenKind::RBrace),
+        );
+        let trailing_comments = self.take_comments();
+        let end = self.expect(TokenKind::RBrace, "`}`")?.span.end;
         Ok(ComponentDecl {
             name,
-            deps,
-            async_deps,
-            modifies,
-            description,
             members,
+            trailing_comments,
+            span: Span::new(start, end),
         })
     }
 
-    pub(super) fn parse_comp_member(&mut self) -> PResult<CompMember> {
-        let start = self.peek(0).span.start;
-        let comments = self.take_comments();
-        let mut attrs = Vec::new();
-        while self.at(TokenKind::AtIdent) {
-            attrs.push(self.parse_attr()?);
-        }
-        let vis = self.parse_opt_vis()?;
-        let kind = if self.at(TokenKind::KwMachine) {
-            CompMemberKind::Machine(self.parse_machine_tail()?)
-        } else if self.at_ctx("compensation") && self.at_offset(1, TokenKind::KwPort) {
-            self.bump();
-            self.bump();
-            let name = self.expect_ident()?;
-            let tail = self.parse_port_tail()?;
-            CompMemberKind::Port(PortDecl {
-                compensation: true,
-                name,
-                tail,
-            })
-        } else if self.eat(TokenKind::KwPort) {
-            let name = self.expect_ident()?;
-            let tail = self.parse_port_tail()?;
-            CompMemberKind::Port(PortDecl {
-                compensation: false,
-                name,
-                tail,
-            })
-        } else if self.at(TokenKind::Ident) {
-            CompMemberKind::Macro(self.parse_macro_tail()?)
+    pub(crate) fn parse_macro_decl(&mut self) -> PResult<MacroDecl> {
+        let (path, start) = self.parse_at_path()?;
+        let name = self.expect_ident()?;
+        self.expect(TokenKind::LParen, "`(`")?;
+        let args = if self.at(TokenKind::RParen) {
+            Vec::new()
         } else {
-            return Err(self.error_here("expected `machine`, `port`, or macro call in component"));
+            self.parse_attr_list()?
         };
-        let end = self.tokens[self.pos.saturating_sub(1)].span.end;
-        Ok(CompMember {
+        self.expect(TokenKind::RParen, "`)`")?;
+
+        let (body, trailing_comments) = if self.eat(TokenKind::LBrace) {
+            let items = self.parse_recovered_list(
+                &[TokenKind::RBrace, TokenKind::Eof],
+                Self::parse_macro_body_item,
+                is_macro_body_sync,
+                |p| p.at(TokenKind::RBrace),
+            );
+            let trailing = self.take_comments();
+            self.expect(TokenKind::RBrace, "`}`")?;
+            (Some(items), trailing)
+        } else {
+            (None, Vec::new())
+        };
+        let end = self.prev_end(start);
+        Ok(MacroDecl {
+            path,
+            name,
+            args,
+            body,
+            trailing_comments,
+            span: Span::new(start, end),
+        })
+    }
+
+    pub(crate) fn parse_macro_body_item(&mut self) -> PResult<MacroBodyItem> {
+        let (comments, description, start) = self.take_doc_and_comments();
+        let name = self.expect_word()?;
+        let kind = if self.eat(TokenKind::Colon) {
+            MacroBodyKind::Field(self.parse_type_expr()?)
+        } else if self.eat(TokenKind::Eq) {
+            MacroBodyKind::Assign(self.parse_attr_val()?)
+        } else {
+            return Err(self.error_here("expected `:` or `=` in macro body item"));
+        };
+        if !self.eat(TokenKind::Comma) {
+            self.eat(TokenKind::Semi);
+        }
+        let end = self.prev_end(start);
+        Ok(MacroBodyItem {
             comments,
-            attrs,
-            vis,
+            description,
+            name,
             kind,
             span: Span::new(start, end),
         })

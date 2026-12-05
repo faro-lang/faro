@@ -5,10 +5,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::catalog::{Catalog, sha256_hex};
+use faro_syntax::diag::Severity;
+use faro_syntax::fmt::format_file;
+
+use crate::catalog::Catalog;
+use crate::catalog::manifest::sha256_hex;
 use crate::check::e0_resolve;
-use crate::diag::Severity;
-use crate::fmt;
 use crate::query::patch::apply_ops;
 use crate::query::render::render_proposal_html_bytes;
 use crate::query::short_digest;
@@ -20,7 +22,8 @@ use super::diff::{
     compute_reapplied_after_source_digest, compute_structural_diff, validate_proposal_id,
 };
 use super::store::{
-    atomic_write_non_faro_tmp, load_proposal_file, proposal_html_path, rollback_backups,
+    atomic_write_non_faro_tmp, check_contained_artifact_dir, ensure_non_symlink_file,
+    load_proposal_file, rollback_backups,
 };
 use super::workflow::{LiveDiffOutcome, try_reapply_for_live_diff};
 use super::{
@@ -30,33 +33,41 @@ use super::{
 
 /// Approves a pending proposal under an exclusive lockfile and strict CAS.
 ///
-/// Applies formatted `.faro` edits, updated `P-nnnn.json`, and refreshed `P-nnnn.html`
-/// atomically with full rollback if any file rename fails.
-///
 /// # Errors
 ///
-/// Returns a structured [`ProposeError`] (`E_INVALID_REQUEST`, `E_LOCK_CONTENTION`,
-/// `E_UNKNOWN_PROPOSAL`, `E_PROPOSAL_NOT_PENDING`, `E_STALE_BASE`, `E_PROPOSAL_VIOLATED`,
-/// `E_PROPOSAL_UNKNOWN`, `E_DIGEST_MISMATCH`, `E_IO`, etc.) leaving disk untouched on failure.
-#[allow(clippy::too_many_lines)]
+/// Returns a structured [`ProposeError`] leaving disk untouched on failure.
 pub fn approve_proposal(
     catalog_dir: &Path,
     id: &str,
     opts: &ApproveOptions,
 ) -> Result<ApproveOutput, ProposeError> {
+    approve_proposal_with_hook(catalog_dir, id, opts, || {})
+}
+
+#[allow(clippy::too_many_lines)]
+fn approve_proposal_with_hook<F>(
+    catalog_dir: &Path,
+    id: &str,
+    opts: &ApproveOptions,
+    pre_commit_hook: F,
+) -> Result<ApproveOutput, ProposeError>
+where
+    F: FnOnce(),
+{
     if let Err(msg) = validate_proposal_id(id) {
         return Err(ProposeError::new("E_INVALID_REQUEST", msg));
     }
-    let proposals_dir = catalog_dir.join(".faro").join("proposals");
-    if !proposals_dir.is_dir() {
+    let Some(proposals_dir) = check_contained_artifact_dir(catalog_dir, &[".faro", "proposals"])?
+    else {
         return Err(ProposeError::new(
             "E_UNKNOWN_PROPOSAL",
             format!("proposal `{id}` does not exist"),
         ));
-    }
-    let _lock = ProposalLockGuard::acquire(&proposals_dir)?;
+    };
+    let _lock = ProposalLockGuard::acquire(catalog_dir)?;
 
     let prop_path = proposals_dir.join(format!("{id}.json"));
+    ensure_non_symlink_file(&prop_path)?;
     if !prop_path.is_file() {
         return Err(ProposeError::new(
             "E_UNKNOWN_PROPOSAL",
@@ -117,10 +128,10 @@ pub fn approve_proposal(
         ));
     }
 
-    let expanded = crate::expand_catalog(&catalog);
+    let expanded = crate::expand::expand_catalog(&catalog);
     let mut parsed_ops = Vec::with_capacity(record.ops.len());
     for (idx, line) in record.ops.iter().enumerate() {
-        let parsed = crate::parse_opline(line);
+        let parsed = faro_syntax::syntax::opline::parse_line(line);
         if let Some(op) = parsed.value
             && parsed.diagnostics.is_empty()
         {
@@ -200,21 +211,20 @@ pub fn approve_proposal(
         }
     }
 
-    // Pre-format and sanity-reparse every modified `.faro` file BEFORE touching disk.
     let mut pending_writes: Vec<(PathBuf, String, String, Vec<u8>)> = Vec::new();
     for (ns, after_cf) in &patched.files {
-        let formatted_after = fmt::format_file(&after_cf.file);
+        let formatted_after = format_file(&after_cf.file);
         let Some(before_cf) = catalog.files.get(ns) else {
             return Err(ProposeError::new(
                 "E_IO",
                 format!("unexpected new namespace `{ns}` without disk path"),
             ));
         };
-        let formatted_before = fmt::format_file(&before_cf.file);
+        let formatted_before = format_file(&before_cf.file);
         if formatted_before == formatted_after {
             continue;
         }
-        let recheck = crate::parse_file(&formatted_after);
+        let recheck = faro_syntax::parse_file(&formatted_after);
         if !recheck.diagnostics.is_empty() || recheck.value.is_none() {
             return Err(ProposeError::new(
                 "E_FORMAT_REPARSE",
@@ -224,17 +234,11 @@ pub fn approve_proposal(
                 ),
             ));
         }
-        let orig_bytes = fs::read(&before_cf.abs_path).map_err(|e| {
-            ProposeError::new(
-                "E_IO",
-                format!("failed to read `{}`: {e}", before_cf.abs_path.display()),
-            )
-        })?;
         pending_writes.push((
             before_cf.abs_path.clone(),
             before_cf.rel_path.clone(),
             formatted_after,
-            orig_bytes,
+            before_cf.source.as_bytes().to_vec(),
         ));
     }
     pending_writes.sort_by(|a, b| a.1.cmp(&b.1));
@@ -306,7 +310,6 @@ pub fn approve_proposal(
     record.escalated_exits = verification.escalated_exits;
     record.terminal_exits = verification.terminal_exits;
 
-    // Pre-render JSON and APPROVED HTML bytes in memory BEFORE touching any file on disk.
     let updated_prop_json = record.to_json().to_json_pretty();
     let approved_html_bytes = render_proposal_html_bytes(
         Some(&catalog),
@@ -315,11 +318,14 @@ pub fn approve_proposal(
         Some(&verification),
         None,
         None,
-    )?;
+    );
 
-    let html_path = proposal_html_path(catalog_dir, id);
+    let html_path = proposals_dir.join(format!("{id}.html"));
+    ensure_non_symlink_file(&html_path)?;
 
-    // Apply `.faro`, `P-nnnn.json`, and `P-nnnn.html` renames with full rollback on any error.
+    pre_commit_hook();
+    ensure_snapshot_unchanged_on_disk(&catalog, id)?;
+
     let mut applied_backups: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
     for (abs_path, _rel, new_text, orig_bytes) in &pending_writes {
         if let Err(mut err) = atomic_write_non_faro_tmp(abs_path, new_text.as_bytes()) {
@@ -355,8 +361,7 @@ pub fn approve_proposal(
     })
 }
 
-/// Rejects a pending proposal under the exclusive lockfile without mutating any `.faro` files,
-/// atomically updating `P-nnnn.json` and refreshing `P-nnnn.html` with `REJECTED` status.
+/// Rejects a pending proposal under the exclusive lockfile without mutating any `.faro` files.
 ///
 /// # Errors
 ///
@@ -370,16 +375,17 @@ pub fn reject_proposal(
     if let Err(msg) = validate_proposal_id(id) {
         return Err(ProposeError::new("E_INVALID_REQUEST", msg));
     }
-    let proposals_dir = catalog_dir.join(".faro").join("proposals");
-    if !proposals_dir.is_dir() {
+    let Some(proposals_dir) = check_contained_artifact_dir(catalog_dir, &[".faro", "proposals"])?
+    else {
         return Err(ProposeError::new(
             "E_UNKNOWN_PROPOSAL",
             format!("proposal `{id}` does not exist"),
         ));
-    }
-    let _lock = ProposalLockGuard::acquire(&proposals_dir)?;
+    };
+    let _lock = ProposalLockGuard::acquire(catalog_dir)?;
 
     let prop_path = proposals_dir.join(format!("{id}.json"));
+    ensure_non_symlink_file(&prop_path)?;
     if !prop_path.is_file() {
         return Err(ProposeError::new(
             "E_UNKNOWN_PROPOSAL",
@@ -407,7 +413,6 @@ pub fn reject_proposal(
     record.status = ProposalStatus::Rejected;
     record.decision_note = reason.map(str::to_owned);
 
-    // Pre-render REJECTED HTML in memory before mutating P-nnnn.json on disk.
     let rejected_html_bytes = match try_reapply_for_live_diff(catalog_dir, &record) {
         LiveDiffOutcome::Matched { before, after, .. } => {
             let verif = run_verification(
@@ -422,7 +427,7 @@ pub fn reject_proposal(
                 Some(&verif),
                 None,
                 None,
-            )?
+            )
         }
         LiveDiffOutcome::Tampered { message, .. } => render_proposal_html_bytes(
             None,
@@ -431,14 +436,15 @@ pub fn reject_proposal(
             None,
             Some(format!("live diff omitted: {message}")),
             None,
-        )?,
+        ),
         LiveDiffOutcome::Stale { warning, .. } => {
-            render_proposal_html_bytes(None, None, &record, None, warning, None)?
+            render_proposal_html_bytes(None, None, &record, None, warning, None)
         }
     };
 
     let updated_json = record.to_json().to_json_pretty();
-    let html_path = proposal_html_path(catalog_dir, id);
+    let html_path = proposals_dir.join(format!("{id}.html"));
+    ensure_non_symlink_file(&html_path)?;
 
     let mut applied_backups: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
     atomic_write_non_faro_tmp(&prop_path, updated_json.as_bytes())?;
@@ -453,4 +459,97 @@ pub fn reject_proposal(
     }
 
     Ok(record)
+}
+
+fn ensure_snapshot_unchanged_on_disk(catalog: &Catalog, id: &str) -> Result<(), ProposeError> {
+    for before_cf in catalog.files.values() {
+        let cur_bytes = fs::read(&before_cf.abs_path).map_err(|e| {
+            ProposeError::new(
+                "E_IO",
+                format!(
+                    "failed to re-read `{}` before commit: {e}",
+                    before_cf.abs_path.display()
+                ),
+            )
+        })?;
+        if cur_bytes != before_cf.source.as_bytes() {
+            return Err(ProposeError::new(
+                "E_STALE_BASE",
+                format!(
+                    "catalog file `{}` changed on disk during approval of `{id}` (409 conflict)",
+                    before_cf.rel_path
+                ),
+            )
+            .with_detail("changed_file", before_cf.rel_path.clone()));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::query::WorkbenchSession;
+    use crate::query::propose::{ProposeRequest, load_proposal_by_id, run_propose};
+
+    #[test]
+    fn approve_rejects_concurrent_external_edit_during_verification_without_clobbering() {
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("faro_v02_approve_race_{pid}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src/app")).expect("mkdir");
+        fs::write(
+            dir.join("faro.toml"),
+            "[catalog]\nname = \"race-cat\"\nfaro = \"0.2\"\nroot = \"src\"\n\n[libs]\nstd = \"0.2\"\n",
+        )
+        .expect("write faro.toml");
+        let main_path = dir.join("src/app/main.faro");
+        let base_src = "faro 0.2\nnamespace App::Main\npub lock lk_base\n";
+        fs::write(&main_path, base_src).expect("write main.faro");
+
+        let mut sess = WorkbenchSession::new(Catalog::load(&dir).expect("load"));
+        let base = sess.base_digest().to_owned();
+        let staged = run_propose(
+            &mut sess,
+            &ProposeRequest {
+                base,
+                ops: vec!["add pub lock App::Main::lk_proposed".to_owned()],
+                title: "Add lk_proposed".to_owned(),
+                rationale: "Race regression test".to_owned(),
+                ..ProposeRequest::default()
+            },
+        );
+        let prop = staged.proposal.expect("staged proposal");
+
+        // Simulate an external editor modifying main.faro while verification is running,
+        // immediately before approve_proposal commits its atomic writes.
+        let external_edit =
+            "faro 0.2\nnamespace App::Main\npub lock lk_base\npub lock lk_external\n";
+        let err = approve_proposal_with_hook(&dir, &prop.id, &ApproveOptions::default(), || {
+            fs::write(&main_path, external_edit).expect("external edit");
+        })
+        .expect_err("must reject concurrent external edit with E_STALE_BASE");
+        assert_eq!(err.code, "E_STALE_BASE");
+        assert_eq!(
+            err.details.get("changed_file").map(String::as_str),
+            Some("app/main.faro")
+        );
+
+        // External edit on disk is completely preserved, and proposal remains Pending.
+        assert_eq!(
+            fs::read_to_string(&main_path).expect("read main"),
+            external_edit
+        );
+        let reloaded = load_proposal_by_id(&dir, &prop.id).expect("load proposal");
+        assert_eq!(reloaded.status, ProposalStatus::Pending);
+
+        // Also cover E_IO when a snapshotted file is removed before commit.
+        let snap = Catalog::load(&dir).expect("load snap");
+        fs::remove_file(&main_path).expect("remove main");
+        let io_err = ensure_snapshot_unchanged_on_disk(&snap, &prop.id)
+            .expect_err("deleted file should return E_IO");
+        assert_eq!(io_err.code, "E_IO");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

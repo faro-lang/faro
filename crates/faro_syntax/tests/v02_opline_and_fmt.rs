@@ -1,6 +1,6 @@
-use faro_syntax::v02::ast::{BaseType, TypeExpr};
-use faro_syntax::v02::opline::{OpInlineBody, OpKind, OpLine, OpValue, SetOp};
-use faro_syntax::v02::{format_source, parse_file, parse_opline};
+use faro_syntax::syntax::ast::{BaseType, TypeExpr};
+use faro_syntax::syntax::opline::{OpInlineBody, OpKind, OpLine, OpValue, SetOp};
+use faro_syntax::{format_source, parse_file, parse_opline};
 
 #[test]
 fn parses_all_spec_section_6_oplines() {
@@ -407,9 +407,9 @@ flow f for c.p {
 #[test]
 fn review_regressions_utf8_stateset_long_tags_comments_and_recovery() {
     use faro_syntax::diag::Span;
-    use faro_syntax::v02::ast::TopEntryKind;
-    use faro_syntax::v02::parser::parse_tokens;
-    use faro_syntax::v02::token::{Token, TokenKind};
+    use faro_syntax::syntax::ast::TopEntryKind;
+    use faro_syntax::syntax::parser::parse_tokens;
+    use faro_syntax::syntax::token::{Token, TokenKind};
 
     // #1: Non-ASCII UTF-8 inside triple-quoted string does not panic.
     let utf8_src = "namespace T\nrelaxations {\n  r: \"\"\"café 🚀\"\"\"\n}\n";
@@ -490,7 +490,7 @@ fn review_regressions_utf8_stateset_long_tags_comments_and_recovery() {
 
 #[test]
 fn roundtrips_deep_expression_precedence_and_preserves_ast() {
-    use faro_syntax::v02::ast::{InvariantBody, TopEntryKind};
+    use faro_syntax::syntax::ast::{InvariantBody, TopEntryKind};
 
     let src = r"faro 0.2
 
@@ -508,7 +508,7 @@ invariant deep_expr {
     assert_eq!(formatted_twice, formatted);
 
     let parsed_rt = parse_file(&formatted).value.expect("parse round-tripped");
-    let extract_expr = |file: &faro_syntax::v02::ast::File| match &file.entries[0].kind {
+    let extract_expr = |file: &faro_syntax::syntax::ast::File| match &file.entries[0].kind {
         TopEntryKind::Invariant(inv) => match &inv.body {
             InvariantBody::Expr(expr) => expr.clone(),
             InvariantBody::Pattern(_) => panic!("expected Expr invariant"),

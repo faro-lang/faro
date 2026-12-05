@@ -1,19 +1,23 @@
-//! Overlay, cached-disk, and standalone single-file [`Catalog`] loaders for live IDE sessions.
+//! Overlay, cached-disk, and standalone single-file `.faro` v0.2 [`Catalog`] loaders for live IDE sessions.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::diag::{Diagnostic, SourceMap, Span, Utf16Range};
-use crate::syntax::ast::File;
-use crate::syntax::{self, ParseResult};
+use faro_syntax::diag::{Diagnostic, SourceMap, Span, Utf16Range};
+use faro_syntax::parse_file;
+use faro_syntax::syntax::ParseResult;
+use faro_syntax::syntax::ast::File;
 
-use super::{
-    Catalog, CatalogFile, CatalogManifest, collect_faro_paths, find_catalog_dir,
-    namespace_matches_path, parse_manifest, validate_root_dir,
+use crate::LANGUAGE_VERSION;
+use crate::catalog::manifest::{
+    CatalogManifest, collect_faro_paths, find_catalog_dir, namespace_matches_path, parse_manifest,
+    validate_root_dir,
 };
 
-/// Cached parsed state for one disk `.faro` file, including files whose AST parse failed.
+use super::{Catalog, CatalogFile, is_supported_v02_version};
+
+/// Cached parsed state for one disk `.faro` v0.2 file, including files whose AST parse failed.
 #[derive(Debug, Clone)]
 pub struct CachedDiskEntry {
     /// Catalog-relative `/`-separated path under `root_dir`.
@@ -84,7 +88,7 @@ fn rel_path_string(path: &Path, base: &Path) -> Option<String> {
 }
 
 impl Catalog {
-    /// Reads and parses all disk `.faro` files for the catalog discovered from `start_dir`,
+    /// Reads and parses all disk `.faro` v0.2 files for the catalog discovered from `start_dir`,
     /// returning `(manifest, catalog_dir, root_dir, entries)` keyed by normalized path.
     ///
     /// # Errors
@@ -106,7 +110,7 @@ impl Catalog {
         let manifest_path = catalog_dir.join("faro.toml");
         let manifest_src = fs::read_to_string(&manifest_path)
             .map_err(|e| format!("failed to read {}: {e}", manifest_path.display()))?;
-        let manifest = parse_manifest(&manifest_src)?;
+        let manifest = parse_manifest(&manifest_src, LANGUAGE_VERSION)?;
         let (root_dir, canon_cat) = validate_root_dir(&catalog_dir, &manifest)?;
 
         let proposals_dir = catalog_dir.join(".faro").join("proposals");
@@ -130,7 +134,7 @@ impl Catalog {
             let source = fs::read_to_string(&abs_path)
                 .map_err(|e| format!("failed to read {}: {e}", abs_path.display()))?;
             let source_map = SourceMap::new(&source);
-            let parsed = syntax::parse_file(&source);
+            let parsed = parse_file(&source);
             let norm = normalize_existing_ancestor(&abs_path);
             entries.insert(
                 norm,
@@ -146,7 +150,7 @@ impl Catalog {
         Ok((manifest, catalog_dir, root_dir, entries))
     }
 
-    /// Assembles a deterministic [`Catalog`] by merging cached disk entries with unsaved
+    /// Assembles a deterministic `v0.2` [`Catalog`] by merging cached disk entries with unsaved
     /// in-memory `overlays` (re-parsing only overlaid buffers).
     ///
     /// Overlay paths outside `root_dir` or inside `.faro/proposals` / `.faro/out` are ignored so
@@ -165,7 +169,6 @@ impl Catalog {
         let canon_proposals = canon_cat.join(".faro").join("proposals");
         let canon_out = canon_cat.join(".faro").join("out");
 
-        // Key combined items by deterministic catalog-relative path so ordering matches `Catalog::load`.
         let mut norm_overlays: BTreeMap<PathBuf, &str> = BTreeMap::new();
         for (path, text) in overlays {
             norm_overlays.insert(normalize_existing_ancestor(path), text.as_str());
@@ -176,7 +179,7 @@ impl Catalog {
             if let Some(overlay_src) = norm_overlays.get(norm_path) {
                 let source = (*overlay_src).to_owned();
                 let source_map = SourceMap::new(&source);
-                let parsed = syntax::parse_file(&source);
+                let parsed = parse_file(&source);
                 by_rel.insert(
                     disk_entry.rel_path.clone(),
                     CachedDiskEntry {
@@ -192,7 +195,6 @@ impl Catalog {
             }
         }
 
-        // Include newly-created unsaved `.faro` overlays located inside `canon_root`.
         for (norm_path, overlay_src) in &norm_overlays {
             if disk_entries.contains_key(norm_path) {
                 continue;
@@ -211,7 +213,7 @@ impl Catalog {
             };
             let source = (*overlay_src).to_owned();
             let source_map = SourceMap::new(&source);
-            let parsed = syntax::parse_file(&source);
+            let parsed = parse_file(&source);
             by_rel.insert(
                 rel_path.clone(),
                 CachedDiskEntry {
@@ -230,6 +232,20 @@ impl Catalog {
         let mut diagnostic_sources: BTreeMap<String, String> = BTreeMap::new();
         let mut diagnostic_abs_paths: BTreeMap<String, PathBuf> = BTreeMap::new();
 
+        if !is_supported_v02_version(&manifest.faro_version) {
+            diagnostics.push((
+                "faro.toml".to_owned(),
+                Diagnostic::error(
+                    "E_UNSUPPORTED_FARO_VERSION",
+                    Span::new(0, 0),
+                    format!(
+                        "unsupported `[catalog] faro` version `{}` (expected `{LANGUAGE_VERSION}`)",
+                        manifest.faro_version
+                    ),
+                ),
+            ));
+        }
+
         for (rel_path, entry) in by_rel {
             let mut had_diag = !entry.parsed.diagnostics.is_empty();
             for diag in entry.parsed.diagnostics {
@@ -243,6 +259,21 @@ impl Catalog {
                 }
                 continue;
             };
+            if let Some(ver) = &file.version
+                && !is_supported_v02_version(ver)
+            {
+                had_diag = true;
+                diagnostics.push((
+                    rel_path.clone(),
+                    Diagnostic::error(
+                        "E_UNSUPPORTED_FARO_VERSION",
+                        Span::new(0, 0),
+                        format!(
+                            "unsupported file header `faro {ver}` (expected `{LANGUAGE_VERSION}`)"
+                        ),
+                    ),
+                ));
+            }
             let namespace = file.namespace.segments.join("::");
             if !namespace_matches_path(&file.namespace.segments, &rel_path) {
                 had_diag = true;
@@ -323,8 +354,8 @@ impl Catalog {
         ))
     }
 
-    /// Builds a single-file in-memory [`Catalog`] for a standalone `.faro` file opened outside any
-    /// `faro.toml` catalog.
+    /// Builds a single-file in-memory `v0.2` [`Catalog`] for a standalone `.faro` file opened
+    /// outside any `faro.toml` catalog.
     ///
     /// Skips `E_NAMESPACE_PATH_MISMATCH` validation and preserves `abs_path` for IDE diagnostics.
     #[must_use]
@@ -334,35 +365,52 @@ impl Catalog {
             |n| n.to_string_lossy().into_owned(),
         );
         let source_map = SourceMap::new(source);
-        let parsed = syntax::parse_file(source);
+        let parsed = parse_file(source);
         let mut diagnostics = Vec::new();
         let mut diagnostic_source_maps = BTreeMap::new();
         let mut diagnostic_sources = BTreeMap::new();
         let mut diagnostic_abs_paths = BTreeMap::new();
 
-        if !parsed.diagnostics.is_empty() {
-            diagnostic_source_maps.insert(rel_path.clone(), source_map.clone());
-            diagnostic_sources.insert(rel_path.clone(), source.to_owned());
-            diagnostic_abs_paths.insert(rel_path.clone(), abs_path.to_path_buf());
-        }
+        let mut had_diag = !parsed.diagnostics.is_empty();
         for diag in parsed.diagnostics {
             diagnostics.push((rel_path.clone(), diag));
         }
 
         let mut files = BTreeMap::new();
         if let Some(file) = parsed.value {
+            if let Some(ver) = &file.version
+                && !is_supported_v02_version(ver)
+            {
+                had_diag = true;
+                diagnostics.push((
+                    rel_path.clone(),
+                    Diagnostic::error(
+                        "E_UNSUPPORTED_FARO_VERSION",
+                        Span::new(0, 0),
+                        format!(
+                            "unsupported file header `faro {ver}` (expected `{LANGUAGE_VERSION}`)"
+                        ),
+                    ),
+                ));
+            }
             let namespace = file.namespace.segments.join("::");
             files.insert(
                 namespace.clone(),
                 CatalogFile {
-                    rel_path,
+                    rel_path: rel_path.clone(),
                     abs_path: abs_path.to_path_buf(),
                     namespace,
                     source: source.to_owned(),
-                    source_map,
+                    source_map: source_map.clone(),
                     file,
                 },
             );
+        }
+
+        if had_diag {
+            diagnostic_source_maps.insert(rel_path.clone(), source_map);
+            diagnostic_sources.insert(rel_path.clone(), source.to_owned());
+            diagnostic_abs_paths.insert(rel_path, abs_path.to_path_buf());
         }
 
         let root_dir = abs_path
@@ -372,9 +420,9 @@ impl Catalog {
         Self {
             manifest: CatalogManifest {
                 name: "standalone".to_owned(),
-                faro_version: crate::LANGUAGE_VERSION.to_owned(),
+                faro_version: LANGUAGE_VERSION.to_owned(),
                 root: ".".to_owned(),
-                libs: BTreeMap::from([("std".to_owned(), "0.1".to_owned())]),
+                libs: BTreeMap::from([("std".to_owned(), LANGUAGE_VERSION.to_owned())]),
             },
             catalog_dir: None,
             root_dir,

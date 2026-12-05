@@ -1,147 +1,120 @@
-faro 0.1
-namespace Faro::Query
-description "Stateless Slice 4 query engine: token-budgeted faro_slice, raw-AST op-line patching, and what-if deltas."
+faro 0.2
 
-import Faro::Syntax as Syntax
-import Faro::Catalog as Catalog
-import Faro::Engine as Engine
+/// Stateless query engine: token-budgeted faro_slice, raw-AST op-line patching, and what-if deltas.
+namespace Faro::Query
+
+import Faro::Syntax
+import Faro::Catalog
+import Faro::Engine
 use std::props::no_active_obligations
 
-pub type SliceResult = { tokens_used: Int(0..100_000), namespace_count: Int(1..1024), truncated: Bool } {
-  description "Deterministic token-budgeted architectural slice filtered by namespace, symbol, or blast-radius."
+pub struct SliceResult {
+  tokens_used: Int(0..100_000)
+  namespace_count: Int(1..1024)
+  truncated: Bool
 }
 
-pub type WhatIfDelta = { baseline_states: Int(0..100_000), patched_states: Int(0..100_000), regressions: Int(0..1000) } {
-  description "Minimal structured verdict delta comparing baseline proof against patched scratch proof."
+pub struct WhatIfDelta {
+  baseline_states: Int(0..100_000)
+  patched_states: Int(0..100_000)
+  regressions: Int(0..1000)
 }
 
-pub type ProposalSummary = { normative_changes: Int(0..1000), block_count: Int(0..1000) } {
-  description "Deterministic structural diff and verdict summary persisted in a pending proposal."
+pub struct ProposalSummary {
+  normative_changes: Int(0..1000)
+  block_count: Int(0..1000)
 }
 
-pub type PacketSummary = { item_count: Int(0..256), scenario_count: Int(0..32) } {
-  description "Token-budgeted implementation checklist, scenario pack, work package, or Postgres DDL summary."
+pub struct PacketSummary {
+  item_count: Int(0..256)
+  scenario_count: Int(0..32)
 }
 
-pub type SensitivitySummary = { load_bearing_count: Int(0..256), unmodeled_count: Int(0..256) } {
-  description "Honest 5-tier assumption-sensitivity counts across declared catalog assumptions."
+pub struct SensitivitySummary {
+  load_bearing_count: Int(0..256)
+  unmodeled_count: Int(0..256)
 }
 
-pub type RenderArtifact = { byte_count: Int(1..10_000_000), lens_count: Int(1..3), truncated: Bool } {
-  description "Deterministic offline HTML/SVG or Mermaid architecture or proposal diff artifact."
+pub struct RenderArtifact {
+  byte_count: Int(1..10_000_000)
+  lens_count: Int(1..3)
+  truncated: Bool
 }
 
-pub obligation ScratchPatchObligation(scope: actor_local, cleanup_via: query_engine.discardScratch) {
-  description "Actor-local linear obligation ensuring every stateless faro_what_if scratch clone is discarded before reply."
-}
+[cleanup_via: query_engine.discardScratch]
+pub obligation ScratchPatchObligation
 
-pub invariant expanded_before_slice by [query_engine] on invoke query_engine.sliceCatalog:
-  in.catalog.expanded == true
-
-pub invariant expanded_before_packet by [query_engine] on invoke query_engine.buildPacket:
-  in.catalog.expanded == true
-
-pub invariant expanded_before_render by [query_engine] on invoke query_engine.renderCatalog:
-  in.catalog.expanded == true
-
-pub invariant stateless_what_if_isolation by [query_engine] on terminal_exit =
+[check: on_flow_exit]
+pub invariant stateless_what_if_isolation {
   no_active_obligations([ScratchPatchObligation])
+}
 
-pub component query_engine deps [Syntax::parser, Catalog::catalog_loader, Engine::static_checker, Engine::model_checker] {
-  description "Pure, stateless query operations powering faro_slice, faro_what_if, faro_propose, and faro_packet."
-
-  pub port sliceCatalog(
-    catalog: Catalog::CatalogHandle,
-    max_tokens: Int(80..100_000)
-  ) -> SliceResult
-    fails ['TargetNotFound']
-    effects [pure]
-    atomic none
-  {
-    description "Extracts minimal deterministic slice honoring max_tokens budget with stable BTreeMap ordering."
-    requires: in.catalog.expanded == true && in.max_tokens in 80..100_000
-    ok_when: in.max_tokens >= 80
-    ensures_ok: out.tokens_used >= 0 && out.tokens_used <= in.max_tokens
+[deps: [Syntax::parser, Catalog::catalog_loader, Engine::static_checker, Engine::model_checker]]
+pub component query_engine {
+  pub port sliceCatalog(catalog: Catalog::CatalogHandle, max_tokens: Int(80..100_000)) {
+    requires: input.catalog.expanded == true && input.max_tokens in 80..100_000
+    returns {
+      ok: SliceResult
+        when input.max_tokens >= 80,
+      logic_err: ['TargetNotFound'],
+    }
+    ensures: result.tokens_used >= 0 && result.tokens_used <= input.max_tokens
   }
 
-  pub port applyOpPatch(
-    raw_catalog: Catalog::CatalogHandle,
-    op: Syntax::ParsedOp
-  ) -> Catalog::CatalogHandle
-    fails ['PatternOwned', 'TargetNotFound', 'DuplicateTarget']
-    effects [pure]
-    atomic none
-  {
-    description "Clones raw pre-expansion AST in memory and applies op-line; rejects E_PATTERN_OWNED edits via OriginSpan."
-    creates_on_ok: [ScratchPatchObligation]
+  pub port applyOpPatch(raw_catalog: Catalog::CatalogHandle, op: Syntax::ParsedOp) {
+    returns {
+      ok: Catalog::CatalogHandle
+        creates [ScratchPatchObligation],
+      logic_err: ['PatternOwned', 'TargetNotFound', 'DuplicateTarget'],
+    }
   }
 
-  pub port discardScratch() -> Unit
-    effects [pure]
-    atomic none
-  {
-    description "Drops temporary patched AST snapshot and discharges ScratchPatchObligation."
-    discharges_if_active_on_ok: [ScratchPatchObligation]
+  pub port discardScratch() {
+    returns {
+      ok: void
+        discharges_if_active [ScratchPatchObligation],
+    }
   }
 
-  pub port computeDelta(
-    baseline: Engine::ProofSummary,
-    patched: Engine::ProofSummary
-  ) -> WhatIfDelta
-    effects [pure]
-    atomic none
-  {
-    description "Computes deterministic verdict diff (new violations, fixed violations, state delta) for MCP reply."
-    ensures_ok: out.regressions >= 0
+  pub port computeDelta(baseline: Engine::ProofSummary, patched: Engine::ProofSummary) {
+    returns {
+      ok: WhatIfDelta,
+    }
+    ensures: result.regressions >= 0
   }
 
-  pub port buildProposal(
-    baseline: Engine::ProofSummary,
-    patched: Engine::ProofSummary
-  ) -> ProposalSummary
-    fails ['NoChanges']
-    effects [pure]
-    atomic none
-  {
-    description "Builds deterministic structural diff and normative change count for a pending proposal."
-    ensures_ok: out.normative_changes >= 0 && out.block_count >= 0
+  pub port buildProposal(baseline: Engine::ProofSummary, patched: Engine::ProofSummary) {
+    returns {
+      ok: ProposalSummary,
+      logic_err: ['NoChanges'],
+    }
+    ensures: result.normative_changes >= 0 && result.block_count >= 0
   }
 
-  pub port buildPacket(
-    catalog: Catalog::CatalogHandle,
-    max_tokens: Int(80..100_000)
-  ) -> PacketSummary
-    fails ['TargetNotFound']
-    effects [pure]
-    atomic none
-  {
-    description "Extracts deterministic checklist, scenarios, work_package, or Postgres ddl within max_tokens."
-    requires: in.catalog.expanded == true && in.max_tokens in 80..100_000
-    ok_when: in.max_tokens >= 80
-    ensures_ok: out.item_count >= 0 && out.scenario_count >= 0
+  pub port buildPacket(catalog: Catalog::CatalogHandle, max_tokens: Int(80..100_000)) {
+    requires: input.catalog.expanded == true && input.max_tokens in 80..100_000
+    returns {
+      ok: PacketSummary
+        when input.max_tokens >= 80,
+      logic_err: ['TargetNotFound'],
+    }
+    ensures: result.item_count >= 0 && result.scenario_count >= 0
   }
 
-  pub port rankAssumptions(
-    catalog: Catalog::CatalogHandle,
-    baseline: Engine::ProofSummary
-  ) -> SensitivitySummary
-    effects [pure]
-    atomic none
-  {
-    description "Evaluates 5-tier assumption sensitivity and runtime defaults bundle against baseline proof."
-    requires: in.catalog.expanded == true
-    ok_when: in.catalog.expanded == true
-    ensures_ok: out.load_bearing_count >= 0 && out.unmodeled_count >= 0
+  pub port rankAssumptions(catalog: Catalog::CatalogHandle, baseline: Engine::ProofSummary) {
+    requires: input.catalog.expanded == true
+    returns {
+      ok: SensitivitySummary,
+    }
+    ensures: result.load_bearing_count >= 0 && result.unmodeled_count >= 0
   }
 
-  pub port renderCatalog(catalog: Catalog::CatalogHandle, include_proof: Bool) -> RenderArtifact
-    fails ['TargetNotFound']
-    effects [pure]
-    atomic none
-  {
-    description "Renders deterministic offline HTML/SVG or Mermaid architecture lenses after library expansion."
-    requires: in.catalog.expanded == true
-    ok_when: in.catalog.expanded == true
-    ensures_ok: out.byte_count >= 1 && out.lens_count in 1..3
+  pub port renderCatalog(catalog: Catalog::CatalogHandle, include_proof: Bool) {
+    requires: input.catalog.expanded == true
+    returns {
+      ok: RenderArtifact,
+      logic_err: ['TargetNotFound'],
+    }
+    ensures: result.byte_count >= 1 && result.lens_count in 1..3
   }
 }

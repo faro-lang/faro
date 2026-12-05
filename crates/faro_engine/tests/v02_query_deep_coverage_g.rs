@@ -10,20 +10,20 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use faro_syntax::diag::SourceMap;
-use faro_syntax::v02::opline::{OpLine, parse_line};
+use faro_syntax::syntax::opline::{OpLine, parse_line};
 
-use faro_engine::v02::catalog::Catalog;
-use faro_engine::v02::check::e0_resolve::resolve_catalog;
-use faro_engine::v02::check::e2_smt::{NullSolver, run_smt_realizability};
-use faro_engine::v02::expand_catalog;
-use faro_engine::v02::ide::IdeWorkspace;
-use faro_engine::v02::query::packet::{PacketFormat, PacketRequest};
-use faro_engine::v02::query::patch::apply_ops;
-use faro_engine::v02::query::propose::ProposeRequest;
-use faro_engine::v02::query::sensitivity::run_assumption_sensitivity;
-use faro_engine::v02::query::slice::{SliceInclude, SliceRequest, SliceView};
-use faro_engine::v02::query::what_if::{WhatIfDepth, WhatIfRequest};
-use faro_engine::v02::query::{OutputFormat, WorkbenchSession};
+use faro_engine::catalog::Catalog;
+use faro_engine::check::e0_resolve::resolve_catalog;
+use faro_engine::check::e2_smt::{NullSolver, run_smt_realizability};
+use faro_engine::expand_catalog;
+use faro_engine::ide::IdeWorkspace;
+use faro_engine::query::packet::{PacketFormat, PacketRequest};
+use faro_engine::query::patch::apply_ops;
+use faro_engine::query::propose::ProposeRequest;
+use faro_engine::query::sensitivity::run_assumption_sensitivity;
+use faro_engine::query::slice::{SliceInclude, SliceRequest, SliceView};
+use faro_engine::query::what_if::{WhatIfDepth, WhatIfRequest};
+use faro_engine::query::{OutputFormat, WorkbenchSession};
 
 static TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -217,11 +217,11 @@ fn session_reload_errors_changed_ids_sensitivity_source_packets_and_smt_encode()
     let res = resolve_catalog(&exp.catalog);
     let smt = run_smt_realizability(&exp.catalog, &res, &mut NullSolver);
     assert!(!smt.queries.is_empty());
-    let topo = faro_engine::v02::query::render::render_catalog(
+    let topo = faro_engine::query::render::render_catalog(
         &cat,
-        &faro_engine::v02::query::render::RenderRequest {
-            lens: faro_engine::v02::query::render::RenderLens::All,
-            format: faro_engine::v02::query::render::RenderFormat::Html,
+        &faro_engine::query::render::RenderRequest {
+            lens: faro_engine::query::render::RenderLens::All,
+            format: faro_engine::query::render::RenderFormat::Html,
             ..Default::default()
         },
     )

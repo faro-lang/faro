@@ -6,16 +6,16 @@
 
 use std::collections::BTreeMap;
 
-use faro_syntax::v02::parse_opline;
+use faro_syntax::parse_opline;
 
-use faro_engine::v02::catalog::Catalog;
-use faro_engine::v02::query::patch::apply_ops;
-use faro_engine::v02::query::what_if::{
+use faro_engine::catalog::Catalog;
+use faro_engine::query::patch::apply_ops;
+use faro_engine::query::what_if::{
     CheckRepairsMode, WhatIfDepth, WhatIfRequest, lift_catalog_assumptions,
 };
-use faro_engine::v02::query::{OutputFormat, WorkbenchSession};
+use faro_engine::query::{OutputFormat, WorkbenchSession};
 
-fn parse_ops(lines: &[&str]) -> Vec<faro_syntax::v02::opline::OpLine> {
+fn parse_ops(lines: &[&str]) -> Vec<faro_syntax::syntax::opline::OpLine> {
     lines
         .iter()
         .map(|l| {
@@ -451,7 +451,7 @@ fn patch_exhaustive_set_top_set_port_set_step_del_and_error_branches() {
             ("app/sub.faro", DEEP_SUB),
         ],
     );
-    let expanded = faro_engine::v02::expand_catalog(&cat);
+    let expanded = faro_engine::expand_catalog(&cat);
 
     // Exercise additional `set_top`, `set_port`, `set_step`, `add_macro`, and `del` branches.
     let valid_ops = parse_ops(&[

@@ -1,23 +1,22 @@
 //! Thin CLI subcommands for deterministic offline HTML & Mermaid rendering
 //! (`faro render` and `faro proposal render`).
 
-use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use faro_engine::catalog::Catalog;
 use faro_engine::query::packet::sanitize_artifact_stem;
-use faro_engine::query::propose::{ProposalStatus, load_proposal_by_id, proposal_html_rel_path};
+use faro_engine::query::propose::{
+    ProposalStatus, atomic_write_non_faro_tmp, ensure_contained_artifact_dir,
+    ensure_non_symlink_file, load_proposal_by_id, proposal_html_rel_path,
+};
 use faro_engine::query::render::{
     RenderFormat, RenderLens, RenderRequest, render_catalog, render_proposal,
 };
 use faro_engine::query::short_digest;
 
 use crate::take_flag_value;
-
-static CLI_TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 /// Runs `faro render [catalog_dir] [flags]`.
 #[allow(clippy::too_many_lines)]
@@ -243,7 +242,18 @@ fn execute_render<Out: Write, Err: Write>(
         && let Ok(record) = load_proposal_by_id(&catalog_dir, pid)
         && record.status == ProposalStatus::Approved
     {
-        let default_html = catalog_dir.join(proposal_html_rel_path(pid));
+        let prop_dir = match ensure_contained_artifact_dir(&catalog_dir, &[".faro", "proposals"]) {
+            Ok(d) => d,
+            Err(err) => {
+                let _ = writeln!(stderr, "error {}: {}", err.code, err.message);
+                return ExitCode::FAILURE;
+            }
+        };
+        let default_html = prop_dir.join(format!("{pid}.html"));
+        if let Err(err) = ensure_non_symlink_file(&default_html) {
+            let _ = writeln!(stderr, "error {}: {}", err.code, err.message);
+            return ExitCode::FAILURE;
+        }
         if default_html.is_file() {
             let _ = writeln!(
                 stderr,
@@ -279,42 +289,49 @@ fn execute_render<Out: Write, Err: Write>(
         }
     };
 
-    // Determine output destination.
+    // Determine output destination with strict canonical containment for catalog-managed defaults.
     let dest: Option<PathBuf> = match out_path {
         Some("-") => None,
         Some(p) => Some(PathBuf::from(p)),
         None => match req.format {
             RenderFormat::Mermaid => None,
-            RenderFormat::Html => Some(proposal_id.map_or_else(
-                || {
-                    if !req.targets.is_empty() {
-                        let stem =
-                            sanitize_artifact_stem(None, req.targets.first().map(String::as_str));
-                        catalog_dir
-                            .join(".faro")
-                            .join("out")
-                            .join(format!("{stem}.html"))
-                    } else if let Some(ns) = req.default_ns.as_deref() {
-                        let stem = sanitize_artifact_stem(None, Some(ns));
-                        catalog_dir
-                            .join(".faro")
-                            .join("out")
-                            .join(format!("{stem}.html"))
-                    } else {
-                        catalog_dir
-                            .join(".faro")
-                            .join("out")
-                            .join("architecture.html")
+            RenderFormat::Html => {
+                let resolved_dest = proposal_id.map_or_else(
+                    || {
+                        let file_name = if !req.targets.is_empty() {
+                            let stem = sanitize_artifact_stem(
+                                None,
+                                req.targets.first().map(String::as_str),
+                            );
+                            format!("{stem}.html")
+                        } else if let Some(ns) = req.default_ns.as_deref() {
+                            let stem = sanitize_artifact_stem(None, Some(ns));
+                            format!("{stem}.html")
+                        } else {
+                            "architecture.html".to_owned()
+                        };
+                        ensure_contained_artifact_dir(&catalog_dir, &[".faro", "out"])
+                            .map(|d| d.join(file_name))
+                    },
+                    |pid| {
+                        ensure_contained_artifact_dir(&catalog_dir, &[".faro", "proposals"])
+                            .map(|d| d.join(format!("{pid}.html")))
+                    },
+                );
+                match resolved_dest {
+                    Ok(p) => Some(p),
+                    Err(err) => {
+                        let _ = writeln!(stderr, "error {}: {}", err.code, err.message);
+                        return ExitCode::FAILURE;
                     }
-                },
-                |pid| catalog_dir.join(proposal_html_rel_path(pid)),
-            )),
+                }
+            }
         },
     };
 
     if let Some(path) = dest {
-        if let Err(msg) = atomic_write_file(&path, rendered.output.as_bytes()) {
-            let _ = writeln!(stderr, "error E_IO: {msg}");
+        if let Err(err) = atomic_write_non_faro_tmp(&path, rendered.output.as_bytes()) {
+            let _ = writeln!(stderr, "error {}: {}", err.code, err.message);
             return ExitCode::FAILURE;
         }
         let base7 = short_digest(&rendered.base_digest);
@@ -340,38 +357,4 @@ fn execute_render<Out: Write, Err: Write>(
     }
 
     ExitCode::SUCCESS
-}
-
-fn atomic_write_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = target
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent)
-        .map_err(|e| format!("failed to create directory `{}`: {e}", parent.display()))?;
-    let fname = target
-        .file_name()
-        .map_or_else(|| "render".to_owned(), |s| s.to_string_lossy().into_owned());
-    let pid = std::process::id();
-    let seq = CLI_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".{fname}.tmp.{pid}.{seq}"));
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .map_err(|e| format!("failed to create temp file `{}`: {e}", tmp.display()))?;
-    let res = f.write_all(bytes).and_then(|()| f.flush());
-    drop(f);
-    if let Err(e) = res {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!(
-            "failed to write temp file `{}`: {e}",
-            tmp.display()
-        ));
-    }
-    if let Err(e) = fs::rename(&tmp, target) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("failed to replace `{}`: {e}", target.display()));
-    }
-    Ok(())
 }

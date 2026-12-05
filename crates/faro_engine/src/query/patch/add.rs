@@ -1,23 +1,29 @@
-//! Op-line `add` and `add_like` handlers for top-level items, members, and steps.
+//! Op-line `add` and `add ... like` handlers for `v0.2` declarations, nested schemas, columns,
+//! scoped `transaction`/`lock_scope` wraps, and steps.
 
 use std::collections::BTreeMap;
 
-use crate::catalog::Catalog;
-use crate::check::e0_resolve::resolve_catalog;
-use crate::expand::OriginSpan;
-use crate::syntax::ast::{
-    AssumptionEntry, AttrItem, ColumnDecl, CompMember, CompMemberKind, CompensateSection,
-    ComponentDecl, DatastoreDecl, File, FlowBody, FlowDecl, InvariantDecl, MachineKind,
-    MachineMember, MacroCall, NamedAttrDecl, OpInlineBody, OpKind, Path, PortDecl, Ref,
-    SchemaMember, SpecFnDecl, StepDecl, TopEntryKind, TypeDecl, Visibility,
+use faro_syntax::diag::Span;
+use faro_syntax::syntax::ast::{
+    AttrItem, ColumnDecl, CompMember, CompMemberKind, ComponentDecl, CounterDecl, DatastoreDecl,
+    ExternFnDecl, FieldDecl, FieldPath, File, InvariantDecl, MachineDecl, MachineMember,
+    MachineTail, MacroAttr, MacroBodyItem, MacroDecl, NamedDecl, PortDecl, RelaxationEntry,
+    RelaxationsDecl, SchemaDecl, SchemaMember, SchemaMemberKind, StructDecl, TopEntryKind,
+    TypeDecl, Visibility,
 };
+use faro_syntax::syntax::ast_flow::{FlowDecl, FlowStepItem, StepBlock};
+use faro_syntax::syntax::opline::{OpInlineBody, OpKind};
 
+use crate::catalog::Catalog;
+use crate::expand::OriginSpan;
+
+use super::add_like::{apply_add_like, wrap_contiguous_items};
 use super::helpers::{
-    find_comp_mut, find_flow_mut, find_machine_mut, normalize_comp_machine_target,
+    find_comp_mut, find_datastore_mut, find_flow_mut, find_machine_mut, find_schema_mut,
+    flow_has_step_or_block,
 };
 use super::resolve::{
-    check_foreign_member_visible, file_has_top_level_name, format_ref, make_top_entry,
-    resolve_target_ns_and_local, unknown_id_err,
+    file_has_top_level_name, format_fp, make_top_entry, resolve_target_ns_and_local, unknown_id_err,
 };
 use super::{OpAction, PatchError, canonical_target, check_pattern_owned, dup_err, op_apply_err};
 
@@ -27,12 +33,15 @@ pub(super) fn apply_add_macro(
     origins: &BTreeMap<String, OriginSpan>,
     default_ns: Option<&str>,
     op_index: usize,
-    path: &Path,
-    target: &Ref,
-    attrs: &[AttrItem],
-    body: Option<&[crate::syntax::ast::MacroBodyItem]>,
+    macro_attrs: &[MacroAttr],
+    bracket_attrs: &[AttrItem],
+    vis: Option<&Visibility>,
+    path: &[String],
+    target: &FieldPath,
+    args: &[AttrItem],
+    body: Option<&[MacroBodyItem]>,
 ) -> Result<(String, String), PatchError> {
-    let raw_target = format_ref(target);
+    let raw_target = format_fp(target);
     let Some((ns, name, fields)) = resolve_target_ns_and_local(catalog, default_ns, target, false)
     else {
         return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
@@ -68,12 +77,16 @@ pub(super) fn apply_add_macro(
         ));
     }
     cf.file.entries.push(make_top_entry(
-        Visibility::Internal,
-        TopEntryKind::Macro(MacroCall {
-            path: path.clone(),
+        macro_attrs.to_vec(),
+        bracket_attrs.to_vec(),
+        vis.cloned(),
+        TopEntryKind::Macro(MacroDecl {
+            path: path.to_vec(),
             name,
-            attrs: attrs.to_vec(),
-            body: body.map(<[crate::syntax::ast::MacroBodyItem]>::to_vec),
+            args: args.to_vec(),
+            body: body.map(<[MacroBodyItem]>::to_vec),
+            trailing_comments: Vec::new(),
+            span: Span::default(),
         }),
     ));
     Ok((ns, canon))
@@ -85,47 +98,43 @@ pub(super) fn apply_add(
     origins: &BTreeMap<String, OriginSpan>,
     default_ns: Option<&str>,
     op_index: usize,
+    macro_attrs: &[MacroAttr],
+    bracket_attrs: &[AttrItem],
+    vis: Option<&Visibility>,
     kind: OpKind,
-    target: &Ref,
-    like: Option<&Ref>,
+    target: &FieldPath,
+    like: Option<&FieldPath>,
     body: Option<&OpInlineBody>,
 ) -> Result<(String, String), PatchError> {
-    let raw_target = format_ref(target);
+    let raw_target = format_fp(target);
     let follow_reexports = matches!(
         kind,
-        OpKind::Column | OpKind::Port | OpKind::Counter | OpKind::Transition | OpKind::Step
+        OpKind::Schema
+            | OpKind::Column
+            | OpKind::Field
+            | OpKind::Port
+            | OpKind::Counter
+            | OpKind::Transition
+            | OpKind::Step
+            | OpKind::Transaction
+            | OpKind::LockScope
     );
     let resolved_target =
         resolve_target_ns_and_local(catalog, default_ns, target, follow_reexports).or_else(|| {
             let like_ref = like?;
-            if default_ns.is_none() && target.field_path.path.segments.len() == 1 {
+            if default_ns.is_none() && target.path.segments.len() == 1 {
                 let (like_ns, _, _) = resolve_target_ns_and_local(catalog, None, like_ref, true)?;
                 return Some((
                     like_ns,
-                    target.field_path.path.segments[0].clone(),
-                    target.field_path.fields.clone(),
+                    target.path.segments[0].clone(),
+                    target.fields.clone(),
                 ));
             }
             None
         });
-    let Some((ns, mut item, mut fields)) = resolved_target else {
+    let Some((ns, item, fields)) = resolved_target else {
         return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
     };
-    if matches!(kind, OpKind::Counter | OpKind::Transition)
-        && let Some((mc_name, rest)) = normalize_comp_machine_target(
-            catalog,
-            default_ns,
-            &ns,
-            &item,
-            &fields,
-            true,
-            op_index,
-            &raw_target,
-        )?
-    {
-        item = mc_name;
-        fields = rest;
-    }
 
     check_pattern_owned(
         catalog,
@@ -153,200 +162,396 @@ pub(super) fn apply_add(
         );
     }
 
-    let Some(inline) = body else {
-        return Err(op_apply_err(
-            op_index,
-            &raw_target,
-            "`add` requires either `like <existing>` or an inline body",
-        ));
-    };
-
     let canon = canonical_target(&ns, &item, &fields);
     let Some(cf) = catalog.files.get_mut(&ns) else {
         return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
     };
 
-    let mut applied = true;
-    match (kind, inline) {
-        (OpKind::Column, OpInlineBody::Column { ty, default, attrs }) => {
-            if fields.len() != 1 {
-                return Err(op_apply_err(
-                    op_index,
-                    &raw_target,
-                    "`add column` target must be `<schema>.<col>`",
-                ));
-            }
-            let col_name = &fields[0];
-            if let Some(schema) = cf.file.entries.iter_mut().find_map(|e| match &mut e.kind {
-                TopEntryKind::Schema(s) if s.name == item => Some(s),
-                _ => None,
-            }) {
-                if schema
-                    .members
-                    .iter()
-                    .any(|m| matches!(m, SchemaMember::Column(c) if &c.name == col_name))
-                {
-                    return Err(dup_err(
-                        op_index,
-                        canon,
-                        format!("column `{col_name}` already exists on schema `{item}`"),
-                    ));
-                }
-                schema.members.push(SchemaMember::Column(ColumnDecl {
-                    name: col_name.clone(),
-                    ty: ty.clone(),
-                    default: default.clone(),
-                    attrs: attrs.clone(),
-                    span: crate::diag::Span::default(),
-                }));
-            } else {
-                applied = false;
-            }
-        }
-        (OpKind::Assumption, OpInlineBody::Assumption(text)) => {
+    match (kind, body) {
+        (OpKind::Lock | OpKind::Obligation | OpKind::Source, None) => {
             ensure_top_level_add(&cf.file, &ns, &item, &fields, op_index, &canon)?;
-            cf.file.entries.push(make_top_entry(
-                Visibility::Internal,
-                TopEntryKind::Assumption(AssumptionEntry {
-                    vis: Some(Visibility::Internal),
-                    name: item,
-                    text: text.clone(),
-                    span: crate::diag::Span::default(),
-                }),
-            ));
-        }
-        (OpKind::Type, OpInlineBody::Type(rhs)) => {
-            ensure_top_level_add(&cf.file, &ns, &item, &fields, op_index, &canon)?;
-            cf.file.entries.push(make_top_entry(
-                Visibility::Internal,
-                TopEntryKind::Type(TypeDecl {
-                    name: item,
-                    rhs: rhs.clone(),
-                    description: None,
-                }),
-            ));
-        }
-        (OpKind::SpecFn, OpInlineBody::SpecFn { params, ret }) => {
-            ensure_top_level_add(&cf.file, &ns, &item, &fields, op_index, &canon)?;
-            cf.file.entries.push(make_top_entry(
-                Visibility::Internal,
-                TopEntryKind::SpecFn(SpecFnDecl {
-                    name: item,
-                    params: params.clone(),
-                    ret: ret.clone(),
-                    description: None,
-                }),
-            ));
-        }
-        (OpKind::Datastore, OpInlineBody::Attrs(attrs)) => {
-            ensure_top_level_add(&cf.file, &ns, &item, &fields, op_index, &canon)?;
-            cf.file.entries.push(make_top_entry(
-                Visibility::Internal,
-                TopEntryKind::Datastore(DatastoreDecl {
-                    name: item,
-                    kind: "relational".to_owned(),
-                    attrs: attrs.clone(),
-                    description: None,
-                }),
-            ));
-        }
-        (OpKind::Lock | OpKind::Obligation | OpKind::Source, OpInlineBody::Attrs(attrs)) => {
-            ensure_top_level_add(&cf.file, &ns, &item, &fields, op_index, &canon)?;
-            let decl = NamedAttrDecl {
+            let decl = NamedDecl {
                 name: item,
-                attrs: attrs.clone(),
-                description: None,
+                span: Span::default(),
             };
             let top_kind = match kind {
                 OpKind::Lock => TopEntryKind::Lock(decl),
                 OpKind::Obligation => TopEntryKind::Obligation(decl),
                 _ => TopEntryKind::Source(decl),
             };
-            cf.file
-                .entries
-                .push(make_top_entry(Visibility::Internal, top_kind));
-        }
-        (OpKind::Invariant, OpInlineBody::Invariant { by, scope, body }) => {
-            ensure_top_level_add(&cf.file, &ns, &item, &fields, op_index, &canon)?;
             cf.file.entries.push(make_top_entry(
-                Visibility::Internal,
-                TopEntryKind::Invariant(InvariantDecl {
+                macro_attrs.to_vec(),
+                bracket_attrs.to_vec(),
+                vis.cloned(),
+                top_kind,
+            ));
+        }
+        (OpKind::Datastore, body_opt) => {
+            ensure_top_level_add(&cf.file, &ns, &item, &fields, op_index, &canon)?;
+            let ds_kind = match body_opt {
+                Some(OpInlineBody::DatastoreKind(k)) => k.clone(),
+                None => "relational".to_owned(),
+                _ => {
+                    return Err(op_apply_err(
+                        op_index,
+                        &raw_target,
+                        "expected datastore kind (`: relational` or `: kv`)",
+                    ));
+                }
+            };
+            cf.file.entries.push(make_top_entry(
+                macro_attrs.to_vec(),
+                bracket_attrs.to_vec(),
+                vis.cloned(),
+                TopEntryKind::Datastore(DatastoreDecl {
                     name: item,
-                    by: by.clone(),
-                    scope: scope.clone(),
-                    description: None,
-                    body: body.clone(),
+                    kind: ds_kind,
+                    has_body: false,
+                    schemas: Vec::new(),
+                    trailing_comments: Vec::new(),
+                    span: Span::default(),
                 }),
             ));
         }
-        (OpKind::Counter, OpInlineBody::Counter { ty, init }) => {
+        (OpKind::Schema, None) => {
             if fields.len() != 1 {
                 return Err(op_apply_err(
                     op_index,
                     &raw_target,
-                    "`add counter` target must be `<machine>.<counter>`",
+                    "`add schema` target must be `<datastore>.<schema>`",
                 ));
             }
-            let ctr_name = &fields[0];
-            if let Some(machine) = find_machine_mut(&mut cf.file, &item) {
-                let MachineKind::Inline { members, .. } = &mut machine.kind else {
-                    return Err(op_apply_err(
-                        op_index,
-                        &canon,
-                        format!("cannot add counter to non-inline machine `{item}`"),
-                    ));
-                };
-                if members.iter().any(
-                    |m| matches!(m, MachineMember::GhostCounter { name, .. } if name == ctr_name),
-                ) {
-                    return Err(dup_err(
-                        op_index,
-                        canon,
-                        format!("counter `{ctr_name}` already exists on machine `{item}`"),
-                    ));
-                }
-                members.push(MachineMember::GhostCounter {
-                    name: ctr_name.clone(),
-                    ty: ty.clone(),
-                    init: init.clone(),
-                });
-            } else {
-                applied = false;
+            let schema_name = &fields[0];
+            let Some(ds) = find_datastore_mut(&mut cf.file, &item) else {
+                return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
+            };
+            if ds.schemas.iter().any(|s| &s.name == schema_name) {
+                return Err(dup_err(
+                    op_index,
+                    canon,
+                    format!("schema `{schema_name}` already exists in datastore `{item}`"),
+                ));
             }
+            ds.has_body = true;
+            ds.schemas.push(SchemaDecl {
+                comments: Vec::new(),
+                description: None,
+                bracket_attrs: bracket_attrs.to_vec(),
+                vis: vis.cloned(),
+                name: schema_name.clone(),
+                members: Vec::new(),
+                trailing_comments: Vec::new(),
+                span: Span::default(),
+            });
         }
-        (OpKind::Transition, OpInlineBody::Transition(tr)) => {
-            if !fields.is_empty() {
+        (OpKind::Column, Some(OpInlineBody::Column { ty, default })) => {
+            if fields.len() != 2 {
                 return Err(op_apply_err(
                     op_index,
                     &raw_target,
-                    "`add transition` target must be `<machine>` (no `.field` suffix)",
+                    "`add column` target must be `<datastore>.<schema>.<col>`",
                 ));
             }
-            if let Some(machine) = find_machine_mut(&mut cf.file, &item) {
-                let MachineKind::Inline { members, .. } = &mut machine.kind else {
+            let schema_name = &fields[0];
+            let col_name = &fields[1];
+            let Some(schema) = find_schema_mut(&mut cf.file, &item, schema_name) else {
+                return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
+            };
+            if schema
+                .members
+                .iter()
+                .any(|m| matches!(&m.kind, SchemaMemberKind::Column(c) if &c.name == col_name))
+            {
+                return Err(dup_err(
+                    op_index,
+                    canon,
+                    format!("column `{col_name}` already exists on schema `{item}.{schema_name}`"),
+                ));
+            }
+            schema.members.push(SchemaMember {
+                comments: Vec::new(),
+                description: None,
+                bracket_attrs: bracket_attrs.to_vec(),
+                kind: SchemaMemberKind::Column(ColumnDecl {
+                    name: col_name.clone(),
+                    ty: ty.clone(),
+                    default: default.clone(),
+                    span: Span::default(),
+                }),
+                span: Span::default(),
+            });
+        }
+        (OpKind::Struct, None) => {
+            ensure_top_level_add(&cf.file, &ns, &item, &fields, op_index, &canon)?;
+            cf.file.entries.push(make_top_entry(
+                macro_attrs.to_vec(),
+                bracket_attrs.to_vec(),
+                vis.cloned(),
+                TopEntryKind::Struct(StructDecl {
+                    name: item,
+                    fields: Vec::new(),
+                    trailing_comments: Vec::new(),
+                    span: Span::default(),
+                }),
+            ));
+        }
+        (OpKind::Field, Some(OpInlineBody::Field(ty))) => {
+            if fields.len() != 1 {
+                return Err(op_apply_err(
+                    op_index,
+                    &raw_target,
+                    "`add field` target must be `<struct>.<field>`",
+                ));
+            }
+            let field_name = &fields[0];
+            let Some(st) = cf.file.entries.iter_mut().find_map(|e| match &mut e.kind {
+                TopEntryKind::Struct(s) if s.name == item => Some(s),
+                _ => None,
+            }) else {
+                return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
+            };
+            if st.fields.iter().any(|f| &f.name == field_name) {
+                return Err(dup_err(
+                    op_index,
+                    canon,
+                    format!("field `{field_name}` already exists on struct `{item}`"),
+                ));
+            }
+            st.fields.push(FieldDecl {
+                comments: Vec::new(),
+                description: None,
+                name: field_name.clone(),
+                ty: ty.clone(),
+                span: Span::default(),
+            });
+        }
+        (OpKind::Relaxation, Some(OpInlineBody::Relaxation(text))) => {
+            ensure_top_level_add(&cf.file, &ns, &item, &fields, op_index, &canon)?;
+            let entry = RelaxationEntry {
+                comments: Vec::new(),
+                description: None,
+                vis: vis.cloned(),
+                name: item,
+                text: text.clone(),
+                span: Span::default(),
+            };
+            if let Some(rel) = cf.file.entries.iter_mut().find_map(|e| match &mut e.kind {
+                TopEntryKind::Relaxations(r) => Some(r),
+                _ => None,
+            }) {
+                rel.entries.push(entry);
+            } else {
+                cf.file.entries.push(make_top_entry(
+                    Vec::new(),
+                    Vec::new(),
+                    None,
+                    TopEntryKind::Relaxations(RelaxationsDecl {
+                        entries: vec![entry],
+                        trailing_comments: Vec::new(),
+                        span: Span::default(),
+                    }),
+                ));
+            }
+        }
+        (OpKind::Type, Some(OpInlineBody::Type(rhs))) => {
+            ensure_top_level_add(&cf.file, &ns, &item, &fields, op_index, &canon)?;
+            cf.file.entries.push(make_top_entry(
+                macro_attrs.to_vec(),
+                bracket_attrs.to_vec(),
+                vis.cloned(),
+                TopEntryKind::Type(TypeDecl {
+                    name: item,
+                    rhs: rhs.clone(),
+                    span: Span::default(),
+                }),
+            ));
+        }
+        (OpKind::ExternFn, Some(OpInlineBody::ExternFn { params, ret })) => {
+            ensure_top_level_add(&cf.file, &ns, &item, &fields, op_index, &canon)?;
+            cf.file.entries.push(make_top_entry(
+                macro_attrs.to_vec(),
+                bracket_attrs.to_vec(),
+                vis.cloned(),
+                TopEntryKind::ExternFn(ExternFnDecl {
+                    name: item,
+                    params: params.clone(),
+                    ret: ret.clone(),
+                    span: Span::default(),
+                }),
+            ));
+        }
+        (OpKind::Invariant, Some(OpInlineBody::Invariant(inv_body))) => {
+            ensure_top_level_add(&cf.file, &ns, &item, &fields, op_index, &canon)?;
+            cf.file.entries.push(make_top_entry(
+                macro_attrs.to_vec(),
+                bracket_attrs.to_vec(),
+                vis.cloned(),
+                TopEntryKind::Invariant(InvariantDecl {
+                    name: item,
+                    body_comments: Vec::new(),
+                    body: inv_body.clone(),
+                    trailing_comments: Vec::new(),
+                    span: Span::default(),
+                }),
+            ));
+        }
+        (OpKind::Component, None) => {
+            ensure_top_level_add(&cf.file, &ns, &item, &fields, op_index, &canon)?;
+            cf.file.entries.push(make_top_entry(
+                macro_attrs.to_vec(),
+                bracket_attrs.to_vec(),
+                vis.cloned(),
+                TopEntryKind::Component(ComponentDecl {
+                    name: item,
+                    members: Vec::new(),
+                    trailing_comments: Vec::new(),
+                    span: Span::default(),
+                }),
+            ));
+        }
+        (OpKind::Machine, body_opt) => {
+            let tail = match body_opt {
+                Some(OpInlineBody::MachinePattern(pat)) => MachineTail::Pattern(pat.clone()),
+                None => MachineTail::Inline {
+                    members: Vec::new(),
+                    trailing_comments: Vec::new(),
+                },
+                _ => {
                     return Err(op_apply_err(
                         op_index,
-                        &canon,
-                        format!("cannot add transition to non-inline machine `{item}`"),
+                        &raw_target,
+                        "invalid inline body for `add machine`",
                     ));
+                }
+            };
+            if fields.is_empty() {
+                ensure_top_level_add(&cf.file, &ns, &item, &fields, op_index, &canon)?;
+                cf.file.entries.push(make_top_entry(
+                    macro_attrs.to_vec(),
+                    bracket_attrs.to_vec(),
+                    vis.cloned(),
+                    TopEntryKind::Machine(MachineDecl {
+                        name: item,
+                        tail,
+                        span: Span::default(),
+                    }),
+                ));
+            } else if fields.len() == 1 {
+                let mc_name = &fields[0];
+                let Some(comp) = find_comp_mut(&mut cf.file, &item) else {
+                    return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
                 };
-                if let Some(tr_name) = &tr.name
-                    && members.iter().any(|m| {
-                        matches!(m, MachineMember::Transition(existing) if existing.name.as_deref() == Some(tr_name.as_str()))
-                    })
-                {
+                if component_has_member(comp, mc_name) {
                     return Err(dup_err(
                         op_index,
                         canon,
-                        format!("transition `{tr_name}` already exists on machine `{item}`"),
+                        format!("member `{mc_name}` already exists on component `{item}`"),
                     ));
                 }
-                members.push(MachineMember::Transition(tr.clone()));
+                comp.members.push(CompMember {
+                    comments: Vec::new(),
+                    description: None,
+                    macro_attrs: macro_attrs.to_vec(),
+                    bracket_attrs: bracket_attrs.to_vec(),
+                    vis: vis.cloned(),
+                    kind: CompMemberKind::Machine(MachineDecl {
+                        name: mc_name.clone(),
+                        tail,
+                        span: Span::default(),
+                    }),
+                    span: Span::default(),
+                });
             } else {
-                applied = false;
+                return Err(op_apply_err(
+                    op_index,
+                    &raw_target,
+                    "`add machine` target must be `<Machine>` or `<comp>.<Machine>`",
+                ));
             }
         }
-        (OpKind::Port, OpInlineBody::Port(tail)) => {
+        (OpKind::Counter, Some(OpInlineBody::Counter { ty, init })) => {
+            let (comp_opt, mc_name, ctr_name) = match fields.as_slice() {
+                [ctr] => (None, item.as_str(), ctr.as_str()),
+                [mc, ctr] => (Some(item.as_str()), mc.as_str(), ctr.as_str()),
+                _ => {
+                    return Err(op_apply_err(
+                        op_index,
+                        &raw_target,
+                        "`add counter` target must be `<Machine>.<counter>` or `<comp>.<Machine>.<counter>`",
+                    ));
+                }
+            };
+            let Some((_, _, machine)) = find_machine_mut(&mut cf.file, comp_opt, mc_name) else {
+                return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
+            };
+            let MachineTail::Inline { members, .. } = &mut machine.tail else {
+                return Err(op_apply_err(
+                    op_index,
+                    &canon,
+                    format!("cannot add counter to non-inline machine `{mc_name}`"),
+                ));
+            };
+            if members
+                .iter()
+                .any(|m| matches!(m, MachineMember::Counter(c) if c.name == ctr_name))
+            {
+                return Err(dup_err(
+                    op_index,
+                    canon,
+                    format!("counter `{ctr_name}` already exists on machine `{mc_name}`"),
+                ));
+            }
+            members.push(MachineMember::Counter(CounterDecl {
+                comments: Vec::new(),
+                description: None,
+                name: ctr_name.to_owned(),
+                ty: ty.clone(),
+                init: init.clone(),
+                span: Span::default(),
+            }));
+        }
+        (OpKind::Transition, Some(OpInlineBody::Transition(tr))) => {
+            let (comp_opt, mc_name) = match fields.as_slice() {
+                [] => (None, item.as_str()),
+                [mc] => (Some(item.as_str()), mc.as_str()),
+                _ => {
+                    return Err(op_apply_err(
+                        op_index,
+                        &raw_target,
+                        "`add transition` target must be `<Machine>` or `<comp>.<Machine>`",
+                    ));
+                }
+            };
+            let Some((_, _, machine)) = find_machine_mut(&mut cf.file, comp_opt, mc_name) else {
+                return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
+            };
+            let MachineTail::Inline { members, .. } = &mut machine.tail else {
+                return Err(op_apply_err(
+                    op_index,
+                    &canon,
+                    format!("cannot add transition to non-inline machine `{mc_name}`"),
+                ));
+            };
+            if let Some(tr_name) = &tr.name
+                && members.iter().any(|m| {
+                    matches!(
+                        m,
+                        MachineMember::Transition(existing)
+                            if existing.name.as_deref() == Some(tr_name.as_str())
+                    )
+                })
+            {
+                return Err(dup_err(
+                    op_index,
+                    canon,
+                    format!("transition `{tr_name}` already exists on machine `{mc_name}`"),
+                ));
+            }
+            let mut rule = (**tr).clone();
+            rule.bracket_attrs = bracket_attrs.to_vec();
+            members.push(MachineMember::Transition(rule));
+        }
+        (OpKind::Port, Some(OpInlineBody::Port { params, body })) => {
             if fields.len() != 1 {
                 return Err(op_apply_err(
                     op_index,
@@ -355,30 +560,54 @@ pub(super) fn apply_add(
                 ));
             }
             let port_name = &fields[0];
-            if let Some(comp) = find_comp_mut(&mut cf.file, &item) {
-                if component_has_member(comp, port_name) {
-                    return Err(dup_err(
-                        op_index,
-                        canon,
-                        format!("member `{port_name}` already exists on component `{item}`"),
-                    ));
-                }
-                comp.members.push(CompMember {
-                    comments: Vec::new(),
-                    attrs: Vec::new(),
-                    vis: Some(Visibility::Internal),
-                    kind: CompMemberKind::Port(PortDecl {
-                        compensation: false,
-                        name: port_name.clone(),
-                        tail: tail.clone(),
-                    }),
-                    span: crate::diag::Span::default(),
-                });
-            } else {
-                applied = false;
+            let Some(comp) = find_comp_mut(&mut cf.file, &item) else {
+                return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
+            };
+            if component_has_member(comp, port_name) {
+                return Err(dup_err(
+                    op_index,
+                    canon,
+                    format!("member `{port_name}` already exists on component `{item}`"),
+                ));
             }
+            comp.members.push(CompMember {
+                comments: Vec::new(),
+                description: None,
+                macro_attrs: macro_attrs.to_vec(),
+                bracket_attrs: bracket_attrs.to_vec(),
+                vis: vis.cloned(),
+                kind: CompMemberKind::Port(Box::new(PortDecl {
+                    name: port_name.clone(),
+                    params: params.clone(),
+                    body: body.as_deref().cloned(),
+                    span: Span::default(),
+                })),
+                span: Span::default(),
+            });
         }
-        (OpKind::Step, OpInlineBody::Step(tail)) => {
+        (OpKind::Flow, Some(OpInlineBody::FlowFor(target_port))) => {
+            ensure_top_level_add(&cf.file, &ns, &item, &fields, op_index, &canon)?;
+            cf.file.entries.push(make_top_entry(
+                macro_attrs.to_vec(),
+                bracket_attrs.to_vec(),
+                vis.cloned(),
+                TopEntryKind::Flow(Box::new(FlowDecl {
+                    name: item,
+                    target: target_port.clone(),
+                    concurrency: None,
+                    steps: Some(StepBlock {
+                        comments: Vec::new(),
+                        items: Vec::new(),
+                        trailing_comments: Vec::new(),
+                        span: Span::default(),
+                    }),
+                    compensate: None,
+                    trailing_comments: Vec::new(),
+                    span: Span::default(),
+                })),
+            ));
+        }
+        (OpKind::Step, Some(OpInlineBody::Step(step))) => {
             if fields.len() != 1 {
                 return Err(op_apply_err(
                     op_index,
@@ -387,37 +616,66 @@ pub(super) fn apply_add(
                 ));
             }
             let step_name = &fields[0];
-            if let Some(flow) = find_flow_mut(&mut cf.file, &item) {
-                if flow_has_step(flow, step_name) {
-                    return Err(dup_err(
-                        op_index,
-                        canon,
-                        format!("step `{step_name}` already exists on flow `{item}`"),
-                    ));
-                }
-                let new_step = StepDecl {
-                    comments: Vec::new(),
-                    name: step_name.clone(),
-                    tail: tail.clone(),
-                };
-                match &mut flow.body {
-                    FlowBody::Explicit(items) => {
-                        let insert_at = items
-                            .iter()
-                            .position(|it| it.is_compensate)
-                            .unwrap_or(items.len());
-                        items.insert(
-                            insert_at,
-                            crate::syntax::ast::ExplicitFlowItem {
-                                is_compensate: false,
-                                step: new_step,
-                            },
-                        );
-                    }
-                    FlowBody::Sectioned { steps, .. } => steps.push(new_step),
-                }
-            } else {
-                applied = false;
+            let Some(flow) = find_flow_mut(&mut cf.file, &item) else {
+                return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
+            };
+            if flow_has_step_or_block(flow, step_name) {
+                return Err(dup_err(
+                    op_index,
+                    canon,
+                    format!("step/block `{step_name}` already exists on flow `{item}`"),
+                ));
+            }
+            let mut new_step = (**step).clone();
+            new_step.name.clone_from(step_name);
+            let steps = flow.steps.get_or_insert_with(|| StepBlock {
+                comments: Vec::new(),
+                items: Vec::new(),
+                trailing_comments: Vec::new(),
+                span: Span::default(),
+            });
+            steps.items.push(FlowStepItem::Step(new_step));
+        }
+        (
+            OpKind::Transaction | OpKind::LockScope,
+            Some(OpInlineBody::ScopedWrap { resource, step_ids }),
+        ) => {
+            if fields.len() != 1 {
+                return Err(op_apply_err(
+                    op_index,
+                    &raw_target,
+                    "`add transaction` / `add lock_scope` target must be `<flow>.<block_id>`",
+                ));
+            }
+            let block_id = &fields[0];
+            let Some(flow) = find_flow_mut(&mut cf.file, &item) else {
+                return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
+            };
+            if flow_has_step_or_block(flow, block_id) {
+                return Err(dup_err(
+                    op_index,
+                    canon,
+                    format!("step/block `{block_id}` already exists on flow `{item}`"),
+                ));
+            }
+            if step_ids.is_empty() {
+                return Err(op_apply_err(
+                    op_index,
+                    &canon,
+                    "scoped block wrap requires at least one step/block ID",
+                ));
+            }
+            let is_tx = kind == OpKind::Transaction;
+            let wrapped = wrap_contiguous_items(flow, is_tx, block_id, resource, step_ids);
+            if !wrapped {
+                return Err(op_apply_err(
+                    op_index,
+                    &canon,
+                    format!(
+                        "step/block IDs [{}] must match a contiguous sibling sequence in flow `{item}`",
+                        step_ids.join(", ")
+                    ),
+                ));
             }
         }
         _ => {
@@ -429,13 +687,10 @@ pub(super) fn apply_add(
         }
     }
 
-    if !applied {
-        return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
-    }
     Ok((ns, canon))
 }
 
-pub(super) fn ensure_top_level_add(
+fn ensure_top_level_add(
     file: &File,
     ns: &str,
     item: &str,
@@ -466,175 +721,4 @@ pub(super) fn component_has_member(comp: &ComponentDecl, name: &str) -> bool {
         CompMemberKind::Machine(mc) => mc.name == name,
         CompMemberKind::Macro(mac) => mac.name == name,
     })
-}
-
-pub(super) fn flow_has_step(flow: &FlowDecl, name: &str) -> bool {
-    match &flow.body {
-        FlowBody::Explicit(items) => items.iter().any(|it| it.step.name == name),
-        FlowBody::Sectioned { steps, compensate } => {
-            steps.iter().any(|s| s.name == name)
-                || matches!(
-                    compensate,
-                    Some(CompensateSection::Steps(cs)) if cs.iter().any(|s| s.name == name)
-                )
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-pub(super) fn apply_add_like(
-    catalog: &mut Catalog,
-    default_ns: Option<&str>,
-    op_index: usize,
-    kind: OpKind,
-    ns: &str,
-    item: &str,
-    fields: &[String],
-    like_ref: &Ref,
-) -> Result<(String, String), PatchError> {
-    let like_str = format_ref(like_ref);
-    let canon = canonical_target(ns, item, fields);
-    let Some((src_ns, src_item, src_fields)) =
-        resolve_target_ns_and_local(catalog, default_ns, like_ref, true)
-    else {
-        return Err(unknown_id_err(catalog, default_ns, op_index, &like_str));
-    };
-
-    match kind {
-        OpKind::Flow => {
-            if !fields.is_empty() {
-                return Err(op_apply_err(
-                    op_index,
-                    &canon,
-                    "`add flow ... like` target must be a top-level flow name",
-                ));
-            }
-            if !src_fields.is_empty() {
-                return Err(op_apply_err(
-                    op_index,
-                    &like_str,
-                    "`add flow ... like` source must be a top-level flow name",
-                ));
-            }
-            if catalog
-                .files
-                .get(ns)
-                .is_some_and(|cf| file_has_top_level_name(&cf.file, item))
-            {
-                return Err(dup_err(
-                    op_index,
-                    canon,
-                    format!("top-level item `{item}` already exists in `{ns}`"),
-                ));
-            }
-            let (cloned_vis, cloned_flow) = catalog
-                .files
-                .get(&src_ns)
-                .and_then(|cf| {
-                    cf.file.entries.iter().find_map(|e| match &e.kind {
-                        TopEntryKind::Flow(f) if f.name == src_item => {
-                            Some((e.vis.clone().unwrap_or(Visibility::Internal), f.clone()))
-                        }
-                        _ => None,
-                    })
-                })
-                .ok_or_else(|| unknown_id_err(catalog, default_ns, op_index, &like_str))?;
-            if src_ns != ns && !crate::query::is_visible_to(&cloned_vis, &src_ns, ns) {
-                return Err(unknown_id_err(catalog, default_ns, op_index, &like_str));
-            }
-            let mut new_flow = cloned_flow;
-            item.clone_into(&mut new_flow.name);
-            let Some(cf) = catalog.files.get_mut(ns) else {
-                return Err(unknown_id_err(catalog, default_ns, op_index, &canon));
-            };
-            cf.file.entries.push(make_top_entry(
-                Visibility::Internal,
-                TopEntryKind::Flow(new_flow),
-            ));
-        }
-        OpKind::Port => {
-            if fields.len() != 1 {
-                return Err(op_apply_err(
-                    op_index,
-                    &canon,
-                    "`add port ... like` target must be `<component>.<port>`",
-                ));
-            }
-            if src_fields.len() != 1 {
-                return Err(op_apply_err(
-                    op_index,
-                    &like_str,
-                    "`add port ... like` source must be `<component>.<port>`",
-                ));
-            }
-            let new_port_name = &fields[0];
-            let src_port_name = &src_fields[0];
-            let (src_comp_vis, cloned_member) = catalog
-                .files
-                .get(&src_ns)
-                .and_then(|cf| {
-                    cf.file.entries.iter().find_map(|e| match &e.kind {
-                        TopEntryKind::Component(c) if c.name == src_item => c
-                            .members
-                            .iter()
-                            .find(|m| {
-                                matches!(&m.kind, CompMemberKind::Port(p) if &p.name == src_port_name)
-                            })
-                            .map(|m| {
-                                (
-                                    e.vis.clone().unwrap_or(Visibility::Internal),
-                                    m.clone(),
-                                )
-                            }),
-                        _ => None,
-                    })
-                })
-                .ok_or_else(|| unknown_id_err(catalog, default_ns, op_index, &like_str))?;
-            if src_ns != ns {
-                let resolved = resolve_catalog(catalog);
-                if !crate::query::is_visible_to(&src_comp_vis, &src_ns, ns)
-                    || !check_foreign_member_visible(
-                        catalog,
-                        &resolved,
-                        &src_ns,
-                        &src_item,
-                        Some(src_port_name.as_str()),
-                        ns,
-                    )
-                {
-                    return Err(unknown_id_err(catalog, default_ns, op_index, &like_str));
-                }
-            }
-            let mut new_member = cloned_member;
-            if let CompMemberKind::Port(p) = &mut new_member.kind {
-                p.name.clone_from(new_port_name);
-            }
-            let Some(comp) = catalog
-                .files
-                .get_mut(ns)
-                .and_then(|cf| find_comp_mut(&mut cf.file, item))
-            else {
-                return Err(unknown_id_err(catalog, default_ns, op_index, item));
-            };
-            if component_has_member(comp, new_port_name) {
-                return Err(dup_err(
-                    op_index,
-                    canon,
-                    format!("member `{new_port_name}` already exists on component `{item}`"),
-                ));
-            }
-            comp.members.push(new_member);
-        }
-        _ => {
-            return Err(op_apply_err(
-                op_index,
-                &canon,
-                format!(
-                    "`like` cloning is currently supported for `flow` and `port` (got `{kind:?}`)"
-                ),
-            ));
-        }
-    }
-
-    Ok((ns.to_owned(), canon))
 }

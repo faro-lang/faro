@@ -1,125 +1,131 @@
-faro 0.1
+faro 0.2
+
+/// Edge telemetry ingestion gateway with ambiguous-by-default KV and async_deps loop.
 namespace App::Pipeline::Ingestion
-description "Edge telemetry ingestion gateway with ambiguous-by-default KV and async_deps loop."
 
-import App::Pipeline::Events as Events
+import App::Pipeline::Events
 
-internal datastore admission_kv: kv(
-  consistency: strong(assumes: A_kv_strong),
-  commit_outcome: unknown_on_err
-) {
-  description "Per-shard admission KV store using default unknown_on_err commit semantics (03 Dec 2)."
-}
-
-assumptions {
-  internal A_gateway_no_crash:
+relaxations {
+  gateway_no_crash:
     "Stateless ingestion gateway completes publish turn unless KvUnavailable or BrokerUnavailable."
-  internal A_kv_strong:
+  kv_strong:
     "admission_kv serializes per-shard throttle reads and writes with strong consistency."
 }
 
-internal schema shard_admission @ admission_kv (owner: rate_gate, partition: shard_id) {
-  description "Tracks whether an ingestion shard is Open or Throttled by worker feedback."
-  shard_id: Int(0..63) @pk
-  mode: Enum['Open', 'Throttled']
-  cooldown_ms: Int(0..30_000) = 0
-}
-
-internal component rate_gate modifies [shard_admission] {
-  description "Evaluates and updates per-shard backpressure cooldown windows."
-
-  internal machine ShardGateLifecycle(
-    partition: shard_id,
-    stored_in: shard_admission.mode,
-    absent: 'Open',
-    initial: 'Open'
-  ) {
-    t_open_ok: 'Open' -> 'Open' via checkShardOpen
-    t_throttled_reject: 'Throttled' -> 'Throttled' via err checkShardOpen#'ShardThrottled'
-    t_apply_cooldown: ['Open', 'Throttled'] -> 'Throttled' via applyCooldown
-    t_kv_ambig: ['Open', 'Throttled'] ~> [not_applied, applied] via env applyCooldown#'KvUnavailable'
-  }
-
-  internal port checkShardOpen(shard_id: Int(0..63)) -> Unit
-    fails ['ShardThrottled']
-    env ['KvUnavailable']
-    effects [reads(shard_admission)]
-    atomic single_writer(shard_admission)
-  {
-    description "Rejects incoming frames with ShardThrottled while worker cooldown is active."
-  }
-
-  internal port applyCooldown(shard_id: Int(0..63), cooldown_ms: Int(100..30_000)) -> Unit
-    env ['KvUnavailable']
-    effects [writes(shard_admission)]
-    atomic single_writer(shard_admission)
-    idempotent(key: [shard_id])
-  {
-    description "Idempotently marks shard Throttled even under unknown_on_err KV timeouts."
+[consistency: strong(relaxed_by: kv_strong), commit_outcome: unknown_on_err]
+datastore admission_kv: kv {
+  [writable_by_components: [rate_gate]]
+  schema shard_admission {
+    [pk] shard_id: Int(0..63)
+    mode: Enum['Open', 'Throttled']
+    cooldown_ms: Int(0..30_000) = 0
   }
 }
 
-pub component ingestion_gateway deps [rate_gate, Events::RawTelemetry] async_deps [Events::BackpressureSignal] {
-  description "Publishes device frames to RawTelemetry and handles recurring BackpressureSignal."
-
-  pub port ingestDeviceFrame(frame: Events::RawTelemetry::Payload) -> Unit
-    fails ['ShardThrottled']
-    env ['KvUnavailable', 'BrokerUnavailable']
-    atomic none
-  {
-    description "Admits a validated sensor frame and publishes it onto Events::RawTelemetry."
-    requires: in.frame.sample_count >= 1
-    assumes: [Events::A_broker_durable, Events::A_dlq_durable, Events::A_broker_fairness]
+component rate_gate {
+  [per: admission_kv.shard_admission.shard_id, stored_in: admission_kv.shard_admission.mode, absent: 'Open']
+  machine ShardGateLifecycle {
+    t_open_ok: 'Open' -> 'Open' on checkShardOpen
+    t_throttled_reject: 'Throttled' -> 'Throttled' on checkShardOpen.logic_err('ShardThrottled')
+    t_apply_cooldown: ['Open', 'Throttled'] -> 'Throttled' on applyCooldown
+    t_kv_ambig: ['Open', 'Throttled'] -> uncertain[not_applied, applied] on applyCooldown.env_err('KvUnavailable')
   }
 
-  pub port onBackpressureSignal(signal: Events::BackpressureSignal::Payload) -> Unit
-    env ['KvUnavailable']
-    atomic none
-  {
-    description "Recurring source-triggered handler updating shard cooldown without sync cycle."
-    assumes: [Events::A_broker_fairness]
+  [reads: [admission_kv.shard_admission], atomic: single_writer(admission_kv.shard_admission)]
+  port checkShardOpen(shard_id: Int(0..63)) {
+    returns {
+      ok: void,
+      logic_err: ['ShardThrottled'],
+      env_err: ['KvUnavailable'],
+    }
+  }
+
+  [
+    writes: [admission_kv.shard_admission],
+    atomic: single_writer(admission_kv.shard_admission),
+    idempotent_by: [shard_id],
+  ]
+  port applyCooldown(shard_id: Int(0..63), cooldown_ms: Int(100..30_000)) {
+    returns {
+      ok: void,
+      env_err: ['KvUnavailable'],
+    }
   }
 }
 
-pub source backpressure_dispatch(
+[deps: [rate_gate, Events::RawTelemetry], async_deps: [Events::BackpressureSignal]]
+pub component ingestion_gateway {
+  [relaxed_by: [Events::broker_durable, Events::dlq_durable, Events::broker_fairness]]
+  pub port ingestDeviceFrame(frame: Events::RawTelemetry::Payload) {
+    requires: input.frame.sample_count >= 1
+    returns {
+      ok: void,
+      logic_err: ['ShardThrottled'],
+      env_err: ['KvUnavailable', 'BrokerUnavailable'],
+    }
+  }
+
+  [relaxed_by: [Events::broker_fairness]]
+  pub port onBackpressureSignal(signal: Events::BackpressureSignal::Payload) {
+    returns {
+      ok: void,
+      env_err: ['KvUnavailable'],
+    }
+  }
+}
+
+[
   invokes: ingestion_gateway.onBackpressureSignal,
-  slots: Events::BackpressureSignal::Lifecycle,
+  slots: Events::BackpressureSignal.Lifecycle,
   dispatch: Events::BackpressureSignal.consume,
-  partition: shard_id,
+  per: Events::BackpressureSignal::Payload.shard_id,
   max_events: 2,
   max_duplicates: 0,
   ordering: unordered,
   recurring: true,
-  assumes: [Events::A_broker_fairness]
-) {
-  description "Environment-driven recurring dispatcher delivering BackpressureSignal bag items."
-}
+  relaxed_by: [Events::broker_fairness],
+]
+pub source backpressure_dispatch
 
-flow ingest_frame_flow: exemplary for ingestion_gateway.ingestDeviceFrame {
-  description "Checks shard admission state before publishing telemetry onto RawTelemetry."
-  concurrency(
-    partition_key: event_id,
+flow ingest_frame_flow for ingestion_gateway.ingestDeviceFrame {
+  concurrency {
+    per: input.frame.event_id,
     conflicts: [ingest_frame_flow],
     max_actors: 2,
-    crash_model: none(assumes: A_gateway_no_crash),
-    assumes: * + [Events::A_broker_durable, Events::A_dlq_durable, Events::A_broker_fairness]
-  )
+    crash_model: none(relaxed_by: gateway_no_crash),
+  }
+
   steps {
-    s1_check_gate: rate_gate.checkShardOpen(shard_id: req.frame.shard_id) ?fail['ShardThrottled'] ?env['KvUnavailable']
-    s2_publish_bus: Events::RawTelemetry.publish(msg: req.frame) -> ok() ?env['BrokerUnavailable']
+    s1_check_gate: rate_gate.checkShardOpen(shard_id: input.frame.shard_id)
+      catch {
+        'ShardThrottled' => rethrow
+        'KvUnavailable' => rethrow
+      }
+
+    s2_publish_bus: Events::RawTelemetry.publish(msg: input.frame)
+      catch {
+        'BrokerUnavailable' => rethrow
+      }
+      return ok()
   }
 }
 
-flow apply_backpressure_flow: exemplary for ingestion_gateway.onBackpressureSignal {
-  description "Applies advisory worker backpressure cooldown delivered by backpressure_dispatch."
-  concurrency(
-    partition_key: shard_id,
+flow apply_backpressure_flow for ingestion_gateway.onBackpressureSignal {
+  concurrency {
+    per: input.signal.shard_id,
     conflicts: [apply_backpressure_flow],
     max_actors: 1,
-    crash_model: none(assumes: A_gateway_no_crash),
-    assumes: * + [Events::A_broker_fairness]
-  )
+    crash_model: none(relaxed_by: gateway_no_crash),
+  }
+
   steps {
-    s1_set_cooldown: rate_gate.applyCooldown(shard_id: req.signal.shard_id, cooldown_ms: req.signal.cooldown_ms) -> ok() ?env['KvUnavailable']
+    s1_set_cooldown: rate_gate.applyCooldown(
+      shard_id: input.signal.shard_id,
+      cooldown_ms: input.signal.cooldown_ms,
+    )
+      catch {
+        'KvUnavailable' => rethrow
+      }
+      return ok()
   }
 }

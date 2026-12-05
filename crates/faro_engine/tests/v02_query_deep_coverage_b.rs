@@ -10,28 +10,26 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use faro_syntax::diag::SourceMap;
 
-use faro_syntax::v02::ast::{Path as AstPath, Visibility};
+use faro_syntax::syntax::ast::{Path as AstPath, Visibility};
 
-use faro_engine::v02::catalog::Catalog;
-use faro_engine::v02::catalog::overlay::normalize_existing_ancestor;
-use faro_engine::v02::ide::IdeWorkspace;
-use faro_engine::v02::query::guide::EXAMPLE_FARO_SOURCE;
-use faro_engine::v02::query::packet::{
-    PacketFormat, PacketRequest, run_packet, run_packet_catalog,
-};
-use faro_engine::v02::query::pool::{PoolConfig, WorkbenchPool};
-use faro_engine::v02::query::propose::{
+use faro_engine::catalog::Catalog;
+use faro_engine::catalog::overlay::normalize_existing_ancestor;
+use faro_engine::ide::IdeWorkspace;
+use faro_engine::query::guide::EXAMPLE_FARO_SOURCE;
+use faro_engine::query::packet::{PacketFormat, PacketRequest, run_packet, run_packet_catalog};
+use faro_engine::query::pool::{PoolConfig, WorkbenchPool};
+use faro_engine::query::propose::{
     ApproveOptions, ProposalEvidence, ProposalRecord, ProposalStatus, ProposeRequest,
     approve_proposal, reject_proposal, run_propose, show_proposal,
 };
-use faro_engine::v02::query::render::{
+use faro_engine::query::render::{
     RenderFormat, RenderLens, RenderRequest, render_catalog, render_proposal,
 };
-use faro_engine::v02::query::scoped::{
+use faro_engine::query::scoped::{
     ScopedSymbolHit, all_viewers_visible, is_visible_to, narrower_vis, resolve_in_ns_scoped,
 };
-use faro_engine::v02::query::slice::{SliceInclude, SliceRequest, SliceView};
-use faro_engine::v02::query::{OutputFormat, WorkbenchSession};
+use faro_engine::query::slice::{SliceInclude, SliceRequest, SliceView};
+use faro_engine::query::{OutputFormat, WorkbenchSession};
 
 static TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -159,8 +157,8 @@ fn scoped_visibility_reexports_slice_and_empty_component_packets() {
         ],
     );
     assert!(cat.diagnostics.is_empty(), "{:?}", cat.diagnostics);
-    let expanded = faro_engine::v02::expand_catalog(&cat);
-    let resolved = faro_engine::v02::check::e0_resolve::resolve_catalog(&expanded.catalog);
+    let expanded = faro_engine::expand_catalog(&cat);
+    let resolved = faro_engine::check::e0_resolve::resolve_catalog(&expanded.catalog);
 
     // Direct `scoped` unit checks: `pub(parent)`, `pub(in Path)`, `narrower_vis`, `all_viewers_visible`,
     // `resolve_in_ns_scoped` across multi-hop aliases, macro child, inaccessible, unbound.
@@ -378,10 +376,10 @@ fn propose_force_tampered_errors_and_render_cycles_and_trusted_contracts() {
     );
 
     // Stage P-0001 with genuine `what_if` evidence + violating op, then approve with `force: true`!
-    let wi = session.what_if(&faro_engine::v02::query::what_if::WhatIfRequest {
+    let wi = session.what_if(&faro_engine::query::what_if::WhatIfRequest {
         default_ns: Some("App::Billing".to_owned()),
         shared: ops.clone(),
-        depth: faro_engine::v02::query::what_if::WhatIfDepth::Prove,
+        depth: faro_engine::query::what_if::WhatIfDepth::Prove,
         ..Default::default()
     });
     let p1 = run_propose(
@@ -637,7 +635,7 @@ fn overlay_pool_and_ide_visibility_and_diagnostics_edges() {
         ),
         (
             "faro 0.2\nnamespace External::Caller\nuse std::patterns::",
-            "stutter_on_err",
+            "two_phase_lease",
         ),
         (
             "faro 0.2\nnamespace External::Caller\nimport App::Org::Leaf::{",

@@ -1,38 +1,41 @@
-//! Built-in deterministic library expanders (`std::props`, `std::patterns`, `std::bus::message!`,
-//! `std::http::webhook!`) with `OriginSpan` provenance and `M1`–`M6` post-expansion validation.
+//! Built-in deterministic `.faro` v0.2 library expanders (`std::*`).
+//!
+//! Lowers `std::props`, `std::patterns`, `std::bus::message`, and `std::http::webhook` with
+//! generic `@Path` / `OriginSpan` provenance and forward-compatible user-namespace `use` hooks.
 
-mod file;
-mod macro_validate;
-mod macros;
-mod patterns;
+pub mod file;
+pub mod macro_validate;
+pub mod macros;
+pub mod macros_bus;
+pub mod patterns;
+pub mod port_attrs;
 
 use std::collections::BTreeMap;
 
+use faro_syntax::diag::{Diagnostic, Span};
+use faro_syntax::syntax::ast::{Path, TopEntryKind};
+
 use crate::catalog::{Catalog, CatalogFile};
-use crate::diag::{Diagnostic, Span};
-use crate::syntax::ast::{Path, TopEntryKind};
-
 use file::FileExpander;
-pub use macro_validate::validate_m1_assumptions;
 
-/// Allowed attribute keys for `std::bus::message!` (`01` §6.2 `LibrarySignature`).
+/// Allowed attribute keys for `std::bus::message` (`03` §7.1).
 pub const BUS_MESSAGE_ATTRS: &[&str] = &[
     "delivery",
     "ordering",
     "max_attempts",
     "dlq",
-    "partition",
+    "per",
     "terminal",
-    "assumes",
+    "relaxed_by",
 ];
 
-/// Allowed attribute keys for `std::http::webhook!` (`01` §6.2, `02` §4.3 `LibrarySignature`).
+/// Allowed attribute keys for `std::http::webhook` (`03` §7.1).
 pub const HTTP_WEBHOOK_ATTRS: &[&str] = &[
     "signature",
     "replay_window_ms",
     "dedup_key",
-    "partition",
-    "assumes",
+    "per",
+    "relaxed_by",
 ];
 
 /// Expected value shape for a macro header attribute in a [`LibrarySignature`].
@@ -49,54 +52,51 @@ pub enum LibraryAttrKind {
     },
     /// Boolean literal (`true` | `false`).
     Bool,
-    /// Single-segment untagged field/word reference (e.g. `payload.id`, `order_id`).
+    /// Field path reference (e.g. `payload.order_id`, `global`, `db.s.col`).
     FieldRef,
     /// Single catalog symbol path reference (e.g. `dlq: TelemetryDlq`).
     SymbolRef,
-    /// Path or list of catalog symbol path references (e.g. `assumes: [A_1, A_2]`).
+    /// Path or list of catalog symbol path references (e.g. `relaxed_by: [a, b]`).
     SymbolRefList,
 }
 
 /// Expected kind for a macro `{ ... }` body item in a [`LibrarySignature`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryBodyKind {
-    /// `description "..."` (`MacroBodyItem::Description`).
-    Description,
-    /// `name: TypeExpr` (`MacroBodyItem::Field`).
+    /// `name: TypeExpr` (`MacroBodyKind::Field`).
     TypeField,
 }
 
 /// Static descriptor for one macro header attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LibraryParamSpec {
-    /// Attribute key name in macro header position (e.g. `"signature"`, `"assumes"`).
+    /// Attribute key name in macro header position.
     pub name: &'static str,
     /// Expected AST value shape for this attribute.
     pub kind: LibraryAttrKind,
     /// Whether omitting this attribute emits a diagnostic (`missing_code`).
     pub required: bool,
-    /// Diagnostic code emitted when a required attribute is omitted (or when a
-    /// `SymbolRefList` carrying `"E_LIB_HIDDEN_ASSUMPTION"` is empty).
+    /// Diagnostic code emitted when a required attribute is omitted or empty.
     pub missing_code: &'static str,
 }
 
 /// Static descriptor for one macro `{ ... }` body field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LibraryBodyFieldSpec {
-    /// Body item name (e.g. `"description"`, `"payload"`).
+    /// Body field name (e.g. `"payload"`).
     pub name: &'static str,
     /// Expected body item kind.
     pub kind: LibraryBodyKind,
-    /// Whether omitting this body item emits `E_ATTR_TYPE`.
+    /// Whether omitting this body field emits `E_ATTR_TYPE`.
     pub required: bool,
 }
 
-/// Static, pure descriptor for a built-in library macro (`01` §6.2).
+/// Static, pure descriptor for a built-in `v0.2` generator macro (`03` §7.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LibrarySignature {
     /// Canonical library rule path (e.g. `"std::bus::message"`, `"std::http::webhook"`).
     pub path: &'static str,
-    /// Ordered slice of allowed header attribute names for diagnostics and slice hints.
+    /// Ordered slice of allowed header attribute names.
     pub attr_names: &'static [&'static str],
     /// Header attribute specifications in declaration order.
     pub params: &'static [LibraryParamSpec],
@@ -104,7 +104,8 @@ pub struct LibrarySignature {
     pub body_fields: &'static [LibraryBodyFieldSpec],
 }
 
-const BUS_MESSAGE_SIG: LibrarySignature = LibrarySignature {
+/// Built-in signature for `@message` (`std::bus::message`).
+pub const BUS_MESSAGE_SIG: LibrarySignature = LibrarySignature {
     path: "std::bus::message",
     attr_names: BUS_MESSAGE_ATTRS,
     params: &[
@@ -133,7 +134,7 @@ const BUS_MESSAGE_SIG: LibrarySignature = LibrarySignature {
             missing_code: "E_ATTR_TYPE",
         },
         LibraryParamSpec {
-            name: "partition",
+            name: "per",
             kind: LibraryAttrKind::FieldRef,
             required: false,
             missing_code: "E_ATTR_TYPE",
@@ -145,27 +146,21 @@ const BUS_MESSAGE_SIG: LibrarySignature = LibrarySignature {
             missing_code: "E_ATTR_TYPE",
         },
         LibraryParamSpec {
-            name: "assumes",
+            name: "relaxed_by",
             kind: LibraryAttrKind::SymbolRefList,
             required: true,
             missing_code: "E_LIB_HIDDEN_ASSUMPTION",
         },
     ],
-    body_fields: &[
-        LibraryBodyFieldSpec {
-            name: "description",
-            kind: LibraryBodyKind::Description,
-            required: false,
-        },
-        LibraryBodyFieldSpec {
-            name: "payload",
-            kind: LibraryBodyKind::TypeField,
-            required: false,
-        },
-    ],
+    body_fields: &[LibraryBodyFieldSpec {
+        name: "payload",
+        kind: LibraryBodyKind::TypeField,
+        required: false,
+    }],
 };
 
-const HTTP_WEBHOOK_SIG: LibrarySignature = LibrarySignature {
+/// Built-in signature for `@webhook` (`std::http::webhook`).
+pub const HTTP_WEBHOOK_SIG: LibrarySignature = LibrarySignature {
     path: "std::http::webhook",
     attr_names: HTTP_WEBHOOK_ATTRS,
     params: &[
@@ -191,30 +186,23 @@ const HTTP_WEBHOOK_SIG: LibrarySignature = LibrarySignature {
             missing_code: "E_ATTR_TYPE",
         },
         LibraryParamSpec {
-            name: "partition",
+            name: "per",
             kind: LibraryAttrKind::FieldRef,
             required: false,
             missing_code: "E_ATTR_TYPE",
         },
         LibraryParamSpec {
-            name: "assumes",
+            name: "relaxed_by",
             kind: LibraryAttrKind::SymbolRefList,
             required: true,
             missing_code: "E_LIB_HIDDEN_ASSUMPTION",
         },
     ],
-    body_fields: &[
-        LibraryBodyFieldSpec {
-            name: "description",
-            kind: LibraryBodyKind::Description,
-            required: false,
-        },
-        LibraryBodyFieldSpec {
-            name: "payload",
-            kind: LibraryBodyKind::TypeField,
-            required: true,
-        },
-    ],
+    body_fields: &[LibraryBodyFieldSpec {
+        name: "payload",
+        kind: LibraryBodyKind::TypeField,
+        required: true,
+    }],
 };
 
 /// Returns the static [`LibrarySignature`] for a canonical built-in macro rule, if known.
@@ -227,10 +215,10 @@ pub fn library_signature(library_rule: &str) -> Option<&'static LibrarySignature
     }
 }
 
-/// Maps a top-level macro call path to its canonical built-in library rule, if known.
+/// Maps a resolved generator macro path to its canonical built-in library rule, if known.
 #[must_use]
-pub fn macro_library_rule(path: &Path) -> Option<&'static str> {
-    let segs: Vec<&str> = path.segments.iter().map(String::as_str).collect();
+pub fn macro_library_rule(segments: &[String]) -> Option<&'static str> {
+    let segs: Vec<&str> = segments.iter().map(String::as_str).collect();
     match segs.as_slice() {
         ["message"] | ["std", "bus", "message"] => Some("std::bus::message"),
         ["webhook"] | ["std", "http", "webhook"] => Some("std::http::webhook"),
@@ -247,36 +235,50 @@ pub fn known_macro_attrs(library_rule: &str) -> Option<&'static [&'static str]> 
 /// Provenance tracking which library callsite synthesized a Core Kernel node (`E_PATTERN_OWNED`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OriginSpan {
+    /// Namespace containing the macro/pattern callsite.
     pub namespace: String,
+    /// Relative file path containing the callsite.
     pub rel_path: String,
+    /// Human-readable callsite identifier (e.g. `PspSettlementWebhook`, `dedup_ledger.claim_delivery`).
     pub callsite_name: String,
+    /// Exact byte span of the callsite.
     pub callsite_span: Span,
-    pub library_rule: &'static str,
+    /// Canonical library rule path (generic `String` for future user-defined macros, `03` §7.2).
+    pub library_rule: String,
 }
 
-/// Output of expanding all built-in library constructs across a [`Catalog`].
+/// Output of expanding all built-in library constructs across a `v0.2` [`Catalog`].
 #[derive(Debug, Clone)]
 pub struct ExpandedCatalog {
+    /// Catalog with all built-in macros and patterns lowered onto Core Kernel `v0.2` AST.
     pub catalog: Catalog,
-    /// Maps `"Namespace::SynthesizedName"` → originating macro callsite.
+    /// Maps `"Namespace::SynthesizedName"` → originating callsite provenance.
     pub origins: BTreeMap<String, OriginSpan>,
+    /// Combined parse, catalog-load, and expansion diagnostics.
     pub diagnostics: Vec<(String, Diagnostic)>,
 }
 
-/// Expands all `std::props`, `std::patterns`, `std::bus::message!`, and `std::http::webhook!` constructs across `catalog`.
+/// Expands all `std::props`, `std::patterns`, `std::bus::message`, and `std::http::webhook`
+/// constructs across `catalog`.
 #[must_use]
 pub fn expand_catalog(catalog: &Catalog) -> ExpandedCatalog {
     let mut expanded_files = BTreeMap::new();
     let mut origins = BTreeMap::new();
     let mut diagnostics = catalog.diagnostics.clone();
 
+    // Index all nested schemas `(ns, "db.schema") -> Path(db)` across the catalog.
     let mut all_schema_datastores: BTreeMap<(String, String), Path> = BTreeMap::new();
     for (ns, cf) in &catalog.files {
         for entry in &cf.file.entries {
-            if let TopEntryKind::Schema(schema) = &entry.kind
-                && let Some(ds) = &schema.datastore
-            {
-                all_schema_datastores.insert((ns.clone(), schema.name.clone()), ds.clone());
+            if let TopEntryKind::Datastore(ds) = &entry.kind {
+                for schema in &ds.schemas {
+                    all_schema_datastores.insert(
+                        (ns.clone(), format!("{}.{}", ds.name, schema.name)),
+                        Path {
+                            segments: vec![ds.name.clone()],
+                        },
+                    );
+                }
             }
         }
     }

@@ -1,4 +1,4 @@
-//! `E3` deterministic explicit-state bounded model checker and vacuity analyzer.
+//! `E3` deterministic explicit-state bounded model checker and vacuity analyzer for `.faro` v0.2.
 
 pub mod explore;
 pub mod model;
@@ -6,9 +6,10 @@ pub mod vacuity;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use faro_syntax::diag::{Diagnostic, Span};
+
 use crate::catalog::Catalog;
 use crate::check::e0_resolve::ResolvedCatalog;
-use crate::diag::Diagnostic;
 
 /// Default secondary BFS budget explored after the first violation.
 ///
@@ -16,7 +17,7 @@ use crate::diag::Diagnostic;
 /// concurrency violations while keeping early-exit latency bounded on large state spaces.
 pub const DEFAULT_POST_VIOLATION_STATES: usize = 4_096;
 
-/// Deterministic execution bounds for `E3` exploration (G13: counter-based, never wall-clock).
+/// Deterministic execution bounds for `E3` exploration (counter-based, never wall-clock).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ProofOptions {
     /// Hard cap on distinct canonical states explored per flow before returning `UNKNOWN(state_cap)`.
@@ -26,7 +27,7 @@ pub struct ProofOptions {
     /// Whether to run `W_VACUOUS_INVARIANT` mutant checks on passing flows.
     pub check_vacuity: bool,
     /// When `true`, continue BFS after recording the first violation until full reachability
-    /// or `max_states` (used by §4.3 defaults-ON state-space measurements without weakening verdicts).
+    /// or `max_states`.
     pub exhaustive_reachability: bool,
     /// Bounded extra states to explore after the first violation (when `!exhaustive_reachability`
     /// and un-violated enforced invariants remain) so one early violation does not mask others.
@@ -45,48 +46,63 @@ impl Default for ProofOptions {
     }
 }
 
-/// Honest verification verdict for a flow.
+/// Honest 3-valued verification verdict for a flow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VerdictStatus {
+    /// All reachable states satisfy every enforced invariant, obligation, lock, and `port.requires`.
     Proved,
+    /// At least one counterexample trace was found.
     Violated,
+    /// Bounded verification could not conclude honestly (e.g. `m3_tx_semantics_pending`, `state_cap`).
     Unknown(String),
 }
 
 /// Snapshot of a single state machine instance (`instance 0`) at an `E3` trace step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraceMachineState {
+    /// Canonical machine FQN (`ns::comp.Machine` or `ns::Machine`).
     pub fqn: String,
+    /// Local machine name.
     pub name: String,
+    /// Current state tag.
     pub state: String,
+    /// Current counter values in deterministic name order.
     pub counters: BTreeMap<String, i8>,
 }
 
-/// Ground-truth `E3` world snapshot captured after a [`TraceStep`].
+/// Ground-truth `E3` world snapshot captured after a [`TraceStep`] (`R9` Studio bridge).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TraceSnapshot {
     /// Active state machines (`instance 0`) in deterministic FQN order.
     pub machines: Vec<TraceMachineState>,
     /// Locks still held after the step, keyed by owning actor index (`actor -> [lock_fqn]`).
     pub held_locks: BTreeMap<usize, Vec<String>>,
-    /// Locks transiently acquired during this step (e.g., atomic port locks released at step end).
+    /// Locks transiently acquired during this step (e.g. atomic port locks released at step end).
     pub step_locks_used: Vec<String>,
     /// Blocked actors waiting on a lock (`actor -> lock_fqn`), populated on self/mutual deadlock.
     pub waiting_on: BTreeMap<usize, String>,
-    /// Active actor-local obligations keyed by actor index (`actor -> [obligation_fqn]`).
+    /// Active flow-scoped obligations keyed by actor index (`actor -> [obligation_fqn]`).
     pub actor_obligations: BTreeMap<usize, Vec<String>>,
-    /// Active partition-scoped obligations (`[obligation_fqn]`).
+    /// Active async/partition-scoped obligations (`[obligation_fqn]`).
     pub partition_obligations: Vec<String>,
+    /// Active scoped blocks (`lock`/`transaction`) per actor (`actor -> [block_label_or_target]`).
+    pub active_blocks: BTreeMap<usize, Vec<String>>,
 }
 
 /// A single observable step in a canonical shortest counterexample trace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraceStep {
+    /// Actor index (`0`, `1`, ...).
     pub actor: usize,
+    /// Owning namespace of the flow, source, or machine.
     pub owner_ns: String,
+    /// Flow, source, or `"env"` label.
     pub flow: String,
+    /// Step name or source/timer event name.
     pub step: String,
+    /// Human-readable transition summary.
     pub action: String,
+    /// Compact machine/counter state summary after the transition.
     pub state_summary: String,
     /// Structured ground-truth world snapshot captured by `E3` after this step.
     pub snapshot: Option<TraceSnapshot>,
@@ -95,8 +111,11 @@ pub struct TraceStep {
 /// Shortest counterexample trace witnessing a violation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Counterexample {
+    /// Diagnostic code (`E_INVARIANT_VIOLATED`, `E_REQUIRES_VIOLATED`, `E_OBLIGATION_LEAK`, etc.).
     pub code: &'static str,
+    /// Human-readable violation explanation.
     pub message: String,
+    /// Shortest witness steps (clipped to `max_trace_steps`).
     pub steps: Vec<TraceStep>,
     /// `true` when `steps` was clipped to [`ProofOptions::max_trace_steps`] by dropping prefix steps.
     pub truncated: bool,
@@ -107,45 +126,64 @@ pub struct Counterexample {
 /// A port permission restriction derived from missing machine transitions (Decision 1 / `V1`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustedContract {
+    /// Canonical port FQN (`ns::comp.port`).
     pub port_fqn: String,
+    /// Canonical machine FQN.
     pub machine: String,
+    /// Outcome channel (`"ok"`).
     pub outcome: String,
+    /// Machine states omitted from the port's `ok` transitions.
     pub omitted_states: Vec<String>,
 }
 
 /// Complete `E3` verdict for a single flow.
 #[derive(Debug, Clone)]
 pub struct FlowVerdict {
+    /// Canonical flow FQN (`ns::flow_name`).
     pub flow_fqn: String,
+    /// Catalog-relative source path.
     pub rel_path: String,
+    /// 3-valued verdict status.
     pub status: VerdictStatus,
+    /// Distinct canonical states explored during BFS.
     pub states_explored: usize,
+    /// Total terminal actor exits observed.
     pub terminal_exits: usize,
+    /// Terminal exits carrying an active `allow_open_on_err` escalation obligation.
     pub escalated_exits: usize,
+    /// Ratio `escalated_exits / terminal_exits`.
     pub escalation_share: f64,
+    /// Enforced invariants that reference verification counters (design-only).
     pub design_only_invariants: Vec<String>,
+    /// Derived partial-port trusted contracts (`V1`).
     pub trusted_contracts: Vec<TrustedContract>,
+    /// Shortest counterexamples discovered during exploration.
     pub counterexamples: Vec<Counterexample>,
-    /// Canonical `site_id`s of `E3` runtime assumption hooks genuinely consulted at reachable states.
+    /// Canonical `site_id`s of `E3` runtime relaxation hooks genuinely consulted at reachable states.
     pub exercised_opt_out_sites: BTreeSet<String>,
 }
 
 /// Vacuity status for one enforced invariant across the catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InvariantVacuity {
+    /// Canonical invariant FQN.
     pub invariant_fqn: String,
+    /// Mutant label that broke the invariant (`None` => `W_VACUOUS_INVARIANT`).
     pub killed_by: Option<String>,
 }
 
-/// Full `E3` proof report over a catalog.
+/// Full `E3` proof report over a `v0.2` catalog.
 #[derive(Debug, Clone)]
 pub struct ProofReport {
+    /// Per-flow verdicts keyed by canonical flow FQN.
     pub flow_verdicts: BTreeMap<String, FlowVerdict>,
+    /// Vacuity probe results when `options.check_vacuity` is enabled.
     pub vacuity: Vec<InvariantVacuity>,
+    /// All `E3` error and warning diagnostics.
     pub diagnostics: Vec<(String, Diagnostic)>,
 }
 
-/// Proves every flow in an expanded [`Catalog`] deterministically under `options`.
+/// Proves every flow in an expanded `v0.2` [`Catalog`] deterministically under `options`.
 #[must_use]
 pub fn prove_catalog(
     catalog: &Catalog,
@@ -181,9 +219,6 @@ pub fn prove_catalog(
         flow_verdicts.insert(verdict.flow_fqn.clone(), verdict);
     }
 
-    // Surface catalog-level E3 primitive unknowns (e.g. flowless machines/ports/invariants with
-    // unsupported predicates, state_limit, instance_cap, or obligation_cap) not already covered
-    // by a flow-level `Unknown` verdict whose FlowModel actually includes that primitive.
     let (_, catalog_unknowns) = model::catalog_trusted_contracts_and_unknowns(catalog, resolved);
     for (fqn, rel_path, reason) in catalog_unknowns {
         let already_covered = models.iter().any(|fm| {
@@ -207,7 +242,7 @@ pub fn prove_catalog(
                             .flows
                             .iter()
                             .any(|f| f.steps.iter().any(|s| s.callee_port == *via_port)),
-                        model::CompiledTransitionKind::AutoEnv { .. } => false,
+                        model::CompiledTransitionKind::Timer { .. } => false,
                     })
             });
             let touches_source = fm.source.as_ref().is_some_and(|s| s.fqn == fqn)
@@ -219,7 +254,7 @@ pub fn prove_catalog(
                 rel_path,
                 Diagnostic::warning(
                     "W_UNKNOWN_VERDICT",
-                    crate::diag::Span::default(),
+                    Span::default(),
                     format!("{fqn}: UNKNOWN({reason})"),
                 ),
             ));

@@ -1,8 +1,9 @@
-//! Lexical tokens and reserved keywords for `.faro` v0.1 (`docs/lang/01-faro-language-spec.md` §2.1).
+//! Lexical tokens and the 41 reserved keywords for `.faro` v0.2
+//! (`docs/lang/03-faro-v0.2-syntax-spec.md` §3.1).
 
 use crate::diag::Span;
 
-/// Non-semantic trivia attached before a token (comments preserved for formatting).
+/// Non-semantic comment trivia (`//`, `////+`, or `/* ... */`) preserved for lossless formatting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comment {
     pub span: Span,
@@ -10,36 +11,54 @@ pub struct Comment {
     pub is_block: bool,
 }
 
-/// Every lexical token kind in `.faro` v0.1.
+/// Every lexical token kind in `.faro` v0.2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenKind {
-    // 26 Reserved Keywords
+    // 41 Reserved Keywords (§3.1)
     KwNamespace,
     KwImport,
     KwUse,
     KwPub,
     KwInternal,
+    KwRelaxations,
     KwDatastore,
-    KwAssumptions,
-    KwAssumption,
     KwSchema,
+    KwStruct,
     KwType,
-    KwSpec,
+    KwExtern,
     KwLock,
     KwObligation,
     KwInvariant,
     KwComponent,
     KwMachine,
     KwPort,
+    KwReturns,
     KwFlow,
     KwSource,
-    KwWhen,
+    KwSteps,
+    KwCompensate,
+    KwConcurrency,
+    KwTransaction,
+    KwLet,
+    KwCatch,
+    KwRethrow,
+    KwReturn,
+    KwGoto,
+    KwIf,
     KwElse,
+    KwWhen,
+    KwOn,
+    KwFor,
     KwTrue,
     KwFalse,
     KwImplies,
     KwSome,
     KwNone,
+    KwVoid,
+    KwMacro,
+
+    // First-class Documentation Comment (`///` exact 3 slashes)
+    DocComment,
 
     // Identifiers & Literals
     Ident,
@@ -54,7 +73,6 @@ pub enum TokenKind {
     DotDot,     // ..
     ColonColon, // ::
     Arrow,      // ->
-    TildeArrow, // ~>
     FatArrow,   // =>
     EqEq,       // ==
     BangEq,     // !=
@@ -67,7 +85,6 @@ pub enum TokenKind {
 
     // Single-character Punctuation & Operators
     Dot,      // .
-    Hash,     // #
     At,       // @
     Bang,     // !
     Question, // ?
@@ -92,7 +109,52 @@ pub enum TokenKind {
 }
 
 impl TokenKind {
-    /// Maps an identifier slice to one of the 26 reserved keywords, if matched.
+    /// All 41 reserved keywords of `.faro` v0.2 in specification order (`03` §3.1).
+    pub const RESERVED_KEYWORDS: [&'static str; 41] = [
+        "namespace",
+        "import",
+        "use",
+        "pub",
+        "internal",
+        "relaxations",
+        "datastore",
+        "schema",
+        "struct",
+        "type",
+        "extern",
+        "lock",
+        "obligation",
+        "invariant",
+        "component",
+        "machine",
+        "port",
+        "returns",
+        "flow",
+        "source",
+        "steps",
+        "compensate",
+        "concurrency",
+        "transaction",
+        "let",
+        "catch",
+        "rethrow",
+        "return",
+        "goto",
+        "if",
+        "else",
+        "when",
+        "on",
+        "for",
+        "true",
+        "false",
+        "implies",
+        "Some",
+        "None",
+        "void",
+        "macro",
+    ];
+
+    /// Maps an identifier slice to one of the 41 reserved keywords, if matched.
     #[must_use]
     pub fn from_keyword(word: &str) -> Option<Self> {
         match word {
@@ -101,32 +163,47 @@ impl TokenKind {
             "use" => Some(Self::KwUse),
             "pub" => Some(Self::KwPub),
             "internal" => Some(Self::KwInternal),
+            "relaxations" => Some(Self::KwRelaxations),
             "datastore" => Some(Self::KwDatastore),
-            "assumptions" => Some(Self::KwAssumptions),
-            "assumption" => Some(Self::KwAssumption),
             "schema" => Some(Self::KwSchema),
+            "struct" => Some(Self::KwStruct),
             "type" => Some(Self::KwType),
-            "spec" => Some(Self::KwSpec),
+            "extern" => Some(Self::KwExtern),
             "lock" => Some(Self::KwLock),
             "obligation" => Some(Self::KwObligation),
             "invariant" => Some(Self::KwInvariant),
             "component" => Some(Self::KwComponent),
             "machine" => Some(Self::KwMachine),
             "port" => Some(Self::KwPort),
+            "returns" => Some(Self::KwReturns),
             "flow" => Some(Self::KwFlow),
             "source" => Some(Self::KwSource),
-            "when" => Some(Self::KwWhen),
+            "steps" => Some(Self::KwSteps),
+            "compensate" => Some(Self::KwCompensate),
+            "concurrency" => Some(Self::KwConcurrency),
+            "transaction" => Some(Self::KwTransaction),
+            "let" => Some(Self::KwLet),
+            "catch" => Some(Self::KwCatch),
+            "rethrow" => Some(Self::KwRethrow),
+            "return" => Some(Self::KwReturn),
+            "goto" => Some(Self::KwGoto),
+            "if" => Some(Self::KwIf),
             "else" => Some(Self::KwElse),
+            "when" => Some(Self::KwWhen),
+            "on" => Some(Self::KwOn),
+            "for" => Some(Self::KwFor),
             "true" => Some(Self::KwTrue),
             "false" => Some(Self::KwFalse),
             "implies" => Some(Self::KwImplies),
             "Some" => Some(Self::KwSome),
             "None" => Some(Self::KwNone),
+            "void" => Some(Self::KwVoid),
+            "macro" => Some(Self::KwMacro),
             _ => None,
         }
     }
 
-    /// Returns `true` if this token is one of the 26 reserved keywords.
+    /// Returns `true` if this token is one of the 41 reserved keywords.
     #[must_use]
     pub const fn is_keyword(self) -> bool {
         matches!(
@@ -136,38 +213,54 @@ impl TokenKind {
                 | Self::KwUse
                 | Self::KwPub
                 | Self::KwInternal
+                | Self::KwRelaxations
                 | Self::KwDatastore
-                | Self::KwAssumptions
-                | Self::KwAssumption
                 | Self::KwSchema
+                | Self::KwStruct
                 | Self::KwType
-                | Self::KwSpec
+                | Self::KwExtern
                 | Self::KwLock
                 | Self::KwObligation
                 | Self::KwInvariant
                 | Self::KwComponent
                 | Self::KwMachine
                 | Self::KwPort
+                | Self::KwReturns
                 | Self::KwFlow
                 | Self::KwSource
-                | Self::KwWhen
+                | Self::KwSteps
+                | Self::KwCompensate
+                | Self::KwConcurrency
+                | Self::KwTransaction
+                | Self::KwLet
+                | Self::KwCatch
+                | Self::KwRethrow
+                | Self::KwReturn
+                | Self::KwGoto
+                | Self::KwIf
                 | Self::KwElse
+                | Self::KwWhen
+                | Self::KwOn
+                | Self::KwFor
                 | Self::KwTrue
                 | Self::KwFalse
                 | Self::KwImplies
                 | Self::KwSome
                 | Self::KwNone
+                | Self::KwVoid
+                | Self::KwMacro
         )
     }
 
-    /// Returns `true` if this token can appear in a keyword-free `Word` position.
+    /// Returns `true` if this token is valid in a keyword-free `Word` position
+    /// (immediately after `.` or before `:`).
     #[must_use]
     pub const fn is_word(self) -> bool {
         matches!(self, Self::Ident) || self.is_keyword()
     }
 }
 
-/// A single lexed token with byte span, line-start flag, and leading comments.
+/// A single lexed token with byte span, line-start flag, and leading non-semantic comments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token {
     pub kind: TokenKind,

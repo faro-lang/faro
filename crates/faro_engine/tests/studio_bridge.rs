@@ -1,7 +1,8 @@
 //! Integration tests for the public `faro_engine` bridge APIs consumed by Faro Studio:
-//! 1. `E3` `TraceSnapshot` (machines, held locks, transient step locks, deadlock `waiting_on`,
-//!    actor/partition obligations) and `Counterexample.truncated` / `dropped_prefix_steps`.
-//! 2. Public `query::render::{model, extract_catalog_document, extract_proposal_document}`.
+//! 1. `E3` `TraceSnapshot` (machines, held locks, transient step locks, `active_blocks`, deadlock
+//!    `waiting_on`, actor/partition obligations) and `Counterexample.truncated` / `dropped_prefix_steps`.
+//! 2. Public `query::render::{model, extract_catalog_document, extract_proposal_document}` incl.
+//!    `FlowView.block_groups` and unescaped `///` descriptions.
 //! 3. `ApproveOptions::allow_unknown` (allows `UNKNOWN`, still refuses `VIOLATED`).
 //! 4. `WorkbenchSession::baseline_proof_with_options` caching.
 
@@ -67,43 +68,51 @@ fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
 }
 
 fn demo_obligation_leak_catalog() -> Catalog {
-    let src = r#"
-faro 0.1
+    let src = r"faro 0.2
+
+/// Bridge test catalog with obligation leak and transient lock.
 namespace App::Demo
-description "Bridge test catalog with obligation leak and transient lock."
 
-internal lock row_lock(partition: id, reentrant: false, rank: 1)
-internal obligation PendingCleanup(scope: actor_local)
+[per: global, reentrant: false, rank: 1]
+lock row_lock
 
+obligation PendingCleanup
+
+/// Worker component acquiring row_lock.
 pub component Worker {
-  description "Worker component acquiring row_lock."
-
-  pub port start(id: Text(1..32, bytes)) -> Bool
-    effects [acquires(row_lock), releases(row_lock)]
-    atomic none
-  {
-    creates_on_ok: [PendingCleanup]
+  [acquires: [row_lock], releases: [row_lock]]
+  pub port start(id: Text(1..32, bytes)) {
+    returns {
+      ok: Bool creates [PendingCleanup],
+    }
   }
 
-  pub port finish(id: Text(1..32, bytes)) -> Bool
-    fails ['Failed']
-    atomic none
-  {
-    discharges_on_ok: [PendingCleanup]
+  pub port finish(id: Text(1..32, bytes)) {
+    returns {
+      ok: Bool discharges [PendingCleanup],
+      logic_err: ['Failed'],
+    }
   }
 
-  pub port entry_op(id: Text(1..32, bytes)) -> Bool
-    fails ['Failed']
-    atomic none
+  pub port entry_op(id: Text(1..32, bytes)) {
+    returns {
+      ok: Bool,
+      logic_err: ['Failed'],
+    }
+  }
 }
 
-flow run_flow: exemplary for Worker.entry_op {
+flow run_flow for Worker.entry_op {
   steps {
-    s1: _ = Worker.start(id: req.id)
-    s2: res = Worker.finish(id: req.id) -> ok(res) ?fail['Failed']
+    s1: let _ = Worker.start(id: input.id)
+    s2: let res = Worker.finish(id: input.id)
+      catch {
+        'Failed' => rethrow
+      }
+      return ok(res)
   }
 }
-"#;
+";
     let catalog = Catalog::from_sources("demo", &[("app/demo.faro", src)]);
     assert!(catalog.diagnostics.is_empty(), "{:?}", catalog.diagnostics);
     catalog
@@ -164,7 +173,7 @@ fn trace_snapshot_captures_obligations_transient_locks_and_truncation() {
     assert_eq!(tcex.dropped_prefix_steps, 1);
     assert!(tcex.steps[0].snapshot.is_some());
 
-    // Public RenderDocument extraction carries descriptions, snapshots, and diagnostics.
+    // Public RenderDocument extraction carries unescaped descriptions, snapshots, and diagnostics.
     let doc = extract_catalog_document(&catalog, Some(&report), &RenderRequest::default())
         .expect("extract catalog doc");
     assert_eq!(doc.banner.verdict_label, "VIOLATED");
@@ -172,7 +181,7 @@ fn trace_snapshot_captures_obligations_transient_locks_and_truncation() {
     assert!(!doc.diagnostics.is_empty());
     assert_eq!(
         doc.topology.components[0].description.as_deref(),
-        Some("\"Worker component acquiring row_lock.\"")
+        Some("Worker component acquiring row_lock.")
     );
     assert_eq!(doc.counterexamples.len(), 1);
     assert!(!doc.counterexamples[0].truncated);
@@ -233,56 +242,66 @@ fn baseline_proof_cache_keys_on_all_proof_options() {
 }
 
 #[test]
-fn trace_snapshot_captures_mutual_deadlock_waiting_locks() {
-    let src_deadlock = r#"
-faro 0.1
+fn trace_snapshot_captures_mutual_deadlock_waiting_locks_and_active_blocks() {
+    let src_deadlock = r#"faro 0.2
+
 namespace App::Deadlock
 
-assumptions {
-  pub A_no_crash: "No actor crash between steps."
+relaxations {
+  pub no_crash: "No actor crash between steps."
 }
 
-internal lock lock_a(partition: id, reentrant: false, rank: 1)
-internal lock lock_b(partition: id, reentrant: false, rank: 2)
+[per: global, reentrant: false, rank: 1]
+lock lock_a
+
+[per: global, reentrant: false, rank: 2]
+lock lock_b
 
 pub component Svc {
-  pub port step_open(id: Text(1..32, bytes)) -> Bool
-    atomic none
+  pub port step_open(id: Text(1..32, bytes)) {
+    returns { ok: Bool }
+  }
 
-  pub port p_a(id: Text(1..32, bytes)) -> Bool
-    effects [acquires(lock_a), releases(lock_a)]
-    atomic none
+  [acquires: [lock_a], releases: [lock_a]]
+  pub port p_a(id: Text(1..32, bytes)) {
+    returns { ok: Bool }
+  }
 
-  pub port p_b(id: Text(1..32, bytes)) -> Bool
-    effects [acquires(lock_b), releases(lock_b)]
-    atomic none
-}
-
-flow flow_ab: exemplary for Svc.step_open {
-  concurrency(
-    partition_key: id,
-    conflicts: [flow_ba],
-    max_actors: 2,
-    crash_model: none(assumes: A_no_crash)
-  )
-  hold_locks lock_a from s1 to s2
-  steps {
-    s1: _ = Svc.step_open(id: req.id)
-    s2: res = Svc.p_b(id: req.id) -> ok(res)
+  [acquires: [lock_b], releases: [lock_b]]
+  pub port p_b(id: Text(1..32, bytes)) {
+    returns { ok: Bool }
   }
 }
 
-flow flow_ba: exemplary for Svc.step_open {
-  concurrency(
-    partition_key: id,
+flow flow_ab for Svc.step_open {
+  concurrency {
+    per: input.id,
+    conflicts: [flow_ba],
+    max_actors: 2,
+    crash_model: none(relaxed_by: no_crash),
+  }
+  steps {
+    lk_a: lock(lock_a) {
+      s1: let _ = Svc.step_open(id: input.id)
+      s2: let res = Svc.p_b(id: input.id)
+        return ok(res)
+    }
+  }
+}
+
+flow flow_ba for Svc.step_open {
+  concurrency {
+    per: input.id,
     conflicts: [flow_ab],
     max_actors: 2,
-    crash_model: none(assumes: A_no_crash)
-  )
-  hold_locks lock_b from r1 to r2
+    crash_model: none(relaxed_by: no_crash),
+  }
   steps {
-    r1: _ = Svc.step_open(id: req.id)
-    r2: res = Svc.p_a(id: req.id) -> ok(res)
+    lk_b: lock(lock_b) {
+      r1: let _ = Svc.step_open(id: input.id)
+      r2: let res = Svc.p_a(id: input.id)
+        return ok(res)
+    }
   }
 }
 "#;
@@ -296,7 +315,7 @@ flow flow_ba: exemplary for Svc.step_open {
         .find(|m| m.flow_fqn == "App::Deadlock::flow_ab")
         .expect("flow_ab model");
 
-    // Directly run E3 explorer (bypassing E1 static short-circuit) to verify `waiting_on`.
+    // Directly run E3 explorer (bypassing E1 static short-circuit) to verify `waiting_on` + `active_blocks`.
     let verdict = explore_model(ab_model, ProofOptions::default());
     let dl_cex = verdict
         .counterexamples
@@ -307,6 +326,10 @@ flow flow_ba: exemplary for Svc.step_open {
     let snap = last.snapshot.as_ref().expect("deadlock snapshot");
     assert_eq!(snap.waiting_on.len(), 2, "both actors waiting: {snap:?}");
     assert_eq!(snap.held_locks.len(), 2, "both actors holding: {snap:?}");
+    assert!(
+        !snap.active_blocks.is_empty(),
+        "scoped lock blocks should appear in active_blocks: {snap:?}"
+    );
 }
 
 #[test]
@@ -354,12 +377,9 @@ fn approve_allow_unknown_refuses_violated_and_session_caches_proof_options() {
     let base = session.base_digest().to_owned();
     let viol = session.propose(&ProposeRequest {
         base: base[..7].to_owned(),
-        default_ns: Some("App::Commerce::Checkout".to_owned()),
-        ops: vec![
-            "set refund_flow.hold_locks += order_row from r2_begin_refund to r5_complete_refund"
-                .to_owned(),
-        ],
-        title: "Violated lock span".to_owned(),
+        default_ns: Some("App::Security::Authentication::OAuth".to_owned()),
+        ops: vec!["del refresh_session_flow.lk_rotate".to_owned()],
+        title: "Violated dropped lock scope".to_owned(),
         ..ProposeRequest::default()
     });
     let v_id = viol.proposal.expect("violated proposal").id;
@@ -380,7 +400,9 @@ fn approve_allow_unknown_refuses_violated_and_session_caches_proof_options() {
     let unk = session.propose(&ProposeRequest {
         base: base[..7].to_owned(),
         default_ns: Some("App::Commerce::Checkout".to_owned()),
-        ops: vec!["add column orders.refunded_cents Int(0..10_000_000) = 0".to_owned()],
+        ops: vec![
+            "add column commerce_db.orders.refunded_cents: Int(0..10_000_000) = 0".to_owned(),
+        ],
         title: "Capped clean change".to_owned(),
         max_states: 1,
         ..ProposeRequest::default()
@@ -407,11 +429,13 @@ fn approve_allow_unknown_refuses_violated_and_session_caches_proof_options() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn flow_component_fqns_resolve_cross_namespace_and_redact_on_boundary() {
     let ws = TempDir::copy_example("acme-platform");
     let catalog = Catalog::load(&ws.path).expect("load acme-platform");
 
-    // Full catalog: entry and cross-namespace re-exported callees resolve to canonical FQNs.
+    // Full catalog: entry and cross-namespace re-exported callees resolve to canonical FQNs,
+    // and scoped lock blocks populate `FlowView.block_groups`.
     let full_doc = extract_catalog_document(&catalog, None, &RenderRequest::default())
         .expect("extract full acme doc");
     let checkout = full_doc
@@ -440,36 +464,44 @@ fn flow_component_fqns_resolve_cross_namespace_and_redact_on_boundary() {
         callees.contains(&Some("App::Commerce::Checkout::inventory")),
         "expected internal inventory in full view, got {callees:?}"
     );
+    let refresh = full_doc
+        .flows
+        .iter()
+        .find(|f| f.fqn == "App::Security::Authentication::OAuth::refresh_session_flow")
+        .expect("refresh_session_flow");
+    assert!(
+        !refresh.block_groups.is_empty(),
+        "refresh_session_flow must expose scoped lock in block_groups"
+    );
 
     // Cross-namespace redaction: viewing a foreign `pub flow` from `App::Viewer` must redact
     // internal callees (`callee == "<internal>"`) to `callee_component_fqn == None` while keeping
     // `pub` entry and `pub` callee component FQNs visible.
-    let secret_src = r"
-faro 0.1
+    let secret_src = r"faro 0.2
 namespace App::Secret
 
 pub component Gateway {
-  pub port run(id: Text(1..32, bytes)) -> Bool atomic none
-  pub port ping(id: Text(1..32, bytes)) -> Bool atomic none
+  pub port run(id: Text(1..32, bytes)) { returns { ok: Bool } }
+  pub port ping(id: Text(1..32, bytes)) { returns { ok: Bool } }
 }
 
-internal component Vault {
-  internal port sign(id: Text(1..32, bytes)) -> Bool atomic none
+component Vault {
+  port sign(id: Text(1..32, bytes)) { returns { ok: Bool } }
 }
 
-pub flow pub_gateway_flow: exemplary for Gateway.run {
+pub flow pub_gateway_flow for Gateway.run {
   steps {
-    s1: _ = Gateway.ping(id: req.id)
-    s2: res = Vault.sign(id: req.id) -> ok(res)
+    s1: let _ = Gateway.ping(id: input.id)
+    s2: let res = Vault.sign(id: input.id)
+      return ok(res)
   }
 }
 ";
-    let viewer_src = r"
-faro 0.1
+    let viewer_src = r"faro 0.2
 namespace App::Viewer
 
 pub component Caller {
-  pub port noop(id: Text(1..32, bytes)) -> Bool atomic none
+  pub port noop(id: Text(1..32, bytes)) { returns { ok: Bool } }
 }
 ";
     let redaction_cat = Catalog::from_sources(

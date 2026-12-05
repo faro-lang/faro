@@ -1,18 +1,22 @@
-//! AST lookup, deletion, decorator conflict, and step-reference helpers for `patch`.
+//! AST lookup, deletion, scoped-block unwrapping, decorator conflict, and step-reference helpers
+//! for `v0.2` `patch`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::catalog::Catalog;
-use crate::check::e0_resolve::resolve_catalog;
+use faro_syntax::diag::Span;
+use faro_syntax::syntax::ast::{
+    AttrItem, AttrKey, CompMember, CompMemberKind, ComponentDecl, DatastoreDecl, File, MachineDecl,
+    MacroAttr, PortDecl, SchemaDecl, TopEntryKind,
+};
+use faro_syntax::syntax::ast_flow::{
+    CatchAction, CompensateSection, FlowDecl, FlowStepItem, ScopedBlock, StepDecl, StepTransfer,
+    TerminalTransfer,
+};
+use faro_syntax::syntax::opline::SetOp;
+
 use crate::expand::OriginSpan;
 use crate::query::refs::expr_mentions_ident;
-use crate::syntax::ast::{
-    AttrItem, AttrKey, CompMemberKind, CompensateSection, ComponentDecl, File, FlowBody, FlowDecl,
-    MachineDecl, PortDecl, SchemaDecl, SetOp, SimpleTarget, StepDecl, StepOutcomeClause,
-    StepTarget, TopEntryKind,
-};
 
-use super::resolve::{check_foreign_member_visible, unknown_id_err};
 use super::{PatchError, pattern_owned_err};
 
 pub(super) fn classify_top_target(file: &File, item: &str) -> Option<&'static str> {
@@ -20,18 +24,18 @@ pub(super) fn classify_top_target(file: &File, item: &str) -> Option<&'static st
         match &e.kind {
             TopEntryKind::Invariant(i) if i.name == item => return Some("invariant"),
             TopEntryKind::Flow(f) if f.name == item => return Some("flow"),
-            TopEntryKind::Schema(s) if s.name == item => return Some("schema"),
+            TopEntryKind::Struct(s) if s.name == item => return Some("struct"),
             TopEntryKind::Type(t) if t.name == item => return Some("type"),
-            TopEntryKind::SpecFn(sf) if sf.name == item => return Some("spec_fn"),
+            TopEntryKind::ExternFn(sf) if sf.name == item => return Some("extern_fn"),
             TopEntryKind::Component(c) if c.name == item => return Some("component"),
+            TopEntryKind::Machine(m) if m.name == item => return Some("machine"),
             TopEntryKind::Lock(d) if d.name == item => return Some("lock"),
             TopEntryKind::Obligation(d) if d.name == item => return Some("obligation"),
             TopEntryKind::Source(d) if d.name == item => return Some("source"),
             TopEntryKind::Datastore(d) if d.name == item => return Some("datastore"),
             TopEntryKind::Macro(m) if m.name == item => return Some("macro"),
-            TopEntryKind::Assumption(a) if a.name == item => return Some("assumption"),
-            TopEntryKind::Assumptions(list) if list.iter().any(|a| a.name == item) => {
-                return Some("assumption");
+            TopEntryKind::Relaxations(rel) if rel.entries.iter().any(|a| a.name == item) => {
+                return Some("relaxation");
             }
             _ => {}
         }
@@ -42,16 +46,16 @@ pub(super) fn classify_top_target(file: &File, item: &str) -> Option<&'static st
 pub(super) fn delete_top_entry(file: &mut File, item: &str) -> bool {
     let mut removed = false;
     for entry in &mut file.entries {
-        if let TopEntryKind::Assumptions(list) = &mut entry.kind {
-            let before = list.len();
-            list.retain(|a| a.name != item);
-            if list.len() < before {
+        if let TopEntryKind::Relaxations(rel) = &mut entry.kind {
+            let before = rel.entries.len();
+            rel.entries.retain(|a| a.name != item);
+            if rel.entries.len() < before {
                 removed = true;
             }
         }
     }
     file.entries
-        .retain(|e| !matches!(&e.kind, TopEntryKind::Assumptions(list) if list.is_empty()));
+        .retain(|e| !matches!(&e.kind, TopEntryKind::Relaxations(rel) if rel.entries.is_empty()));
     if removed {
         return true;
     }
@@ -60,17 +64,17 @@ pub(super) fn delete_top_entry(file: &mut File, item: &str) -> bool {
         let matched = match &e.kind {
             TopEntryKind::Invariant(i) => i.name == item,
             TopEntryKind::Flow(f) => f.name == item,
-            TopEntryKind::Schema(s) => s.name == item,
+            TopEntryKind::Struct(s) => s.name == item,
             TopEntryKind::Type(t) => t.name == item,
-            TopEntryKind::SpecFn(sf) => sf.name == item,
+            TopEntryKind::ExternFn(sf) => sf.name == item,
             TopEntryKind::Component(c) => c.name == item,
+            TopEntryKind::Machine(m) => m.name == item,
             TopEntryKind::Lock(d) | TopEntryKind::Obligation(d) | TopEntryKind::Source(d) => {
                 d.name == item
             }
             TopEntryKind::Datastore(d) => d.name == item,
             TopEntryKind::Macro(m) => m.name == item,
-            TopEntryKind::Assumption(a) => a.name == item,
-            _ => false,
+            TopEntryKind::Relaxations(_) | TopEntryKind::Import(_) | TopEntryKind::Use(_) => false,
         };
         !matched
     });
@@ -78,50 +82,60 @@ pub(super) fn delete_top_entry(file: &mut File, item: &str) -> bool {
 }
 
 pub(super) fn flow_all_steps(flow: &FlowDecl) -> Vec<&StepDecl> {
-    let mut out = Vec::new();
-    match &flow.body {
-        FlowBody::Explicit(items) => {
-            for it in items {
-                out.push(&it.step);
-            }
-        }
-        FlowBody::Sectioned { steps, compensate } => {
-            for s in steps {
-                out.push(s);
-            }
-            if let Some(CompensateSection::Steps(cs)) = compensate {
-                for s in cs {
-                    out.push(s);
-                }
-            }
-        }
-    }
-    out
+    crate::query::slice::render::flow_steps(flow)
 }
 
+pub(super) fn flow_has_step_or_block(flow: &FlowDecl, id: &str) -> bool {
+    fn check(items: &[FlowStepItem], id: &str) -> bool {
+        items.iter().any(|it| match it {
+            FlowStepItem::Step(s) => s.name == id,
+            FlowStepItem::Transaction(b) | FlowStepItem::Lock(b) => {
+                b.label.as_deref() == Some(id) || check(&b.items, id)
+            }
+        })
+    }
+    flow.steps.as_ref().is_some_and(|s| check(&s.items, id))
+        || matches!(
+            &flow.compensate,
+            Some(CompensateSection::Steps(b)) if check(&b.items, id)
+        )
+}
+
+pub(super) fn flow_has_step(flow: &FlowDecl, name: &str) -> bool {
+    flow_all_steps(flow).iter().any(|s| s.name == name)
+}
+
+pub(super) fn flow_has_block(flow: &FlowDecl, label: &str) -> bool {
+    fn check(items: &[FlowStepItem], label: &str) -> bool {
+        items.iter().any(|it| match it {
+            FlowStepItem::Step(_) => false,
+            FlowStepItem::Transaction(b) | FlowStepItem::Lock(b) => {
+                b.label.as_deref() == Some(label) || check(&b.items, label)
+            }
+        })
+    }
+    flow.steps.as_ref().is_some_and(|s| check(&s.items, label))
+        || matches!(
+            &flow.compensate,
+            Some(CompensateSection::Steps(b)) if check(&b.items, label)
+        )
+}
+
+#[allow(clippy::too_many_lines)]
 pub(super) fn find_step_references(flow: &FlowDecl, step_name: &str) -> Vec<String> {
     let mut refs = BTreeSet::new();
     let all_steps = flow_all_steps(flow);
     let step_bind = all_steps
         .iter()
         .find(|s| s.name == step_name)
-        .and_then(|s| s.tail.bind.as_deref());
+        .and_then(|s| s.bind.as_deref());
 
-    for hl in &flow.hold_locks {
-        if hl.from_step == step_name || hl.to_step == step_name {
-            refs.insert(format!(
-                "{}.hold_locks({})",
-                flow.name,
-                hl.lock.segments.join("::")
-            ));
-        }
-    }
-
-    let check_simple = |t: &SimpleTarget, label: String, refs: &mut BTreeSet<String>| match t {
-        SimpleTarget::Step(dst) if dst == step_name => {
+    let check_terminal = |t: &TerminalTransfer, label: String, refs: &mut BTreeSet<String>| match t
+    {
+        TerminalTransfer::Goto(dst) if dst == step_name => {
             refs.insert(label);
         }
-        SimpleTarget::Ok(Some(expr))
+        TerminalTransfer::ReturnOk(Some(expr))
             if expr_mentions_ident(expr, step_name)
                 || step_bind.is_some_and(|b| expr_mentions_ident(expr, b)) =>
         {
@@ -130,99 +144,207 @@ pub(super) fn find_step_references(flow: &FlowDecl, step_name: &str) -> Vec<Stri
         _ => {}
     };
 
-    for s in all_steps {
-        if s.name == step_name {
-            continue;
+    let check_transfer = |tr: &StepTransfer, owner: &str, refs: &mut BTreeSet<String>| match tr {
+        StepTransfer::Terminal(t) => {
+            check_terminal(t, format!("{}.{owner}.next", flow.name), refs);
         }
-        for arg in &s.tail.args {
-            if expr_mentions_ident(&arg.value, step_name)
-                || step_bind.is_some_and(|b| expr_mentions_ident(&arg.value, b))
-            {
-                refs.insert(format!("{}.{}.args", flow.name, s.name));
-            }
-        }
-        if let Some(next) = &s.tail.next {
-            match next {
-                StepTarget::Simple(t) => {
-                    check_simple(t, format!("{}.{}.next", flow.name, s.name), &mut refs);
+        StepTransfer::IfElse {
+            branches,
+            else_branch,
+        } => {
+            for (cond, t) in branches {
+                if expr_mentions_ident(cond, step_name)
+                    || step_bind.is_some_and(|b| expr_mentions_ident(cond, b))
+                {
+                    refs.insert(format!("{}.{owner}.cond", flow.name));
                 }
-                StepTarget::Conditional { arms, else_target } => {
-                    for (cond, t) in arms {
-                        if expr_mentions_ident(cond, step_name)
-                            || step_bind.is_some_and(|b| expr_mentions_ident(cond, b))
-                        {
-                            refs.insert(format!("{}.{}.cond", flow.name, s.name));
+                check_terminal(t, format!("{}.{owner}.next", flow.name), refs);
+            }
+            check_terminal(else_branch, format!("{}.{owner}.next", flow.name), refs);
+        }
+    };
+
+    let mut walk_items = |items: &[FlowStepItem]| {
+        fn rec<'a>(
+            flow: &FlowDecl,
+            items: &'a [FlowStepItem],
+            step_name: &str,
+            step_bind: Option<&str>,
+            check_terminal: &dyn Fn(&TerminalTransfer, String, &mut BTreeSet<String>),
+            check_transfer: &dyn Fn(&StepTransfer, &str, &mut BTreeSet<String>),
+            refs: &mut BTreeSet<String>,
+        ) {
+            for it in items {
+                match it {
+                    FlowStepItem::Step(s) => {
+                        if s.name == step_name {
+                            continue;
                         }
-                        check_simple(t, format!("{}.{}.next", flow.name, s.name), &mut refs);
+                        for arg in &s.args {
+                            if expr_mentions_ident(&arg.value, step_name)
+                                || step_bind.is_some_and(|b| expr_mentions_ident(&arg.value, b))
+                            {
+                                refs.insert(format!("{}.{}.args", flow.name, s.name));
+                            }
+                        }
+                        if let Some(tr) = &s.transfer {
+                            check_transfer(tr, &s.name, refs);
+                        }
+                        if let Some(catch) = &s.catch {
+                            for arm in &catch.arms {
+                                if let CatchAction::Transfer(t) = &arm.action {
+                                    check_terminal(
+                                        t,
+                                        format!("{}.{}.catch", flow.name, s.name),
+                                        refs,
+                                    );
+                                }
+                            }
+                        }
                     }
-                    check_simple(
-                        else_target,
-                        format!("{}.{}.next", flow.name, s.name),
-                        &mut refs,
-                    );
-                }
-            }
-        }
-        for oc in &s.tail.outcomes {
-            match oc {
-                StepOutcomeClause::OnFail(arms) | StepOutcomeClause::OnEnv(arms) => {
-                    for arm in arms {
-                        check_simple(
-                            &arm.target,
-                            format!("{}.{}.{}", flow.name, s.name, arm.tag),
-                            &mut refs,
+                    FlowStepItem::Transaction(b) | FlowStepItem::Lock(b) => {
+                        let owner = b.label.as_deref().unwrap_or("block");
+                        if let Some(tr) = &b.transfer {
+                            check_transfer(tr, owner, refs);
+                        }
+                        if let Some(catch) = &b.catch {
+                            for arm in &catch.arms {
+                                if let CatchAction::Transfer(t) = &arm.action {
+                                    check_terminal(t, format!("{}.{owner}.catch", flow.name), refs);
+                                }
+                            }
+                        }
+                        rec(
+                            flow,
+                            &b.items,
+                            step_name,
+                            step_bind,
+                            check_terminal,
+                            check_transfer,
+                            refs,
                         );
                     }
                 }
-                StepOutcomeClause::PropagateFail(_) | StepOutcomeClause::PropagateEnv(_) => {}
             }
         }
+        rec(
+            flow,
+            items,
+            step_name,
+            step_bind,
+            &check_terminal,
+            &check_transfer,
+            &mut refs,
+        );
+    };
+
+    if let Some(steps) = &flow.steps {
+        walk_items(&steps.items);
+    }
+    if let Some(CompensateSection::Steps(block)) = &flow.compensate {
+        walk_items(&block.items);
     }
     refs.into_iter().collect()
 }
 
 pub(super) fn is_last_normal_step(flow: &FlowDecl, step_name: &str) -> bool {
-    match &flow.body {
-        FlowBody::Explicit(items) => {
-            items.iter().filter(|it| !it.is_compensate).count() == 1
-                && items
-                    .iter()
-                    .any(|it| !it.is_compensate && it.step.name == step_name)
+    fn collect_names<'a>(items: &'a [FlowStepItem], out: &mut Vec<&'a str>) {
+        for it in items {
+            match it {
+                FlowStepItem::Step(s) => out.push(s.name.as_str()),
+                FlowStepItem::Transaction(b) | FlowStepItem::Lock(b) => {
+                    collect_names(&b.items, out);
+                }
+            }
         }
-        FlowBody::Sectioned { steps, .. } => steps.len() == 1 && steps[0].name == step_name,
     }
+    let Some(steps) = &flow.steps else {
+        return false;
+    };
+    let mut names = Vec::new();
+    collect_names(&steps.items, &mut names);
+    names.len() == 1 && names[0] == step_name
 }
 
 pub(super) fn delete_step(flow: &mut FlowDecl, step_name: &str) -> bool {
-    match &mut flow.body {
-        FlowBody::Explicit(items) => {
-            let before = items.len();
-            items.retain(|it| it.step.name != step_name);
-            items.len() < before
+    fn del_in(items: &mut Vec<FlowStepItem>, step_name: &str) -> bool {
+        let before = items.len();
+        items.retain(|it| !matches!(it, FlowStepItem::Step(s) if s.name == step_name));
+        if items.len() < before {
+            return true;
         }
-        FlowBody::Sectioned { steps, compensate } => {
-            let before = steps.len();
-            steps.retain(|s| s.name != step_name);
-            if steps.len() < before {
-                return true;
-            }
-            if let Some(CompensateSection::Steps(cs)) = compensate {
-                let cbefore = cs.len();
-                cs.retain(|s| s.name != step_name);
-                let removed = cs.len() < cbefore;
-                if cs.is_empty() {
-                    *compensate = None;
+        for it in items.iter_mut() {
+            match it {
+                FlowStepItem::Transaction(b) | FlowStepItem::Lock(b) => {
+                    if del_in(&mut b.items, step_name) {
+                        return true;
+                    }
                 }
-                return removed;
+                FlowStepItem::Step(_) => {}
             }
-            false
         }
+        false
     }
+    if let Some(steps) = &mut flow.steps
+        && del_in(&mut steps.items, step_name)
+    {
+        return true;
+    }
+    if let Some(CompensateSection::Steps(block)) = &mut flow.compensate {
+        let removed = del_in(&mut block.items, step_name);
+        if removed && block.items.is_empty() {
+            flow.compensate = None;
+        }
+        return removed;
+    }
+    false
+}
+
+/// Unwraps a labeled `transaction(...)` or `lock(...)` scoped block in place, hoisting its
+/// inner `items` directly into the enclosing list (`03` §6 `del refresh_session_flow.lk_rotate`).
+pub(super) fn unwrap_scoped_block(flow: &mut FlowDecl, block_label: &str) -> bool {
+    fn unwrap_in(items: &mut Vec<FlowStepItem>, label: &str) -> bool {
+        if let Some(pos) = items.iter().position(|it| {
+            matches!(
+                it,
+                FlowStepItem::Transaction(b) | FlowStepItem::Lock(b)
+                    if b.label.as_deref() == Some(label)
+            )
+        }) {
+            let removed = items.remove(pos);
+            let inner = match removed {
+                FlowStepItem::Transaction(b) | FlowStepItem::Lock(b) => b.items,
+                FlowStepItem::Step(_) => Vec::new(),
+            };
+            items.splice(pos..pos, inner);
+            return true;
+        }
+        for it in items.iter_mut() {
+            match it {
+                FlowStepItem::Transaction(b) | FlowStepItem::Lock(b) => {
+                    if unwrap_in(&mut b.items, label) {
+                        return true;
+                    }
+                }
+                FlowStepItem::Step(_) => {}
+            }
+        }
+        false
+    }
+    if let Some(steps) = &mut flow.steps
+        && unwrap_in(&mut steps.items, block_label)
+    {
+        return true;
+    }
+    if let Some(CompensateSection::Steps(block)) = &mut flow.compensate {
+        return unwrap_in(&mut block.items, block_label);
+    }
+    false
 }
 
 pub(super) fn find_flow_mut<'a>(file: &'a mut File, name: &str) -> Option<&'a mut FlowDecl> {
     file.entries.iter_mut().find_map(|e| match &mut e.kind {
-        TopEntryKind::Flow(f) if f.name == name => Some(f),
+        TopEntryKind::Flow(f) if f.name == name => Some(f.as_mut()),
         _ => None,
     })
 }
@@ -234,20 +356,6 @@ pub(super) fn find_comp<'a>(file: &'a File, name: &str) -> Option<&'a ComponentD
     })
 }
 
-pub(super) fn find_schema<'a>(file: &'a File, name: &str) -> Option<&'a SchemaDecl> {
-    file.entries.iter().find_map(|e| match &e.kind {
-        TopEntryKind::Schema(s) if s.name == name => Some(s),
-        _ => None,
-    })
-}
-
-pub(super) fn find_schema_mut<'a>(file: &'a mut File, name: &str) -> Option<&'a mut SchemaDecl> {
-    file.entries.iter_mut().find_map(|e| match &mut e.kind {
-        TopEntryKind::Schema(s) if s.name == name => Some(s),
-        _ => None,
-    })
-}
-
 pub(super) fn find_comp_mut<'a>(file: &'a mut File, name: &str) -> Option<&'a mut ComponentDecl> {
     file.entries.iter_mut().find_map(|e| match &mut e.kind {
         TopEntryKind::Component(c) if c.name == name => Some(c),
@@ -255,22 +363,141 @@ pub(super) fn find_comp_mut<'a>(file: &'a mut File, name: &str) -> Option<&'a mu
     })
 }
 
-pub(super) fn find_port_member_mut<'a>(
-    comp: &'a mut ComponentDecl,
-    name: &str,
-) -> Option<(&'a [crate::syntax::ast::Attr], &'a mut PortDecl)> {
-    comp.members.iter_mut().find_map(|m| {
-        if let CompMemberKind::Port(p) = &mut m.kind
-            && p.name == name
-        {
-            Some((m.attrs.as_slice(), p))
-        } else {
-            None
-        }
+pub(super) fn find_datastore<'a>(file: &'a File, name: &str) -> Option<&'a DatastoreDecl> {
+    file.entries.iter().find_map(|e| match &e.kind {
+        TopEntryKind::Datastore(ds) if ds.name == name => Some(ds),
+        _ => None,
     })
 }
 
-pub(super) fn attr_has_named(attr: &crate::syntax::ast::Attr, key: &str) -> bool {
+pub(super) fn find_datastore_mut<'a>(
+    file: &'a mut File,
+    name: &str,
+) -> Option<&'a mut DatastoreDecl> {
+    file.entries.iter_mut().find_map(|e| match &mut e.kind {
+        TopEntryKind::Datastore(ds) if ds.name == name => Some(ds),
+        _ => None,
+    })
+}
+
+pub(super) fn find_schema<'a>(
+    file: &'a File,
+    ds_name: &str,
+    schema_name: &str,
+) -> Option<&'a SchemaDecl> {
+    find_datastore(file, ds_name)?
+        .schemas
+        .iter()
+        .find(|s| s.name == schema_name)
+}
+
+pub(super) fn find_schema_mut<'a>(
+    file: &'a mut File,
+    ds_name: &str,
+    schema_name: &str,
+) -> Option<&'a mut SchemaDecl> {
+    find_datastore_mut(file, ds_name)?
+        .schemas
+        .iter_mut()
+        .find(|s| s.name == schema_name)
+}
+
+pub(super) fn find_port_member_mut<'a>(
+    comp: &'a mut ComponentDecl,
+    name: &str,
+) -> Option<&'a mut CompMember> {
+    comp.members
+        .iter_mut()
+        .find(|m| matches!(&m.kind, CompMemberKind::Port(p) if p.name == name))
+}
+
+pub(super) fn find_machine_mut<'a>(
+    file: &'a mut File,
+    comp_opt: Option<&str>,
+    name: &str,
+) -> Option<(
+    &'a mut Vec<AttrItem>,
+    &'a mut Option<String>,
+    &'a mut MachineDecl,
+)> {
+    for entry in &mut file.entries {
+        match &mut entry.kind {
+            TopEntryKind::Machine(mc) if comp_opt.is_none() && mc.name == name => {
+                return Some((&mut entry.bracket_attrs, &mut entry.description, mc));
+            }
+            TopEntryKind::Component(comp) if comp_opt.is_some_and(|c| c == comp.name) => {
+                for m in &mut comp.members {
+                    if let CompMemberKind::Machine(mc) = &mut m.kind
+                        && mc.name == name
+                    {
+                        return Some((&mut m.bracket_attrs, &mut m.description, mc));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+pub(super) fn find_step_mut<'a>(flow: &'a mut FlowDecl, name: &str) -> Option<&'a mut StepDecl> {
+    fn find_in<'a>(items: &'a mut [FlowStepItem], name: &str) -> Option<&'a mut StepDecl> {
+        for it in items {
+            match it {
+                FlowStepItem::Step(s) if s.name == name => return Some(s),
+                FlowStepItem::Step(_) => {}
+                FlowStepItem::Transaction(b) | FlowStepItem::Lock(b) => {
+                    if let Some(found) = find_in(&mut b.items, name) {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+        None
+    }
+    if let Some(steps) = &mut flow.steps
+        && let Some(found) = find_in(&mut steps.items, name)
+    {
+        return Some(found);
+    }
+    if let Some(CompensateSection::Steps(block)) = &mut flow.compensate {
+        return find_in(&mut block.items, name);
+    }
+    None
+}
+
+pub(super) fn find_block_mut<'a>(
+    flow: &'a mut FlowDecl,
+    label: &str,
+) -> Option<&'a mut ScopedBlock> {
+    fn find_in<'a>(items: &'a mut [FlowStepItem], label: &str) -> Option<&'a mut ScopedBlock> {
+        for it in items {
+            match it {
+                FlowStepItem::Step(_) => {}
+                FlowStepItem::Transaction(b) | FlowStepItem::Lock(b) => {
+                    if b.label.as_deref() == Some(label) {
+                        return Some(b);
+                    }
+                    if let Some(found) = find_in(&mut b.items, label) {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+        None
+    }
+    if let Some(steps) = &mut flow.steps
+        && let Some(found) = find_in(&mut steps.items, label)
+    {
+        return Some(found);
+    }
+    if let Some(CompensateSection::Steps(block)) = &mut flow.compensate {
+        return find_in(&mut block.items, label);
+    }
+    None
+}
+
+fn macro_attr_has_named(attr: &MacroAttr, key: &str) -> bool {
     attr.args.as_deref().is_some_and(|args| {
         args.iter().any(|a| {
             matches!(
@@ -286,7 +513,7 @@ pub(super) fn attr_has_named(attr: &crate::syntax::ast::Attr, key: &str) -> bool
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_port_decorator_conflict(
-    attrs: &[crate::syntax::ast::Attr],
+    attrs: &[MacroAttr],
     origins: &BTreeMap<String, OriginSpan>,
     ns: &str,
     rel_path: &str,
@@ -304,26 +531,33 @@ pub(super) fn check_port_decorator_conflict(
         let conflict = match name {
             "tx_ro" | "tx_rw" => match field {
                 "atomic" => true,
-                "effects" => op != Some(SetOp::AddAssign),
-                "env" => op != Some(SetOp::AddAssign) && attr_has_named(attr, "env"),
+                "reads" | "writes" | "acquires" | "releases" => op != Some(SetOp::AddAssign),
+                "env_err" => op != Some(SetOp::AddAssign) && macro_attr_has_named(attr, "env_err"),
                 _ => false,
             },
             "idempotent_external" => match field {
-                "atomic" | "idempotent" => true,
-                "effects" => {
+                "atomic" | "idempotent_by" => true,
+                "external" | "writes" => {
                     op != Some(SetOp::AddAssign)
-                        && (attr_has_named(attr, "psp") || attr_has_named(attr, "writes"))
+                        && (macro_attr_has_named(attr, "psp")
+                            || macro_attr_has_named(attr, "writes"))
                 }
-                "env" => op != Some(SetOp::AddAssign) && attr_has_named(attr, "env"),
+                "env_err" => op != Some(SetOp::AddAssign) && macro_attr_has_named(attr, "env_err"),
+                "relaxed_by" => {
+                    op != Some(SetOp::AddAssign) && macro_attr_has_named(attr, "relaxed_by")
+                }
                 _ => false,
             },
             "reconcile_outbox" => match field {
-                "atomic" => attr_has_named(attr, "table"),
-                "effects" => {
+                "atomic" => macro_attr_has_named(attr, "table"),
+                "writes" | "reads" | "acquires" | "releases" => {
                     op != Some(SetOp::AddAssign)
-                        && (attr_has_named(attr, "table") || attr_has_named(attr, "lock"))
+                        && (macro_attr_has_named(attr, "table")
+                            || macro_attr_has_named(attr, "lock"))
                 }
-                "assumes" => op != Some(SetOp::AddAssign) && attr_has_named(attr, "assumes"),
+                "relaxed_by" => {
+                    op != Some(SetOp::AddAssign) && macro_attr_has_named(attr, "relaxed_by")
+                }
                 _ => false,
             },
             _ => false,
@@ -345,8 +579,8 @@ pub(super) fn check_port_decorator_conflict(
             namespace: ns.to_owned(),
             rel_path: rel_path.to_owned(),
             callsite_name: format!("{comp_name}.{port_name}"),
-            callsite_span: crate::diag::Span::new(0, 0),
-            library_rule: rule,
+            callsite_span: Span::new(0, 0),
+            library_rule: rule.to_owned(),
         };
         let orig = origins.get(&port_fqn).unwrap_or(&fallback);
         return Err(pattern_owned_err(op_index, target_fqn, orig, false));
@@ -354,74 +588,9 @@ pub(super) fn check_port_decorator_conflict(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn normalize_comp_machine_target(
-    catalog: &Catalog,
-    default_ns: Option<&str>,
-    ns: &str,
-    item: &str,
-    fields: &[String],
-    allow_single_field: bool,
-    op_index: usize,
-    raw_target: &str,
-) -> Result<Option<(String, Vec<String>)>, PatchError> {
-    if fields.is_empty() || (!allow_single_field && fields.len() < 2) {
-        return Ok(None);
-    }
-    let Some(cf) = catalog.files.get(ns) else {
-        return Ok(None);
-    };
-    let Some(comp) = find_comp(&cf.file, item) else {
-        return Ok(None);
-    };
-    let mc_name = &fields[0];
-    let is_machine = comp
-        .members
-        .iter()
-        .any(|m| matches!(&m.kind, CompMemberKind::Machine(mc) if mc.name == *mc_name));
-    if !is_machine {
-        return Ok(None);
-    }
-    if let Some(viewer) = default_ns
-        && viewer != ns
-    {
-        let resolved = resolve_catalog(catalog);
-        if !check_foreign_member_visible(catalog, &resolved, ns, item, Some(mc_name), viewer) {
-            return Err(unknown_id_err(catalog, default_ns, op_index, raw_target));
-        }
-    }
-    Ok(Some((mc_name.clone(), fields[1..].to_vec())))
-}
-
-pub(super) fn find_machine_mut<'a>(file: &'a mut File, name: &str) -> Option<&'a mut MachineDecl> {
-    for entry in &mut file.entries {
-        if let TopEntryKind::Component(comp) = &mut entry.kind {
-            for m in &mut comp.members {
-                if let CompMemberKind::Machine(mc) = &mut m.kind
-                    && mc.name == name
-                {
-                    return Some(mc);
-                }
-            }
-        }
-    }
-    None
-}
-
-pub(super) fn find_step_mut<'a>(flow: &'a mut FlowDecl, name: &str) -> Option<&'a mut StepDecl> {
-    match &mut flow.body {
-        FlowBody::Explicit(items) => items
-            .iter_mut()
-            .find(|it| it.step.name == name)
-            .map(|it| &mut it.step),
-        FlowBody::Sectioned { steps, compensate } => {
-            if let Some(s) = steps.iter_mut().find(|s| s.name == name) {
-                return Some(s);
-            }
-            if let Some(CompensateSection::Steps(cs)) = compensate {
-                return cs.iter_mut().find(|s| s.name == name);
-            }
-            None
-        }
+pub(super) fn port_from_member_mut(member: &mut CompMember) -> Option<&mut PortDecl> {
+    match &mut member.kind {
+        CompMemberKind::Port(p) => Some(p.as_mut()),
+        _ => None,
     }
 }

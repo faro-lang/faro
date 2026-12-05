@@ -12,14 +12,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use faro_syntax::diag::SourceMap;
 
-use faro_engine::v02::catalog::Catalog;
-use faro_engine::v02::check::check_catalog;
-use faro_engine::v02::check::e2_smt::{NullSolver, run_smt_realizability};
-use faro_engine::v02::ide::IdeWorkspace;
-use faro_engine::v02::query::packet::{PacketFormat, PacketRequest};
-use faro_engine::v02::query::propose::{ProposeRequest, run_propose};
-use faro_engine::v02::query::what_if::{CheckRepairsMode, WhatIfDepth, WhatIfRequest};
-use faro_engine::v02::query::{OutputFormat, WorkbenchSession};
+use faro_engine::catalog::Catalog;
+use faro_engine::check::check_catalog;
+use faro_engine::check::e2_smt::{NullSolver, run_smt_realizability};
+use faro_engine::ide::IdeWorkspace;
+use faro_engine::query::packet::{PacketFormat, PacketRequest};
+use faro_engine::query::propose::{ProposeRequest, run_propose};
+use faro_engine::query::what_if::{CheckRepairsMode, WhatIfDepth, WhatIfRequest};
+use faro_engine::query::{OutputFormat, WorkbenchSession};
 
 static TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 

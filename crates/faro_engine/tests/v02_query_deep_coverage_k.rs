@@ -8,17 +8,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use faro_engine::v02::catalog::Catalog;
-use faro_engine::v02::expand::expand_catalog;
-use faro_engine::v02::ide::IdeWorkspace;
-use faro_engine::v02::query::patch::apply_ops;
-use faro_engine::v02::query::sensitivity::run_assumption_sensitivity;
-use faro_engine::v02::query::what_if::{
+use faro_engine::catalog::Catalog;
+use faro_engine::expand::expand_catalog;
+use faro_engine::ide::IdeWorkspace;
+use faro_engine::query::patch::apply_ops;
+use faro_engine::query::sensitivity::run_assumption_sensitivity;
+use faro_engine::query::what_if::{
     CheckRepairsMode, WhatIfDepth, WhatIfRequest, run_what_if_session,
 };
-use faro_engine::v02::query::{OutputFormat, WorkbenchSession};
+use faro_engine::query::{OutputFormat, WorkbenchSession};
 use faro_syntax::diag::{SourceMap, Utf16Position};
-use faro_syntax::v02::opline::parse_line;
+use faro_syntax::syntax::opline::parse_line;
 
 static TMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -47,7 +47,7 @@ fn write_catalog_files(dir: &Path, name: &str, files: &[(&str, &str)]) {
     }
 }
 
-fn parse_ops(lines: &[&str]) -> Vec<faro_syntax::v02::opline::OpLine> {
+fn parse_ops(lines: &[&str]) -> Vec<faro_syntax::syntax::opline::OpLine> {
     lines
         .iter()
         .map(|l| {
@@ -683,9 +683,9 @@ pub component viewer_c {
     }
 
     // Exercise `refs` on `active(obl_a)` / `any_active(obl_a)` and aliased macro `P::EvTopic`.
-    let resolved = faro_engine::v02::check::e0_resolve::resolve_catalog(&cat);
+    let resolved = faro_engine::check::e0_resolve::resolve_catalog(&cat);
     assert!(
-        !faro_engine::v02::query::refs::find_top_item_references(
+        !faro_engine::query::refs::find_top_item_references(
             &cat,
             &resolved,
             "App::Push",
@@ -695,7 +695,7 @@ pub component viewer_c {
         .is_empty()
     );
     assert!(
-        !faro_engine::v02::query::refs::find_top_item_references(
+        !faro_engine::query::refs::find_top_item_references(
             &cat,
             &resolved,
             "App::Push",
@@ -706,27 +706,27 @@ pub component viewer_c {
     );
 
     // Exercise `slice` macro callsite hints across `Full`/`Boundary` and unrestricted/restricted views.
-    let check = faro_engine::v02::check::check_catalog(&cat);
+    let check = faro_engine::check::check_catalog(&cat);
     for (view, dns) in [
-        (faro_engine::v02::query::slice::SliceView::Full, None),
-        (faro_engine::v02::query::slice::SliceView::Boundary, None),
+        (faro_engine::query::slice::SliceView::Full, None),
+        (faro_engine::query::slice::SliceView::Boundary, None),
         (
-            faro_engine::v02::query::slice::SliceView::Full,
+            faro_engine::query::slice::SliceView::Full,
             Some("App::Viewer".to_owned()),
         ),
         (
-            faro_engine::v02::query::slice::SliceView::Boundary,
+            faro_engine::query::slice::SliceView::Boundary,
             Some("App::Viewer".to_owned()),
         ),
     ] {
-        let sl = faro_engine::v02::query::slice::run_slice(
+        let sl = faro_engine::query::slice::run_slice(
             &cat,
             &check,
-            &faro_engine::v02::query::slice::SliceRequest {
+            &faro_engine::query::slice::SliceRequest {
                 targets: vec!["App::Push".to_owned()],
                 default_ns: dns,
                 radius: 2,
-                include: faro_engine::v02::query::slice::SliceInclude::all(),
+                include: faro_engine::query::slice::SliceInclude::all(),
                 view,
                 max_tokens: 2000,
                 format: OutputFormat::Line,

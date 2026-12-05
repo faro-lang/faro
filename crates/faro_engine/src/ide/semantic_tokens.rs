@@ -1,11 +1,14 @@
-//! Full-document LSP 3.17 semantic token classification and delta encoding over `.faro` tokens.
+//! Full-document LSP 3.17 semantic token classification and delta encoding over `.faro` v0.2
+//! lexical tokens (including `///` doc comments, `[...]` bracket attributes, `@Path` macro calls,
+//! and all 41 reserved keywords).
+
+use faro_syntax::diag::{SourceMap, Span};
+use faro_syntax::syntax::lexer::lex;
+use faro_syntax::syntax::token::{Token, TokenKind};
 
 use crate::catalog::Catalog;
 use crate::check::CheckReport;
 use crate::check::e0_resolve::SymbolKind;
-use crate::diag::{SourceMap, Span};
-use crate::syntax::lexer::lex;
-use crate::syntax::token::{Token, TokenKind};
 
 use super::workspace::OpenDocument;
 
@@ -32,60 +35,39 @@ const MOD_READONLY: u32 = 1 << 1;
 const MOD_DEFAULT_LIB: u32 = 1 << 2;
 
 const BUILTIN_TYPES: &[&str] = &[
-    "Int", "Text", "Bool", "Unit", "Enum", "Id", "Option", "List", "Map", "Instant", "Bytes",
-    "Decimal", "Record", "Row", "Pick",
+    "Int", "Text", "Bool", "Uuid", "Enum", "Id", "Fk", "Option", "List", "Map", "Instant", "Bytes",
+    "Decimal", "Row", "Pick",
 ];
 
 const CONTEXTUAL_KEYWORDS: &[&str] = &[
     "faro",
     "as",
-    "description",
-    "steps",
-    "compensate",
-    "concurrency",
-    "enforces",
-    "hold_locks",
-    "requires",
-    "ensures_ok",
-    "ok_when",
-    "fails",
-    "env",
-    "effects",
-    "atomic",
-    "idempotent",
-    "retry",
-    "on_fail",
-    "on_env",
-    "ghost",
-    "counter",
-    "via",
-    "delta",
-    "from",
-    "to",
-    "by",
-    "always",
-    "on",
-    "invoke",
-    "quiescence",
-    "terminal_exit",
-    "deps",
-    "async_deps",
-    "modifies",
+    "fn",
     "distinct",
     "opaque",
-    "fn",
-    "assumes",
-    "creates_on_ok",
-    "creates_on_fail",
-    "creates_on_env",
-    "discharges_on_ok",
-    "discharges_on_fail",
-    "discharges_if_active_on_ok",
-    "transforms_on_ok",
-    "compensation",
-    "inhibited_under",
+    "requires",
+    "ensures",
+    "ok",
+    "logic_err",
+    "env_err",
+    "creates",
+    "discharges",
+    "discharges_if_active",
+    "transforms",
+    "to",
+    "counter",
+    "uncertain",
+    "timer",
+    "self",
+    "retry",
+    "pk",
+    "unique",
+    "fk",
     "parent",
     "in",
+    "always",
+    "quiescence",
+    "terminal_exit",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -109,6 +91,7 @@ pub(super) fn compute_semantic_tokens(
         .as_ref()
         .map(|(_, _, f)| f.namespace.segments.join("::"));
     let mut raw = Vec::new();
+    let mut bracket_depth = 0usize;
 
     for (idx, tok) in lexed.tokens.iter().enumerate() {
         for comment in &tok.leading_comments {
@@ -124,9 +107,24 @@ pub(super) fn compute_semantic_tokens(
         if tok.kind == TokenKind::Eof {
             continue;
         }
+        if tok.kind == TokenKind::LBracket {
+            bracket_depth += 1;
+            continue;
+        }
+        if tok.kind == TokenKind::RBracket {
+            bracket_depth = bracket_depth.saturating_sub(1);
+            continue;
+        }
         let prev = idx.checked_sub(1).and_then(|i| lexed.tokens.get(i));
         let next = lexed.tokens.get(idx + 1);
-        if let Some((tt, mods)) = classify_token(tok, prev, next, current_ns.as_deref(), ctx) {
+        if let Some((tt, mods)) = classify_token(
+            tok,
+            prev,
+            next,
+            bracket_depth > 0,
+            current_ns.as_deref(),
+            ctx,
+        ) {
             push_multiline_span(&doc.text, &doc.source_map, tok.span, tt, mods, &mut raw);
         }
     }
@@ -168,18 +166,32 @@ fn classify_token(
     tok: &Token,
     prev: Option<&Token>,
     next: Option<&Token>,
+    in_brackets: bool,
     current_ns: Option<&str>,
     ctx: Option<(&Catalog, &CheckReport)>,
 ) -> Option<(u32, u32)> {
     match tok.kind {
+        TokenKind::DocComment => Some((TT_COMMENT, MOD_DEFAULT_LIB)),
         TokenKind::KwPub | TokenKind::KwInternal => Some((TT_MODIFIER, 0)),
+        TokenKind::KwVoid => Some((TT_TYPE, MOD_DEFAULT_LIB)),
         k if k.is_keyword() => Some((TT_KEYWORD, 0)),
         TokenKind::StrLit => Some((TT_STRING, 0)),
         TokenKind::IntLit | TokenKind::DecLit => Some((TT_NUMBER, 0)),
         TokenKind::TagLit => Some((TT_ENUM_MEMBER, 0)),
-        TokenKind::AtIdent => Some((TT_DECORATOR, 0)),
+        TokenKind::AtIdent => {
+            let is_macro = next.is_some_and(|n| {
+                matches!(
+                    n.kind,
+                    TokenKind::Ident | TokenKind::LParen | TokenKind::ColonColon
+                )
+            });
+            if is_macro {
+                Some((TT_MACRO, 0))
+            } else {
+                Some((TT_DECORATOR, 0))
+            }
+        }
         TokenKind::Arrow
-        | TokenKind::TildeArrow
         | TokenKind::FatArrow
         | TokenKind::EqEq
         | TokenKind::BangEq
@@ -200,7 +212,7 @@ fn classify_token(
         | TokenKind::Lt
         | TokenKind::Gt
         | TokenKind::Pipe => Some((TT_OPERATOR, 0)),
-        TokenKind::Ident => classify_ident(tok, prev, next, current_ns, ctx),
+        TokenKind::Ident => classify_ident(tok, prev, next, in_brackets, current_ns, ctx),
         _ => None,
     }
 }
@@ -209,12 +221,21 @@ fn classify_ident(
     tok: &Token,
     prev: Option<&Token>,
     next: Option<&Token>,
+    in_brackets: bool,
     current_ns: Option<&str>,
     ctx: Option<(&Catalog, &CheckReport)>,
 ) -> Option<(u32, u32)> {
     let text = tok.text.as_str();
-    if next.is_some_and(|n| n.kind == TokenKind::Bang) {
-        return Some((TT_MACRO, 0));
+    if in_brackets
+        && prev.is_some_and(|p| matches!(p.kind, TokenKind::LBracket | TokenKind::Comma))
+        && next.is_some_and(|n| {
+            matches!(
+                n.kind,
+                TokenKind::Colon | TokenKind::Comma | TokenKind::RBracket
+            )
+        })
+    {
+        return Some((TT_PROPERTY, 0));
     }
     if BUILTIN_TYPES.contains(&text) {
         return Some((TT_TYPE, MOD_DEFAULT_LIB));
@@ -224,7 +245,7 @@ fn classify_ident(
             TokenKind::KwNamespace | TokenKind::KwImport | TokenKind::KwUse => {
                 return Some((TT_NAMESPACE, 0));
             }
-            TokenKind::KwSchema => return Some((TT_STRUCT, MOD_DECLARATION)),
+            TokenKind::KwSchema | TokenKind::KwStruct => return Some((TT_STRUCT, MOD_DECLARATION)),
             TokenKind::KwType => return Some((TT_TYPE, MOD_DECLARATION)),
             TokenKind::KwComponent => return Some((TT_INTERFACE, MOD_DECLARATION)),
             TokenKind::KwMachine => return Some((TT_ENUM, MOD_DECLARATION)),
@@ -233,8 +254,7 @@ fn classify_ident(
             | TokenKind::KwLock
             | TokenKind::KwObligation
             | TokenKind::KwSource
-            | TokenKind::KwInvariant
-            | TokenKind::KwAssumption => {
+            | TokenKind::KwInvariant => {
                 return Some((TT_VARIABLE, MOD_DECLARATION | MOD_READONLY));
             }
             TokenKind::Dot => {
@@ -281,13 +301,12 @@ fn classify_ident(
 const fn symbol_kind_to_token(kind: SymbolKind) -> (u32, u32) {
     match kind {
         SymbolKind::NamespaceAlias => (TT_NAMESPACE, 0),
-        SymbolKind::Schema => (TT_STRUCT, 0),
+        SymbolKind::Datastore | SymbolKind::Struct => (TT_STRUCT, 0),
         SymbolKind::Type => (TT_TYPE, 0),
         SymbolKind::Component => (TT_INTERFACE, 0),
         SymbolKind::Machine => (TT_ENUM, 0),
-        SymbolKind::Flow | SymbolKind::SpecFn => (TT_METHOD, 0),
-        SymbolKind::Datastore
-        | SymbolKind::Assumption
+        SymbolKind::Flow | SymbolKind::ExternFn => (TT_METHOD, 0),
+        SymbolKind::Relaxation
         | SymbolKind::Lock
         | SymbolKind::Obligation
         | SymbolKind::Source

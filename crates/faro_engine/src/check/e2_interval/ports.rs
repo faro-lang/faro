@@ -1,17 +1,15 @@
-//! Port contract checking and sample-based realizability checking for `E2a`.
+//! Port contract checking and sample-based realizability checking for `v0.2` `E2a`.
 
 use std::collections::BTreeMap;
 
-use crate::diag::{Diagnostic, Span};
-use crate::syntax::ast::{
-    AttrItem, AttrVal, BinaryOp, Expr, Literal, PortBodyItem, PortClause, UnaryOp,
-};
+use faro_syntax::diag::{Diagnostic, Span};
+use faro_syntax::syntax::ast::{AttrItem, AttrVal, BinaryOp, Expr, Literal, UnaryOp};
 
 use super::flows::check_expr_arith;
 use super::refine::{
-    eval_sample_int, expr_references_machine_state, extract_in_param, extract_out_field,
+    eval_sample_int, expr_violates_data_ensures, extract_input_param, extract_result_field,
     extract_some_inner, flip_cmp, is_non_none_value_lit, is_none_lit, parse_i128, parse_interval,
-    refine_in_params_all, refine_out_from_exprs,
+    refine_input_params_all, refine_result_from_exprs,
 };
 use super::{
     E2Report, ExprCtx, Interval, RealizabilityFinding, TypeIndex, TypeInfo, fmt_interval,
@@ -22,12 +20,13 @@ use super::{
 pub(super) fn check_ports_e2a(idx: &TypeIndex<'_>, report: &mut E2Report) {
     for ((ns, comp, port_name), (port, span, rel_path)) in &idx.ports {
         let mut params = idx.port_params(ns, port);
-        let ret_ty = port
-            .tail
-            .ret
-            .as_ref()
-            .map(|t| idx.resolve_type_expr(ns, t, 0))
-            .unwrap_or_default();
+        let ret_ty = TypeIndex::port_ok_type(port).map_or_else(
+            || TypeInfo {
+                known_non_null: true,
+                ..TypeInfo::default()
+            },
+            |t| idx.resolve_type_expr(ns, t, 0),
+        );
         let port_fqn = format!("{ns}::{comp}.{port_name}");
         let sig_overflow =
             params.values().any(type_info_has_int_overflow) || type_info_has_int_overflow(&ret_ty);
@@ -47,41 +46,54 @@ pub(super) fn check_ports_e2a(idx: &TypeIndex<'_>, report: &mut E2Report) {
         let build_port_env = |ps: &BTreeMap<String, TypeInfo>| {
             let mut env = ps.clone();
             env.insert(
-                "in".to_owned(),
+                "input".to_owned(),
                 TypeInfo {
+                    known_non_null: true,
+                    fields_exact: true,
                     fields: ps.clone(),
                     ..TypeInfo::default()
                 },
             );
-            env.insert("out".to_owned(), ret_ty.clone());
+            env.insert("result".to_owned(), ret_ty.clone());
             env
         };
 
         let mut requires_exprs = Vec::new();
         let mut ok_when_exprs = Vec::new();
         let mut ensures_exprs = Vec::new();
-        if let Some(body) = &port.tail.body {
-            for item in body {
-                match item {
-                    PortBodyItem::Requires(e) => requires_exprs.push(e),
-                    PortBodyItem::OkWhen(e) => ok_when_exprs.push(e),
-                    PortBodyItem::EnsuresOk(e) => {
-                        if expr_references_machine_state(e) {
-                            report.diagnostics.push((
-                                rel_path.clone(),
-                                Diagnostic::error(
-                                    "E_STATE_IN_DATA_ENSURES",
-                                    *span,
-                                    format!(
-                                        "port `{comp}.{port_name}` `ensures_ok` references `.state` (single post-state authority)"
-                                    ),
-                                ),
-                            ));
-                        }
-                        ensures_exprs.push(e);
-                    }
-                    _ => {}
+        let mut logic_err_guards = Vec::new();
+        if let Some(body) = &port.body {
+            if let Some(req) = &body.requires {
+                requires_exprs.push(req);
+            }
+            if let Some(returns) = &body.returns {
+                if let Some(ok) = &returns.ok
+                    && let Some(g) = &ok.guard
+                {
+                    ok_when_exprs.push(g);
                 }
+                if let Some(errs) = &returns.logic_err {
+                    for spec in errs {
+                        if let Some(g) = &spec.guard {
+                            logic_err_guards.push(g);
+                        }
+                    }
+                }
+            }
+            if let Some(ens) = &body.ensures {
+                if expr_violates_data_ensures(ens, ns, idx.resolved) {
+                    report.diagnostics.push((
+                        rel_path.clone(),
+                        Diagnostic::error(
+                            "E_STATE_IN_DATA_ENSURES",
+                            *span,
+                            format!(
+                                "port `{comp}.{port_name}` `ensures` references `.state` or `obligation.*` (single post-state authority)"
+                            ),
+                        ),
+                    ));
+                }
+                ensures_exprs.push(ens);
             }
         }
 
@@ -92,23 +104,15 @@ pub(super) fn check_ports_e2a(idx: &TypeIndex<'_>, report: &mut E2Report) {
             ns,
             env: &decl_env,
         };
-        for clause in &port.tail.clauses {
-            if let PortClause::Fails(specs) = clause {
-                for spec in specs {
-                    if let Some(g) = &spec.guard {
-                        check_expr_arith(g, decl_ctx, rel_path, *span, &mut report.diagnostics);
-                    }
-                }
-            }
+        for g in &logic_err_guards {
+            check_expr_arith(g, decl_ctx, rel_path, *span, &mut report.diagnostics);
         }
         for e in &requires_exprs {
             check_expr_arith(e, decl_ctx, rel_path, *span, &mut report.diagnostics);
         }
 
-        // Refine parameter intervals by `requires` before checking `ok_when`, then by both
-        // `requires` and `ok_when` before checking `ensures_ok` arithmetic and realizability.
         let mut ok_when_params = params.clone();
-        refine_in_params_all(&requires_exprs, &mut ok_when_params);
+        refine_input_params_all(&requires_exprs, &mut ok_when_params);
         let ok_when_env = build_port_env(&ok_when_params);
         let ok_when_ctx = ExprCtx {
             idx,
@@ -122,7 +126,7 @@ pub(super) fn check_ports_e2a(idx: &TypeIndex<'_>, report: &mut E2Report) {
         let mut precond_exprs = Vec::with_capacity(requires_exprs.len() + ok_when_exprs.len());
         precond_exprs.extend(requires_exprs.iter().copied());
         precond_exprs.extend(ok_when_exprs.iter().copied());
-        refine_in_params_all(&precond_exprs, &mut params);
+        refine_input_params_all(&precond_exprs, &mut params);
         let ensures_env = build_port_env(&params);
         let ensures_ctx = ExprCtx {
             idx,
@@ -138,9 +142,8 @@ pub(super) fn check_ports_e2a(idx: &TypeIndex<'_>, report: &mut E2Report) {
             }
         }
 
-        // Detect strict-inequality `i128` boundary overflows introduced by `requires`/`ok_when`/`ensures_ok`.
         let mut refined_ret = ret_ty.clone();
-        refine_out_from_exprs(&ensures_exprs, &mut refined_ret);
+        refine_result_from_exprs(&ensures_exprs, &mut refined_ret);
         let expr_overflow = report.diagnostics[expr_diag_start..].iter().any(|(_, d)| {
             d.code == "W_UNKNOWN_VERDICT" && d.message.contains("int_bound_overflow")
         });
@@ -159,10 +162,6 @@ pub(super) fn check_ports_e2a(idx: &TypeIndex<'_>, report: &mut E2Report) {
             ));
         }
 
-        // Check realizability of `ensures_ok` (or uninhabited return types even when `ensures_ok`
-        // is omitted) at parameter interval boundaries (skip when any signature, contract
-        // expression, parameter, or unbounded return bound overflowed `i128`, so
-        // `UNKNOWN(int_bound_overflow)` is not overridden by a spurious static `VIOLATED`).
         if (!ensures_exprs.is_empty()
             || type_info_is_uninhabited(&ret_ty)
             || type_info_is_uninhabited(&refined_ret))
@@ -272,7 +271,7 @@ pub(super) fn eval_sample_bool(expr: &Expr, sample: &BTreeMap<String, i128>) -> 
                 {
                     return Some(*op == BinaryOp::Ne);
                 }
-                if let Some(p) = extract_in_param(left)
+                if let Some(p) = extract_input_param(left)
                     && let Some(&lv) = sample.get(&p)
                     && let Some((rv, _)) =
                         extract_some_inner(right).and_then(|inner| eval_sample_int(inner, sample))
@@ -283,7 +282,7 @@ pub(super) fn eval_sample_bool(expr: &Expr, sample: &BTreeMap<String, i128>) -> 
                         lv != rv
                     });
                 }
-                if let Some(p) = extract_in_param(right)
+                if let Some(p) = extract_input_param(right)
                     && let Some(&rv) = sample.get(&p)
                     && let Some((lv, _)) =
                         extract_some_inner(left).and_then(|inner| eval_sample_int(inner, sample))
@@ -296,9 +295,9 @@ pub(super) fn eval_sample_bool(expr: &Expr, sample: &BTreeMap<String, i128>) -> 
                 }
                 if *op == BinaryOp::Ne
                     && ((is_none_lit(right)
-                        && extract_in_param(left).is_some_and(|p| sample.contains_key(&p)))
+                        && extract_input_param(left).is_some_and(|p| sample.contains_key(&p)))
                         || (is_none_lit(left)
-                            && extract_in_param(right).is_some_and(|p| sample.contains_key(&p))))
+                            && extract_input_param(right).is_some_and(|p| sample.contains_key(&p))))
                 {
                     return Some(true);
                 }
@@ -341,7 +340,8 @@ pub(super) fn eval_sample_bool(expr: &Expr, sample: &BTreeMap<String, i128>) -> 
     }
 }
 
-pub(super) fn split_and_conjuncts<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
+/// Flattens top-level `&&` expressions into a slice of conjuncts.
+pub fn split_and_conjuncts<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
     match expr {
         Expr::Paren(inner) => split_and_conjuncts(inner, out),
         Expr::Binary {
@@ -356,7 +356,7 @@ pub(super) fn split_and_conjuncts<'a>(expr: &'a Expr, out: &mut Vec<&'a Expr>) {
     }
 }
 
-pub(super) fn sample_satisfies_preconditions(
+fn sample_satisfies_preconditions(
     preconditions: &[&Expr],
     sample: &BTreeMap<String, i128>,
 ) -> bool {
@@ -364,7 +364,7 @@ pub(super) fn sample_satisfies_preconditions(
         let mut conjuncts = Vec::new();
         split_and_conjuncts(pre, &mut conjuncts);
         for c in conjuncts {
-            if eval_sample_bool(c, sample) != Some(true) {
+            if eval_sample_bool(c, sample) == Some(false) {
                 return false;
             }
         }
@@ -372,7 +372,7 @@ pub(super) fn sample_satisfies_preconditions(
     true
 }
 
-pub(super) struct OutBoundSlot {
+struct OutBoundSlot {
     iv: Interval,
     reasons: Vec<String>,
     is_opt: bool,
@@ -399,7 +399,7 @@ impl OutBoundSlot {
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-pub(super) fn check_port_realizability(
+fn check_port_realizability(
     port_fqn: &str,
     rel_path: &str,
     span: Span,
@@ -410,16 +410,10 @@ pub(super) fn check_port_realizability(
     ensures: &[&Expr],
     report: &mut E2Report,
 ) {
-    // If any non-optional parameter (including nested record fields) is uninhabited, the port
-    // domain is empty and the contract is vacuously realizable.
     if params.values().any(type_info_is_uninhabited) {
         return;
     }
 
-    // Test boundary points: every inhabited int param pinned to its `lo`, and every inhabited int
-    // param pinned to its `hi`. Exclude optional parameters with empty inner `Int(lo..hi)` (they
-    // are still inhabited by `None`). When there are no integer inputs, still run one empty sample
-    // to check `out`-only realizability, ground contradictions, and uninhabited return types.
     let int_params: Vec<(&String, Interval)> = params
         .iter()
         .filter_map(|(k, v)| {
@@ -457,7 +451,7 @@ pub(super) fn check_port_realizability(
         if type_info_is_uninhabited(ret_ty) || type_info_is_uninhabited(refined_ret) {
             let witness: Vec<String> = sample
                 .iter()
-                .map(|(k, v)| format!("in.{k} = {v}"))
+                .map(|(k, v)| format!("input.{k} = {v}"))
                 .collect();
             let mut core = witness.clone();
             core.push("return type is uninhabited".to_owned());
@@ -486,10 +480,10 @@ pub(super) fn check_port_realizability(
         {
             let witness: Vec<String> = sample
                 .iter()
-                .map(|(k, v)| format!("in.{k} = {v}"))
+                .map(|(k, v)| format!("input.{k} = {v}"))
                 .collect();
             let mut core = witness.clone();
-            core.push("ensures_ok evaluates to false".to_owned());
+            core.push("ensures evaluates to false".to_owned());
             report.realizability_findings.push(RealizabilityFinding {
                 rel_path: rel_path.to_owned(),
                 port_fqn: port_fqn.to_owned(),
@@ -501,7 +495,7 @@ pub(super) fn check_port_realizability(
                     "E_CONTRACT_MISMATCH",
                     span,
                     format!(
-                        "unrealizable contract on `{port_fqn}`: at [{}], `ensures_ok` evaluates to false (core: {})",
+                        "unrealizable contract on `{port_fqn}`: at [{}], `ensures` evaluates to false (core: {})",
                         witness.join(", "),
                         core.join("; ")
                     ),
@@ -515,7 +509,7 @@ pub(super) fn check_port_realizability(
                 String::new(),
                 OutBoundSlot::new(
                     iv,
-                    vec![format!("out in {}", fmt_interval(iv))],
+                    vec![format!("result in {}", fmt_interval(iv))],
                     ret_ty.optional,
                 ),
             );
@@ -526,7 +520,7 @@ pub(super) fn check_port_realizability(
                     f.clone(),
                     OutBoundSlot::new(
                         iv,
-                        vec![format!("out.{f} in {}", fmt_interval(iv))],
+                        vec![format!("result.{f} in {}", fmt_interval(iv))],
                         ret_ty.optional || info.optional,
                     ),
                 );
@@ -556,13 +550,13 @@ pub(super) fn check_port_realizability(
             }
             if slot.iv.is_empty() && (!slot.is_opt || slot.constrained) {
                 let target = if field.is_empty() {
-                    "out".to_owned()
+                    "result".to_owned()
                 } else {
-                    format!("out.{field}")
+                    format!("result.{field}")
                 };
                 let witness: Vec<String> = sample
                     .iter()
-                    .map(|(k, v)| format!("in.{k} = {v}"))
+                    .map(|(k, v)| format!("input.{k} = {v}"))
                     .collect();
                 let mut core = witness.clone();
                 core.extend(slot.reasons);
@@ -590,7 +584,7 @@ pub(super) fn check_port_realizability(
     }
 }
 
-pub(super) fn apply_out_sample_cmp(
+fn apply_out_sample_cmp(
     op: BinaryOp,
     field: &str,
     rhs_val: i128,
@@ -601,9 +595,9 @@ pub(super) fn apply_out_sample_cmp(
         .entry(field.to_owned())
         .or_insert_with(OutBoundSlot::unbounded);
     let target = if field.is_empty() {
-        "out".to_owned()
+        "result".to_owned()
     } else {
-        format!("out.{field}")
+        format!("result.{field}")
     };
     match op {
         BinaryOp::Ge => {
@@ -644,7 +638,7 @@ pub(super) fn apply_out_sample_cmp(
 }
 
 #[allow(clippy::too_many_lines)]
-pub(super) fn apply_out_bounds_at_sample(
+fn apply_out_bounds_at_sample(
     expr: &Expr,
     sample: &BTreeMap<String, i128>,
     ret_ty: &TypeInfo,
@@ -673,9 +667,9 @@ pub(super) fn apply_out_bounds_at_sample(
             right,
         } => {
             let field = if is_none_lit(right) {
-                extract_out_field(left)
+                extract_result_field(left)
             } else if is_none_lit(left) {
-                extract_out_field(right)
+                extract_result_field(right)
             } else {
                 None
             };
@@ -685,7 +679,7 @@ pub(super) fn apply_out_bounds_at_sample(
             }
         }
         Expr::Binary { op, left, right } => {
-            if let Some(field) = extract_out_field(left)
+            if let Some(field) = extract_result_field(left)
                 && let Some((rhs_val, rhs_label)) = eval_sample_int(right, sample).or_else(|| {
                     (*op == BinaryOp::Eq)
                         .then(|| extract_some_inner(right).and_then(|e| eval_sample_int(e, sample)))
@@ -694,7 +688,7 @@ pub(super) fn apply_out_bounds_at_sample(
             {
                 apply_out_sample_cmp(*op, &field, rhs_val, &rhs_label, bounds);
             } else if let Some(flipped) = flip_cmp(*op)
-                && let Some(field) = extract_out_field(right)
+                && let Some(field) = extract_result_field(right)
                 && let Some((lhs_val, lhs_label)) = eval_sample_int(left, sample).or_else(|| {
                     (*op == BinaryOp::Eq)
                         .then(|| extract_some_inner(left).and_then(|e| eval_sample_int(e, sample)))
@@ -703,11 +697,11 @@ pub(super) fn apply_out_bounds_at_sample(
             {
                 apply_out_sample_cmp(flipped, &field, lhs_val, &lhs_label, bounds);
             } else if *op == BinaryOp::Eq {
-                let tag_match = if let Some(field) = extract_out_field(left)
+                let tag_match = if let Some(field) = extract_result_field(left)
                     && let Some(tag) = extract_tag_lit(right)
                 {
                     Some((field, tag))
-                } else if let Some(field) = extract_out_field(right)
+                } else if let Some(field) = extract_result_field(right)
                     && let Some(tag) = extract_tag_lit(left)
                 {
                     Some((field, tag))
@@ -722,13 +716,13 @@ pub(super) fn apply_out_bounds_at_sample(
                         .entry(field.clone())
                         .or_insert_with(OutBoundSlot::unbounded);
                     entry.iv = Interval::new(Some(1), Some(0));
-                    entry.reasons.push(format!("tag '{tag}' not in enum"));
+                    entry.reasons.push(format!("tag {tag} not in enum"));
                     entry.constrained = true;
                 }
             }
         }
         Expr::InRange { expr: lhs, range } => {
-            if let Some(field) = extract_out_field(lhs)
+            if let Some(field) = extract_result_field(lhs)
                 && let (Some(iv), false) = parse_interval(Some(range))
             {
                 let entry = bounds.entry(field).or_insert_with(OutBoundSlot::unbounded);
@@ -737,7 +731,7 @@ pub(super) fn apply_out_bounds_at_sample(
             }
         }
         Expr::InList { expr: lhs, items } => {
-            if let Some(field) = extract_out_field(lhs)
+            if let Some(field) = extract_result_field(lhs)
                 && !items.is_empty()
             {
                 let all_ints: Option<Vec<i128>> = items
@@ -759,7 +753,7 @@ pub(super) fn apply_out_bounds_at_sample(
                     } else {
                         entry.iv = Interval::new(Some(1), Some(0));
                     }
-                    entry.reasons.push("out in list".to_owned());
+                    entry.reasons.push("result in list".to_owned());
                     entry.constrained = true;
                 } else if let Some(tags) = ret_enum_tags(&field) {
                     let all_tags: Option<Vec<&str>> = items
@@ -778,20 +772,19 @@ pub(super) fn apply_out_bounds_at_sample(
                             .entry(field.clone())
                             .or_insert_with(OutBoundSlot::unbounded);
                         entry.iv = Interval::new(Some(1), Some(0));
-                        entry.reasons.push("out enum tags disjoint".to_owned());
+                        entry.reasons.push("result enum tags disjoint".to_owned());
                         entry.constrained = true;
                     }
                 }
             }
         }
         Expr::Call { callee, args } => {
-            if callee.field_path.path.segments.len() == 1
-                && callee.field_path.path.segments[0] == "is_some"
-                && callee.field_path.fields.is_empty()
-                && callee.tag.is_none()
+            if callee.path.segments.len() == 1
+                && callee.path.segments[0] == "is_some"
+                && callee.fields.is_empty()
                 && args.len() == 1
                 && let AttrItem::Positional(AttrVal::Expr(arg_expr)) = &args[0]
-                && let Some(field) = extract_out_field(arg_expr)
+                && let Some(field) = extract_result_field(arg_expr)
             {
                 let entry = bounds.entry(field).or_insert_with(OutBoundSlot::unbounded);
                 entry.constrained = true;

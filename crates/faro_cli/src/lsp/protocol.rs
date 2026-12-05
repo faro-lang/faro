@@ -21,7 +21,9 @@ pub(super) fn handle_initialize(
     params: Option<&JsonValue>,
 ) -> Vec<JsonValue> {
     let roots = extract_init_roots(params);
-    server.workspace.set_roots(roots);
+    if !roots.is_empty() {
+        server.workspace.set_roots(roots);
+    }
 
     let Some(req_id) = id else {
         return Vec::new();
@@ -254,21 +256,32 @@ fn handle_did_close(server: &mut LspServer, params: Option<&JsonValue>) -> Vec<J
 }
 
 fn handle_workspace_folders_change(server: &mut LspServer, params: Option<&JsonValue>) {
-    let Some(added) = params
-        .and_then(|p| p.get("event"))
-        .and_then(|e| e.get("added"))
-        .and_then(JsonValue::as_array)
-    else {
+    let Some(event) = params.and_then(|p| p.get("event")) else {
         return;
     };
-    let roots: Vec<PathBuf> = added
-        .iter()
-        .filter_map(|f| f.get("uri").and_then(JsonValue::as_str))
-        .filter_map(parse_file_uri)
-        .collect();
-    if !roots.is_empty() {
-        server.workspace.set_roots(roots);
+    let mut current: Vec<PathBuf> = server.workspace.roots().to_vec();
+    if let Some(removed) = event.get("removed").and_then(JsonValue::as_array) {
+        let removed_norm: Vec<PathBuf> = removed
+            .iter()
+            .filter_map(|f| f.get("uri").and_then(JsonValue::as_str))
+            .filter_map(parse_file_uri)
+            .map(|p| normalize_existing_ancestor(&p))
+            .collect();
+        current.retain(|r| !removed_norm.contains(r));
     }
+    if let Some(added) = event.get("added").and_then(JsonValue::as_array) {
+        for p in added
+            .iter()
+            .filter_map(|f| f.get("uri").and_then(JsonValue::as_str))
+            .filter_map(parse_file_uri)
+            .map(|p| normalize_existing_ancestor(&p))
+        {
+            if !current.contains(&p) {
+                current.push(p);
+            }
+        }
+    }
+    server.workspace.set_roots(current);
 }
 
 fn extract_init_roots(params: Option<&JsonValue>) -> Vec<PathBuf> {
@@ -311,7 +324,7 @@ fn initialize_result() -> JsonValue {
     completion.insert(
         "triggerCharacters".to_owned(),
         JsonValue::Array(
-            [":", ".", "@", "#", "'"]
+            [":", ".", "@", "[", "'"]
                 .iter()
                 .map(|s| JsonValue::Str((*s).to_owned()))
                 .collect(),

@@ -1,11 +1,6 @@
-//! Ultra-compact, read-only implementation blueprint renderer (`faro_packet` `format=blueprint`).
-//!
-//! Projects the already visibility-checked and `@boundary`-redacted `work_package` JSON into a
-//! token-dense, prefix-stripped DSL/line format containing every flow step, `retry(max_attempts)`,
-//! `on_fail`/`on_env` compensation route, `hold_locks` span, lock/obligation/invariant spec, and
-//! non-trivial port contract — without duplicating verbose JSON or full scenario traces.
+//! Ultra-compact, read-only implementation blueprint renderer (`faro_packet` `format=blueprint`)
+//! for `.faro` v0.2.
 
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use crate::json::JsonValue;
@@ -14,13 +9,11 @@ use crate::query::{OutputFormat, estimate_tokens, json_str, short_digest};
 use super::render::shrink_header_label;
 use super::{PacketResult, PacketScenario, ResolvedSubject};
 
-/// A single prioritized blueprint line (smaller priority number = kept longer under tight budgets).
 struct BlueprintLine {
     priority: u8,
     text: String,
 }
 
-/// Builds and token-budgets a read-only `PacketFormat::Blueprint` result from a `BuiltWorkPackages` JSON.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn render_blueprint_result(
     catalog_name: &str,
@@ -111,7 +104,6 @@ pub(super) fn render_blueprint_result(
             };
         }
 
-        // Drop lowest-priority (largest priority number, then latest) line first.
         if let Some((drop_idx, _)) = lines
             .iter()
             .enumerate()
@@ -178,15 +170,7 @@ fn shorten(raw: &str, primary_ns: Option<&str>) -> String {
     if let Some(rest) = raw.strip_prefix(&exact_prefix) {
         return rest.to_owned();
     }
-    // Also strip leading `App::` parent prefix inside embedded call strings where primary_ns starts with `App::`.
-    let replaced = raw.replace(&exact_prefix, "");
-    if let Some((parent, _)) = ns.rsplit_once("::") {
-        let parent_prefix = format!("{parent}::");
-        if replaced.starts_with(&parent_prefix) {
-            return replaced[parent_prefix.len()..].to_owned();
-        }
-    }
-    replaced
+    raw.replace(&exact_prefix, "")
 }
 
 #[allow(clippy::too_many_lines)]
@@ -196,22 +180,20 @@ fn collect_blueprint_lines(
     primary_ns: Option<&str>,
 ) -> Vec<BlueprintLine> {
     let mut lines: Vec<BlueprintLine> = Vec::new();
-    let push = |lines: &mut Vec<BlueprintLine>, priority: u8, text: String| {
+    let mut push = |priority: u8, text: String| {
         lines.push(BlueprintLine { priority, text });
     };
 
-    // Priority 0: Honesty unknowns / violations / draft warnings
     for u in honesty_unknowns {
-        push(&mut lines, 0, format!("! {u}"));
+        push(0, format!("! {u}"));
     }
     if let Some(note) = wp_json.get("decision_note").and_then(JsonValue::as_str) {
-        push(&mut lines, 0, format!("note: {note}"));
+        push(0, format!("note: {note}"));
     }
     if let Some(ns) = primary_ns {
-        push(&mut lines, 1, format!("ns {ns}"));
+        push(1, format!("ns {ns}"));
     }
 
-    // Priority 1: Complete flow blueprints (steps, retry, on_fail/on_env, hold_locks, compensate)
     if let Some(flows) = wp_json.get("flows").and_then(JsonValue::as_array) {
         for flow in flows {
             let id = flow.get("id").and_then(JsonValue::as_str).unwrap_or("?");
@@ -219,441 +201,125 @@ fn collect_blueprint_lines(
                 .get("target")
                 .and_then(JsonValue::as_str)
                 .unwrap_or("?");
-            let mut conc_parts = Vec::new();
-            if let Some(c) = flow.get("concurrency") {
-                if let Some(m) = c.get("max_actors").and_then(JsonValue::as_usize) {
-                    conc_parts.push(format!("k={m}"));
-                }
-                if let Some(pk) = c.get("partition_key").and_then(JsonValue::as_str) {
-                    conc_parts.push(format!("part={pk}"));
-                }
-                if let Some(cm) = c.get("crash_model").and_then(JsonValue::as_str) {
-                    conc_parts.push(format!("crash={cm}"));
-                }
-                if let Some(lv) = c.get("liveness").and_then(JsonValue::as_str) {
-                    conc_parts.push(format!("live={lv}"));
-                }
-            }
-            let conc_sfx = if conc_parts.is_empty() {
-                String::new()
-            } else {
-                format!(" ({})", conc_parts.join(","))
-            };
             push(
-                &mut lines,
                 1,
                 format!(
-                    "flow {} -> {}{conc_sfx}",
+                    "flow {} -> {}",
                     shorten(id, primary_ns),
                     shorten(target, primary_ns)
                 ),
             );
-
-            if let Some(hlocks) = flow.get("hold_locks").and_then(JsonValue::as_array)
-                && !hlocks.is_empty()
-            {
-                let spans: Vec<String> = hlocks
-                    .iter()
-                    .map(|hl| {
-                        let lk = hl.get("lock").and_then(JsonValue::as_str).unwrap_or("?");
-                        let fr = hl.get("from").and_then(JsonValue::as_str).unwrap_or("?");
-                        let to = hl.get("to").and_then(JsonValue::as_str).unwrap_or("?");
-                        format!("{}[{fr}..{to}]", shorten(lk, primary_ns))
-                    })
-                    .collect();
-                push(&mut lines, 1, format!("  hold_locks: {}", spans.join(", ")));
+            if let Some(bgs) = flow.get("block_groups").and_then(JsonValue::as_array) {
+                for bg in bgs {
+                    let kind = bg
+                        .get("kind")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("block");
+                    let target = bg.get("target").and_then(JsonValue::as_str).unwrap_or("?");
+                    let steps: Vec<&str> = bg
+                        .get("steps")
+                        .and_then(JsonValue::as_array)
+                        .map(|arr| arr.iter().filter_map(JsonValue::as_str).collect())
+                        .unwrap_or_default();
+                    push(1, format!("  {kind}({target}): [{}]", steps.join(", ")));
+                }
             }
-
             if let Some(steps) = flow.get("steps").and_then(JsonValue::as_array) {
                 for st in steps {
-                    push(
-                        &mut lines,
-                        1,
-                        format!("  {}", format_step_line(st, primary_ns)),
-                    );
-                }
-            }
-            if let Some(comp) = flow.get("compensate").and_then(JsonValue::as_array)
-                && !comp.is_empty()
-            {
-                push(&mut lines, 1, "  compensate:".to_owned());
-                for st in comp {
-                    push(
-                        &mut lines,
-                        1,
-                        format!("    {}", format_step_line(st, primary_ns)),
-                    );
+                    let name = st.get("name").and_then(JsonValue::as_str).unwrap_or("?");
+                    let callee = st.get("callee").and_then(JsonValue::as_str).unwrap_or("?");
+                    let mut line = format!("  {name}: {}", shorten(callee, primary_ns));
+                    if let Some(retry) = st.get("retry").and_then(JsonValue::as_str) {
+                        let _ = write!(line, " retry[{retry}]");
+                    }
+                    if let Some(next) = st.get("next").and_then(JsonValue::as_str) {
+                        let _ = write!(line, " -> {next}");
+                    }
+                    push(1, line);
                 }
             }
         }
     }
 
-    // Priority 2: Locks & Obligations
-    if let Some(locks) = wp_json.get("locks").and_then(JsonValue::as_array)
-        && !locks.is_empty()
-    {
-        let parts: Vec<String> = locks
-            .iter()
-            .map(|l| {
-                let id = shorten(
-                    l.get("id").and_then(JsonValue::as_str).unwrap_or("?"),
-                    primary_ns,
-                );
-                let part = l
-                    .get("partition")
-                    .and_then(JsonValue::as_str)
-                    .unwrap_or("?");
-                let rank = l.get("rank").map_or_else(|| "?".to_owned(), json_scalar);
-                let reen = l
-                    .get("reentrant")
-                    .and_then(JsonValue::as_bool)
-                    .unwrap_or(false);
-                format!("{id}(part={part},rank={rank},reentrant={reen})")
-            })
-            .collect();
-        push(&mut lines, 2, format!("locks: {}", parts.join("; ")));
-    }
-
-    if let Some(obls) = wp_json.get("obligations").and_then(JsonValue::as_array)
-        && !obls.is_empty()
-    {
-        let parts: Vec<String> = obls
-            .iter()
-            .map(|o| {
-                let id = shorten(
-                    o.get("id").and_then(JsonValue::as_str).unwrap_or("?"),
-                    primary_ns,
-                );
-                let scope = o.get("scope").and_then(JsonValue::as_str).unwrap_or("?");
-                let mut attrs = vec![scope.to_owned()];
-                if let Some(cv) = o.get("cleanup_via").and_then(JsonValue::as_str) {
-                    attrs.push(format!("cleanup={}", shorten(cv, primary_ns)));
-                }
-                if o.get("terminal_allowed_on_err")
-                    .and_then(JsonValue::as_bool)
-                    == Some(true)
-                {
-                    attrs.push("term_err=true".to_owned());
-                }
-                format!("{id}({})", attrs.join(","))
-            })
-            .collect();
-        push(&mut lines, 2, format!("obligations: {}", parts.join("; ")));
-    }
-
-    // Priority 3: Invariants
-    if let Some(invs) = wp_json.get("invariants").and_then(JsonValue::as_array) {
-        for inv in invs {
-            let id = shorten(
-                inv.get("id").and_then(JsonValue::as_str).unwrap_or("?"),
-                primary_ns,
-            );
-            let scope = inv.get("scope").and_then(JsonValue::as_str).unwrap_or("?");
-            let expr = shorten(
-                inv.get("expr").and_then(JsonValue::as_str).unwrap_or("?"),
-                primary_ns,
-            );
-            push(&mut lines, 3, format!("inv {id} [{scope}]: {expr}"));
-        }
-    }
-
-    // Priority 4: Non-trivial port contracts (atomic, external, locks, idem, guards, requires, obligations)
     if let Some(pkgs) = wp_json.get("packages").and_then(JsonValue::as_array) {
         for pkg in pkgs {
+            let comp = pkg
+                .get("component")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("?");
+            push(2, format!("component {}", shorten(comp, primary_ns)));
             if let Some(ports) = pkg.get("ports").and_then(JsonValue::as_array) {
                 for port in ports {
-                    if let Some(line) = format_port_line(port, primary_ns) {
-                        push(&mut lines, 4, line);
+                    let pname = port.get("name").and_then(JsonValue::as_str).unwrap_or("?");
+                    let mut sig = format!("  port {pname}");
+                    if let Some(ok) = port.get("ok").and_then(JsonValue::as_str) {
+                        let _ = write!(sig, " -> {ok}");
                     }
+                    if let Some(req) = port.get("requires").and_then(JsonValue::as_str) {
+                        let _ = write!(sig, " req({req})");
+                    }
+                    if let Some(ens) = port.get("ensures").and_then(JsonValue::as_str) {
+                        let _ = write!(sig, " ens({ens})");
+                    }
+                    push(2, sig);
                 }
             }
         }
     }
 
-    // Priority 5: Wired assumptions & removed constructs
-    if let Some(asms) = wp_json.get("assumptions").and_then(JsonValue::as_array)
-        && !asms.is_empty()
+    if let Some(invs) = wp_json.get("invariants").and_then(JsonValue::as_array) {
+        for inv in invs {
+            let id = inv.get("id").and_then(JsonValue::as_str).unwrap_or("?");
+            let expr = inv.get("expr").and_then(JsonValue::as_str).unwrap_or("");
+            push(3, format!("invariant {}: {expr}", shorten(id, primary_ns)));
+        }
+    }
+
+    if let Some(rels) = wp_json.get("relaxations").and_then(JsonValue::as_array)
+        && !rels.is_empty()
     {
-        let names: Vec<String> = asms
+        let names: Vec<String> = rels
             .iter()
             .filter_map(JsonValue::as_str)
-            .map(|a| shorten(a, primary_ns))
+            .map(|r| shorten(r, primary_ns))
             .collect();
-        push(&mut lines, 5, format!("assumes: {}", names.join(", ")));
-    }
-    if let Some(removed) = wp_json
-        .get("removed_constructs")
-        .and_then(JsonValue::as_array)
-        && !removed.is_empty()
-    {
-        let names: Vec<&str> = removed.iter().filter_map(JsonValue::as_str).collect();
-        push(&mut lines, 5, format!("removed: {}", names.join(", ")));
+        push(3, format!("relaxations: [{}]", names.join(", ")));
     }
 
     lines
 }
 
-#[allow(clippy::too_many_lines)]
-fn format_step_line(st: &JsonValue, primary_ns: Option<&str>) -> String {
-    let name = st.get("name").and_then(JsonValue::as_str).unwrap_or("?");
-    let call = shorten(
-        st.get("call").and_then(JsonValue::as_str).unwrap_or("?"),
-        primary_ns,
-    );
-    let mut s = String::new();
-    if let Some(bind) = st.get("bind").and_then(JsonValue::as_str) {
-        let _ = write!(s, "{name}: {bind}={call}");
-    } else {
-        let _ = write!(s, "{name}: {call}");
-    }
-    if let Some(retry) = st.get("retry") {
-        let envs: Vec<&str> = retry
-            .get("env")
-            .and_then(JsonValue::as_array)
-            .map(|a| a.iter().filter_map(JsonValue::as_str).collect())
-            .unwrap_or_default();
-        let max_a = retry
-            .get("max_attempts")
-            .map_or_else(|| "?".to_owned(), json_scalar);
-        let _ = write!(s, " retry([{}],max_attempts={max_a})", envs.join(","));
-    }
-    if let Some(next) = st.get("next").and_then(JsonValue::as_str) {
-        let _ = write!(s, " -> {}", shorten(next, primary_ns));
-    }
-    if let Some(pf) = st.get("propagate_fail").and_then(JsonValue::as_array)
-        && !pf.is_empty()
-    {
-        let tags: Vec<&str> = pf.iter().filter_map(JsonValue::as_str).collect();
-        let _ = write!(s, " ?fail[{}]", tags.join(","));
-    }
-    if let Some(pe) = st.get("propagate_env").and_then(JsonValue::as_array)
-        && !pe.is_empty()
-    {
-        let tags: Vec<&str> = pe.iter().filter_map(JsonValue::as_str).collect();
-        let _ = write!(s, " ?env[{}]", tags.join(","));
-    }
-    if let Some(of) = st.get("on_fail").and_then(JsonValue::as_object)
-        && !of.is_empty()
-    {
-        let arms: Vec<String> = of
-            .iter()
-            .map(|(k, v)| format!("{k}=>{}", shorten(v.as_str().unwrap_or("?"), primary_ns)))
-            .collect();
-        let _ = write!(s, " on_fail{{{}}}", arms.join(","));
-    }
-    if let Some(oe) = st.get("on_env").and_then(JsonValue::as_object)
-        && !oe.is_empty()
-    {
-        let arms: Vec<String> = oe
-            .iter()
-            .map(|(k, v)| format!("{k}=>{}", shorten(v.as_str().unwrap_or("?"), primary_ns)))
-            .collect();
-        let _ = write!(s, " on_env{{{}}}", arms.join(","));
-    }
-    s
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::Catalog;
 
-#[allow(clippy::too_many_lines)]
-fn format_port_line(port: &JsonValue, primary_ns: Option<&str>) -> Option<String> {
-    let id = shorten(
-        port.get("id").and_then(JsonValue::as_str).unwrap_or("?"),
-        primary_ns,
-    );
-    let mut tags: Vec<String> = Vec::new();
-
-    if let Some(at) = port.get("atomic").and_then(JsonValue::as_str) {
-        tags.push(shorten(at, primary_ns));
-    }
-    if let Some(effs) = port.get("effects").and_then(JsonValue::as_array) {
-        let mut seen = BTreeSet::new();
-        for e in effs.iter().filter_map(JsonValue::as_str) {
-            if (e.starts_with("external") || e.starts_with("acquires") || e.starts_with("releases"))
-                && seen.insert(e)
-            {
-                tags.push(shorten(e, primary_ns));
-            }
-        }
-    }
-    if let Some(ik) = port.get("idempotent_keys").and_then(JsonValue::as_array)
-        && !ik.is_empty()
-    {
-        let ks: Vec<&str> = ik.iter().filter_map(JsonValue::as_str).collect();
-        tags.push(format!("idem({})", ks.join(",")));
-    }
-
-    let mut clauses: Vec<String> = Vec::new();
-    if let Some(gs) = port.get("int_guards").and_then(JsonValue::as_array)
-        && !gs.is_empty()
-    {
-        let parts: Vec<String> = gs
-            .iter()
-            .map(|g| {
-                let p = g.get("param").and_then(JsonValue::as_str).unwrap_or("?");
-                let lo = g.get("lo").map_or_else(String::new, json_scalar);
-                let hi = g.get("hi").map_or_else(String::new, json_scalar);
-                let opt = if g.get("optional").and_then(JsonValue::as_bool) == Some(true) {
-                    "?"
-                } else {
-                    ""
-                };
-                format!("{p}{opt}:{lo}..{hi}")
-            })
-            .collect();
-        clauses.push(format!("guards({})", parts.join(",")));
-    }
-    if let Some(reqs) = port.get("requires").and_then(JsonValue::as_array)
-        && !reqs.is_empty()
-    {
-        let rs: Vec<String> = reqs
-            .iter()
-            .filter_map(JsonValue::as_str)
-            .map(|r| shorten(r, primary_ns))
-            .collect();
-        clauses.push(format!("req({})", rs.join("; ")));
-    }
-    if let Some(okw) = port.get("ok_when").and_then(JsonValue::as_array)
-        && !okw.is_empty()
-    {
-        let rs: Vec<String> = okw
-            .iter()
-            .filter_map(JsonValue::as_str)
-            .map(|r| shorten(r, primary_ns))
-            .collect();
-        clauses.push(format!("ok_when({})", rs.join("; ")));
-    }
-    if let Some(ens) = port.get("ensures_ok").and_then(JsonValue::as_array)
-        && !ens.is_empty()
-    {
-        let rs: Vec<String> = ens
-            .iter()
-            .filter_map(JsonValue::as_str)
-            .map(|r| shorten(r, primary_ns))
-            .collect();
-        clauses.push(format!("ens({})", rs.join("; ")));
-    }
-    if let Some(obls) = port.get("obligations").and_then(JsonValue::as_object) {
-        append_obl_list(&mut clauses, "+ok", obls.get("creates_on_ok"), primary_ns);
-        append_obl_arms(
-            &mut clauses,
-            "+fail",
-            obls.get("creates_on_fail"),
-            primary_ns,
+    #[test]
+    fn render_blueprint_result_shrinks_subject_and_dom_under_tiny_budget() {
+        let long_dom = "d".repeat(220);
+        let long_subj = "s".repeat(220);
+        let subj = ResolvedSubject {
+            subject_label: long_subj,
+            stem: "bp".to_owned(),
+            approved: true,
+            digest: "abcdef0123456789".to_owned(),
+            catalog: Catalog::from_sources("d", &[]),
+            default_ns: None,
+            proposal_record: None,
+            scope_targets: Vec::new(),
+        };
+        let wp_json = JsonValue::Object(std::collections::BTreeMap::new());
+        let res = render_blueprint_result(
+            &long_dom,
+            &subj,
+            2,
+            &wp_json,
+            Vec::new(),
+            &["unk_reason".to_owned()],
+            15,
+            OutputFormat::Line,
         );
-        append_obl_arms(&mut clauses, "+env", obls.get("creates_on_env"), primary_ns);
-        append_obl_list(
-            &mut clauses,
-            "-ok",
-            obls.get("discharges_on_ok"),
-            primary_ns,
-        );
-        append_obl_arms(
-            &mut clauses,
-            "-fail",
-            obls.get("discharges_on_fail"),
-            primary_ns,
-        );
-        append_obl_list(
-            &mut clauses,
-            "-?ok",
-            obls.get("discharges_if_active_on_ok"),
-            primary_ns,
-        );
-        if let Some(xforms) = obls.get("transforms_on_ok").and_then(JsonValue::as_array) {
-            for xf in xforms {
-                let froms: Vec<String> = xf
-                    .get("from")
-                    .and_then(JsonValue::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(JsonValue::as_str)
-                            .map(|s| shorten(s, primary_ns))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let to = shorten(
-                    xf.get("to").and_then(JsonValue::as_str).unwrap_or("?"),
-                    primary_ns,
-                );
-                clauses.push(format!("xform([{}]->{to})", froms.join(",")));
-            }
-        }
-    }
-
-    if tags.is_empty() && clauses.is_empty() {
-        return None;
-    }
-    let mut out = format!("port {id}");
-    if !tags.is_empty() {
-        let _ = write!(out, " [{}]", tags.join(","));
-    }
-    if !clauses.is_empty() {
-        let _ = write!(out, " {}", clauses.join(" "));
-    }
-    Some(out)
-}
-
-fn append_obl_list(
-    clauses: &mut Vec<String>,
-    prefix: &str,
-    val: Option<&JsonValue>,
-    primary_ns: Option<&str>,
-) {
-    if let Some(arr) = val.and_then(JsonValue::as_array)
-        && !arr.is_empty()
-    {
-        let names: Vec<String> = arr
-            .iter()
-            .filter_map(JsonValue::as_str)
-            .map(|s| shorten(s, primary_ns))
-            .collect();
-        clauses.push(format!("{prefix}[{}]", names.join(",")));
-    }
-}
-
-fn append_obl_arms(
-    clauses: &mut Vec<String>,
-    prefix: &str,
-    val: Option<&JsonValue>,
-    primary_ns: Option<&str>,
-) {
-    if let Some(arr) = val.and_then(JsonValue::as_array)
-        && !arr.is_empty()
-    {
-        let arms: Vec<String> = arr
-            .iter()
-            .map(|arm| {
-                let tag = arm.get("tag").and_then(JsonValue::as_str).unwrap_or("?");
-                let names: Vec<String> = arm
-                    .get("obligations")
-                    .and_then(JsonValue::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(JsonValue::as_str)
-                            .map(|s| shorten(s, primary_ns))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                format!("{tag}=>[{}]", names.join(","))
-            })
-            .collect();
-        clauses.push(format!("{prefix}{{{}}}", arms.join(",")));
-    }
-}
-
-fn json_scalar(v: &JsonValue) -> String {
-    match v {
-        JsonValue::Null => String::new(),
-        JsonValue::Bool(b) => b.to_string(),
-        JsonValue::Number(n) => {
-            #[allow(clippy::cast_possible_truncation)]
-            if n.fract() == 0.0 && (-9_007_199_254_740_992.0..=9_007_199_254_740_992.0).contains(n)
-            {
-                (*n as i64).to_string()
-            } else {
-                n.to_string()
-            }
-        }
-        JsonValue::Str(s) => s.clone(),
-        JsonValue::Array(_) | JsonValue::Object(_) => v.to_json_string(),
+        assert!(!res.rendered.is_empty());
+        let _ = infer_primary_ns(&wp_json, "App::Shop@boundary");
     }
 }

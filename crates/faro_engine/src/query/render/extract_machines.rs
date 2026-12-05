@@ -1,300 +1,288 @@
-//! L3 State Machine extractor with ghost `-Removed` machines for proposal diffs.
+//! L3 State machine extractor for `.faro` v0.2 `faro_render`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::catalog::Catalog;
-use crate::check::e0_resolve::ResolvedCatalog;
-use crate::fmt::{render_path, render_ref, render_type_expr};
-use crate::query::{is_visible_to, narrower_vis};
-use crate::syntax::ast::{
-    BaseType, CompMemberKind, MachineDecl, MachineKind, MachineMember, SchemaMember, TopEntryKind,
-    TransitionKind, TransitionTarget, ViaKind, Visibility,
+use faro_syntax::fmt::{render_attr_val, render_expr, render_field_path, render_type_expr};
+use faro_syntax::syntax::ast::{
+    AttrItem, CompMemberKind, ErrChannel, MachineDecl, MachineMember, MachineTail, TopEntryKind,
+    TransitionRhs, TransitionTarget, TransitionTrigger,
 };
 
-use super::extract::{ScopeFilter, path_item_visible, sanitize_code_expr_for_viewer};
-use super::extract_topology::{find_attr_ref_fqn, find_attr_ref_raw, find_attr_text};
+use crate::catalog::Catalog;
+use crate::check::e0_resolve::ResolvedCatalog;
+use crate::check::e0_resolve::relaxations::resolve_effective_relaxations;
+use crate::expand::patterns::find_named;
+use crate::query::scoped::{is_visible_to, narrower_vis};
+
+use super::extract_sanitize::sanitize_text;
+use super::extract_scope::RenderScope;
 use super::model::{DiffStatus, MachineTransitionView, MachineView};
 
 pub(super) fn extract_machines(
     expanded: &Catalog,
-    before_expanded: Option<&Catalog>,
     resolved: &ResolvedCatalog,
-    before_resolved: Option<&ResolvedCatalog>,
-    scope: &ScopeFilter,
+    scope: &RenderScope,
     diff_map: &BTreeMap<String, DiffStatus>,
 ) -> Vec<MachineView> {
-    let viewer_ns = scope.viewer_ns.as_deref();
-    let enum_cols = collect_enum_cols(expanded);
-    let mut machines = Vec::new();
-    let mut seen_fqns = BTreeSet::new();
-
+    let mut out = Vec::new();
     for (ns, cf) in &expanded.files {
-        for entry in &cf.file.entries {
-            let entry_vis = entry.vis.as_ref().unwrap_or(&Visibility::Internal);
-            let TopEntryKind::Component(c) = &entry.kind else {
-                continue;
-            };
-            for mem in &c.members {
-                let CompMemberKind::Machine(mc) = &mem.kind else {
-                    continue;
-                };
-                let fqn = format!("{ns}::{}", mc.name);
-                if !scope.includes_node(&fqn) {
-                    continue;
-                }
-                let eff_viewer = scope.effective_viewer_for(ns, Some(&fqn));
-                let raw_vis = mem.vis.as_ref().unwrap_or(&Visibility::Internal);
-                let eff_vis = narrower_vis(entry_vis, raw_vis, ns);
-                if eff_viewer.is_some_and(|vns| !is_visible_to(&eff_vis, ns, vns)) {
-                    continue;
-                }
-                let diff = diff_map.get(&fqn).copied().unwrap_or(DiffStatus::Unchanged);
-                seen_fqns.insert(fqn.clone());
-                machines.push(build_machine_view(
-                    ns, &c.name, mc, &enum_cols, resolved, eff_viewer, scope, diff,
-                ));
-            }
+        if !scope.includes_ns(ns) {
+            continue;
         }
-    }
-
-    // Add ghost `-Removed` machines from `before_expanded`.
-    if let Some(before_cat) = before_expanded {
-        let b_res = before_resolved.unwrap_or(resolved);
-        let before_enums = collect_enum_cols(before_cat);
-        for (ns, cf) in &before_cat.files {
-            for entry in &cf.file.entries {
-                let TopEntryKind::Component(c) = &entry.kind else {
-                    continue;
-                };
-                for mem in &c.members {
-                    let CompMemberKind::Machine(mc) = &mem.kind else {
-                        continue;
-                    };
+        for entry in &cf.file.entries {
+            let entry_vis = entry
+                .vis
+                .clone()
+                .unwrap_or(faro_syntax::syntax::ast::Visibility::Internal);
+            match &entry.kind {
+                TopEntryKind::Machine(mc) => {
                     let fqn = format!("{ns}::{}", mc.name);
-                    if !seen_fqns.contains(&fqn) && diff_map.get(&fqn) == Some(&DiffStatus::Removed)
+                    let m_viewer = scope.effective_viewer_for(ns, Some(&fqn));
+                    if scope.includes_node(&fqn, ns)
+                        && scope.is_item_visible_to(resolved, ns, &mc.name, m_viewer)
                     {
-                        machines.push(build_machine_view(
-                            ns,
-                            &c.name,
-                            mc,
-                            &before_enums,
-                            b_res,
-                            viewer_ns,
+                        out.push(build_machine_view(
+                            expanded,
+                            resolved,
                             scope,
-                            DiffStatus::Removed,
+                            m_viewer,
+                            ns,
+                            None,
+                            &fqn,
+                            "shared",
+                            &entry.bracket_attrs,
+                            mc,
+                            diff_map,
                         ));
                     }
                 }
-            }
-        }
-    }
-
-    machines.sort_by(|a, b| a.fqn.cmp(&b.fqn));
-    machines
-}
-
-fn collect_enum_cols(catalog: &Catalog) -> BTreeMap<(String, String), Vec<String>> {
-    let mut enum_cols: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
-    for (ns, cf) in &catalog.files {
-        for entry in &cf.file.entries {
-            if let TopEntryKind::Schema(s) = &entry.kind {
-                for m in &s.members {
-                    if let SchemaMember::Column(col) = m
-                        && let BaseType::Enum(vals) = &col.ty.base
-                    {
-                        enum_cols.insert(
-                            (format!("{ns}::{}", s.name), col.name.clone()),
-                            vals.clone(),
-                        );
+                TopEntryKind::Component(comp) => {
+                    let comp_fqn = format!("{ns}::{}", comp.name);
+                    for member in &comp.members {
+                        if let CompMemberKind::Machine(mc) = &member.kind {
+                            let fqn = format!("{ns}::{}.{}", comp.name, mc.name);
+                            if !scope.includes_node(&fqn, ns) {
+                                continue;
+                            }
+                            let m_vis = member
+                                .vis
+                                .clone()
+                                .unwrap_or(faro_syntax::syntax::ast::Visibility::Internal);
+                            let eff_vis = narrower_vis(&entry_vis, &m_vis, ns);
+                            let m_viewer = scope.effective_viewer_for(ns, Some(&fqn));
+                            if m_viewer.is_some_and(|v| !is_visible_to(&eff_vis, ns, v)) {
+                                continue;
+                            }
+                            out.push(build_machine_view(
+                                expanded,
+                                resolved,
+                                scope,
+                                m_viewer,
+                                ns,
+                                Some(comp.name.as_str()),
+                                &fqn,
+                                &comp_fqn,
+                                &member.bracket_attrs,
+                                mc,
+                                diff_map,
+                            ));
+                        }
                     }
                 }
+                _ => {}
             }
         }
     }
-    enum_cols
+    out
 }
 
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn build_machine_view(
-    ns: &str,
-    comp_name: &str,
-    mc: &MachineDecl,
-    enum_cols: &BTreeMap<(String, String), Vec<String>>,
+    expanded: &Catalog,
     resolved: &ResolvedCatalog,
-    viewer_ns: Option<&str>,
-    scope: &ScopeFilter,
-    diff: DiffStatus,
+    scope: &RenderScope,
+    viewer: Option<&str>,
+    ns: &str,
+    owner_comp: Option<&str>,
+    fqn: &str,
+    component: &str,
+    attrs: &[AttrItem],
+    mc: &MachineDecl,
+    diff_map: &BTreeMap<String, DiffStatus>,
 ) -> MachineView {
-    let fqn = format!("{ns}::{}", mc.name);
-    let MachineKind::Inline { attrs, members } = &mc.kind else {
-        return MachineView {
-            fqn,
-            component: comp_name.to_owned(),
-            stored_in: None,
-            initial: None,
-            counters: Vec::new(),
-            states: Vec::new(),
-            transitions: Vec::new(),
-            diff,
-        };
-    };
-
-    let raw_stored_in = find_attr_text(attrs, "stored_in");
-    let stored_in = raw_stored_in.as_ref().and_then(|s| {
-        let visible = find_attr_ref_raw(attrs, "stored_in").map_or_else(
-            || viewer_ns.is_none_or(|vns| vns == ns),
-            |r| path_item_visible(resolved, ns, &r.field_path.path, viewer_ns, scope),
-        );
-        visible.then(|| s.clone())
-    });
-    let initial = find_attr_text(attrs, "initial").map(|s| trim_single_quotes(&s));
-    let absent = find_attr_text(attrs, "absent").map(|s| trim_single_quotes(&s));
-
-    let mut states: BTreeSet<String> = BTreeSet::new();
-    if let Some(ref init) = initial {
-        states.insert(init.clone());
-    }
-    if let Some(ref abs) = absent {
-        states.insert(abs.clone());
-    }
-    if let Some(ref st_in) = stored_in
-        && let Some((tbl_raw, col_name)) = st_in.rsplit_once('.')
-    {
-        let tbl_fqn = find_attr_ref_fqn(attrs, "stored_in", ns, resolved)
-            .unwrap_or_else(|| format!("{ns}::{tbl_raw}"));
-        if let Some(vals) = enum_cols.get(&(tbl_fqn, col_name.to_owned())) {
-            for v in vals {
-                states.insert(v.clone());
-            }
-        }
-    }
-
-    let render_via = |via: &crate::syntax::ast::Ref| -> String {
-        if viewer_ns.is_some_and(|vns| vns != ns) || scope.has_boundary_constraints() {
-            let port_vis = resolved
-                .resolve_port(ns, via)
-                .map(|p| {
-                    (
-                        &p.vis,
-                        p.ns.as_str(),
-                        format!("{}::{}.{}", p.ns, p.comp, p.name),
-                    )
-                })
-                .or_else(|| {
-                    if via.field_path.fields.is_empty() && via.field_path.path.segments.len() == 1 {
-                        let pname = &via.field_path.path.segments[0];
-                        resolved
-                            .ports
-                            .get(ns)
-                            .and_then(|cs| cs.get(comp_name))
-                            .and_then(|ps| ps.get(pname))
-                            .map(|p| (&p.vis, ns, format!("{ns}::{comp_name}.{pname}")))
-                    } else {
-                        None
-                    }
-                });
-            if let Some((vis, pns, pfqn)) = port_vis
-                && !scope.is_vis_allowed_for(vis, pns, Some(&pfqn), viewer_ns)
-            {
-                return "<internal>".to_owned();
-            }
-        }
-        render_ref(via)
-    };
-
+    let stored_in = find_named(attrs, "stored_in")
+        .map(|v| sanitize_text(&render_attr_val(v), resolved, Some(ns), viewer));
+    let initial = find_named(attrs, "initial").map(render_attr_val);
+    let mut states_set: BTreeSet<String> = BTreeSet::new();
     let mut counters = Vec::new();
     let mut transitions = Vec::new();
-    for m in members {
-        match m {
-            MachineMember::GhostCounter { name, ty, init } => {
-                let raw_ty = render_type_expr(ty);
-                let ty_txt = sanitize_code_expr_for_viewer(&raw_ty, resolved, ns, viewer_ns, scope);
-                counters.push(format!("{name}: {ty_txt} = {init}"));
-            }
-            MachineMember::Transition(tr) => {
-                for from in &tr.from {
-                    states.insert(from.clone());
-                    match &tr.kind {
-                        TransitionKind::Normal {
-                            to,
-                            via_kind,
-                            via,
-                            deltas,
-                            inhibited_under,
-                            ..
+
+    if let Some(init) = &initial {
+        states_set.insert(init.clone());
+    }
+
+    if let MachineTail::Inline { members, .. } = &mc.tail {
+        for mm in members {
+            match mm {
+                MachineMember::Counter(c) => {
+                    counters.push(format!("{}: {}", c.name, render_type_expr(&c.ty)));
+                }
+                MachineMember::Transition(tr) => {
+                    let inhibited_under: Vec<String> = find_named(
+                        &tr.bracket_attrs,
+                        "unless_relaxed_by",
+                    )
+                    .map_or_else(Vec::new, |val| {
+                        let synthetic = [AttrItem::Named {
+                            key: faro_syntax::syntax::ast::AttrKey::Word("relaxed_by".to_owned()),
+                            value: val.clone(),
+                        }];
+                        resolve_effective_relaxations(expanded, resolved, ns, &synthetic, None)
+                            .into_iter()
+                            .filter(|(rns, rn)| scope.is_item_visible_to(resolved, rns, rn, viewer))
+                            .map(|(rns, rn)| format!("{rns}::{rn}"))
+                            .collect()
+                    });
+
+                    match &tr.rhs {
+                        TransitionRhs::Normal {
+                            to, trigger, guard, ..
                         } => {
-                            let to_state = match to {
-                                TransitionTarget::Tag(s) => {
-                                    states.insert(s.clone());
-                                    s.clone()
+                            let (to_s, is_self) = match to {
+                                TransitionTarget::Tag(t) => (t.clone(), false),
+                                TransitionTarget::SelfState => ("self".to_owned(), true),
+                            };
+                            let (trig_lbl, is_env, is_err) = match trigger {
+                                TransitionTrigger::Timer(ev) => {
+                                    (format!("timer({ev})"), true, false)
                                 }
-                                TransitionTarget::SelfState => from.clone(),
+                                TransitionTrigger::Port { port, err } => {
+                                    let p_redacted =
+                                        resolve_trigger_port(resolved, ns, owner_comp, port)
+                                            .is_some_and(|ps| {
+                                                !scope.is_port_visible_to(resolved, ps, viewer)
+                                            });
+                                    let p = if p_redacted {
+                                        "<internal>".to_owned()
+                                    } else {
+                                        render_field_path(port)
+                                    };
+                                    match err {
+                                        None => (p, false, false),
+                                        Some((ErrChannel::LogicErr, tag)) => {
+                                            if p_redacted {
+                                                (
+                                                    format!("{p}.logic_err(<internal_err>)"),
+                                                    false,
+                                                    true,
+                                                )
+                                            } else {
+                                                (format!("{p}.logic_err({tag})"), false, true)
+                                            }
+                                        }
+                                        Some((ErrChannel::EnvErr, tag)) => {
+                                            if p_redacted {
+                                                (
+                                                    format!("{p}.env_err(<internal_err>)"),
+                                                    true,
+                                                    false,
+                                                )
+                                            } else {
+                                                (format!("{p}.env_err({tag})"), true, false)
+                                            }
+                                        }
+                                    }
+                                }
                             };
-                            let prefix = match via_kind {
-                                ViaKind::Normal => "",
-                                ViaKind::Err => "err:",
-                                ViaKind::AutoEnv => "auto_env:",
-                            };
-                            let mut lbl = format!("{prefix}{}", render_via(via));
-                            if !deltas.is_empty() {
-                                let ds: Vec<String> = deltas
-                                    .iter()
-                                    .map(|d| format!("Δ{}{}{}", d.counter, d.sign, d.amount))
-                                    .collect();
-                                lbl.push(' ');
-                                lbl.push_str(&ds.join(" "));
+                            let label = guard.as_ref().map_or_else(
+                                || trig_lbl.clone(),
+                                |g| {
+                                    format!(
+                                        "{trig_lbl} when {}",
+                                        sanitize_text(&render_expr(g), resolved, Some(ns), viewer)
+                                    )
+                                },
+                            );
+                            for from in &tr.from {
+                                states_set.insert(from.clone());
+                                let dst = if is_self { from.clone() } else { to_s.clone() };
+                                states_set.insert(dst.clone());
+                                transitions.push(MachineTransitionView {
+                                    from: from.clone(),
+                                    to: dst,
+                                    label: label.clone(),
+                                    is_env,
+                                    is_err,
+                                    inhibited_under: inhibited_under.clone(),
+                                });
                             }
-                            let inh: Vec<String> = inhibited_under
-                                .iter()
-                                .filter(|p| path_item_visible(resolved, ns, p, viewer_ns, scope))
-                                .map(render_path)
-                                .collect();
-                            transitions.push(MachineTransitionView {
-                                from: from.clone(),
-                                to: to_state,
-                                label: lbl,
-                                is_env: *via_kind == ViaKind::AutoEnv,
-                                is_err: *via_kind == ViaKind::Err,
-                                inhibited_under: inh,
-                            });
                         }
-                        TransitionKind::Env { branches, via } => {
-                            let rendered_via = render_via(via);
-                            let label = if rendered_via == "<internal>" {
-                                "env:<internal>".to_owned()
+                        TransitionRhs::Uncertain {
+                            outcomes,
+                            port,
+                            env_tag,
+                        } => {
+                            let p_redacted = resolve_trigger_port(resolved, ns, owner_comp, port)
+                                .is_some_and(|ps| !scope.is_port_visible_to(resolved, ps, viewer));
+                            let lbl = if p_redacted {
+                                "<internal>.env_err(<internal_err>) [uncertain]".to_owned()
                             } else {
-                                let b_names: Vec<&str> =
-                                    branches.iter().map(|b| b.name.as_str()).collect();
-                                format!("env:{rendered_via} [{}]", b_names.join("|"))
+                                format!(
+                                    "{}.env_err({env_tag}) [uncertain]",
+                                    render_field_path(port)
+                                )
                             };
-                            transitions.push(MachineTransitionView {
-                                from: from.clone(),
-                                to: from.clone(),
-                                label,
-                                is_env: true,
-                                is_err: false,
-                                inhibited_under: Vec::new(),
-                            });
+                            for from in &tr.from {
+                                states_set.insert(from.clone());
+                                for dst in outcomes {
+                                    states_set.insert(dst.clone());
+                                    transitions.push(MachineTransitionView {
+                                        from: from.clone(),
+                                        to: dst.clone(),
+                                        label: lbl.clone(),
+                                        is_env: true,
+                                        is_err: false,
+                                        inhibited_under: inhibited_under.clone(),
+                                    });
+                                }
+                            }
                         }
                     }
                 }
             }
-            MachineMember::Description(_) | MachineMember::Attr(_) => {}
         }
     }
 
     MachineView {
-        fqn,
-        component: comp_name.to_owned(),
+        fqn: fqn.to_owned(),
+        component: component.to_owned(),
         stored_in,
         initial,
         counters,
-        states: states.into_iter().collect(),
+        states: states_set.into_iter().collect(),
         transitions,
-        diff,
+        diff: diff_map.get(fqn).copied().unwrap_or_default(),
     }
 }
 
-fn trim_single_quotes(s: &str) -> String {
-    s.trim_matches('\'').to_owned()
+fn resolve_trigger_port<'a>(
+    resolved: &'a ResolvedCatalog,
+    ns: &str,
+    owner_comp: Option<&str>,
+    fp: &faro_syntax::syntax::ast::FieldPath,
+) -> Option<&'a crate::check::e0_resolve::PortSummary> {
+    if let Some(ps) = resolved.resolve_port(ns, fp) {
+        return Some(ps);
+    }
+    if let Some(comp) = owner_comp
+        && fp.fields.is_empty()
+        && fp.path.segments.len() == 1
+    {
+        return resolved
+            .ports
+            .get(ns)
+            .and_then(|c| c.get(comp))
+            .and_then(|p| p.get(&fp.path.segments[0]));
+    }
+    None
 }

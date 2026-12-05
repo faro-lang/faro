@@ -10,18 +10,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use faro_syntax::v02::opline::{OpLine, parse_line};
+use faro_syntax::syntax::opline::{OpLine, parse_line};
 
-use faro_engine::v02::catalog::Catalog;
-use faro_engine::v02::expand_catalog;
-use faro_engine::v02::query::packet::{PacketFormat, PacketRequest};
-use faro_engine::v02::query::patch::apply_ops;
-use faro_engine::v02::query::propose::{
+use faro_engine::catalog::Catalog;
+use faro_engine::expand_catalog;
+use faro_engine::query::packet::{PacketFormat, PacketRequest};
+use faro_engine::query::patch::apply_ops;
+use faro_engine::query::propose::{
     ApproveOptions, ProposeRequest, approve_proposal, reject_proposal, run_propose,
 };
-use faro_engine::v02::query::slice::{SliceInclude, SliceRequest, SliceView};
-use faro_engine::v02::query::what_if::{CheckRepairsMode, WhatIfDepth, WhatIfRequest};
-use faro_engine::v02::query::{OutputFormat, WorkbenchSession};
+use faro_engine::query::slice::{SliceInclude, SliceRequest, SliceView};
+use faro_engine::query::what_if::{CheckRepairsMode, WhatIfDepth, WhatIfRequest};
+use faro_engine::query::{OutputFormat, WorkbenchSession};
 
 static TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 

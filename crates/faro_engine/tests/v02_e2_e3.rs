@@ -1,5 +1,5 @@
 //! Integration and behavioral regression tests for `M2b`:
-//! `faro_engine::v02::check::{e2_interval, e2_smt, e3}`, Must-fail rows 5–6,
+//! `faro_engine::check::{e2_interval, e2_smt, e3}`, Must-fail rows 5–6,
 //! and in-memory `v0.2` proofs of `webhook-showcase`, `faro-self`, and `acme-platform`
 //! with `0` `W_VACUOUS_INVARIANT`.
 
@@ -9,16 +9,16 @@ use std::collections::BTreeSet;
 
 use faro_syntax::diag::Severity;
 
-use faro_engine::v02::catalog::Catalog;
-use faro_engine::v02::check::e2_smt::{NullSolver, SmtResult, SmtSolver};
-use faro_engine::v02::check::e3::explore::{
+use faro_engine::catalog::Catalog;
+use faro_engine::check::e2_smt::{NullSolver, SmtResult, SmtSolver};
+use faro_engine::check::e3::explore::{
     ScenarioCategory, collect_flow_scenarios, collect_flow_scenarios_scoped,
 };
-use faro_engine::v02::check::e3::model::{
+use faro_engine::check::e3::model::{
     catalog_trusted_contracts_and_unknowns, compile_catalog_models,
 };
-use faro_engine::v02::check::e3::{ProofOptions, VerdictStatus};
-use faro_engine::v02::{
+use faro_engine::check::e3::{ProofOptions, VerdictStatus};
+use faro_engine::{
     check_catalog, check_catalog_without_digest, check_static_e0_e1, prove_catalog,
     prove_catalog_with_solver,
 };
@@ -946,7 +946,7 @@ flow fb for svc.flow_b {
         st_edl.diagnostics
     );
     let _ = mutual_cat;
-    let e3_edl = faro_engine::v02::check::e3::prove_catalog(
+    let e3_edl = faro_engine::check::e3::prove_catalog(
         &st_edl.expanded.catalog,
         &st_edl.resolved,
         proof_opts(false),
@@ -3961,8 +3961,8 @@ flow handle_flow for worker.handle {
 
 #[test]
 fn covers_e2b_direct_smt_builder_and_scalar_lia_and_flow_joins() {
-    use faro_engine::v02::check::e2_smt::build_port_realizability_smt;
-    use faro_syntax::v02::ast::{CompMemberKind, TopEntryKind};
+    use faro_engine::check::e2_smt::build_port_realizability_smt;
+    use faro_syntax::syntax::ast::{CompMemberKind, TopEntryKind};
 
     let smt_direct_src = r#"faro 0.2
 namespace App::Smtdirect
@@ -4480,7 +4480,7 @@ flow entry_flow for svc.entry {
         name: "mock-z3",
         result: SmtResult::Unsat { core: Vec::new() },
     };
-    let smt_rep = faro_engine::v02::check::e2_smt::run_smt_realizability(
+    let smt_rep = faro_engine::check::e2_smt::run_smt_realizability(
         &rep.expanded.catalog,
         &rep.resolved,
         &mut mock_solver,
@@ -4575,7 +4575,7 @@ flow entry_flow for svc.entry {
         rep_e.diagnostics
     );
     let mut null_solver = NullSolver;
-    let _ = faro_engine::v02::check::e2_smt::run_smt_realizability(
+    let _ = faro_engine::check::e2_smt::run_smt_realizability(
         &rep_e.expanded.catalog,
         &rep_e.resolved,
         &mut null_solver,
@@ -4640,7 +4640,7 @@ flow f1 for svc.p1 {
 "#;
     let cat_caps = Catalog::from_sources("e3caps", &[("app/e3caps.faro", e3_caps_src)]);
     let st_caps = check_static_e0_e1(&cat_caps);
-    let e3_caps = faro_engine::v02::check::e3::prove_catalog(
+    let e3_caps = faro_engine::check::e3::prove_catalog(
         &st_caps.expanded.catalog,
         &st_caps.resolved,
         proof_opts(false),
@@ -4812,7 +4812,7 @@ flow entry_flow for svc.entry {
         name: "mock-z3",
         result: SmtResult::Unsat { core: Vec::new() },
     };
-    let smt_rep = faro_engine::v02::check::e2_smt::run_smt_realizability(
+    let smt_rep = faro_engine::check::e2_smt::run_smt_realizability(
         &rep.expanded.catalog,
         &rep.resolved,
         &mut mock_solver,
@@ -4938,7 +4938,7 @@ flow flow_d for worker.handle_d {
 "#;
     let cat = Catalog::from_sources("srcedge", &[("app/srcedge.faro", src_edge)]);
     let st = check_static_e0_e1(&cat);
-    let e3_rep = faro_engine::v02::check::e3::prove_catalog(
+    let e3_rep = faro_engine::check::e3::prove_catalog(
         &st.expanded.catalog,
         &st.resolved,
         proof_opts(false),
@@ -4986,18 +4986,18 @@ component svc {
     let cat_sn = Catalog::from_sources("smtnone", &[("app/smtnone.faro", smt_none_src)]);
     let rep_sn = check_catalog(&cat_sn);
     for entry in &cat_sn.files["App::Smtnone"].file.entries {
-        if let faro_syntax::v02::ast::TopEntryKind::Component(comp) = &entry.kind {
+        if let faro_syntax::syntax::ast::TopEntryKind::Component(comp) = &entry.kind {
             for member in &comp.members {
-                if let faro_syntax::v02::ast::CompMemberKind::Port(port) = &member.kind {
+                if let faro_syntax::syntax::ast::CompMemberKind::Port(port) = &member.kind {
                     assert!(
-                        faro_engine::v02::check::e2_smt::build_port_realizability_smt(port)
-                            .is_none()
+                        faro_engine::check::e2_smt::build_port_realizability_smt(port).is_none()
                     );
                     if let Some(req) = port.body.as_ref().and_then(|b| b.requires.as_ref()) {
                         assert!(
-                            faro_engine::v02::check::e2_interval::requires::expr_references_state_plane(
+                            faro_engine::check::e2_interval::requires::expr_references_state_plane(
                                 req,
                                 "App::Smtnone",
+                                Some(&comp.name),
                                 &rep_sn.resolved,
                             )
                         );

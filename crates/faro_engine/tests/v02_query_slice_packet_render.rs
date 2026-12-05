@@ -10,17 +10,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use faro_engine::v02::catalog::Catalog;
-use faro_engine::v02::check::e3::ProofOptions;
-use faro_engine::v02::query::packet::{
+use faro_engine::catalog::Catalog;
+use faro_engine::check::e3::ProofOptions;
+use faro_engine::query::packet::{
     PacketFormat, PacketItemKind, PacketRequest, build_postgres_ddl_for_catalog, run_packet,
     run_packet_catalog,
 };
-use faro_engine::v02::query::render::{
+use faro_engine::query::render::{
     RenderFormat, RenderLens, RenderRequest, extract_catalog_document, render_catalog,
 };
-use faro_engine::v02::query::slice::{SliceInclude, SliceRequest, SliceView};
-use faro_engine::v02::query::{OutputFormat, WorkbenchSession};
+use faro_engine::query::slice::{SliceInclude, SliceRequest, SliceView};
+use faro_engine::query::{OutputFormat, WorkbenchSession};
 
 static TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 

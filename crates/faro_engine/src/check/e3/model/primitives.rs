@@ -1,62 +1,80 @@
-//! Catalog primitive collection, machine transitions, and port detail lowering for `E3`.
+//! Catalog primitive collection, machine transitions, and port detail lowering for `v0.2` `E3`.
 
 use std::collections::BTreeMap;
 
-use crate::check::e0_resolve::SymbolKind;
-use crate::syntax::ast::{
-    AtomicSpec, AttrItem, AttrKey, CompMemberKind, Effect, MachineDecl, MachineKind, MachineMember,
-    OutcomeSpec, PortBodyItem, PortClause, PortDecl, TopEntryKind, TransitionKind, TransitionRule,
-    TransitionTarget, ViaKind,
+use faro_syntax::syntax::ast::{
+    AttrItem, BaseType, CompMemberKind, CounterOp, ErrChannel, MachineDecl, MachineMember,
+    MachineTail, OblMod, OkChannel, OutcomeSpec, PortBody, PortDecl, TopEntryKind, TransitionRhs,
+    TransitionRule, TransitionTarget, TransitionTrigger,
 };
 
-use super::contracts::{
-    extract_stored_in_ds_unknown, is_datastore_unknown_on_err, schema_declares_datastore,
-};
+use crate::check::e0_resolve::PortAtomic;
+use crate::check::e2_interval::ports::split_and_conjuncts;
+use crate::expand::patterns::find_named;
+
+use super::contracts::{extract_stored_in_ds_unknown, is_datastore_unknown_on_err};
 use super::helpers::{
-    collect_ensures_bool_fields, extract_bool_attr, extract_i64_attr, extract_paths_from_val,
-    extract_tag_attr, extract_tag_list_attr, extract_word_attr, parse_i8_bound,
+    collect_ensures_bool_fields, extract_bool_attr, extract_i64_attr, extract_tag_attr,
+    extract_tag_list_attr, extract_word_attr, parse_i8_bound,
 };
 use super::pred::resolve_visible_item;
 use super::{
     Builder, CommitOutcome, CompiledTransitionKind, CounterDef, LockDef, MachineDef, ObligationDef,
-    PortDef, TransitionDef,
+    PortDef, SigmaPred, TransitionDef,
 };
 
 impl<'a> Builder<'a> {
     pub(super) fn collect_all_catalog_primitives(&mut self) {
         for (ns, cf) in &self.catalog.files {
             for entry in &cf.file.entries {
-                self.collect_pass1_entry(ns, &entry.kind);
+                self.collect_pass1_entry(ns, &entry.bracket_attrs, &entry.kind);
             }
         }
 
-        // Pass 2: machines (states + counters first, then transitions).
+        // Pass 2a: machine shells (both top-level shared machines and component-owned machines).
         for (ns, cf) in &self.catalog.files {
             for entry in &cf.file.entries {
-                let TopEntryKind::Component(c) = &entry.kind else {
-                    continue;
-                };
-                for m in &c.members {
-                    if let CompMemberKind::Machine(mc) = &m.kind {
-                        self.register_machine_shell(ns, &c.name, mc);
+                match &entry.kind {
+                    TopEntryKind::Machine(mc) => {
+                        self.register_machine_shell(ns, None, &entry.bracket_attrs, mc);
                     }
-                }
-            }
-        }
-        for (ns, cf) in &self.catalog.files {
-            for entry in &cf.file.entries {
-                let TopEntryKind::Component(c) = &entry.kind else {
-                    continue;
-                };
-                for m in &c.members {
-                    if let CompMemberKind::Machine(mc) = &m.kind {
-                        self.populate_machine_transitions(ns, &c.name, mc);
+                    TopEntryKind::Component(c) => {
+                        for m in &c.members {
+                            if let CompMemberKind::Machine(mc) = &m.kind {
+                                self.register_machine_shell(
+                                    ns,
+                                    Some(&c.name),
+                                    &m.bracket_attrs,
+                                    mc,
+                                );
+                            }
+                        }
                     }
+                    _ => {}
                 }
             }
         }
 
-        // Pass 3: port details (guards, effects, locks, obligations, idempotency).
+        // Pass 2b: machine transitions.
+        for (ns, cf) in &self.catalog.files {
+            for entry in &cf.file.entries {
+                match &entry.kind {
+                    TopEntryKind::Machine(mc) => {
+                        self.populate_machine_transitions(ns, None, mc);
+                    }
+                    TopEntryKind::Component(c) => {
+                        for m in &c.members {
+                            if let CompMemberKind::Machine(mc) = &m.kind {
+                                self.populate_machine_transitions(ns, Some(&c.name), mc);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // Pass 3: port details (requires, guards, effects, locks, obligations, idempotency).
         for (ns, cf) in &self.catalog.files {
             for entry in &cf.file.entries {
                 let TopEntryKind::Component(c) = &entry.kind else {
@@ -64,20 +82,29 @@ impl<'a> Builder<'a> {
                 };
                 for m in &c.members {
                     if let CompMemberKind::Port(p) = &m.kind {
-                        self.populate_port_details(ns, &c.name, p);
+                        self.populate_port_details(ns, &c.name, &m.bracket_attrs, p);
                     }
                 }
             }
         }
     }
 
-    pub(super) fn collect_pass1_entry(&mut self, ns: &str, kind: &'a TopEntryKind) {
+    fn collect_pass1_entry(
+        &mut self,
+        ns: &str,
+        bracket_attrs: &'a [AttrItem],
+        kind: &'a TopEntryKind,
+    ) {
         match kind {
             TopEntryKind::Datastore(ds) => {
-                let unknown =
-                    is_datastore_unknown_on_err(self.resolved, ds, &self.active_assumes, ns);
+                let ds_info = is_datastore_unknown_on_err(
+                    self.resolved,
+                    bracket_attrs,
+                    &self.active_relaxations,
+                    ns,
+                );
                 self.datastores
-                    .insert(format!("{ns}::{}", ds.name), unknown);
+                    .insert(format!("{ns}::{}", ds.name), ds_info);
             }
             TopEntryKind::Lock(l) => {
                 let fqn = format!("{ns}::{}", l.name);
@@ -86,8 +113,9 @@ impl<'a> Builder<'a> {
                 self.locks.push(LockDef {
                     fqn,
                     name: l.name.clone(),
-                    reentrant: extract_bool_attr(&l.attrs, "reentrant").unwrap_or(false),
-                    rank: extract_i64_attr(&l.attrs, "rank").unwrap_or(0),
+                    reentrant: extract_bool_attr(bracket_attrs, "reentrant").unwrap_or(false),
+                    // `03` §4 default rank is `1`.
+                    rank: extract_i64_attr(bracket_attrs, "rank").unwrap_or(1),
                 });
             }
             TopEntryKind::Obligation(o) => {
@@ -95,23 +123,27 @@ impl<'a> Builder<'a> {
                 let idx = self.obligations.len();
                 self.obl_idx.insert(fqn.clone(), idx);
                 let partition_scope =
-                    extract_word_attr(&o.attrs, "scope").is_some_and(|s| s == "partition");
-                let terminal_allowed =
-                    extract_bool_attr(&o.attrs, "terminal_allowed_on_err").unwrap_or(false);
+                    extract_word_attr(bracket_attrs, "scope").is_some_and(|s| s == "async");
+                let allow_open_on_err =
+                    extract_bool_attr(bracket_attrs, "allow_open_on_err").unwrap_or(false);
                 self.obligations.push(ObligationDef {
                     fqn,
                     name: o.name.clone(),
                     partition_scope,
-                    terminal_allowed_on_err: terminal_allowed,
+                    allow_open_on_err,
                 });
             }
             TopEntryKind::Flow(f) => {
-                self.all_flows
-                    .insert(format!("{ns}::{}", f.name), (ns.to_owned(), f));
+                self.all_flows.insert(
+                    format!("{ns}::{}", f.name),
+                    (ns.to_owned(), bracket_attrs, f.as_ref()),
+                );
             }
             TopEntryKind::Invariant(inv) => {
-                self.all_invariants
-                    .insert(format!("{ns}::{}", inv.name), (ns.to_owned(), inv));
+                self.all_invariants.insert(
+                    format!("{ns}::{}", inv.name),
+                    (ns.to_owned(), bracket_attrs, inv),
+                );
             }
             TopEntryKind::Component(c) => {
                 for m in &c.members {
@@ -123,23 +155,28 @@ impl<'a> Builder<'a> {
                             fqn,
                             comp: c.name.clone(),
                             name: p.name.clone(),
-                            fails: Vec::new(),
-                            env: Vec::new(),
+                            requires_preds: Vec::new(),
+                            logic_err: Vec::new(),
+                            env_err: Vec::new(),
                             ok_when: None,
                             is_external: false,
-                            is_compensation: p.compensation,
+                            is_compensation: false,
                             is_idempotent: false,
-                            idempotent_assumes: Vec::new(),
+                            idempotent_relaxations: Vec::new(),
                             commit_outcome: CommitOutcome::KnownRollback,
                             known_rollback_datastores: Vec::new(),
+                            rollback_relaxations: Vec::new(),
                             acquires_locks: Vec::new(),
                             releases_locks: Vec::new(),
                             creates_on_ok: Vec::new(),
-                            creates_on_fail: BTreeMap::new(),
-                            creates_on_env: BTreeMap::new(),
+                            creates_on_logic_err: BTreeMap::new(),
+                            creates_on_env_err: BTreeMap::new(),
                             discharges_on_ok: Vec::new(),
-                            discharges_on_fail: BTreeMap::new(),
+                            discharges_on_logic_err: BTreeMap::new(),
+                            discharges_on_env_err: BTreeMap::new(),
                             discharges_if_active_on_ok: Vec::new(),
+                            discharges_if_active_on_logic_err: BTreeMap::new(),
+                            discharges_if_active_on_env_err: BTreeMap::new(),
                             transforms_on_ok: Vec::new(),
                             ensures_bool_fields: Vec::new(),
                             unsupported_reason: None,
@@ -151,8 +188,14 @@ impl<'a> Builder<'a> {
         }
     }
 
-    pub(super) fn register_machine_shell(&mut self, ns: &str, comp_name: &str, mc: &MachineDecl) {
-        let MachineKind::Inline { attrs, members } = &mc.kind else {
+    fn register_machine_shell(
+        &mut self,
+        ns: &str,
+        comp_name: Option<&str>,
+        attrs: &[AttrItem],
+        mc: &MachineDecl,
+    ) {
+        let MachineTail::Inline { members, .. } = &mc.tail else {
             return;
         };
         let mut states = Vec::new();
@@ -171,19 +214,16 @@ impl<'a> Builder<'a> {
         for tag in &explicit_states {
             add_state(tag);
         }
-        // When `states: [...]` is omitted (e.g. `stored_in: schema.col`), also discover states
-        // from transitions; when `states: [...]` IS explicitly declared, keep it closed so typos
-        // in transition tags fail honestly as `UNKNOWN(unresolved_state_tag)`.
         if explicit_states.is_empty() {
             for mm in members {
                 if let MachineMember::Transition(tr) = mm {
                     for f in &tr.from {
                         add_state(f);
                     }
-                    if let TransitionKind::Normal {
+                    if let TransitionRhs::Normal {
                         to: TransitionTarget::Tag(t),
                         ..
-                    } = &tr.kind
+                    } = &tr.rhs
                     {
                         add_state(t);
                     }
@@ -191,6 +231,7 @@ impl<'a> Builder<'a> {
             }
         }
         let mut unsupported_reason = (states.len() >= 32).then_some("state_limit");
+        // `03` §4 / `R8`: default `initial` = `initial` if declared, else `absent` if declared, else `states[0]`.
         let initial_tag = extract_tag_attr(attrs, "initial")
             .or_else(|| extract_tag_attr(attrs, "absent"))
             .unwrap_or_else(|| states.first().cloned().unwrap_or_default());
@@ -207,17 +248,17 @@ impl<'a> Builder<'a> {
 
         let mut counters = Vec::new();
         for mm in members {
-            if let MachineMember::GhostCounter { name, ty, init } = mm {
-                let (lo, hi) = match &ty.base {
-                    crate::syntax::ast::BaseType::Int(Some(r)) => (
+            if let MachineMember::Counter(c) = mm {
+                let (lo, hi) = match &c.ty.base {
+                    BaseType::Int(Some(r)) => (
                         parse_i8_bound(r.lo.as_deref(), 0, &mut unsupported_reason),
                         parse_i8_bound(r.hi.as_deref(), 16, &mut unsupported_reason),
                     ),
                     _ => (0, 16),
                 };
-                let init_v = parse_i8_bound(Some(init.as_str()), 0, &mut unsupported_reason);
+                let init_v = parse_i8_bound(Some(c.init.as_str()), 0, &mut unsupported_reason);
                 counters.push(CounterDef {
-                    name: name.clone(),
+                    name: c.name.clone(),
                     lo,
                     hi,
                     init: init_v,
@@ -225,15 +266,17 @@ impl<'a> Builder<'a> {
             }
         }
 
-        let (ds_unknown, known_rb_ds) =
+        let (ds_unknown, known_rb_ds, rollback_relaxations) =
             extract_stored_in_ds_unknown(self, ns, attrs, &mut unsupported_reason);
-        let fqn = format!("{ns}::{}", mc.name);
+        let fqn = comp_name.map_or_else(
+            || format!("{ns}::{}", mc.name),
+            |c| format!("{ns}::{c}.{}", mc.name),
+        );
         let idx = self.machines.len();
         self.machine_idx.insert(fqn.clone(), idx);
-        // Also index by short name if unique within namespace.
         self.machines.push(MachineDef {
             fqn,
-            comp_fqn: format!("{ns}::{comp_name}"),
+            comp_fqn: comp_name.map(|c| format!("{ns}::{c}")),
             name: mc.name.clone(),
             states,
             initial,
@@ -242,26 +285,29 @@ impl<'a> Builder<'a> {
             transitions: Vec::new(),
             datastore_unknown_on_err: ds_unknown,
             known_rollback_datastore: known_rb_ds,
+            rollback_relaxations,
             unsupported_reason,
         });
     }
 
-    pub(super) fn populate_machine_transitions(
+    fn populate_machine_transitions(
         &mut self,
         ns: &str,
-        comp_name: &str,
+        comp_name: Option<&str>,
         mc: &MachineDecl,
     ) {
-        let MachineKind::Inline { members, .. } = &mc.kind else {
+        let MachineTail::Inline { members, .. } = &mc.tail else {
             return;
         };
-        let fqn = format!("{ns}::{}", mc.name);
+        let fqn = comp_name.map_or_else(
+            || format!("{ns}::{}", mc.name),
+            |c| format!("{ns}::{c}.{}", mc.name),
+        );
         let Some(&m_idx) = self.machine_idx.get(&fqn) else {
             return;
         };
         let states = self.machines[m_idx].states.clone();
-        let mut tr_name_counts: std::collections::BTreeMap<&str, usize> =
-            std::collections::BTreeMap::new();
+        let mut tr_name_counts: BTreeMap<&str, usize> = BTreeMap::new();
         for mm in members {
             if let MachineMember::Transition(tr) = mm {
                 *tr_name_counts
@@ -292,10 +338,10 @@ impl<'a> Builder<'a> {
     }
 
     #[allow(clippy::too_many_lines)]
-    pub(super) fn compile_transition(
+    fn compile_transition(
         &mut self,
         ns: &str,
-        comp_name: &str,
+        comp_name: Option<&str>,
         m_idx: usize,
         states: &[String],
         tr: &TransitionRule,
@@ -314,12 +360,10 @@ impl<'a> Builder<'a> {
             }
         }
         let name = tr.name.clone().unwrap_or_else(|| "t_anon".to_owned());
-        let kind = match &tr.kind {
-            TransitionKind::Normal {
+        let kind = match &tr.rhs {
+            TransitionRhs::Normal {
                 to,
-                via_kind: ViaKind::AutoEnv,
-                via,
-                inhibited_under,
+                trigger: TransitionTrigger::Timer(timer_name),
                 ..
             } => {
                 let to_idx = match to {
@@ -339,25 +383,25 @@ impl<'a> Builder<'a> {
                     }
                     TransitionTarget::SelfState => return None,
                 };
-                let inhib = inhibited_under
-                    .iter()
-                    .map(|p| self.resolve_fqn(ns, p))
+                let unless_relaxed_by = find_named(&tr.bracket_attrs, "unless_relaxed_by")
+                    .map(|v| super::helpers::extract_relaxation_paths_in_ns(self.resolved, ns, v))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|p| self.resolve_fqn(ns, &p))
                     .collect();
-                CompiledTransitionKind::AutoEnv {
+                CompiledTransitionKind::Timer {
                     to: to_idx,
-                    name: via.field_path.path.segments.join("::"),
-                    inhibited_under: inhib,
+                    name: timer_name.clone(),
+                    unless_relaxed_by,
                 }
             }
-            TransitionKind::Normal {
+            TransitionRhs::Normal {
                 to,
-                via_kind,
-                via,
+                trigger: TransitionTrigger::Port { port, err },
                 guard,
-                deltas,
-                ..
+                updates,
             } => {
-                let Some(port_idx) = self.resolve_via_port(ns, comp_name, via) else {
+                let Some(port_idx) = self.resolve_via_port(ns, comp_name, port) else {
                     self.machines[m_idx]
                         .unsupported_reason
                         .get_or_insert("unresolved_port");
@@ -380,30 +424,55 @@ impl<'a> Builder<'a> {
                         }
                     }
                 };
-                let via_err = if matches!(via_kind, ViaKind::Err) {
-                    via.tag.clone()
-                } else {
-                    None
+                let via_err = match err {
+                    Some((ErrChannel::LogicErr, tag)) => Some(tag.clone()),
+                    Some((ErrChannel::EnvErr, tag)) => {
+                        return Some(TransitionDef {
+                            name,
+                            site_name,
+                            from_mask,
+                            kind: CompiledTransitionKind::Env {
+                                via_port: port_idx,
+                                env_tag: tag.clone(),
+                                has_applied: true,
+                            },
+                        });
+                    }
+                    None => None,
                 };
-                let compiled_guard = guard
-                    .as_ref()
-                    .map(|g| self.compile_pred(ns, Some(m_idx), g));
+                let compiled_guard = guard.as_ref().map(|g| {
+                    self.compile_pred(
+                        ns,
+                        comp_name,
+                        Some(m_idx),
+                        g,
+                        super::pred::PredRole::GuardPos,
+                    )
+                });
                 let mut compiled_deltas = Vec::new();
-                for d in deltas {
+                for upd in updates {
                     let Some(c_idx) = self.machines[m_idx]
                         .counters
                         .iter()
-                        .position(|c| c.name == d.counter)
+                        .position(|c| c.name == upd.counter)
                     else {
                         self.machines[m_idx]
                             .unsupported_reason
                             .get_or_insert("unresolved_counter");
                         continue;
                     };
-                    let parsed = d.amount.replace('_', "").parse::<i16>().ok().and_then(|v| {
-                        let signed = if d.sign == '-' { -v } else { v };
-                        i8::try_from(signed).ok()
-                    });
+                    let parsed = upd
+                        .amount
+                        .replace('_', "")
+                        .parse::<i16>()
+                        .ok()
+                        .and_then(|v| {
+                            let signed = match upd.op {
+                                CounterOp::AddAssign => v,
+                                CounterOp::SubAssign => -v,
+                            };
+                            i8::try_from(signed).ok()
+                        });
                     if let Some(signed) = parsed {
                         compiled_deltas.push((c_idx, signed));
                     } else {
@@ -420,18 +489,21 @@ impl<'a> Builder<'a> {
                     deltas: compiled_deltas,
                 }
             }
-            TransitionKind::Env { branches, via } => {
-                let Some(port_idx) = self.resolve_via_port(ns, comp_name, via) else {
+            TransitionRhs::Uncertain {
+                outcomes,
+                port,
+                env_tag,
+            } => {
+                let Some(port_idx) = self.resolve_via_port(ns, comp_name, port) else {
                     self.machines[m_idx]
                         .unsupported_reason
                         .get_or_insert("unresolved_port");
                     return None;
                 };
-                let env_tag = via.tag.clone().unwrap_or_default();
-                let has_applied = branches.iter().any(|br| br.name == "applied");
+                let has_applied = outcomes.iter().any(|o| o == "applied");
                 CompiledTransitionKind::Env {
                     via_port: port_idx,
-                    env_tag,
+                    env_tag: env_tag.clone(),
                     has_applied,
                 }
             }
@@ -444,281 +516,309 @@ impl<'a> Builder<'a> {
         })
     }
 
-    pub(super) fn populate_port_details(&mut self, ns: &str, comp_name: &str, port: &PortDecl) {
+    fn populate_port_details(
+        &mut self,
+        ns: &str,
+        comp_name: &str,
+        bracket_attrs: &[AttrItem],
+        port: &PortDecl,
+    ) {
         let fqn = format!("{ns}::{comp_name}.{}", port.name);
         let Some(&p_idx) = self.port_idx.get(&fqn) else {
             return;
         };
 
         let mut updated = self.ports[p_idx].clone();
-        self.apply_port_clauses(ns, &port.tail.clauses, &mut updated);
-        if let Some(body) = &port.tail.body {
+        self.apply_port_summary(ns, comp_name, &port.name, bracket_attrs, &mut updated);
+        if let Some(body) = &port.body {
             self.apply_port_body(ns, body, &mut updated);
         }
         self.ports[p_idx] = updated;
     }
 
     #[allow(clippy::too_many_lines)]
-    pub(super) fn apply_port_clauses(&self, ns: &str, clauses: &[PortClause], out: &mut PortDef) {
-        for clause in clauses {
-            match clause {
-                PortClause::Fails(specs) => {
-                    for OutcomeSpec { tag, guard } in specs {
-                        let pred = guard.as_ref().map(|g| self.compile_pred(ns, None, g));
-                        out.fails.push((tag.clone(), pred));
-                    }
+    fn apply_port_summary(
+        &self,
+        ns: &str,
+        comp_name: &str,
+        port_name: &str,
+        bracket_attrs: &[AttrItem],
+        out: &mut PortDef,
+    ) {
+        let Some(ps) = self
+            .resolved
+            .ports
+            .get(ns)
+            .and_then(|c| c.get(comp_name))
+            .and_then(|p| p.get(port_name))
+        else {
+            return;
+        };
+        out.is_external = !ps.external.is_empty();
+        out.is_compensation = ps.is_compensation;
+        out.is_idempotent = !ps.idempotent_by.is_empty();
+        if out.is_idempotent
+            && let Some(rel_val) = find_named(bracket_attrs, "relaxed_by")
+        {
+            for p in super::helpers::extract_relaxation_paths_in_ns(self.resolved, ns, rel_val) {
+                let fqn = self.resolve_fqn(ns, &p);
+                if !out.idempotent_relaxations.contains(&fqn) {
+                    out.idempotent_relaxations.push(fqn);
                 }
-                PortClause::Env(tags) => out.env.extend(tags.iter().cloned()),
-                PortClause::Effects(effs) => {
-                    for e in effs {
-                        match e {
-                            Effect::External(_) => out.is_external = true,
-                            Effect::Acquires(lp) => {
-                                if let Some(l_idx) = self.resolve_lock(ns, lp) {
-                                    if !out.acquires_locks.contains(&l_idx) {
-                                        out.acquires_locks.push(l_idx);
-                                    }
-                                } else {
-                                    out.unsupported_reason.get_or_insert("unresolved_lock");
-                                }
-                            }
-                            Effect::Releases(lp) => {
-                                if let Some(l_idx) = self.resolve_lock(ns, lp) {
-                                    if !out.releases_locks.contains(&l_idx) {
-                                        out.releases_locks.push(l_idx);
-                                    }
-                                } else {
-                                    out.unsupported_reason.get_or_insert("unresolved_lock");
-                                }
-                            }
-                            Effect::Writes(wp) => {
-                                if let Some((wns, wname)) =
-                                    resolve_visible_item(self.resolved, ns, wp)
-                                    && let Some(sym) =
-                                        self.resolved.symbols.get(&wns).and_then(|t| t.get(&wname))
-                                {
-                                    match sym.kind {
-                                        SymbolKind::Schema => {
-                                            if let Some(ds_fqn) = self
-                                                .resolved
-                                                .schema_datastores
-                                                .get(&wns)
-                                                .and_then(|m| m.get(&wname))
-                                                && let Some(&unknown) = self.datastores.get(ds_fqn)
-                                            {
-                                                if unknown {
-                                                    out.commit_outcome =
-                                                        CommitOutcome::UnknownOnErr;
-                                                } else if !out
-                                                    .known_rollback_datastores
-                                                    .contains(ds_fqn)
-                                                {
-                                                    out.known_rollback_datastores
-                                                        .push(ds_fqn.clone());
-                                                }
-                                            } else if schema_declares_datastore(
-                                                self.catalog,
-                                                &wns,
-                                                &wname,
-                                            ) {
-                                                out.commit_outcome = CommitOutcome::UnknownOnErr;
-                                                out.unsupported_reason
-                                                    .get_or_insert("unresolved_datastore");
-                                            }
-                                        }
-                                        SymbolKind::Datastore => {
-                                            let ds_fqn = format!("{wns}::{wname}");
-                                            if let Some(&unknown) = self.datastores.get(&ds_fqn) {
-                                                if unknown {
-                                                    out.commit_outcome =
-                                                        CommitOutcome::UnknownOnErr;
-                                                } else if !out
-                                                    .known_rollback_datastores
-                                                    .contains(&ds_fqn)
-                                                {
-                                                    out.known_rollback_datastores.push(ds_fqn);
-                                                }
-                                            } else {
-                                                out.commit_outcome = CommitOutcome::UnknownOnErr;
-                                                out.unsupported_reason
-                                                    .get_or_insert("unresolved_datastore");
-                                            }
-                                        }
-                                        _ => {
-                                            out.commit_outcome = CommitOutcome::UnknownOnErr;
-                                            out.unsupported_reason
-                                                .get_or_insert("unresolved_schema");
-                                        }
-                                    }
-                                } else {
-                                    out.commit_outcome = CommitOutcome::UnknownOnErr;
-                                    out.unsupported_reason.get_or_insert("unresolved_schema");
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
+            }
+        }
+        for lp in &ps.acquires {
+            if let Some(l_idx) = self.resolve_lock(ns, lp) {
+                if !out.acquires_locks.contains(&l_idx) {
+                    out.acquires_locks.push(l_idx);
                 }
-                PortClause::Atomic(AtomicSpec::DbTxn(ds_path)) => {
-                    if let Some((dns, dname)) = resolve_visible_item(self.resolved, ns, ds_path) {
-                        let ds_fqn = format!("{dns}::{dname}");
-                        if let Some(&unknown) = self.datastores.get(&ds_fqn) {
-                            if unknown {
-                                out.commit_outcome = CommitOutcome::UnknownOnErr;
-                            } else if !out.known_rollback_datastores.contains(&ds_fqn) {
-                                out.known_rollback_datastores.push(ds_fqn);
-                            }
-                        } else {
-                            out.commit_outcome = CommitOutcome::UnknownOnErr;
-                            out.unsupported_reason.get_or_insert("unresolved_datastore");
-                        }
-                    } else {
-                        out.commit_outcome = CommitOutcome::UnknownOnErr;
-                        out.unsupported_reason.get_or_insert("unresolved_datastore");
-                    }
+            } else {
+                out.unsupported_reason.get_or_insert("unresolved_lock");
+            }
+        }
+        for lp in &ps.releases {
+            if let Some(l_idx) = self.resolve_lock(ns, lp) {
+                if !out.releases_locks.contains(&l_idx) {
+                    out.releases_locks.push(l_idx);
                 }
-                PortClause::Atomic(AtomicSpec::SingleWriter(schema_path)) => {
-                    if let Some((sns, sname)) = resolve_visible_item(self.resolved, ns, schema_path)
-                        && self
-                            .resolved
-                            .symbols
-                            .get(&sns)
-                            .and_then(|t| t.get(&sname))
-                            .is_some_and(|s| s.kind == SymbolKind::Schema)
-                    {
-                        if let Some(ds_fqn) = self
-                            .resolved
-                            .schema_datastores
-                            .get(&sns)
-                            .and_then(|m| m.get(&sname))
-                            && let Some(&unknown) = self.datastores.get(ds_fqn)
-                        {
-                            if unknown {
-                                out.commit_outcome = CommitOutcome::UnknownOnErr;
-                            } else if !out.known_rollback_datastores.contains(ds_fqn) {
-                                out.known_rollback_datastores.push(ds_fqn.clone());
-                            }
-                        } else if schema_declares_datastore(self.catalog, &sns, &sname) {
-                            out.commit_outcome = CommitOutcome::UnknownOnErr;
-                            out.unsupported_reason.get_or_insert("unresolved_datastore");
-                        }
-                    } else {
-                        out.commit_outcome = CommitOutcome::UnknownOnErr;
-                        out.unsupported_reason.get_or_insert("unresolved_schema");
-                    }
+            } else {
+                out.unsupported_reason.get_or_insert("unresolved_lock");
+            }
+        }
+        for wp in &ps.writes {
+            self.record_port_datastore_from_schema(ns, wp, out);
+        }
+        match &ps.atomic {
+            PortAtomic::None => {}
+            PortAtomic::DbTxn(ds_path) => {
+                if let Some((dns, dname)) = resolve_visible_item(self.resolved, ns, ds_path) {
+                    let ds_fqn = format!("{dns}::{dname}");
+                    self.apply_datastore_commit_outcome(&ds_fqn, out);
+                } else {
+                    out.commit_outcome = CommitOutcome::UnknownOnErr;
+                    out.unsupported_reason.get_or_insert("unresolved_datastore");
                 }
-                PortClause::Atomic(AtomicSpec::Lock(lp)) => {
-                    if let Some(l_idx) = self.resolve_lock(ns, lp) {
-                        if !out.acquires_locks.contains(&l_idx) {
-                            out.acquires_locks.push(l_idx);
-                        }
-                        if !out.releases_locks.contains(&l_idx) {
-                            out.releases_locks.push(l_idx);
-                        }
-                    } else {
-                        out.unsupported_reason.get_or_insert("unresolved_lock");
+            }
+            PortAtomic::SingleWriter(schema_fp) => {
+                self.record_port_datastore_from_schema(ns, schema_fp, out);
+            }
+            PortAtomic::Lock(lp) => {
+                if let Some(l_idx) = self.resolve_lock(ns, lp) {
+                    if !out.acquires_locks.contains(&l_idx) {
+                        out.acquires_locks.push(l_idx);
                     }
-                }
-                PortClause::Atomic(AtomicSpec::None) => {}
-                PortClause::Idempotent(attrs) => {
-                    out.is_idempotent = true;
-                    for item in attrs {
-                        if let AttrItem::Named {
-                            key: AttrKey::Word(k),
-                            value,
-                        } = item
-                            && k == "assumes"
-                        {
-                            for p in extract_paths_from_val(value) {
-                                out.idempotent_assumes.push(self.resolve_fqn(ns, &p));
-                            }
-                        }
+                    if !out.releases_locks.contains(&l_idx) {
+                        out.releases_locks.push(l_idx);
                     }
+                } else {
+                    out.unsupported_reason.get_or_insert("unresolved_lock");
                 }
             }
         }
     }
 
-    pub(super) fn apply_port_body(&self, ns: &str, body: &[PortBodyItem], out: &mut PortDef) {
-        for item in body {
-            match item {
-                PortBodyItem::OkWhen(e) => out.ok_when = Some(self.compile_pred(ns, None, e)),
-                PortBodyItem::EnsuresOk(e) => {
-                    collect_ensures_bool_fields(e, &mut out.ensures_bool_fields);
+    fn record_port_datastore_from_schema(
+        &self,
+        ns: &str,
+        schema_fp: &faro_syntax::syntax::ast::FieldPath,
+        out: &mut PortDef,
+    ) {
+        if let Some(sum) = self.resolved.resolve_schema(ns, schema_fp) {
+            self.apply_datastore_commit_outcome(&sum.datastore_fqn, out);
+        } else {
+            out.commit_outcome = CommitOutcome::UnknownOnErr;
+            out.unsupported_reason.get_or_insert("unresolved_schema");
+        }
+    }
+
+    fn apply_datastore_commit_outcome(&self, ds_fqn: &str, out: &mut PortDef) {
+        if let Some((unknown, rb_rels)) = self.datastores.get(ds_fqn) {
+            if *unknown {
+                out.commit_outcome = CommitOutcome::UnknownOnErr;
+            } else {
+                if !out.known_rollback_datastores.iter().any(|d| d == ds_fqn) {
+                    out.known_rollback_datastores.push(ds_fqn.to_owned());
                 }
-                PortBodyItem::CreatesOnOk(ps) => {
-                    out.creates_on_ok.extend(self.resolve_obligations_checked(
+                for r in rb_rels {
+                    if !out.rollback_relaxations.contains(r) {
+                        out.rollback_relaxations.push(r.clone());
+                    }
+                }
+            }
+        } else {
+            out.commit_outcome = CommitOutcome::UnknownOnErr;
+            out.unsupported_reason.get_or_insert("unresolved_datastore");
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn apply_port_body(&self, ns: &str, body: &PortBody, out: &mut PortDef) {
+        if let Some(req) = &body.requires {
+            let mut conjuncts = Vec::new();
+            split_and_conjuncts(req, &mut conjuncts);
+            for c in conjuncts {
+                // Pure-data non-InputBoolFact conjuncts are verified by E2a (`requires.rs`).
+                // State-plane, mixed, and `input.<p>.<f> == true` conjuncts compile in Assertion
+                // mode so mixed data leaves emit honest `UNKNOWN(unsupported_predicate)`.
+                if !crate::check::e2_interval::requires::expr_references_state_plane(
+                    c,
+                    ns,
+                    Some(out.comp.as_str()),
+                    self.resolved,
+                ) && super::pred::extract_input_bool_fact(c).is_none()
+                {
+                    continue;
+                }
+                let pred = self.compile_pred(
+                    ns,
+                    Some(out.comp.as_str()),
+                    None,
+                    c,
+                    super::pred::PredRole::Assertion,
+                );
+                if pred != SigmaPred::True {
+                    out.requires_preds.push(pred);
+                }
+            }
+        }
+        if let Some(returns) = &body.returns {
+            if let Some(OkChannel {
+                guard, obl_mods, ..
+            }) = &returns.ok
+            {
+                if let Some(g) = guard {
+                    out.ok_when = Some(self.compile_pred(
                         ns,
-                        ps,
-                        &mut out.unsupported_reason,
+                        Some(out.comp.as_str()),
+                        None,
+                        g,
+                        super::pred::PredRole::GuardPos,
                     ));
                 }
-                PortBodyItem::CreatesOnFail(arms) => {
-                    for arm in arms {
-                        let resolved_obls = self.resolve_obligations_checked(
+                for om in obl_mods {
+                    match om {
+                        OblMod::Creates(ps) => {
+                            out.creates_on_ok.extend(self.resolve_obligations_checked(
+                                ns,
+                                ps,
+                                &mut out.unsupported_reason,
+                            ));
+                        }
+                        OblMod::Discharges(ps) => {
+                            out.discharges_on_ok
+                                .extend(self.resolve_obligations_checked(
+                                    ns,
+                                    ps,
+                                    &mut out.unsupported_reason,
+                                ));
+                        }
+                        OblMod::DischargesIfActive(ps) => {
+                            out.discharges_if_active_on_ok.extend(
+                                self.resolve_obligations_checked(
+                                    ns,
+                                    ps,
+                                    &mut out.unsupported_reason,
+                                ),
+                            );
+                        }
+                        OblMod::Transforms { from, to } => {
+                            let from_ids = self.resolve_obligations_checked(
+                                ns,
+                                from,
+                                &mut out.unsupported_reason,
+                            );
+                            if let Some(to_id) = self.resolve_obligation(ns, to) {
+                                out.transforms_on_ok.push((from_ids, to_id));
+                            } else {
+                                out.unsupported_reason
+                                    .get_or_insert("unresolved_obligation");
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(errs) = &returns.logic_err {
+                for OutcomeSpec {
+                    tag,
+                    guard,
+                    obl_mods,
+                    ..
+                } in errs
+                {
+                    let pred = guard.as_ref().map(|g| {
+                        self.compile_pred(
                             ns,
-                            &arm.obligations,
+                            Some(out.comp.as_str()),
+                            None,
+                            g,
+                            super::pred::PredRole::GuardPos,
+                        )
+                    });
+                    out.logic_err.push((tag.clone(), pred));
+                    for om in obl_mods {
+                        self.apply_err_obl_mod(
+                            ns,
+                            tag,
+                            om,
+                            &mut out.creates_on_logic_err,
+                            &mut out.discharges_on_logic_err,
+                            &mut out.discharges_if_active_on_logic_err,
                             &mut out.unsupported_reason,
                         );
-                        out.creates_on_fail
-                            .entry(arm.tag.clone())
-                            .or_default()
-                            .extend(resolved_obls);
                     }
                 }
-                PortBodyItem::CreatesOnEnv(arms) => {
-                    for arm in arms {
-                        let resolved_obls = self.resolve_obligations_checked(
+            }
+            if let Some(envs) = &returns.env_err {
+                for OutcomeSpec { tag, obl_mods, .. } in envs {
+                    out.env_err.push(tag.clone());
+                    for om in obl_mods {
+                        self.apply_err_obl_mod(
                             ns,
-                            &arm.obligations,
+                            tag,
+                            om,
+                            &mut out.creates_on_env_err,
+                            &mut out.discharges_on_env_err,
+                            &mut out.discharges_if_active_on_env_err,
                             &mut out.unsupported_reason,
                         );
-                        out.creates_on_env
-                            .entry(arm.tag.clone())
-                            .or_default()
-                            .extend(resolved_obls);
                     }
                 }
-                PortBodyItem::DischargesOnOk(ps) => {
-                    out.discharges_on_ok
-                        .extend(self.resolve_obligations_checked(
-                            ns,
-                            ps,
-                            &mut out.unsupported_reason,
-                        ));
-                }
-                PortBodyItem::DischargesOnFail(arms) => {
-                    for arm in arms {
-                        let resolved_obls = self.resolve_obligations_checked(
-                            ns,
-                            &arm.obligations,
-                            &mut out.unsupported_reason,
-                        );
-                        out.discharges_on_fail
-                            .entry(arm.tag.clone())
-                            .or_default()
-                            .extend(resolved_obls);
-                    }
-                }
-                PortBodyItem::DischargesIfActiveOnOk(ps) => {
-                    out.discharges_if_active_on_ok
-                        .extend(self.resolve_obligations_checked(
-                            ns,
-                            ps,
-                            &mut out.unsupported_reason,
-                        ));
-                }
-                PortBodyItem::TransformsOnOk { from, to } => {
-                    let from_ids =
-                        self.resolve_obligations_checked(ns, from, &mut out.unsupported_reason);
-                    if let Some(to_id) = self.resolve_obligation(ns, to) {
-                        out.transforms_on_ok.push((from_ids, to_id));
-                    } else {
-                        out.unsupported_reason
-                            .get_or_insert("unresolved_obligation");
-                    }
-                }
-                _ => {}
+            }
+        }
+        if let Some(ens) = &body.ensures {
+            collect_ensures_bool_fields(ens, &mut out.ensures_bool_fields);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_err_obl_mod(
+        &self,
+        ns: &str,
+        tag: &str,
+        om: &OblMod,
+        creates: &mut BTreeMap<String, Vec<usize>>,
+        discharges: &mut BTreeMap<String, Vec<usize>>,
+        discharges_if_active: &mut BTreeMap<String, Vec<usize>>,
+        unsupported: &mut Option<&'static str>,
+    ) {
+        match om {
+            OblMod::Creates(ps) => {
+                let ids = self.resolve_obligations_checked(ns, ps, unsupported);
+                creates.entry(tag.to_owned()).or_default().extend(ids);
+            }
+            OblMod::Discharges(ps) => {
+                let ids = self.resolve_obligations_checked(ns, ps, unsupported);
+                discharges.entry(tag.to_owned()).or_default().extend(ids);
+            }
+            OblMod::DischargesIfActive(ps) => {
+                let ids = self.resolve_obligations_checked(ns, ps, unsupported);
+                discharges_if_active
+                    .entry(tag.to_owned())
+                    .or_default()
+                    .extend(ids);
+            }
+            OblMod::Transforms { .. } => {
+                unsupported.get_or_insert("unsupported_err_transform");
             }
         }
     }

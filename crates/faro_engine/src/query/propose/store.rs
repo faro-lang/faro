@@ -1,4 +1,4 @@
-//! Atomic proposal persistence, lock-guarded allocation, rollback, and JSON codec.
+//! Atomic proposal persistence, lock-guarded allocation, rollback, and JSON codec for `.faro` v0.2.
 
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
@@ -14,16 +14,161 @@ use super::{
     ProposalRecord, ProposalStatus, ProposeError, TEMP_SEQ,
 };
 
+fn resolve_contained_artifact_dir(
+    catalog_dir: &Path,
+    subdirs: &[&str],
+    create: bool,
+) -> Result<Option<PathBuf>, ProposeError> {
+    let canon_root = fs::canonicalize(catalog_dir).map_err(|e| {
+        ProposeError::new(
+            "E_IO",
+            format!(
+                "failed to canonicalize catalog directory `{}`: {e}",
+                catalog_dir.display()
+            ),
+        )
+    })?;
+    let mut cur = canon_root.clone();
+    for seg in subdirs {
+        cur = cur.join(seg);
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(ProposeError::new(
+                        "E_SYMLINK_ESCAPE",
+                        format!(
+                            "refusing to traverse symlink `{}` inside catalog artifacts",
+                            cur.display()
+                        ),
+                    ));
+                }
+                if !meta.is_dir() {
+                    return Err(ProposeError::new(
+                        "E_IO",
+                        format!("expected directory at `{}`", cur.display()),
+                    ));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if !create {
+                    return Ok(None);
+                }
+                if let Err(create_err) = fs::create_dir(&cur)
+                    && create_err.kind() != std::io::ErrorKind::AlreadyExists
+                {
+                    return Err(ProposeError::new(
+                        "E_IO",
+                        format!(
+                            "failed to create directory `{}`: {create_err}",
+                            cur.display()
+                        ),
+                    ));
+                }
+                let meta = fs::symlink_metadata(&cur).map_err(|err| {
+                    ProposeError::new(
+                        "E_IO",
+                        format!("failed to inspect `{}`: {err}", cur.display()),
+                    )
+                })?;
+                if meta.file_type().is_symlink() || !meta.is_dir() {
+                    return Err(ProposeError::new(
+                        "E_SYMLINK_ESCAPE",
+                        format!(
+                            "refusing to traverse non-directory/symlink `{}`",
+                            cur.display()
+                        ),
+                    ));
+                }
+            }
+            Err(e) => {
+                return Err(ProposeError::new(
+                    "E_IO",
+                    format!("failed to inspect `{}`: {e}", cur.display()),
+                ));
+            }
+        }
+    }
+    let canon_dir = fs::canonicalize(&cur).map_err(|e| {
+        ProposeError::new(
+            "E_IO",
+            format!("failed to canonicalize `{}`: {e}", cur.display()),
+        )
+    })?;
+    if !canon_dir.starts_with(&canon_root) {
+        return Err(ProposeError::new(
+            "E_SYMLINK_ESCAPE",
+            format!(
+                "artifact directory `{}` escapes catalog root `{}`",
+                canon_dir.display(),
+                canon_root.display()
+            ),
+        ));
+    }
+    Ok(Some(canon_dir))
+}
+
+/// Verifies that every existing path segment in `subdirs` beneath `catalog_dir` is a real
+/// directory (not a symlink) whose canonical path remains contained inside `catalog_dir`.
+pub(super) fn check_contained_artifact_dir(
+    catalog_dir: &Path,
+    subdirs: &[&str],
+) -> Result<Option<PathBuf>, ProposeError> {
+    resolve_contained_artifact_dir(catalog_dir, subdirs, false)
+}
+
+/// Ensures `catalog_dir/<subdirs...>` exists with no symlink segments and remains strictly
+/// contained inside `catalog_dir`.
+///
+/// # Errors
+///
+/// Returns [`ProposeError`] if any segment is a symlink, escapes `catalog_dir`, or fails I/O.
+pub fn ensure_contained_artifact_dir(
+    catalog_dir: &Path,
+    subdirs: &[&str],
+) -> Result<PathBuf, ProposeError> {
+    resolve_contained_artifact_dir(catalog_dir, subdirs, true)?
+        .ok_or_else(|| ProposeError::new("E_IO", "failed to resolve created artifact directory"))
+}
+
+/// Rejects `path` if it already exists as a symbolic link.
+///
+/// # Errors
+///
+/// Returns [`ProposeError`] with `E_SYMLINK_ESCAPE` if `path` is a symlink, or `E_IO` on
+/// unexpected metadata errors.
+pub fn ensure_non_symlink_file(path: &Path) -> Result<(), ProposeError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(ProposeError::new(
+            "E_SYMLINK_ESCAPE",
+            format!("refusing to read or modify symlink `{}`", path.display()),
+        )),
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(ProposeError::new(
+            "E_IO",
+            format!("failed to inspect `{}`: {e}", path.display()),
+        )),
+    }
+}
+
 /// Loads a [`ProposalRecord`] from `<catalog_dir>/.faro/proposals/<id>.json`.
 ///
 /// # Errors
 ///
-/// Returns a [`ProposeError`] if `id` is invalid, missing, or malformed.
+/// Returns a [`ProposeError`] if `id` is invalid, missing, symlinked, or malformed.
 pub fn load_proposal_by_id(catalog_dir: &Path, id: &str) -> Result<ProposalRecord, ProposeError> {
     if let Err(msg) = validate_proposal_id(id) {
         return Err(ProposeError::new("E_INVALID_REQUEST", msg));
     }
-    let path = proposal_file_path(catalog_dir, id);
+    let Some(proposals_dir) = check_contained_artifact_dir(catalog_dir, &[".faro", "proposals"])?
+    else {
+        return Err(ProposeError::new(
+            "E_UNKNOWN_PROPOSAL",
+            format!("proposal `{id}` does not exist"),
+        ));
+    };
+    let path = proposals_dir.join(format!("{id}.json"));
+    ensure_non_symlink_file(&path)?;
     if !path.is_file() {
         return Err(ProposeError::new(
             "E_UNKNOWN_PROPOSAL",
@@ -32,13 +177,6 @@ pub fn load_proposal_by_id(catalog_dir: &Path, id: &str) -> Result<ProposalRecor
     }
     load_proposal_file(&path)
         .map_err(|msg| ProposeError::new("E_IO", format!("corrupt proposal `{id}`: {msg}")))
-}
-
-pub(super) fn proposal_file_path(catalog_dir: &Path, id: &str) -> PathBuf {
-    catalog_dir
-        .join(".faro")
-        .join("proposals")
-        .join(format!("{id}.json"))
 }
 
 /// Returns the absolute disk path for proposal `id`'s static HTML review artifact.
@@ -72,10 +210,13 @@ where
     while next_num <= MAX_PROPOSAL_NUMBER {
         let id = format!("P-{next_num:04}");
         let path = proposals_dir.join(format!("{id}.json"));
+        ensure_non_symlink_file(&path)?;
         if path.exists() {
             next_num = next_num.saturating_add(1);
             continue;
         }
+        let html_path = proposals_dir.join(format!("{id}.html"));
+        ensure_non_symlink_file(&html_path)?;
         record.id.clone_from(&id);
         let html_bytes = render_html(record)?;
 
@@ -113,12 +254,10 @@ where
         }
         drop(tmp_file);
 
-        // Publish atomically via hard_link (never exposes a 0-byte or partial P-nnnn.json).
         let link_res = fs::hard_link(&tmp_path, &path);
         let _ = fs::remove_file(&tmp_path);
         match link_res {
             Ok(()) => {
-                let html_path = proposals_dir.join(format!("{id}.html"));
                 if let Err(err) = atomic_write_non_faro_tmp(&html_path, &html_bytes) {
                     let _ = fs::remove_file(&path);
                     return Err(err);
@@ -162,15 +301,24 @@ pub(super) fn scan_max_proposal_number(proposals_dir: &Path) -> Result<u32, Prop
     Ok(max_num)
 }
 
-/// Writes `bytes` atomically using a sibling temp file whose name never ends in `.faro`
-/// (preventing `Catalog::load` from ever picking up a temp file as a duplicate namespace).
+/// Writes `bytes` atomically using a sibling temp file whose name never ends in `.faro`.
+///
+/// # Errors
+///
+/// Returns [`ProposeError`] on directory creation, write, or atomic rename failure.
 pub fn atomic_write_non_faro_tmp(target: &Path, bytes: &[u8]) -> Result<(), ProposeError> {
-    let parent = target.parent().ok_or_else(|| {
+    ensure_non_symlink_file(target)?;
+    let raw_parent = target.parent().ok_or_else(|| {
         ProposeError::new(
             "E_IO",
             format!("target path `{}` has no parent directory", target.display()),
         )
     })?;
+    let parent = if raw_parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        raw_parent
+    };
     fs::create_dir_all(parent).map_err(|e| {
         ProposeError::new(
             "E_IO",
@@ -250,10 +398,7 @@ pub(super) fn load_proposal_file(path: &Path) -> Result<ProposalRecord, String> 
     Ok(record)
 }
 
-pub(super) fn req_sha256_hex(
-    obj: &BTreeMap<String, JsonValue>,
-    key: &str,
-) -> Result<String, String> {
+fn req_sha256_hex(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<String, String> {
     let s = req_str(obj, key)?;
     if s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
         Ok(s.to_owned())
@@ -479,15 +624,14 @@ impl ProposalRecord {
         })
     }
 
-    /// Returns `true` when this proposal makes no semantic (normative) changes and therefore
-    /// relies on source-digest CAS and integrity verification.
+    /// Returns `true` when this proposal makes no semantic (normative) changes.
     #[must_use]
     pub(crate) fn is_non_normative(&self) -> bool {
         self.normative_changes == 0 || self.base_digest == self.digest_after
     }
 }
 
-pub(super) fn diff_to_json(diff: &ProposalDiff) -> JsonValue {
+fn diff_to_json(diff: &ProposalDiff) -> JsonValue {
     let mut obj = BTreeMap::new();
     obj.insert("add".to_owned(), counts_to_json(&diff.add));
     obj.insert("del".to_owned(), counts_to_json(&diff.del));
@@ -524,7 +668,7 @@ pub(super) fn counts_to_json(map: &BTreeMap<String, usize>) -> JsonValue {
     JsonValue::Object(obj)
 }
 
-pub(super) fn diff_from_json(val: &JsonValue) -> Result<ProposalDiff, String> {
+fn diff_from_json(val: &JsonValue) -> Result<ProposalDiff, String> {
     let obj = val
         .as_object()
         .ok_or_else(|| "`diff` must be a JSON object".to_owned())?;
@@ -537,7 +681,7 @@ pub(super) fn diff_from_json(val: &JsonValue) -> Result<ProposalDiff, String> {
     })
 }
 
-pub(super) fn counts_from_json(
+fn counts_from_json(
     parent: &BTreeMap<String, JsonValue>,
     field: &str,
 ) -> Result<BTreeMap<String, usize>, String> {
@@ -555,7 +699,7 @@ pub(super) fn counts_from_json(
     Ok(out)
 }
 
-pub(super) fn finding_to_json(f: &ProposalFinding) -> JsonValue {
+fn finding_to_json(f: &ProposalFinding) -> JsonValue {
     let mut obj = BTreeMap::new();
     obj.insert("id".to_owned(), JsonValue::Str(f.id.clone()));
     obj.insert("sev".to_owned(), JsonValue::Str(f.severity.clone()));
@@ -573,7 +717,7 @@ pub(super) fn finding_to_json(f: &ProposalFinding) -> JsonValue {
     JsonValue::Object(obj)
 }
 
-pub(super) fn finding_from_json(val: &JsonValue) -> Result<ProposalFinding, String> {
+fn finding_from_json(val: &JsonValue) -> Result<ProposalFinding, String> {
     let obj = val
         .as_object()
         .ok_or_else(|| "finding entry must be a JSON object".to_owned())?;
@@ -592,19 +736,13 @@ pub(super) fn finding_from_json(val: &JsonValue) -> Result<ProposalFinding, Stri
     })
 }
 
-pub(super) fn req_str<'a>(
-    obj: &'a BTreeMap<String, JsonValue>,
-    key: &str,
-) -> Result<&'a str, String> {
+fn req_str<'a>(obj: &'a BTreeMap<String, JsonValue>, key: &str) -> Result<&'a str, String> {
     obj.get(key)
         .and_then(JsonValue::as_str)
         .ok_or_else(|| format!("missing or non-string field `{key}`"))
 }
 
-pub(super) fn opt_str(
-    obj: &BTreeMap<String, JsonValue>,
-    key: &str,
-) -> Result<Option<String>, String> {
+fn opt_str(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<Option<String>, String> {
     match obj.get(key) {
         None | Some(JsonValue::Null) => Ok(None),
         Some(v) => v
@@ -614,16 +752,13 @@ pub(super) fn opt_str(
     }
 }
 
-pub(super) fn req_usize(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<usize, String> {
+fn req_usize(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<usize, String> {
     obj.get(key)
         .and_then(JsonValue::as_usize)
         .ok_or_else(|| format!("missing or non-integer field `{key}`"))
 }
 
-pub(super) fn req_str_vec(
-    obj: &BTreeMap<String, JsonValue>,
-    key: &str,
-) -> Result<Vec<String>, String> {
+fn req_str_vec(obj: &BTreeMap<String, JsonValue>, key: &str) -> Result<Vec<String>, String> {
     let arr = obj
         .get(key)
         .and_then(JsonValue::as_array)
@@ -636,4 +771,143 @@ pub(super) fn req_str_vec(
         out.push(s.to_owned());
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn proposal_record_json_roundtrip_and_malformed_validation_branches() {
+        let sha_a = "a".repeat(64);
+        let sha_b = "b".repeat(64);
+        let rec = ProposalRecord {
+            schema_version: PROPOSAL_SCHEMA_VERSION,
+            id: "P-0042".to_owned(),
+            status: ProposalStatus::Approved,
+            catalog_name: "demo".to_owned(),
+            base_digest: sha_a.clone(),
+            base_source_digest: sha_a,
+            digest_after: sha_b.clone(),
+            after_source_digest: sha_b,
+            default_ns: Some("App::Demo".to_owned()),
+            title: "Demo".to_owned(),
+            rationale: "Why".to_owned(),
+            open_questions: vec!["Q1?".to_owned()],
+            ops: vec!["set App::Demo::c.p.description = X".to_owned()],
+            evidence: Some(ProposalEvidence {
+                what_if: "wi-1234567-abcdef01".to_owned(),
+                variant: Some("v1".to_owned()),
+            }),
+            evidence_id: "wi-1234567-abcdef01".to_owned(),
+            diff: ProposalDiff {
+                add: BTreeMap::from([("port".to_owned(), 1)]),
+                del: BTreeMap::from([("lock".to_owned(), 1)]),
+                modified: BTreeMap::from([("flow".to_owned(), 1)]),
+                touched_files: vec!["app/demo.faro".to_owned()],
+                touched_targets: vec!["App::Demo::c.p".to_owned()],
+            },
+            normative_changes: 1,
+            verdict_after: "BOUNDED_OK(k=2,p=1)".to_owned(),
+            block_count: 0,
+            total_errors: 0,
+            warn_count: 1,
+            escalated_exits: 0,
+            terminal_exits: 2,
+            findings: vec![ProposalFinding {
+                id: "F1".to_owned(),
+                severity: "warn".to_owned(),
+                code: "W_TEST".to_owned(),
+                location: "app/demo.faro".to_owned(),
+                message: "warn msg".to_owned(),
+                core: vec!["clause1".to_owned()],
+                cex: vec!["step1".to_owned()],
+            }],
+            decision_note: Some("approved by test".to_owned()),
+            applied_files: vec!["app/demo.faro".to_owned()],
+        };
+        let js = rec.to_json();
+        let parsed = ProposalRecord::from_json(&js).expect("roundtrip");
+        assert_eq!(parsed.id, "P-0042");
+        assert_eq!(parsed.status, ProposalStatus::Approved);
+        assert_eq!(parsed.findings.len(), 1);
+
+        // Mutate parsed JSON to hit every malformed-field error branch.
+        let mut bad_ver = js.clone();
+        if let JsonValue::Object(ref mut m) = bad_ver {
+            m.insert("schema_version".to_owned(), JsonValue::Number(99.0));
+        }
+        assert!(ProposalRecord::from_json(&bad_ver).is_err());
+
+        let mut bad_status = js.clone();
+        if let JsonValue::Object(ref mut m) = bad_status {
+            m.insert("status".to_owned(), JsonValue::Str("bogus".to_owned()));
+        }
+        assert!(ProposalRecord::from_json(&bad_status).is_err());
+
+        let mut bad_ev = js.clone();
+        if let JsonValue::Object(ref mut m) = bad_ev {
+            m.insert("evidence".to_owned(), JsonValue::Bool(true));
+        }
+        assert!(ProposalRecord::from_json(&bad_ev).is_err());
+
+        let mut bad_norm = js.clone();
+        if let JsonValue::Object(ref mut m) = bad_norm {
+            m.insert("normative_changes".to_owned(), JsonValue::Number(0.0));
+        }
+        assert!(ProposalRecord::from_json(&bad_norm).is_err());
+
+        let mut bad_sha = js.clone();
+        if let JsonValue::Object(ref mut m) = bad_sha {
+            m.insert(
+                "base_digest".to_owned(),
+                JsonValue::Str("not-a-sha".to_owned()),
+            );
+        }
+        assert!(ProposalRecord::from_json(&bad_sha).is_err());
+
+        let mut bad_diff = js.clone();
+        if let JsonValue::Object(ref mut m) = bad_diff {
+            m.insert("diff".to_owned(), JsonValue::Null);
+        }
+        assert!(ProposalRecord::from_json(&bad_diff).is_err());
+
+        let mut bad_find = js.clone();
+        if let JsonValue::Object(ref mut m) = bad_find {
+            m.insert(
+                "findings".to_owned(),
+                JsonValue::Array(vec![JsonValue::Null]),
+            );
+        }
+        assert!(ProposalRecord::from_json(&bad_find).is_err());
+
+        let mut bad_num = js;
+        if let JsonValue::Object(ref mut m) = bad_num {
+            m.insert("block_count".to_owned(), JsonValue::Number(-1.0));
+        }
+        assert!(ProposalRecord::from_json(&bad_num).is_err());
+
+        // `validate_proposal_id` edges.
+        assert!(validate_proposal_id("P-0001").is_ok());
+        assert!(validate_proposal_id("P-12").is_err());
+        assert!(validate_proposal_id("X-0001").is_err());
+        assert!(validate_proposal_id("P-00a1").is_err());
+
+        // `rollback_backups` restoring existing file & deleting newly-created file.
+        let tmp = std::env::temp_dir().join(format!("faro_v02_rb_{}", std::process::id()));
+        let _ = fs::create_dir_all(&tmp);
+        let f_exist = tmp.join("exist.faro");
+        let f_new = tmp.join("new.faro");
+        fs::write(&f_exist, b"modified").unwrap();
+        fs::write(&f_new, b"created").unwrap();
+        let errs = rollback_backups(&[
+            (f_exist.clone(), Some(b"original".to_vec())),
+            (f_new.clone(), None),
+        ]);
+        assert!(errs.is_empty());
+        assert_eq!(fs::read(&f_exist).unwrap(), b"original");
+        assert!(!f_new.exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

@@ -1,25 +1,31 @@
-//! Automatic vacuity analysis (`W_VACUOUS_INVARIANT`) over `E3` flow models.
+//! Automatic vacuity analysis (`W_VACUOUS_INVARIANT`) over `v0.2` `E3` flow models (`R7`, `R8`).
 //!
-//! For each enforced invariant across passing flows, generates targeted semantic mutants
-//! (dropping `hold_locks`, `idempotent`, wired assumptions, compensation routes, guard steps,
-//! recurring sources, or relaxing derived permissions) and checks that at least one mutant
-//! breaks the invariant. If none does, emits `W_VACUOUS_INVARIANT`.
+//! Probes `flow.enforces` invariants on passing flows with targeted semantic mutants:
+//! 1. `drop_lock_scope` (removes scoped `lock(l) { ... }` guards)
+//! 2. `source_non_recurring`
+//! 3. `drop_idempotent(<port>)`
+//! 4. `skip_logic_err_comp` / `skip_env_err_comp`
+//! 5. `skip_step(<step>)`
+//! 6. `lift_relaxation(<relaxation>)`
+//! 7. `relax_derived_perm(<machine>.<tr_name>)` (Decision 1 / `V1`)
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::check::e3::explore::explore_model_filtered;
-use crate::check::e3::model::{CompiledSimpleTarget, CompiledTransitionKind, FlowModel};
-use crate::check::e3::{FlowVerdict, InvariantVacuity, ProofOptions, VerdictStatus};
-use crate::diag::Diagnostic;
+use faro_syntax::diag::Diagnostic;
 
-/// Runs automatic vacuity checks across all unique enforced invariants on passing flows.
+use crate::check::e3::explore::explore_model_filtered;
+use crate::check::e3::model::{
+    CommitOutcome, CompiledSimpleTarget, CompiledStepTarget, CompiledTransitionKind, FlowModel,
+};
+use crate::check::e3::{FlowVerdict, InvariantVacuity, ProofOptions, VerdictStatus};
+
+/// Runs automatic vacuity checks across all unique `flow.enforces` invariants on passing flows.
 #[must_use]
 pub fn check_vacuity(
     models: &[FlowModel],
     verdicts: &BTreeMap<String, FlowVerdict>,
     options: ProofOptions,
 ) -> (Vec<InvariantVacuity>, Vec<(String, Diagnostic)>) {
-    // Map `inv_fqn -> list of passing FlowModels that enforce it`.
     let mut inv_models: BTreeMap<String, Vec<&FlowModel>> = BTreeMap::new();
     for m in models {
         let is_proved = verdicts
@@ -80,13 +86,20 @@ pub fn check_vacuity(
 fn generate_mutants(base: &FlowModel) -> Vec<(String, FlowModel)> {
     let mut mutants = Vec::new();
 
-    // 1. Drop `hold_locks` spans.
-    if base.flows.iter().any(|f| !f.hold_locks.is_empty()) {
+    // 1. Drop RAII scoped `lock(l) { ... }` guards.
+    if base
+        .flows
+        .iter()
+        .any(|f| f.steps.iter().any(|s| !s.enclosing_lock_blocks.is_empty()))
+    {
         let mut m = base.clone();
         for f in &mut m.flows {
-            f.hold_locks.clear();
+            for s in &mut f.steps {
+                s.enclosing_lock_blocks.clear();
+                s.active_block_labels.clear();
+            }
         }
-        mutants.push(("drop_hold_locks".to_owned(), m));
+        mutants.push(("drop_lock_scope".to_owned(), m));
     }
 
     // 2. Disable `recurring` on source.
@@ -100,7 +113,7 @@ fn generate_mutants(base: &FlowModel) -> Vec<(String, FlowModel)> {
         mutants.push(("source_non_recurring".to_owned(), m));
     }
 
-    // 3. Drop `idempotent` on each idempotent port called by any flow.
+    // 3. Drop `idempotent_by` on each idempotent port called by any flow.
     let called_ports: BTreeSet<usize> = base
         .flows
         .iter()
@@ -116,19 +129,21 @@ fn generate_mutants(base: &FlowModel) -> Vec<(String, FlowModel)> {
 
     push_flow_step_mutants(base, &mut mutants);
 
-    // 6. Lift each active assumption (including enabling `unknown_on_err` on datastores).
-    for assume in &base.active_assumes {
+    // 6. Lift each active relaxation (re-enabling `unknown_on_err` on datastores wired to it).
+    for relax in &base.active_relaxations {
         let mut m = base.clone();
-        m.active_assumes.remove(assume);
-        if assume.contains("rollback") || assume.contains("commit_outcome") {
-            for port in &mut m.ports {
-                port.commit_outcome = crate::check::e3::model::CommitOutcome::UnknownOnErr;
+        m.active_relaxations.remove(relax);
+        for port in &mut m.ports {
+            if port.rollback_relaxations.contains(relax) {
+                port.commit_outcome = CommitOutcome::UnknownOnErr;
             }
-            for mach in &mut m.machines {
+        }
+        for mach in &mut m.machines {
+            if mach.rollback_relaxations.contains(relax) {
                 mach.datastore_unknown_on_err = true;
             }
         }
-        mutants.push((format!("lift_assume({assume})"), m));
+        mutants.push((format!("lift_relaxation({relax})"), m));
     }
 
     // 7. Relax derived port permissions (Decision 1 / V1): allow `ok` from omitted states.
@@ -160,22 +175,22 @@ fn generate_mutants(base: &FlowModel) -> Vec<(String, FlowModel)> {
 fn push_flow_step_mutants(base: &FlowModel, mutants: &mut Vec<(String, FlowModel)>) {
     for (f_idx, flow) in base.flows.iter().enumerate() {
         for (s_idx, step) in flow.steps.iter().enumerate() {
-            for (tag, tgt) in &step.on_fail {
+            for (tag, tgt) in &step.on_logic_err {
                 if matches!(tgt, CompiledSimpleTarget::Step(_)) {
                     let mut m = base.clone();
                     m.flows[f_idx].steps[s_idx]
-                        .on_fail
-                        .insert(tag.clone(), CompiledSimpleTarget::Err(tag.clone()));
-                    mutants.push((format!("skip_fail_comp({}.{})", step.name, tag), m));
+                        .on_logic_err
+                        .insert(tag.clone(), CompiledSimpleTarget::LogicErr(tag.clone()));
+                    mutants.push((format!("skip_logic_err_comp({}.{})", step.name, tag), m));
                 }
             }
-            for (tag, tgt) in &step.on_env {
+            for (tag, tgt) in &step.on_env_err {
                 if matches!(tgt, CompiledSimpleTarget::Step(_)) {
                     let mut m = base.clone();
                     m.flows[f_idx].steps[s_idx]
-                        .on_env
-                        .insert(tag.clone(), CompiledSimpleTarget::Env(tag.clone()));
-                    mutants.push((format!("skip_env_comp({}.{})", step.name, tag), m));
+                        .on_env_err
+                        .insert(tag.clone(), CompiledSimpleTarget::EnvErr(tag.clone()));
+                    mutants.push((format!("skip_env_err_comp({}.{})", step.name, tag), m));
                 }
             }
         }
@@ -189,18 +204,38 @@ fn push_flow_step_mutants(base: &FlowModel, mutants: &mut Vec<(String, FlowModel
             .filter(|(_, s)| !s.is_compensate)
             .map(|(i, _)| i)
             .collect();
-        for window in normal_steps.windows(2) {
-            let skip_i = window[0];
-            let next_i = window[1];
+        for (pos, &skip_i) in normal_steps.iter().enumerate() {
             let mut m = base.clone();
-            if skip_i == 0 {
-                m.flows[f_idx].steps[0] = m.flows[f_idx].steps[next_i].clone();
+            if let Some(&next_i) = normal_steps.get(pos + 1) {
+                if skip_i == 0 {
+                    m.flows[f_idx].steps[0] = m.flows[f_idx].steps[next_i].clone();
+                } else {
+                    let prev_i = normal_steps[pos - 1];
+                    m.flows[f_idx].steps[prev_i].next =
+                        CompiledStepTarget::Simple(CompiledSimpleTarget::Step(next_i));
+                }
+            } else if pos > 0 {
+                let prev_i = normal_steps[pos - 1];
+                let replacement = flow.steps[skip_i].next.clone();
+                m.flows[f_idx].steps[prev_i].next = replacement.clone();
+                if let CompiledStepTarget::Simple(simple_repl) = &replacement {
+                    for &other_i in &normal_steps[..pos] {
+                        if let CompiledStepTarget::Conditional { arms, else_target } =
+                            &mut m.flows[f_idx].steps[other_i].next
+                        {
+                            for (_, tgt) in arms {
+                                if *tgt == CompiledSimpleTarget::Step(skip_i) {
+                                    *tgt = simple_repl.clone();
+                                }
+                            }
+                            if *else_target == CompiledSimpleTarget::Step(skip_i) {
+                                *else_target = simple_repl.clone();
+                            }
+                        }
+                    }
+                }
             } else {
-                let prev_i = skip_i - 1;
-                m.flows[f_idx].steps[prev_i].next =
-                    crate::check::e3::model::CompiledStepTarget::Simple(
-                        CompiledSimpleTarget::Step(next_i),
-                    );
+                m.flows[f_idx].steps.clear();
             }
             mutants.push((format!("skip_step({})", flow.steps[skip_i].name), m));
         }

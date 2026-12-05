@@ -1,4 +1,4 @@
-//! Version-locked, token-budgeted `.faro` language & workflow guide (`faro_guide` / `faro guide`).
+//! Version-locked, token-budgeted `.faro` v0.2 language & workflow guide (`faro_guide`).
 
 mod content;
 
@@ -6,6 +6,8 @@ use std::fmt::Write as _;
 
 use crate::LANGUAGE_VERSION;
 use crate::query::{OutputFormat, estimate_tokens, json_str};
+
+pub use content::{EXAMPLE_FARO_SOURCE, EXAMPLE_MANIFEST, EXAMPLE_OPLINES};
 
 /// Minimum token budget required for `faro_guide` in line mode (`E_BUDGET`).
 pub const MIN_GUIDE_LINE_TOKENS: usize = 80;
@@ -19,14 +21,22 @@ pub const DEFAULT_GUIDE_TOKENS: usize = 2000;
 /// Supported topics for `faro_guide` and `faro guide`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum GuideTopic {
+    /// High-level workflow and core v0.2 mental model.
     #[default]
     Overview,
+    /// `.faro` v0.2 grammar, types, nested schemas, ports, machines, and scoped flow blocks.
     Syntax,
+    /// `E0`–`E3` + `z3` verification semantics and pessimistic defaults.
     Semantics,
+    /// Built-in `std::*` macros and patterns.
     Std,
+    /// §6 op-lines for `faro_what_if` and `faro_propose`.
     Ops,
+    /// Reverse-engineering an existing codebase into `.faro` v0.2.
     ReverseEngineer,
+    /// Verified, canonically formatted `.faro` v0.2 example catalog and op-lines.
     Examples,
+    /// Agent MCP tool workflow (`slice` → `what_if` → `propose` → `packet`).
     Mcp,
 }
 
@@ -81,8 +91,11 @@ impl GuideTopic {
 /// Structured input to [`run_guide`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuideRequest {
+    /// Requested documentation topic.
     pub topic: GuideTopic,
+    /// Token budget cap.
     pub max_tokens: usize,
+    /// Output format (`Line` or `Json`).
     pub format: OutputFormat,
 }
 
@@ -99,17 +112,25 @@ impl Default for GuideRequest {
 /// Deterministic, token-budgeted output of [`run_guide`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuideResult {
+    /// Rendered topic.
     pub topic: GuideTopic,
+    /// Locked `.faro` language version (`"0.2"`).
     pub version: &'static str,
+    /// Estimated tokens used.
     pub tokens_used: usize,
+    /// Caller token cap.
     pub max_tokens: usize,
+    /// `true` when lines were dropped to respect `max_tokens`.
     pub truncated: bool,
+    /// `true` when `max_tokens` was below the format minimum.
     pub budget_error: bool,
+    /// Complete list of supported topic names.
     pub available_topics: Vec<&'static str>,
+    /// Final rendered document.
     pub rendered: String,
 }
 
-/// Renders the requested `.faro` guide topic within `req.max_tokens` deterministically.
+/// Renders the requested `.faro` v0.2 guide topic within `req.max_tokens` deterministically.
 #[must_use]
 pub fn run_guide(req: &GuideRequest) -> GuideResult {
     let available_topics: Vec<&'static str> =
@@ -214,7 +235,6 @@ fn render_guide_line(
         return (full_candidate, false, full_tok);
     }
 
-    // Binary search largest prefix of whole lines that fits within `max_tokens`.
     let mut lo = 0usize;
     let mut hi = lines.len();
     let mut best: Option<(String, usize)> = None;
@@ -354,174 +374,5 @@ fn render_guide_json(
         let fallback = stabilize_json_doc(topic, available_topics, "", max_tokens, true);
         let tok = estimate_tokens(&fallback);
         (fallback, true, tok)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::catalog::Catalog;
-    use crate::check::e3::ProofOptions;
-    use crate::diag::Severity;
-    use crate::json::parse_json;
-    use crate::{format_source, parse_file, parse_opline, prove_catalog};
-
-    /// Must-Fail #1: Every embedded `.faro` snippet, `faro.toml`, and op-line parses, formats
-    /// idempotently, and proves cleanly with `--vacuity` (0 errors, 0 warnings, 0 vacuous invariants).
-    #[test]
-    fn guide_snippets_parse_format_manifest_and_prove_vacuity_clean() {
-        let manifest = Catalog::parse_manifest_str(content::EXAMPLE_MANIFEST)
-            .expect("embedded faro.toml must parse");
-        assert_eq!(manifest.name, "billing_example");
-        assert_eq!(manifest.faro_version, "0.1");
-        assert_eq!(manifest.root, ".faro");
-        assert_eq!(manifest.libs.get("std").map(String::as_str), Some("0.1"));
-
-        let parsed = parse_file(content::EXAMPLE_FARO_SOURCE);
-        assert!(
-            parsed.diagnostics.is_empty(),
-            "embedded .faro parse diagnostics: {:?}",
-            parsed.diagnostics
-        );
-        assert!(parsed.value.is_some(), "embedded .faro must yield AST");
-
-        let formatted = format_source(content::EXAMPLE_FARO_SOURCE)
-            .expect("embedded .faro must format cleanly");
-        assert_eq!(
-            formatted,
-            content::EXAMPLE_FARO_SOURCE,
-            "embedded .faro example must already be in canonical `faro fmt` form"
-        );
-
-        for op in content::EXAMPLE_OPLINES {
-            let op_res = parse_opline(op);
-            assert!(
-                op_res.diagnostics.is_empty() && op_res.value.is_some(),
-                "embedded op-line `{op}` failed to parse: {:?}",
-                op_res.diagnostics
-            );
-        }
-
-        let catalog = Catalog::from_sources(
-            &manifest.name,
-            &[(content::EXAMPLE_FARO_PATH, content::EXAMPLE_FARO_SOURCE)],
-        );
-        assert!(
-            catalog.diagnostics.is_empty(),
-            "catalog load diagnostics: {:?}",
-            catalog.diagnostics
-        );
-        let report = prove_catalog(
-            &catalog,
-            ProofOptions {
-                check_vacuity: true,
-                ..ProofOptions::default()
-            },
-        );
-        assert_eq!(
-            report.count(Severity::Error),
-            0,
-            "example catalog errors: {:?}",
-            report.diagnostics
-        );
-        assert_eq!(
-            report.count(Severity::Warning),
-            0,
-            "example catalog warnings: {:?}",
-            report.diagnostics
-        );
-        assert!(
-            !report.e3.vacuity.is_empty(),
-            "example catalog must check vacuity on invariants"
-        );
-        assert!(
-            report.e3.vacuity.iter().all(|v| v.killed_by.is_some()),
-            "example catalog has vacuous invariant(s): {:?}",
-            report.e3.vacuity
-        );
-    }
-
-    /// Must-Fail #2 (guide half): All 8 topics are byte-deterministic and strictly honor
-    /// `max_tokens` in both `line` and `json` modes.
-    #[test]
-    fn guide_topics_deterministic_and_budget_enforced() {
-        for &topic in GuideTopic::all() {
-            assert_eq!(GuideTopic::parse(topic.as_str()), Some(topic));
-            for format in [OutputFormat::Line, OutputFormat::Json] {
-                let req = GuideRequest {
-                    topic,
-                    max_tokens: DEFAULT_GUIDE_TOKENS,
-                    format,
-                };
-                let r1 = run_guide(&req);
-                let r2 = run_guide(&req);
-                assert_eq!(
-                    r1, r2,
-                    "non-deterministic guide output for {topic:?} {format:?}"
-                );
-                assert!(!r1.budget_error);
-                assert!(r1.tokens_used <= req.max_tokens);
-                if format == OutputFormat::Json {
-                    let v = parse_json(&r1.rendered).expect("valid JSON");
-                    assert_eq!(
-                        v.get("topic").and_then(|x| x.as_str()),
-                        Some(topic.as_str())
-                    );
-                    assert_eq!(v.get("faro").and_then(|x| x.as_str()), Some("0.1"));
-                }
-            }
-        }
-        assert_eq!(
-            GuideTopic::parse("reverse-engineer"),
-            Some(GuideTopic::ReverseEngineer)
-        );
-        assert_eq!(GuideTopic::parse("nonexistent"), None);
-
-        // Below minimum budget -> budget_error
-        let bad_line = run_guide(&GuideRequest {
-            topic: GuideTopic::Overview,
-            max_tokens: 79,
-            format: OutputFormat::Line,
-        });
-        assert!(bad_line.budget_error);
-        assert!(bad_line.rendered.contains("E_BUDGET"));
-
-        let bad_json = run_guide(&GuideRequest {
-            topic: GuideTopic::Overview,
-            max_tokens: 159,
-            format: OutputFormat::Json,
-        });
-        assert!(bad_json.budget_error);
-        let bj = parse_json(&bad_json.rendered).expect("valid E_BUDGET JSON");
-        assert_eq!(bj.get("error").and_then(|x| x.as_str()), Some("E_BUDGET"));
-
-        // Tight budget 180 -> truncates cleanly in both Line and JSON with tokens_used <= 180
-        for format in [OutputFormat::Line, OutputFormat::Json] {
-            let tight = run_guide(&GuideRequest {
-                topic: GuideTopic::Examples,
-                max_tokens: 180,
-                format,
-            });
-            assert!(!tight.budget_error);
-            assert!(tight.truncated, "expected truncation at 180 for {format:?}");
-            assert!(
-                tight.tokens_used <= 180,
-                "tokens_used={} exceeded 180 for {format:?}",
-                tight.tokens_used
-            );
-            assert_eq!(estimate_tokens(&tight.rendered), tight.tokens_used);
-            if format == OutputFormat::Json {
-                let v = parse_json(&tight.rendered).expect("valid tight JSON");
-                assert_eq!(
-                    v.get("truncated").and_then(crate::json::JsonValue::as_bool),
-                    Some(true)
-                );
-                assert!(
-                    v.get("more")
-                        .and_then(crate::json::JsonValue::as_str)
-                        .is_some()
-                );
-            }
-        }
     }
 }

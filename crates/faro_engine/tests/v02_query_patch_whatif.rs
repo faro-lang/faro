@@ -7,18 +7,18 @@
 
 use std::collections::BTreeMap;
 
-use faro_syntax::v02::parse_opline;
+use faro_syntax::parse_opline;
 
-use faro_engine::v02::catalog::Catalog;
-use faro_engine::v02::query::patch::apply_ops;
-use faro_engine::v02::query::refs::{
+use faro_engine::catalog::Catalog;
+use faro_engine::query::patch::apply_ops;
+use faro_engine::query::refs::{
     find_column_references, find_counter_references, find_machine_references, find_port_references,
     find_schema_references, find_top_item_references,
 };
-use faro_engine::v02::query::what_if::{
+use faro_engine::query::what_if::{
     CheckRepairsMode, WhatIfDepth, WhatIfRequest, discover_bench_targets,
 };
-use faro_engine::v02::query::{OutputFormat, WorkbenchSession};
+use faro_engine::query::{OutputFormat, WorkbenchSession};
 
 const BASE_A: &str = "\
 faro 0.2
@@ -204,7 +204,7 @@ pub component ext_svc {
 }
 ";
 
-fn parse_ops(lines: &[&str]) -> Vec<faro_syntax::v02::opline::OpLine> {
+fn parse_ops(lines: &[&str]) -> Vec<faro_syntax::syntax::opline::OpLine> {
     lines
         .iter()
         .map(|l| {
@@ -225,8 +225,8 @@ fn patch_exhaustive_add_set_del_and_refs() {
         "patch_all",
         &[("app/pay.faro", BASE_A), ("app/ext.faro", BASE_EXT)],
     );
-    let expanded = faro_engine::v02::expand_catalog(&cat);
-    let resolved = faro_engine::v02::check::e0_resolve::resolve_catalog(&expanded.catalog);
+    let expanded = faro_engine::expand_catalog(&cat);
+    let resolved = faro_engine::check::e0_resolve::resolve_catalog(&expanded.catalog);
 
     // Exercise all `refs` finders on the catalog.
     assert!(!find_port_references(&cat, &resolved, "App::Pay", "ledger", "commit").is_empty());

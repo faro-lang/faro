@@ -1,5 +1,4 @@
-//! Token-budgeted JSON serializer for `faro_what_if` (`core[]`, `repairs[]`, `asm`, `asm_new`,
-//! and 5-tier `asm_rank` sensitivity entries).
+//! Token-budgeted JSON serializer for `v0.2` `faro_what_if`.
 
 use std::fmt::Write as _;
 
@@ -41,11 +40,6 @@ pub(super) fn render_what_if_json_budgeted(
             return (rendered, truncated);
         }
 
-        // Structurally drop lowest-priority detail while preserving valid JSON:
-        // 1) repairs, core, cex, nearest, callsite
-        // 2) asm_rank entries, asm_new arrays, optional evidence tokens
-        // 3) warn findings, then block findings, then cycle arrays
-        // 4) non-picked variants (then remaining variants), then compare matrix.
         let mut shrank = false;
         for v in working.iter_mut().rev() {
             if let Some(f) = v.findings.iter_mut().rev().find(|f| !f.repairs.is_empty()) {
@@ -107,9 +101,6 @@ pub(super) fn render_what_if_json_budgeted(
         if shrank {
             continue;
         }
-        // Rule R7 & Closed Decision #9: drop all non-`block` findings first, then strip
-        // non-picked losing variants (findings, cycles, then variant object) before touching
-        // any `block` finding on the picked/sole variant!
         for v in working.iter_mut().rev() {
             if let Some(pos) = v.findings.iter().rposition(|f| f.severity != "block") {
                 v.findings.remove(pos);
@@ -318,4 +309,88 @@ pub(super) fn render_what_if_json(
         est = next;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::query::what_if::{
+        CycleDelta, FindingRepair, VariantComparison, VariantOutcome, WhatIfFinding,
+    };
+
+    #[test]
+    fn render_what_if_json_shrinks_cex_nearest_callsite_repairs_findings_and_compare() {
+        let v1 = VariantOutcome {
+            name: "v1".to_owned(),
+            verdict: "VIOLATED(2)".to_owned(),
+            digest_after: "1234567890abcdef".to_owned(),
+            evidence_id: Some("wi-abcdef0-12345678".to_owned()),
+            block_count: 2,
+            warn_count: 1,
+            preexisting_count: 0,
+            asm_count: 1,
+            asm_new: vec!["r1@f".to_owned()],
+            states_explored: 10,
+            escalated_exits: 1,
+            terminal_exits: 2,
+            escalation_share: 0.5,
+            locks_over_io: 1,
+            impact_targets: vec!["App::A::c.p".to_owned()],
+            cycles: CycleDelta {
+                added: vec!["A -> B".to_owned()],
+                removed: Vec::new(),
+            },
+            patch_errors: Vec::new(),
+            findings: vec![
+                WhatIfFinding {
+                    id: "F1".to_owned(),
+                    severity: "block",
+                    code: "E_TEST",
+                    location: "app/a.faro".to_owned(),
+                    message: "blocking message ".repeat(15),
+                    is_new: true,
+                    core: vec!["c1".to_owned(), "c2".to_owned()],
+                    repairs: vec![FindingRepair {
+                        id: "R1".to_owned(),
+                        ops: vec!["set App::A::c.p.env_err += 'E'".to_owned()],
+                        checked: Some("VIABLE".to_owned()),
+                    }],
+                    cex: vec!["step s1".to_owned(), "step s2".to_owned()],
+                    callsite: Some("App::A::Hook".to_owned()),
+                    nearest: vec!["App::A::c.p".to_owned()],
+                },
+                WhatIfFinding {
+                    id: "F2".to_owned(),
+                    severity: "warn",
+                    code: "W_TEST",
+                    location: "app/a.faro".to_owned(),
+                    message: "warn message ".repeat(10),
+                    is_new: true,
+                    core: Vec::new(),
+                    repairs: Vec::new(),
+                    cex: Vec::new(),
+                    callsite: None,
+                    nearest: Vec::new(),
+                },
+            ],
+            asm_rank: Vec::new(),
+            asm_sensitivity: Vec::new(),
+        };
+        let cmp = VariantComparison {
+            rule: "verdict_tier",
+            pick: "v1".to_owned(),
+            ranking: vec!["v1".to_owned()],
+        };
+        for cap in [1200, 260, 120] {
+            let (out, _trunc) = render_what_if_json_budgeted(
+                "dom",
+                "abcdef0",
+                WhatIfDepth::Prove,
+                cap,
+                std::slice::from_ref(&v1),
+                Some(&cmp),
+            );
+            assert!(out.starts_with('{'));
+        }
+    }
 }

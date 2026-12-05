@@ -1,5 +1,4 @@
-//! Verification engines: `E0` resolution, `E1` graph cycles, `E2a`/`E2b` static/SMT contracts,
-//! and `E3` explicit-state bounded model checker with automatic vacuity checks.
+//! Verification pipeline for `.faro` v0.2 (`expand` → `E0` → `E1` → `E2a` → `E2b` → `E3`).
 
 pub mod e0_resolve;
 pub mod e1_graph;
@@ -10,20 +9,57 @@ pub mod graph_cycles;
 pub mod interval;
 pub mod smt_solver;
 
+use faro_syntax::diag::{Diagnostic, Severity};
+
 use crate::catalog::Catalog;
-use crate::diag::{Diagnostic, Severity};
 use crate::expand::{self, ExpandedCatalog};
 
-/// Combined result of running static checks (`expand` → `E0` → `E1` → `E2a`) on a [`Catalog`].
+/// Combined result of running `expand` → `E0` → `E1` static checks on a `v0.2` [`Catalog`].
+#[derive(Debug, Clone)]
+pub struct StaticE0E1Report {
+    /// Deterministic SHA-256 semantic digest of the input catalog.
+    pub semantic_digest: String,
+    /// Expanded Core Kernel catalog and provenance map.
+    pub expanded: ExpandedCatalog,
+    /// `E0` symbol, schema, port, machine, and relaxation resolution output.
+    pub resolved: e0_resolve::ResolvedCatalog,
+    /// All diagnostics emitted across load, expand, `E0`, and `E1`.
+    pub diagnostics: Vec<(String, Diagnostic)>,
+}
+
+impl StaticE0E1Report {
+    /// Returns `true` when zero `Severity::Error` diagnostics were emitted.
+    #[must_use]
+    pub fn is_ok(&self) -> bool {
+        !self
+            .diagnostics
+            .iter()
+            .any(|(_, d)| d.severity == Severity::Error)
+    }
+
+    /// Counts diagnostics matching `severity`.
+    #[must_use]
+    pub fn count(&self, severity: Severity) -> usize {
+        self.diagnostics
+            .iter()
+            .filter(|(_, d)| d.severity == severity)
+            .count()
+    }
+}
+
+/// Combined result of running static checks (`expand` → `E0` → `E1` → `E2a`) on a `v0.2` [`Catalog`].
 #[derive(Debug, Clone)]
 pub struct CheckReport {
     /// Deterministic SHA-256 semantic digest (empty string when computed via
     /// [`check_catalog_without_digest`]).
     pub semantic_digest: String,
+    /// Expanded Core Kernel catalog and provenance map.
     pub expanded: ExpandedCatalog,
-    /// `E0` symbol, port, machine, and namespace-alias resolution output.
+    /// `E0` symbol, schema, port, machine, and relaxation resolution output.
     pub resolved: e0_resolve::ResolvedCatalog,
+    /// `E2a` interval, nullability, nominal-key, and `port.requires` report.
     pub e2: e2_interval::E2Report,
+    /// All diagnostics emitted across expand, `E0`, `E1`, and `E2a`.
     pub diagnostics: Vec<(String, Diagnostic)>,
 }
 
@@ -50,11 +86,17 @@ impl CheckReport {
 /// Complete verification report combining `E0`–`E2a`, optional `E2b` SMT, and `E3` (+ vacuity).
 #[derive(Debug, Clone)]
 pub struct FullProofReport {
+    /// Deterministic SHA-256 semantic digest of the input catalog.
     pub semantic_digest: String,
+    /// Expanded Core Kernel catalog and provenance map.
     pub expanded: ExpandedCatalog,
+    /// `E2a` interval, nullability, nominal-key, and `port.requires` report.
     pub e2: e2_interval::E2Report,
+    /// `E2b` SMT realizability report.
     pub smt: e2_smt::SmtReport,
+    /// `E3` bounded concurrency proof and vacuity report.
     pub e3: e3::ProofReport,
+    /// All diagnostics emitted across expand, `E0`, `E1`, `E2a`, `E2b`, and `E3`.
     pub diagnostics: Vec<(String, Diagnostic)>,
 }
 
@@ -75,6 +117,27 @@ impl FullProofReport {
             .iter()
             .filter(|(_, d)| d.severity == severity)
             .count()
+    }
+}
+
+/// Runs the pure-Rust `v0.2` static pipeline (`expand` → `E0` → `E1`) deterministically.
+#[must_use]
+pub fn check_static_e0_e1(catalog: &Catalog) -> StaticE0E1Report {
+    let semantic_digest = catalog.semantic_digest();
+    let expanded = expand::expand_catalog(catalog);
+    let mut diagnostics = expanded.diagnostics.clone();
+
+    let resolved = e0_resolve::resolve_catalog(&expanded.catalog);
+    diagnostics.extend(resolved.diagnostics.clone());
+
+    let graph_diags = e1_graph::check_graphs(&expanded.catalog, &resolved);
+    diagnostics.extend(graph_diags);
+
+    StaticE0E1Report {
+        semantic_digest,
+        expanded,
+        resolved,
+        diagnostics,
     }
 }
 
@@ -118,14 +181,14 @@ fn check_catalog_inner(catalog: &Catalog, semantic_digest: String) -> CheckRepor
     }
 }
 
-/// Runs the full verification pipeline (`expand` → `E0` → `E1` → `E2a` → `E2b` → `E3`).
+/// Runs the full `v0.2` verification pipeline (`expand` → `E0` → `E1` → `E2a` → `E2b` → `E3`).
 #[must_use]
 pub fn prove_catalog(catalog: &Catalog, options: e3::ProofOptions) -> FullProofReport {
     let mut solver = e2_smt::Z3SubprocessSolver::try_spawn();
     prove_catalog_with_solver(catalog, options, &mut solver)
 }
 
-/// Runs the full verification pipeline with an explicit [`e2_smt::SmtSolver`] backend.
+/// Runs the full `v0.2` verification pipeline with an explicit [`e2_smt::SmtSolver`] backend.
 pub fn prove_catalog_with_solver(
     catalog: &Catalog,
     options: e3::ProofOptions,
@@ -165,7 +228,7 @@ pub fn prove_catalog_with_solver(
         };
     }
 
-    let smt = e2_smt::run_smt_realizability(&expanded.catalog, solver);
+    let smt = e2_smt::run_smt_realizability(&expanded.catalog, &resolved, solver);
     for q in &smt.queries {
         match &q.result {
             e2_smt::SmtResult::Sat => {

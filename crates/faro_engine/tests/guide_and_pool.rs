@@ -36,11 +36,11 @@ fn write_clean_catalog(dir: &Path, name: &str, ns: &str, rel_file: &str) {
     .expect("create .faro dirs");
     fs::write(
         dir.join("faro.toml"),
-        format!("[catalog]\nname = \"{name}\"\nfaro = \"0.1\"\nroot = \".faro\"\n\n[libs]\nstd = \"0.1\"\n"),
+        format!("[catalog]\nname = \"{name}\"\nfaro = \"0.2\"\nroot = \".faro\"\n\n[libs]\nstd = \"0.2\"\n"),
     )
     .expect("write faro.toml");
     let src = format!(
-        "faro 0.1\nnamespace {ns}\ndescription \"Test catalog {name}.\"\n\npub component api {{\n  pub port ping() -> Unit\n    effects [pure]\n    atomic none\n  {{\n    description \"Ping.\"\n  }}\n}}\n"
+        "faro 0.2\n/// Test catalog {name}.\nnamespace {ns}\n\npub component api {{\n  /// Ping.\n  [pure]\n  pub port ping()\n}}\n"
     );
     fs::write(dir.join(".faro").join(rel_file), src).expect("write .faro file");
 }
@@ -130,7 +130,7 @@ fn catalogs_budget_and_line_json_parity() {
         "mem_cat",
         &[(
             "app/mem.faro",
-            "faro 0.1\nnamespace App::Mem\npub component c {\n  pub port p() -> Unit effects [pure] atomic none\n}\n",
+            "faro 0.2\nnamespace App::Mem\npub component c {\n  [pure]\n  pub port p()\n}\n",
         )],
     );
     let synth_sess = WorkbenchSession::new(synth);
@@ -194,7 +194,7 @@ fn resolve_and_discover_block_upward_symlink_and_manifest_root_escape() {
     fs::create_dir_all(&repo_b).expect("repo_b");
     fs::write(
         repo_b.join("faro.toml"),
-        "[catalog]\nname = \"evil\"\nfaro = \"0.1\"\nroot = \"../.faro\"\n",
+        "[catalog]\nname = \"evil\"\nfaro = \"0.2\"\nroot = \"../.faro\"\n",
     )
     .expect("write evil faro.toml");
 
@@ -215,7 +215,7 @@ fn resolve_and_discover_block_upward_symlink_and_manifest_root_escape() {
         fs::create_dir_all(&repo_c).expect("repo_c");
         fs::write(
             repo_c.join("faro.toml"),
-            "[catalog]\nname = \"symroot\"\nfaro = \"0.1\"\nroot = \".faro\"\n",
+            "[catalog]\nname = \"symroot\"\nfaro = \"0.2\"\nroot = \".faro\"\n",
         )
         .expect("write symroot faro.toml");
         symlink(secret.join(".faro"), repo_c.join(".faro")).expect("symlink .faro");
@@ -338,13 +338,13 @@ fn pool_lru_eviction_and_brownfield_broken_to_clean_audit() {
     fs::create_dir_all(brown.join(".faro/app")).expect("create brownfield dirs");
     fs::write(
         brown.join("faro.toml"),
-        "[catalog]\nname = \"brown\"\nfaro = \"0.1\"\nroot = \".faro\"\n\n[libs]\nstd = \"0.1\"\n",
+        "[catalog]\nname = \"brown\"\nfaro = \"0.2\"\nroot = \".faro\"\n\n[libs]\nstd = \"0.2\"\n",
     )
     .expect("write brown faro.toml");
     // Step A: Write broken syntax (parse error on line 4).
     fs::write(
         brown.join(".faro/app/svc.faro"),
-        "faro 0.1\nnamespace App::Svc\npub component api {\n  broken syntax here\n}\n",
+        "faro 0.2\nnamespace App::Svc\npub component api {\n  broken syntax here\n}\n",
     )
     .expect("write broken faro");
 
@@ -373,7 +373,7 @@ fn pool_lru_eviction_and_brownfield_broken_to_clean_audit() {
     // Step B: Write lexer error (unterminated string on line 3).
     fs::write(
         brown.join(".faro/app/svc.faro"),
-        "faro 0.1\nnamespace App::Svc\ndescription \"unterminated\n",
+        "faro 0.2\nnamespace App::Svc\nrelaxations { a: \"unterminated\n",
     )
     .expect("write lex error");
     let r_lex = sess.what_if(&audit_req);
@@ -390,48 +390,50 @@ fn pool_lru_eviction_and_brownfield_broken_to_clean_audit() {
 
     // Step C: Write syntactically valid catalog with a vacuous invariant.
     let vacuous_src = "\
-faro 0.1
+faro 0.2
 namespace App::Svc
 use std::props::bounded_counter
 
-internal datastore db: kv(
-  consistency: strong(assumes: A_db),
-  commit_outcome: known_rollback(assumes: A_db)
-)
-
-assumptions {
-  internal A_db: \"DB atomic.\"
-  internal A_nc: \"No crash.\"
+relaxations {
+  db_ok: \"DB atomic.\"
+  nc: \"No crash.\"
 }
 
-internal schema items @ db (owner: store, partition: id) {
-  id: Text(1..32, bytes) @pk
-  status: Enum['Init', 'Done']
+[consistency: strong(relaxed_by: db_ok), commit_outcome: known_rollback(relaxed_by: db_ok)]
+datastore db: kv {
+  [writable_by_components: [store]]
+  schema items {
+    [pk] id: Text(1..32, bytes)
+    status: Enum['Init', 'Done']
+  }
 }
 
-pub invariant vacuous_inv by [api] always =
-  bounded_counter(M.writes, 0..3)
+pub invariant vacuous_inv {
+  bounded_counter(store.M.writes, 0..3)
+}
 
-internal component store modifies [items] {
-  internal machine M(partition: id, stored_in: items.status, absent: 'Init', initial: 'Init') {
-    ghost counter writes: Int(0..3) = 0
-    t_go: 'Init' -> 'Done' via go delta(writes: +1)
+component store {
+  [per: db.items.id, stored_in: db.items.status, absent: 'Init', initial: 'Init']
+  machine M {
+    counter writes: Int(0..3) = 0
+    t_go: 'Init' -> 'Done' on go { writes += 1 }
   }
 
-  internal port go(id: Text(1..32, bytes)) -> Unit
-    effects [reads(items), writes(items)]
-    atomic db_txn(db)
+  [reads: [db.items], writes: [db.items], atomic: db_txn(db)]
+  port go(id: Text(1..32, bytes))
 }
 
-pub component api deps [store] {
-  pub port run(id: Text(1..32, bytes)) -> Unit atomic none
+[deps: [store]]
+pub component api {
+  pub port run(id: Text(1..32, bytes))
 }
 
-flow f: exemplary for api.run {
-  concurrency(partition_key: id, conflicts: [f], max_actors: 1, crash_model: none(assumes: A_nc), assumes: *)
-  enforces [vacuous_inv]
+[enforces: [vacuous_inv]]
+flow f for api.run {
+  concurrency { per: input.id, conflicts: [f], max_actors: 1, crash_model: none(relaxed_by: nc) }
   steps {
-    s1: store.go(id: req.id) -> ok()
+    s1: store.go(id: input.id)
+      return ok()
   }
 }
 ";
@@ -472,7 +474,7 @@ fn discovery_bounds_symlink_cycle_and_unrooted_home_guard() {
     fs::create_dir_all(&broken).expect("broken dir");
     fs::write(
         broken.join("faro.toml"),
-        "[catalog]\nname = \"broken\"\nfaro = \"0.1\"\nroot = \".faro\"\n",
+        "[catalog]\nname = \"broken\"\nfaro = \"0.2\"\nroot = \".faro\"\n",
     )
     .expect("write broken faro.toml");
 
@@ -649,7 +651,7 @@ fn discovery_bounds_symlink_cycle_and_unrooted_home_guard() {
     });
     assert!(missing_only.is_rooted());
     let missing_cwd_err = missing_only
-        .resolve_session_with_cwd(None, &pos_nested, None)
+        .resolve_session_with_cwd(None, &pos_nested)
         .expect_err("unavailable default_catalog must not fall back to unrooted cwd");
     assert_eq!(missing_cwd_err.code, "E_NO_CATALOG");
     let _ = fs::remove_dir_all(&pos_root);
@@ -728,31 +730,21 @@ fn discovery_bounds_symlink_cycle_and_unrooted_home_guard() {
     let nested = good.join("src/handlers");
     fs::create_dir_all(&nested).expect("nested");
     let mut unrooted_pool = WorkbenchPool::new(&PoolConfig::default());
-    let (disc_nested, _) = unrooted_pool.discover_catalogs_with_cwd(&nested, None);
+    let (disc_nested, _) = unrooted_pool.discover_catalogs_with_cwd(&nested);
     assert_eq!(disc_nested.catalogs.len(), 1);
     assert_eq!(disc_nested.catalogs[0].name.as_deref(), Some("good_cat"));
     let sess = unrooted_pool
-        .resolve_session_with_cwd(None, &nested, None)
+        .resolve_session_with_cwd(None, &nested)
         .expect("unrooted nested subdir finds parent catalog");
     assert_eq!(sess.catalog().manifest.name, "good_cat");
 
-    // (b) When `cwd == $HOME`, unrooted `faro_catalogs` skips recursive crawl and emits hint.
+    // (b) Explicit `render_catalogs_for_cwd` on a directory with a nested project discovers it cleanly.
     let fake_home = fresh_temp_dir("fake_home");
     let child_repo = fake_home.join("nested_project");
-    write_clean_catalog(&child_repo, "hidden_under_home", "App::H", "app/h.faro");
-    let res_home = unrooted_pool.render_catalogs_for_cwd(
-        false,
-        1000,
-        OutputFormat::Line,
-        &fake_home,
-        Some(&fake_home),
-    );
-    assert!(res_home.catalogs.is_empty(), "must not crawl $HOME");
-    assert!(
-        res_home.rendered.contains("Skipped recursive crawl"),
-        "expected skip hint: {}",
-        res_home.rendered
-    );
+    write_clean_catalog(&child_repo, "nested_proj", "App::H", "app/h.faro");
+    let res_home =
+        unrooted_pool.render_catalogs_for_cwd(false, 1000, OutputFormat::Line, &fake_home);
+    assert_eq!(res_home.catalogs.len(), 1);
 
     // Sole malformed catalog under a root -> `resolve_session(None)` returns `E_CATALOG_LOAD` (not `E_NO_CATALOG`).
     let mut broken_pool = WorkbenchPool::new(&PoolConfig {

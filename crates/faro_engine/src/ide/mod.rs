@@ -1,15 +1,18 @@
-//! Pure, deterministic IDE intelligence over [`crate::catalog::Catalog`] and `E0`–`E2a`.
+//! Pure, deterministic IDE intelligence over `.faro` v0.2 [`crate::catalog::Catalog`] and
+//! `E0`–`E2a`.
 //!
-//! Provides diagnostics, completion, semantic tokens, hover, definition, symbols, and formatting.
+//! Provides diagnostics, completion, semantic tokens, hover, definition, document symbols, and
+//! canonical lossless formatting.
 
 mod completion;
+mod hover;
 mod navigation;
 mod semantic_tokens;
 mod workspace;
 
 use std::path::PathBuf;
 
-use crate::diag::Utf16Range;
+use faro_syntax::diag::Utf16Range;
 
 pub use workspace::IdeWorkspace;
 
@@ -88,13 +91,13 @@ pub enum CompletionKind {
     Keyword,
     /// Namespace or module (`9`).
     Module,
-    /// Schema or datastore (`22`).
+    /// Schema, struct, or datastore (`22`).
     Struct,
     /// Component (`8`).
     Interface,
-    /// Port, flow, or `spec fn` (`2`).
+    /// Port, flow, or `extern fn` (`2`).
     Method,
-    /// Schema column or record field (`5`).
+    /// Schema column or struct field (`5`).
     Field,
     /// State machine (`13`).
     Enum,
@@ -102,9 +105,9 @@ pub enum CompletionKind {
     EnumMember,
     /// Type alias, distinct/opaque type, or built-in type (`25`).
     TypeParameter,
-    /// Lock, obligation, source, assumption, invariant, or ghost counter (`6`).
+    /// Lock, obligation, source, relaxation, invariant, or counter (`6`).
     Variable,
-    /// Attribute or macro parameter (`10`).
+    /// Bracket attribute or macro parameter (`10`).
     Property,
     /// Snippet template (`15`).
     Snippet,
@@ -153,7 +156,7 @@ pub struct CompletionItem {
     pub documentation: Option<String>,
     /// Optional explicit text to insert when `text_edit` is `None`.
     pub insert_text: Option<String>,
-    /// Optional explicit replacement edit preventing trigger prefix duplication (`@@`, `''`).
+    /// Optional explicit replacement edit preventing trigger prefix duplication.
     pub text_edit: Option<TextEdit>,
     /// Deterministic ranking tier (`0` = highest priority, `6` = lowest).
     pub sort_priority: u8,
@@ -184,18 +187,20 @@ pub enum SymbolTagKind {
     Namespace,
     /// Datastore declaration (`2`).
     Datastore,
-    /// `assumptions { ... }` block (`2`).
-    Assumptions,
-    /// Individual assumption (`14`).
-    Assumption,
-    /// Schema declaration (`23`).
+    /// `relaxations { ... }` block (`2`).
+    Relaxations,
+    /// Individual relaxation (`14`).
+    Relaxation,
+    /// Nested `schema` declaration (`23`).
     Schema,
-    /// Schema column (`8`).
+    /// Top-level `struct` declaration (`23`).
+    Struct,
+    /// Schema column or struct field (`8`).
     Column,
     /// Type declaration (`26`).
     Type,
-    /// `spec fn` declaration (`12`).
-    SpecFn,
+    /// `extern fn` declaration (`12`).
+    ExternFn,
     /// Lock declaration (`14`).
     Lock,
     /// Obligation declaration (`14`).
@@ -221,16 +226,16 @@ impl SymbolTagKind {
     #[must_use]
     pub const fn lsp_code(self) -> u32 {
         match self {
-            Self::Datastore | Self::Assumptions => 2,
+            Self::Datastore | Self::Relaxations => 2,
             Self::Namespace => 3,
             Self::Port => 6,
             Self::Column => 8,
             Self::Machine => 10,
             Self::Component => 11,
-            Self::SpecFn | Self::Flow | Self::Macro => 12,
+            Self::ExternFn | Self::Flow | Self::Macro => 12,
             Self::Invariant => 13,
-            Self::Assumption | Self::Lock | Self::Obligation => 14,
-            Self::Schema => 23,
+            Self::Relaxation | Self::Lock | Self::Obligation => 14,
+            Self::Schema | Self::Struct => 23,
             Self::Source => 24,
             Self::Type => 26,
         }
@@ -250,6 +255,53 @@ pub struct DocumentSymbol {
     pub range: Utf16Range,
     /// Tight identifier range highlighted on jump.
     pub selection_range: Utf16Range,
-    /// Nested child symbols (columns, ports, machines, assumptions).
+    /// Nested child symbols (schemas, columns, ports, machines, relaxations).
     pub children: Vec<Self>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lsp_code_covers_every_completion_and_symbol_kind() {
+        for ck in [
+            CompletionKind::Keyword,
+            CompletionKind::Module,
+            CompletionKind::Struct,
+            CompletionKind::Interface,
+            CompletionKind::Method,
+            CompletionKind::Field,
+            CompletionKind::Enum,
+            CompletionKind::EnumMember,
+            CompletionKind::TypeParameter,
+            CompletionKind::Variable,
+            CompletionKind::Property,
+            CompletionKind::Snippet,
+        ] {
+            assert!(ck.lsp_code() > 0);
+        }
+        for sk in [
+            SymbolTagKind::Namespace,
+            SymbolTagKind::Datastore,
+            SymbolTagKind::Relaxations,
+            SymbolTagKind::Relaxation,
+            SymbolTagKind::Schema,
+            SymbolTagKind::Struct,
+            SymbolTagKind::Column,
+            SymbolTagKind::Type,
+            SymbolTagKind::ExternFn,
+            SymbolTagKind::Lock,
+            SymbolTagKind::Obligation,
+            SymbolTagKind::Source,
+            SymbolTagKind::Invariant,
+            SymbolTagKind::Component,
+            SymbolTagKind::Machine,
+            SymbolTagKind::Port,
+            SymbolTagKind::Flow,
+            SymbolTagKind::Macro,
+        ] {
+            assert!(sk.lsp_code() > 0);
+        }
+    }
 }

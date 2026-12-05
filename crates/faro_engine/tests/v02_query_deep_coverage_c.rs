@@ -6,20 +6,20 @@
 
 use std::collections::BTreeMap;
 
-use faro_syntax::v02::opline::{OpLine, parse_line};
+use faro_syntax::syntax::opline::{OpLine, parse_line};
 
-use faro_engine::v02::catalog::Catalog;
-use faro_engine::v02::check::e0_resolve::resolve_catalog;
-use faro_engine::v02::expand_catalog;
-use faro_engine::v02::query::patch::apply_ops;
-use faro_engine::v02::query::refs::{
+use faro_engine::catalog::Catalog;
+use faro_engine::check::e0_resolve::resolve_catalog;
+use faro_engine::expand_catalog;
+use faro_engine::query::patch::apply_ops;
+use faro_engine::query::refs::{
     expr_mentions_ident, find_column_references, find_counter_references, find_machine_references,
     find_top_item_references,
 };
-use faro_engine::v02::query::what_if::{
+use faro_engine::query::what_if::{
     CheckRepairsMode, WhatIfDepth, WhatIfRequest, discover_bench_targets, run_what_if_catalog,
 };
-use faro_engine::v02::query::{OutputFormat, WorkbenchSession};
+use faro_engine::query::{OutputFormat, WorkbenchSession};
 
 fn parse_ops(lines: &[&str]) -> Vec<OpLine> {
     lines
@@ -337,8 +337,8 @@ fn patch_top_level_machine_extern_fn_decorators_del_clauses_and_refs_coverage() 
         parse_line("set App::Core::svc.step_a.requires = compute_fee(qty) + 1 >= 0 && !false")
             .value
             .unwrap();
-    if let faro_syntax::v02::opline::OpLine::Set {
-        value: faro_syntax::v02::opline::OpValue::Expr(expr),
+    if let faro_syntax::syntax::opline::OpLine::Set {
+        value: faro_syntax::syntax::opline::OpValue::Expr(expr),
         ..
     } = &parsed_op
     {

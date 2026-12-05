@@ -1,10 +1,10 @@
-//! Abstract interval, nullability, record, and builtin expression evaluation for `E2a`.
+//! Abstract interval, nullability, `bool_const`, nominal-key, and builtin evaluation for `v0.2` `E2a`.
 
 use std::collections::BTreeMap;
 
-use crate::syntax::ast::{AttrItem, AttrVal, BinaryOp, Expr, Literal, UnaryOp};
+use faro_syntax::syntax::ast::{AttrItem, AttrVal, BinaryOp, Expr, Literal, UnaryOp};
 
-use super::refine::{is_none_lit, parse_i128, parse_neg_i128};
+use super::refine::{is_none_lit, parse_i128, parse_interval, parse_neg_i128};
 use super::{ExprCtx, Interval, TypeInfo};
 
 pub(super) fn strip_paren_int_lit(expr: &Expr) -> Option<&str> {
@@ -35,12 +35,28 @@ pub(super) fn eval_type_info(expr: &Expr, ctx: ExprCtx<'_, '_>) -> TypeInfo {
             optional: true,
             ..TypeInfo::default()
         },
-        Expr::Literal(Literal::Bool(_)) => TypeInfo {
+        Expr::Literal(Literal::Bool(b)) => TypeInfo {
             known_non_null: true,
             is_bool: true,
+            bool_const: Some(*b),
             ..TypeInfo::default()
         },
-        Expr::Literal(_) => TypeInfo {
+        Expr::Literal(Literal::Tag(tag)) => TypeInfo {
+            known_non_null: true,
+            enum_tags: Some(vec![tag.clone()]),
+            ..TypeInfo::default()
+        },
+        Expr::Literal(Literal::Str(s)) => {
+            let byte_len = i128::try_from(s.len()).ok();
+            let char_len = i128::try_from(s.chars().count()).ok();
+            TypeInfo {
+                known_non_null: true,
+                len_bytes_range: byte_len.map(Interval::point),
+                len_codepoints_range: char_len.map(Interval::point),
+                ..TypeInfo::default()
+            }
+        }
+        Expr::Literal(Literal::Dec(_)) => TypeInfo {
             known_non_null: true,
             ..TypeInfo::default()
         },
@@ -64,6 +80,7 @@ pub(super) fn eval_type_info(expr: &Expr, ctx: ExprCtx<'_, '_>) -> TypeInfo {
             }
             let mut info = eval_type_info(inner, ctx);
             info.known_some = false;
+            info.bool_const = None;
             if let Some(iv) = info.int_range {
                 let lo = match iv.hi {
                     Some(h) => {
@@ -96,8 +113,18 @@ pub(super) fn eval_type_info(expr: &Expr, ctx: ExprCtx<'_, '_>) -> TypeInfo {
         Expr::Unary {
             op: UnaryOp::Not,
             expr: inner,
+        } => {
+            let inner_info = eval_type_info(inner, ctx);
+            TypeInfo {
+                optional: inner_info.optional,
+                known_non_null: !inner_info.optional && inner_info.known_non_null,
+                int_bound_overflow: inner_info.int_bound_overflow,
+                is_bool: true,
+                bool_const: inner_info.bool_const.map(|b| !b),
+                ..TypeInfo::default()
+            }
         }
-        | Expr::InList { expr: inner, .. } => {
+        Expr::InList { expr: inner, .. } => {
             let inner_info = eval_type_info(inner, ctx);
             TypeInfo {
                 optional: inner_info.optional,
@@ -109,7 +136,7 @@ pub(super) fn eval_type_info(expr: &Expr, ctx: ExprCtx<'_, '_>) -> TypeInfo {
         }
         Expr::InRange { expr: inner, range } => {
             let inner_info = eval_type_info(inner, ctx);
-            let (_, range_overflow) = super::refine::parse_interval(Some(range));
+            let (_, range_overflow) = parse_interval(Some(range));
             TypeInfo {
                 optional: inner_info.optional,
                 known_non_null: !inner_info.optional && inner_info.known_non_null,
@@ -118,14 +145,14 @@ pub(super) fn eval_type_info(expr: &Expr, ctx: ExprCtx<'_, '_>) -> TypeInfo {
                 ..TypeInfo::default()
             }
         }
-        Expr::Ref(r) => {
-            let segs = &r.field_path.path.segments;
+        Expr::FieldPath(fp) => {
+            let segs = &fp.path.segments;
             let Some(root) = segs.first().and_then(|s| ctx.env.get(s)) else {
                 return TypeInfo::default();
             };
             let mut cur = root;
             let mut path_optional = false;
-            for seg in segs.iter().skip(1).chain(r.field_path.fields.iter()) {
+            for seg in segs.iter().skip(1).chain(fp.fields.iter()) {
                 if cur.optional && !cur.known_some {
                     path_optional = true;
                 }
@@ -142,19 +169,15 @@ pub(super) fn eval_type_info(expr: &Expr, ctx: ExprCtx<'_, '_>) -> TypeInfo {
                 out.optional = true;
                 out.known_some = false;
                 out.known_non_null = false;
+                out.bool_const = None;
             }
             out
         }
         Expr::Call { callee, args } => {
-            if let Some((sf_ns, sf)) = ctx.idx.resolve_spec_fn(ctx.ns, callee) {
-                return ctx.idx.resolve_type_expr(&sf_ns, &sf.ret, 0);
+            if let Some((ef_ns, ef)) = ctx.idx.resolve_extern_fn(ctx.ns, callee) {
+                return ctx.idx.resolve_type_expr(&ef_ns, &ef.ret, 0);
             }
-            let name = callee
-                .field_path
-                .path
-                .segments
-                .last()
-                .map_or("", String::as_str);
+            let name = callee.path.segments.last().map_or("", String::as_str);
             let attr_vals: Vec<&AttrVal> = args
                 .iter()
                 .map(|a| match a {
@@ -183,7 +206,11 @@ pub(super) fn eval_type_info(expr: &Expr, ctx: ExprCtx<'_, '_>) -> TypeInfo {
                 ..TypeInfo::default()
             }
         }
-        _ => TypeInfo::default(),
+        Expr::Obligation { .. } => TypeInfo {
+            known_non_null: true,
+            is_bool: true,
+            ..TypeInfo::default()
+        },
     }
 }
 
@@ -194,7 +221,9 @@ pub(super) fn is_pure_none_info(info: &TypeInfo) -> bool {
         && info.int_range.is_none()
         && !info.int_bound_overflow
         && !info.is_bool
+        && info.bool_const.is_none()
         && info.enum_tags.is_none()
+        && info.nominal_key_tag.is_none()
         && !info.fields_exact
         && info.fields.is_empty()
 }
@@ -244,21 +273,37 @@ pub(super) fn join_type_info_value(a: &TypeInfo, b: &TypeInfo) -> TypeInfo {
     let overflow = a.int_bound_overflow || b.int_bound_overflow;
     let a_none = is_pure_none_info(a);
     let b_none = is_pure_none_info(b);
+    let hull_opt = |x: Option<Interval>, y: Option<Interval>| match (x, y) {
+        (Some(ix), Some(iy)) => Some(ix.hull(iy)),
+        (Some(ix), None) if b_none => Some(ix),
+        (None, Some(iy)) if a_none => Some(iy),
+        _ => None,
+    };
     let int_range = if overflow {
         None
     } else {
-        match (a.int_range, b.int_range) {
-            (Some(x), Some(y)) => Some(x.hull(y)),
-            (Some(x), None) if b_none => Some(x),
-            (None, Some(y)) if a_none => Some(y),
-            _ => None,
-        }
+        hull_opt(a.int_range, b.int_range)
     };
     let enum_tags = match (&a.enum_tags, &b.enum_tags) {
         (Some(ta), Some(tb)) if ta == tb => Some(ta.clone()),
         (Some(ta), None) if b_none => Some(ta.clone()),
         (None, Some(tb)) if a_none => Some(tb.clone()),
         _ => None,
+    };
+    let nominal_key_tag = match (&a.nominal_key_tag, &b.nominal_key_tag) {
+        (Some(ta), Some(tb)) if ta == tb => Some(ta.clone()),
+        (Some(ta), None) if b_none => Some(ta.clone()),
+        (None, Some(tb)) if a_none => Some(tb.clone()),
+        _ => None,
+    };
+    let bool_const = if b_none {
+        a.bool_const
+    } else if a_none {
+        b.bool_const
+    } else if a.bool_const == b.bool_const {
+        a.bool_const
+    } else {
+        None
     };
     let (fields_exact, fields) = if b_none {
         (a.fields_exact, a.fields.clone())
@@ -277,7 +322,12 @@ pub(super) fn join_type_info_value(a: &TypeInfo, b: &TypeInfo) -> TypeInfo {
         int_range,
         int_bound_overflow: overflow,
         is_bool: (a.is_bool && (b.is_bool || b_none)) || (b.is_bool && a_none),
+        bool_const,
         enum_tags,
+        nominal_key_tag,
+        len_bytes_range: hull_opt(a.len_bytes_range, b.len_bytes_range),
+        len_codepoints_range: hull_opt(a.len_codepoints_range, b.len_codepoints_range),
+        len_range: hull_opt(a.len_range, b.len_range),
         fields_exact,
         unresolved_or_truncated: a.unresolved_or_truncated || b.unresolved_or_truncated,
         fields,
@@ -351,8 +401,29 @@ pub(super) fn eval_builtin_call(
             int_range,
             int_bound_overflow: overflow,
             is_bool: a.is_bool && b.is_bool,
+            bool_const: if a.bool_const == b.bool_const {
+                a.bool_const
+            } else {
+                None
+            },
             enum_tags: match (&a.enum_tags, &b.enum_tags) {
                 (Some(ta), Some(tb)) if ta == tb => Some(ta.clone()),
+                _ => None,
+            },
+            nominal_key_tag: match (&a.nominal_key_tag, &b.nominal_key_tag) {
+                (Some(ta), Some(tb)) if ta == tb => Some(ta.clone()),
+                _ => None,
+            },
+            len_bytes_range: match (a.len_bytes_range, b.len_bytes_range) {
+                (Some(x), Some(y)) => Some(x.hull(y)),
+                _ => None,
+            },
+            len_codepoints_range: match (a.len_codepoints_range, b.len_codepoints_range) {
+                (Some(x), Some(y)) => Some(x.hull(y)),
+                _ => None,
+            },
+            len_range: match (a.len_range, b.len_range) {
+                (Some(x), Some(y)) => Some(x.hull(y)),
                 _ => None,
             },
             fields_exact: a.fields_exact && b.fields_exact,
@@ -368,6 +439,68 @@ pub(super) fn eval_builtin_call(
         })
         .collect();
     match name {
+        "len_bytes" if args.len() == 1 => {
+            let a = eval_type_info(args[0], ctx);
+            TypeInfo {
+                optional: a.optional && !a.known_some,
+                known_non_null: !a.optional || a.known_some,
+                int_range: a.len_bytes_range,
+                int_bound_overflow: a.int_bound_overflow,
+                ..TypeInfo::default()
+            }
+        }
+        "len_codepoints" if args.len() == 1 => {
+            let a = eval_type_info(args[0], ctx);
+            TypeInfo {
+                optional: a.optional && !a.known_some,
+                known_non_null: !a.optional || a.known_some,
+                int_range: a.len_codepoints_range,
+                int_bound_overflow: a.int_bound_overflow,
+                ..TypeInfo::default()
+            }
+        }
+        "len" if args.len() == 1 => {
+            let a = eval_type_info(args[0], ctx);
+            TypeInfo {
+                optional: a.optional && !a.known_some,
+                known_non_null: !a.optional || a.known_some,
+                int_range: a.len_range.or(a.len_bytes_range),
+                int_bound_overflow: a.int_bound_overflow,
+                ..TypeInfo::default()
+            }
+        }
+        "is_some" if args.len() == 1 => {
+            let a = eval_type_info(args[0], ctx);
+            let bool_const = if is_none_lit(args[0]) {
+                Some(false)
+            } else if a.known_some || (!a.optional && a.known_non_null) {
+                Some(true)
+            } else {
+                None
+            };
+            TypeInfo {
+                known_non_null: true,
+                is_bool: true,
+                bool_const,
+                ..TypeInfo::default()
+            }
+        }
+        "is_none" if args.len() == 1 => {
+            let a = eval_type_info(args[0], ctx);
+            let bool_const = if is_none_lit(args[0]) {
+                Some(true)
+            } else if a.known_some || (!a.optional && a.known_non_null) {
+                Some(false)
+            } else {
+                None
+            };
+            TypeInfo {
+                known_non_null: true,
+                is_bool: true,
+                bool_const,
+                ..TypeInfo::default()
+            }
+        }
         "min" if args.len() == 2 => {
             let a = eval_type_info(args[0], ctx);
             let b = eval_type_info(args[1], ctx);
@@ -543,6 +676,7 @@ pub(super) fn eval_binary_interval(
             _ => None,
         }
     };
+    let bool_const = eval_binary_bool_const(op, &lhs, &rhs);
     let optional = match op {
         BinaryOp::Eq | BinaryOp::Ne => false,
         BinaryOp::And
@@ -577,8 +711,70 @@ pub(super) fn eval_binary_interval(
         known_some: false,
         known_non_null,
         is_bool,
+        bool_const,
         int_range,
         int_bound_overflow: overflow,
         ..TypeInfo::default()
+    }
+}
+
+fn eval_binary_bool_const(op: BinaryOp, lhs: &TypeInfo, rhs: &TypeInfo) -> Option<bool> {
+    if lhs.optional || rhs.optional || lhs.int_bound_overflow || rhs.int_bound_overflow {
+        return None;
+    }
+    match op {
+        BinaryOp::And => match (lhs.bool_const, rhs.bool_const) {
+            (Some(false), _) | (_, Some(false)) => Some(false),
+            (Some(true), Some(true)) => Some(true),
+            _ => None,
+        },
+        BinaryOp::Or => match (lhs.bool_const, rhs.bool_const) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
+        },
+        BinaryOp::Implies => match (lhs.bool_const, rhs.bool_const) {
+            (Some(false), _) | (_, Some(true)) => Some(true),
+            (Some(true), Some(false)) => Some(false),
+            _ => None,
+        },
+        BinaryOp::Eq | BinaryOp::Ne => {
+            if let (Some(a), Some(b)) = (lhs.bool_const, rhs.bool_const) {
+                return Some(if op == BinaryOp::Eq { a == b } else { a != b });
+            }
+            if let (Some(x), Some(y)) = (lhs.int_range, rhs.int_range) {
+                if x.is_const() && y.is_const() && x.lo == y.lo {
+                    return Some(op == BinaryOp::Eq);
+                }
+                if x.intersect(y).is_empty() {
+                    return Some(op == BinaryOp::Ne);
+                }
+            }
+            None
+        }
+        BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+            let (Some(x), Some(y)) = (lhs.int_range, rhs.int_range) else {
+                return None;
+            };
+            let holds = match op {
+                BinaryOp::Lt => x.hi.zip(y.lo).is_some_and(|(a, b)| a < b),
+                BinaryOp::Le => x.hi.zip(y.lo).is_some_and(|(a, b)| a <= b),
+                BinaryOp::Gt => x.lo.zip(y.hi).is_some_and(|(a, b)| a > b),
+                BinaryOp::Ge => x.lo.zip(y.hi).is_some_and(|(a, b)| a >= b),
+                _ => false,
+            };
+            if holds {
+                return Some(true);
+            }
+            let fails = match op {
+                BinaryOp::Lt => x.lo.zip(y.hi).is_some_and(|(a, b)| a >= b),
+                BinaryOp::Le => x.lo.zip(y.hi).is_some_and(|(a, b)| a > b),
+                BinaryOp::Gt => x.hi.zip(y.lo).is_some_and(|(a, b)| a <= b),
+                BinaryOp::Ge => x.hi.zip(y.lo).is_some_and(|(a, b)| a < b),
+                _ => false,
+            };
+            fails.then_some(false)
+        }
+        _ => None,
     }
 }

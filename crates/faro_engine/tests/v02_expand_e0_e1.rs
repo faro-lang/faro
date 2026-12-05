@@ -1,5 +1,5 @@
 //! Integration and behavioral regression tests for `M2a`:
-//! `faro_engine::v02::{catalog, expand, check::{e0_resolve, e1_graph}}`.
+//! `faro_engine::{catalog, expand, check::{e0_resolve, e1_graph}}`.
 
 #![allow(clippy::too_many_lines, clippy::needless_raw_string_hashes)]
 
@@ -9,11 +9,11 @@ use std::path::PathBuf;
 
 use faro_syntax::diag::Severity;
 
-use faro_engine::v02::catalog::{Catalog, is_supported_v02_version};
-use faro_engine::v02::check::e0_resolve::relaxations::resolve_effective_relaxations;
-use faro_engine::v02::check::e1_graph::inferred_component_writes;
-use faro_engine::v02::expand::{known_macro_attrs, library_signature};
-use faro_engine::v02::{LANGUAGE_VERSION, check_static_e0_e1, expand_catalog};
+use faro_engine::catalog::{Catalog, is_supported_v02_version};
+use faro_engine::check::e0_resolve::relaxations::resolve_effective_relaxations;
+use faro_engine::check::e1_graph::inferred_component_writes;
+use faro_engine::expand::{known_macro_attrs, library_signature};
+use faro_engine::{LANGUAGE_VERSION, check_static_e0_e1, expand_catalog};
 
 const WEBHOOKS_V02: &str = r#"faro 0.2
 
@@ -1570,14 +1570,14 @@ pub(in App::SubB) type DisjointScope = Direct::SubAOnly
         .entries
         .iter()
         .find_map(|e| match &e.kind {
-            faro_syntax::v02::ast::TopEntryKind::Component(c) if c.name == "HookA" => {
+            faro_syntax::syntax::ast::TopEntryKind::Component(c) if c.name == "HookA" => {
                 Some(c.members.as_slice())
             }
             _ => None,
         })
         .expect("synthesized HookA component");
     let mut m1_diags = Vec::new();
-    faro_engine::v02::expand::macro_validate::validate_m1_relaxations(
+    faro_engine::expand::macro_validate::validate_m1_relaxations(
         &[],
         hook_members,
         faro_syntax::diag::Span::new(0, 0),
@@ -1591,10 +1591,10 @@ pub(in App::SubB) type DisjointScope = Direct::SubAOnly
 
 #[test]
 fn covers_visibility_math_narrower_vis_and_pick_fk_private_signatures() {
-    use faro_engine::v02::check::e0_resolve::visibility_helpers::{
+    use faro_engine::check::e0_resolve::visibility_helpers::{
         is_visible, narrower_vis, vis_at_least, vis_exceeds,
     };
-    use faro_syntax::v02::ast::{Path, Visibility};
+    use faro_syntax::syntax::ast::{Path, Visibility};
 
     let p_app = Visibility::PubIn(Path {
         segments: vec!["App".to_owned()],

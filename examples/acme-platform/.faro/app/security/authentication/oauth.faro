@@ -1,69 +1,61 @@
-faro 0.1
-namespace App::Security::Authentication::OAuth
-description "OAuth 2.0 PKCE authorization-code exchange, JWT verification, and replay-safe refresh."
+faro 0.2
 
-import App::Security::Audit as Audit
-import App::Security::Tokens as Tokens
+/// OAuth 2.0 PKCE authorization-code exchange, JWT verification, and replay-safe refresh.
+namespace App::Security::Authentication::OAuth
+
+import App::Security::Audit
+import App::Security::Tokens
 use std::props::no_active_obligations
 
-assumptions {
-  pub A_auth_clock_skew_bounded:
+relaxations {
+  pub auth_clock_skew_bounded:
     "Verifier and issuer wall clocks drift by <=30s; local JWK signature check is non-blocking."
-  internal A_oauth_actor_no_crash:
+  oauth_actor_no_crash:
     "OAuth handler actor completes in-memory orchestration steps without mid-turn process crash."
-  internal A_oauth_fairness:
+  oauth_fairness:
     "Bounded retry loops on auth_db and audit_wal make progress under weak fairness."
 }
 
-pub type CustomerTier = Enum['STANDARD', 'VIP'] {
-  description "Verified membership tier embedded in authenticated principal claims."
+pub type CustomerTier = Enum['STANDARD', 'VIP']
+
+pub struct VerifiedActor {
+  user_id: Audit::UserId
+  tier: CustomerTier
+  verified: Bool
 }
 
-pub type VerifiedActor = { user_id: Audit::UserId, tier: CustomerTier, verified: Bool } {
-  description "Authenticated caller principal returned across domain boundaries after JWT check."
-}
+pub extern fn s256_challenge(code_verifier: Text(43..128, bytes)) -> Text(43..128, bytes)
 
-pub spec fn s256_challenge(code_verifier: Text(43..128, bytes)) -> Text(43..128, bytes) {
-  description "RFC 7636 S256 function BASE64URL_NO_PAD(SHA-256(ASCII(code_verifier)))."
-}
-
-internal component pkce {
-  description "Pure black-box RFC 7636 S256 PKCE verifier implemented in target language stdlib."
-
-  internal port verifyS256(
-    code_verifier: Text(43..128, bytes),
-    expected_challenge: Text(43..128, bytes)
-  ) -> Tokens::PkceAttestation
-    fails ['InvalidVerifierCharset', 'PkceChallengeMismatch' when s256_challenge(in.code_verifier) != in.expected_challenge]
-    effects [pure]
-    atomic none
-  {
-    description "Computes S256(code_verifier) and constant-time compares to expected_challenge."
-    requires: len_bytes(in.code_verifier) >= 43 && len_bytes(in.expected_challenge) >= 43
-    ok_when: s256_challenge(in.code_verifier) == in.expected_challenge
-    ensures_ok: out.verified == true && out.challenge == in.expected_challenge && s256_challenge(in.code_verifier) == in.expected_challenge
+component pkce {
+  port verifyS256(code_verifier: Text(43..128, bytes), expected_challenge: Text(43..128, bytes)) {
+    requires: len_bytes(input.code_verifier) >= 43 && len_bytes(input.expected_challenge) >= 43
+    returns {
+      ok: Tokens::PkceAttestation
+        when s256_challenge(code_verifier: input.code_verifier) == input.expected_challenge,
+      logic_err: [
+        'InvalidVerifierCharset',
+        'PkceChallengeMismatch'
+          when s256_challenge(code_verifier: input.code_verifier) != input.expected_challenge,
+      ],
+    }
+    ensures: result.verified == true && result.challenge == input.expected_challenge && s256_challenge(code_verifier: input.code_verifier) == input.expected_challenge
   }
 }
 
-pub invariant pkce_verified_before_family_create by [oauth_service] on invoke Tokens::token_store.createFamily {
-  description "Authorization-code exchange must pass a verified S256 PKCE attestation."
-  assert: in.pkce.verified == true && in.pkce.challenge == in.expected_challenge
+[check: on_flow_exit]
+invariant no_leaked_breach_obligations {
+  no_active_obligations([Tokens::RevokeFamilyObligation, Audit::SecurityAuditObligation])
 }
 
-internal invariant no_leaked_breach_obligations by [oauth_service] on terminal_exit =
-  no_active_obligations([Tokens::RevokeFamilyObligation, Audit::SecurityAuditObligation])
-
-pub component oauth_service deps [pkce, Tokens::token_store, Audit::audit_sink] {
-  description "Public OAuth 2.0 boundary for access-token verification, PKCE exchange, and refresh."
-
-  pub port verifyAccessToken(auth_token: Tokens::AccessToken, now_ms: Instant(ms)) -> VerifiedActor
-    fails ['SessionExpired', 'Unauthorized']
-    effects [pure]
-    atomic none
-  {
-    description "Pure in (auth_token, now_ms) JWS signature and expiry check under <=30s skew."
-    assumes: [A_auth_clock_skew_bounded]
-    ensures_ok: out.verified == true
+[deps: [pkce, Tokens::token_store, Audit::audit_sink]]
+pub component oauth_service {
+  [relaxed_by: [auth_clock_skew_bounded]]
+  pub port verifyAccessToken(auth_token: Tokens::AccessToken, now_ms: Instant(ms)) {
+    returns {
+      ok: VerifiedActor,
+      logic_err: ['SessionExpired', 'Unauthorized'],
+    }
+    ensures: result.verified == true
   }
 
   pub port exchangeAuthorizationCode(
@@ -72,15 +64,15 @@ pub component oauth_service deps [pkce, Tokens::token_store, Audit::audit_sink] 
     user_id: Audit::UserId,
     tier: CustomerTier,
     stored_challenge: Text(43..128, bytes),
-    code_verifier: Text(43..128, bytes)
-  ) -> Tokens::TokenPair
-    fails ['InvalidVerifierCharset', 'PkceChallengeMismatch']
-    env ['KmsUnavailable', 'AuthDbUnavailable']
-    atomic none
-  {
-    description "Verifies RFC 7636 S256 PKCE proof before minting credentials and creating family."
-    requires: len_bytes(in.code_verifier) >= 43 && len_bytes(in.stored_challenge) >= 43
-    ensures_ok: out.expires_in_sec >= 60
+    code_verifier: Text(43..128, bytes),
+  ) {
+    requires: len_bytes(input.code_verifier) >= 43 && len_bytes(input.stored_challenge) >= 43
+    returns {
+      ok: Tokens::TokenPair,
+      logic_err: ['InvalidVerifierCharset', 'PkceChallengeMismatch'],
+      env_err: ['KmsUnavailable', 'AuthDbUnavailable'],
+    }
+    ensures: result.expires_in_sec >= 60
   }
 
   pub port refreshSession(
@@ -89,54 +81,143 @@ pub component oauth_service deps [pkce, Tokens::token_store, Audit::audit_sink] 
     user_id: Audit::UserId,
     tier: CustomerTier,
     presented_refresh: Tokens::RefreshToken,
-    now_ms: Instant(ms)
-  ) -> Tokens::TokenPair
-    fails ['FamilyNotFound', 'FamilyExpired', 'FamilyCompromised', 'FamilyNotActive', 'TokenReplayDetected']
-    env ['KmsUnavailable', 'AuthDbUnavailable', 'BreachRemediationEscalated']
-    atomic none
-  {
-    description "Serializes verify+commit under family_row_lock; revokes and audits on replay."
+    now_ms: Instant(ms),
+  ) {
+    returns {
+      ok: Tokens::TokenPair,
+      logic_err: [
+        'FamilyNotFound',
+        'FamilyExpired',
+        'FamilyCompromised',
+        'FamilyNotActive',
+        'TokenReplayDetected',
+      ],
+      env_err: ['KmsUnavailable', 'AuthDbUnavailable', 'BreachRemediationEscalated'],
+    }
   }
 }
 
-flow exchange_code_flow: exemplary for oauth_service.exchangeAuthorizationCode {
-  description "Verifies S256 PKCE challenge first, then mints credentials and creates family."
-  concurrency(
-    partition_key: family_id,
+flow exchange_code_flow for oauth_service.exchangeAuthorizationCode {
+  concurrency {
+    per: input.family_id,
     conflicts: [exchange_code_flow],
     max_actors: 1,
-    crash_model: none(assumes: A_oauth_actor_no_crash),
-    assumes: [A_oauth_actor_no_crash, Tokens::A_auth_txn_serializable, Tokens::A_auth_rollback_known, Tokens::A_refresh_within_ttl]
-  )
-  enforces [pkce_verified_before_family_create, no_leaked_breach_obligations]
+    crash_model: none(relaxed_by: oauth_actor_no_crash),
+    relaxed_by: [oauth_actor_no_crash, Tokens::auth_txn_serializable, Tokens::auth_rollback_known, Tokens::refresh_within_ttl],
+  }
+
   steps {
-    s1_verify_pkce: proof = pkce.verifyS256(code_verifier: req.code_verifier, expected_challenge: req.stored_challenge) ?fail['InvalidVerifierCharset', 'PkceChallengeMismatch']
-    s2_mint_pair: creds = Tokens::token_store.issueFreshCredentials(user_id: req.user_id, tier: req.tier) ?env['KmsUnavailable']
-    s3_create_family: _ = Tokens::token_store.createFamily(family_id: req.family_id, family_ref: req.family_ref, user_id: req.user_id, tier: req.tier, initial_refresh: creds.refresh_token, expected_challenge: req.stored_challenge, pkce: proof) -> ok(creds) ?env['AuthDbUnavailable']
+    s1_verify_pkce: let proof = pkce.verifyS256(
+      code_verifier: input.code_verifier,
+      expected_challenge: input.stored_challenge,
+    )
+      catch {
+        'InvalidVerifierCharset' | 'PkceChallengeMismatch' => rethrow
+      }
+
+    s2_mint_pair: let creds = Tokens::token_store.issueFreshCredentials(
+      user_id: input.user_id,
+      tier: input.tier,
+    )
+      catch {
+        'KmsUnavailable' => rethrow
+      }
+
+    s3_create_family: let _ = Tokens::token_store.createFamily(
+      family_id: input.family_id,
+      family_ref: input.family_ref,
+      user_id: input.user_id,
+      tier: input.tier,
+      initial_refresh: creds.refresh_token,
+      expected_challenge: input.stored_challenge,
+      pkce: proof,
+    )
+      catch {
+        'AuthDbUnavailable' => rethrow
+      }
+      return ok(creds)
   }
 }
 
-flow refresh_session_flow: exemplary for oauth_service.refreshSession {
-  description "Holds family_row_lock across verify+commit (outside KMS I/O) and remediates replays."
-  concurrency(
-    partition_key: family_id,
+[
+  enforces: [Tokens::single_commit_per_epoch, Tokens::compromised_family_revoked_on_replay, no_leaked_breach_obligations],
+]
+flow refresh_session_flow for oauth_service.refreshSession {
+  concurrency {
+    per: input.family_id,
     conflicts: [refresh_session_flow],
     max_actors: 2,
-    crash_model: none(assumes: A_oauth_actor_no_crash),
-    liveness: fair(assumes: A_oauth_fairness),
-    assumes: [A_oauth_actor_no_crash, A_oauth_fairness, Tokens::A_auth_txn_serializable, Tokens::A_auth_rollback_known, Tokens::A_refresh_within_ttl, Tokens::A_edge_denylist_available, Audit::A_pager_out_of_band]
-  )
-  hold_locks Tokens::family_row_lock from s2_verify_slot to s3_commit_rotation
-  enforces [Tokens::single_commit_per_epoch, Tokens::compromised_family_revoked_on_replay, no_leaked_breach_obligations]
-  steps {
-    s1_mint_next: candidate = Tokens::token_store.issueFreshCredentials(user_id: req.user_id, tier: req.tier) ?env['KmsUnavailable']
-    s2_verify_slot: _ = Tokens::token_store.verifyRefreshSlot(family_id: req.family_id, presented_refresh: req.presented_refresh) ?fail['FamilyNotFound', 'FamilyExpired', 'FamilyCompromised'] ?env['AuthDbUnavailable'] on_fail { 'TokenReplayDetected' => c1_revoke_compromised_family }
-    s3_commit_rotation: _ = Tokens::token_store.commitRotatedGeneration(family_id: req.family_id, presented_refresh: req.presented_refresh, next_refresh: candidate.refresh_token) -> ok(candidate) ?fail['FamilyNotActive'] ?env['AuthDbUnavailable']
+    crash_model: none(relaxed_by: oauth_actor_no_crash),
+    liveness: fair(relaxed_by: oauth_fairness),
+    relaxed_by: [oauth_actor_no_crash, oauth_fairness, Tokens::auth_txn_serializable, Tokens::auth_rollback_known, Tokens::refresh_within_ttl, Tokens::edge_denylist_available, Audit::pager_out_of_band],
   }
+
+  steps {
+    s1_mint_next: let candidate = Tokens::token_store.issueFreshCredentials(
+      user_id: input.user_id,
+      tier: input.tier,
+    )
+      catch {
+        'KmsUnavailable' => rethrow
+      }
+
+    lk_rotate: lock(Tokens::family_row_lock) {
+      s2_verify_slot: let _ = Tokens::token_store.verifyRefreshSlot(
+        family_id: input.family_id,
+        presented_refresh: input.presented_refresh,
+      )
+        catch {
+          'FamilyNotFound' | 'FamilyExpired' | 'FamilyCompromised' => rethrow
+          'AuthDbUnavailable' => rethrow
+          'TokenReplayDetected' => goto c1_revoke_compromised_family
+        }
+
+      s3_commit_rotation: let _ = Tokens::token_store.commitRotatedGeneration(
+        family_id: input.family_id,
+        presented_refresh: input.presented_refresh,
+        next_refresh: candidate.refresh_token,
+      )
+        catch {
+          'FamilyNotActive' => rethrow
+          'AuthDbUnavailable' => rethrow
+        }
+        return ok(candidate)
+    }
+  }
+
   compensate {
-    c1_revoke_compromised_family: Tokens::token_store.revokeCompromisedFamily(family_id: req.family_id) retry(env: ['AuthDbUnavailable'], max_attempts: 2) -> c2_audit_replay on_env { 'AuthDbUnavailable' => c3_escalate_revocation }
-    c2_audit_replay: Audit::audit_sink.recordReplayIncident(family_ref: req.family_ref, user_id: req.user_id, reason: "refresh_token_replay_detected_family_revoked", recorded_at: req.now_ms) retry(env: ['AuditStorageUnavailable'], max_attempts: 2) -> when c1_revoke_compromised_family.outcome == 'AuthDbUnavailable' => env('BreachRemediationEscalated') | else => err('TokenReplayDetected') on_env { 'AuditStorageUnavailable' => c4_page_secops }
-    c3_escalate_revocation: Tokens::token_store.escalateUnrevokedFamily(family_id: req.family_id) -> c2_audit_replay
-    c4_page_secops: Audit::audit_sink.pageSecurityOps(family_ref: req.family_ref, reason: "audit_wal_unavailable_during_token_replay") -> env('BreachRemediationEscalated')
+    c1_revoke_compromised_family: Tokens::token_store.revokeCompromisedFamily(
+      family_id: input.family_id,
+    )
+      retry(on: ['AuthDbUnavailable'], max_attempts: 2)
+      catch {
+        'AuthDbUnavailable' => goto c3_escalate_revocation
+      }
+      goto c2_audit_replay
+
+    c2_audit_replay: Audit::audit_sink.recordReplayIncident(
+      family_ref: input.family_ref,
+      user_id: input.user_id,
+      reason: "refresh_token_replay_detected_family_revoked",
+      recorded_at: input.now_ms,
+    )
+      retry(on: ['AuditStorageUnavailable'], max_attempts: 2)
+      catch {
+        'AuditStorageUnavailable' => goto c4_page_secops
+      }
+      if c1_revoke_compromised_family.outcome == 'AuthDbUnavailable' {
+        return env_err('BreachRemediationEscalated')
+      } else {
+        return logic_err('TokenReplayDetected')
+      }
+
+    c3_escalate_revocation: Tokens::token_store.escalateUnrevokedFamily(family_id: input.family_id)
+      goto c2_audit_replay
+
+    c4_page_secops: Audit::audit_sink.pageSecurityOps(
+      family_ref: input.family_ref,
+      reason: "audit_wal_unavailable_during_token_replay",
+    )
+      return env_err('BreachRemediationEscalated')
   }
 }

@@ -1,27 +1,27 @@
-//! Op-line `del` handler with dangling-reference and pattern-ownership protection.
+//! Op-line `del` handler for `v0.2` with dangling-reference, block-unwrapping, and
+//! pattern-ownership protection.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::catalog::Catalog;
-use crate::check::e0_resolve::resolve_catalog;
-use crate::expand::OriginSpan;
-use crate::query::refs::{
-    find_column_references, find_counter_references, find_machine_references, find_port_references,
-    find_top_item_references,
-};
-use crate::syntax::ast::{
-    CompMemberKind, MachineKind, MachineMember, PortBodyItem, PortClause, Ref, SchemaMember,
-    StepOutcomeClause, TopEntryKind,
+use faro_syntax::syntax::ast::{
+    CompMemberKind, FieldPath, MachineMember, MachineTail, SchemaMemberKind, TopEntryKind,
 };
 
-use super::add::flow_has_step;
-use super::helpers::{
-    check_port_decorator_conflict, classify_top_target, delete_step, delete_top_entry, find_comp,
-    find_comp_mut, find_flow_mut, find_machine_mut, find_port_member_mut, find_schema,
-    find_schema_mut, find_step_mut, find_step_references, is_last_normal_step,
-    normalize_comp_machine_target,
+use crate::catalog::Catalog;
+use crate::check::e0_resolve::resolve_catalog;
+use crate::expand::{OriginSpan, expand_catalog};
+use crate::query::refs::{
+    find_column_references, find_counter_references, find_machine_references, find_port_references,
+    find_schema_references, find_top_item_references,
 };
-use super::resolve::{format_ref, resolve_target_ns_and_local, unknown_id_err};
+
+use super::helpers::{
+    check_port_decorator_conflict, classify_top_target, delete_step, delete_top_entry,
+    find_block_mut, find_comp, find_comp_mut, find_datastore_mut, find_flow_mut, find_machine_mut,
+    find_port_member_mut, find_schema, find_schema_mut, find_step_mut, find_step_references,
+    flow_has_block, flow_has_step, is_last_normal_step, port_from_member_mut, unwrap_scoped_block,
+};
+use super::resolve::{format_fp, resolve_target_ns_and_local, unknown_id_err};
 use super::{
     OpAction, PatchError, canonical_target, check_component_children_pattern_owned,
     check_pattern_owned, dangling_err, op_apply_err,
@@ -33,27 +33,13 @@ pub(super) fn apply_del(
     origins: &BTreeMap<String, OriginSpan>,
     default_ns: Option<&str>,
     op_index: usize,
-    target: &Ref,
+    target: &FieldPath,
 ) -> Result<(String, String), PatchError> {
-    let raw_target = format_ref(target);
-    let Some((ns, mut item, mut fields)) =
-        resolve_target_ns_and_local(catalog, default_ns, target, true)
+    let raw_target = format_fp(target);
+    let Some((ns, item, fields)) = resolve_target_ns_and_local(catalog, default_ns, target, true)
     else {
         return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
     };
-    if let Some((mc_name, rest)) = normalize_comp_machine_target(
-        catalog,
-        default_ns,
-        &ns,
-        &item,
-        &fields,
-        false,
-        op_index,
-        &raw_target,
-    )? {
-        item = mc_name;
-        fields = rest;
-    }
     let canon = canonical_target(&ns, &item, &fields);
     check_pattern_owned(
         catalog,
@@ -65,92 +51,285 @@ pub(super) fn apply_del(
         op_index,
     )?;
 
-    // 1. Delete flow step/clause (`flow.step`, `flow.hold_locks`, `flow.enforces`),
-    //    schema column (`schema.col`), machine member (`machine.counter`, `machine.transition`),
-    //    or component member (`comp.port`, `comp.machine`).
-    if fields.len() == 1 {
-        let member = &fields[0];
-        if let Some(cf_mut) = catalog.files.get_mut(&ns)
-            && let Some(flow) = find_flow_mut(&mut cf_mut.file, &item)
-        {
-            if member == "hold_locks" {
-                flow.hold_locks.clear();
-                return Ok((ns, canon));
-            }
-            if member == "enforces" {
-                flow.enforces = None;
-                return Ok((ns, canon));
-            }
-            if member == "description" {
-                flow.description = None;
-                return Ok((ns, canon));
-            }
-            if flow_has_step(flow, member) {
-                let refs = find_step_references(flow, member);
-                if !refs.is_empty() {
-                    return Err(dangling_err(op_index, canon, "step", member, refs));
-                }
-                if is_last_normal_step(flow, member) {
-                    return Err(op_apply_err(
-                        op_index,
-                        &canon,
-                        format!(
-                            "cannot delete the last normal step `{member}` of flow `{item}`; delete flow `{item}` instead"
-                        ),
-                    ));
-                }
-                if delete_step(flow, member) {
-                    return Ok((ns, canon));
-                }
-            }
-        }
-        // Delete schema column (`schema.<col>`) or schema description.
+    // 1. Delete `db.schema.col` column or `comp.Machine.member` or `flow.step.<clause>` or `comp.port.<clause>`.
+    if fields.len() == 2 {
+        // 1a. Schema column (`db.schema.col`) or `db.schema.description`.
         let is_schema_col = catalog.files.get(&ns).is_some_and(|cf| {
-            find_schema(&cf.file, &item).is_some_and(|s| {
+            find_schema(&cf.file, &item, &fields[0]).is_some_and(|s| {
                 s.members
                     .iter()
-                    .any(|m| matches!(m, SchemaMember::Column(c) if c.name == *member))
+                    .any(|m| matches!(&m.kind, SchemaMemberKind::Column(c) if c.name == fields[1]))
             })
         });
         if is_schema_col {
             let resolved = resolve_catalog(catalog);
-            let refs = find_column_references(catalog, &resolved, &ns, &item, member);
+            let refs =
+                find_column_references(catalog, &resolved, &ns, &item, &fields[0], &fields[1]);
             if !refs.is_empty() {
                 return Err(dangling_err(
                     op_index,
                     canon,
                     "column",
+                    &format!("{item}.{}.{}", fields[0], fields[1]),
+                    refs,
+                ));
+            }
+            if let Some(cf_mut) = catalog.files.get_mut(&ns)
+                && let Some(schema) = find_schema_mut(&mut cf_mut.file, &item, &fields[0])
+            {
+                schema.members.retain(
+                    |m| !matches!(&m.kind, SchemaMemberKind::Column(c) if c.name == fields[1]),
+                );
+                return Ok((ns, canon));
+            }
+        }
+        if fields[1] == "description"
+            && let Some(cf_mut) = catalog.files.get_mut(&ns)
+            && let Some(schema) = find_schema_mut(&mut cf_mut.file, &item, &fields[0])
+        {
+            schema.description = None;
+            return Ok((ns, canon));
+        }
+
+        // 1b. Component-owned machine member (`comp.Machine.<counter|transition|description>`).
+        let is_comp_machine_counter = catalog.files.get(&ns).is_some_and(|cf| {
+            find_comp(&cf.file, &item).is_some_and(|c| {
+                c.members.iter().any(|m| {
+                    matches!(
+                        &m.kind,
+                        CompMemberKind::Machine(mc)
+                            if mc.name == fields[0]
+                            && matches!(
+                                &mc.tail,
+                                MachineTail::Inline { members, .. }
+                                if members.iter().any(|mm| matches!(mm, MachineMember::Counter(ct) if ct.name == fields[1]))
+                            )
+                    )
+                })
+            })
+        });
+        if is_comp_machine_counter {
+            let resolved = resolve_catalog(catalog);
+            let refs = find_counter_references(
+                catalog,
+                &resolved,
+                &ns,
+                Some(&item),
+                &fields[0],
+                &fields[1],
+            );
+            if !refs.is_empty() {
+                return Err(dangling_err(
+                    op_index,
+                    canon,
+                    "counter",
+                    &format!("{item}.{}.{}", fields[0], fields[1]),
+                    refs,
+                ));
+            }
+        }
+        if let Some(cf_mut) = catalog.files.get_mut(&ns)
+            && let Some((_, mc_desc, mc)) =
+                find_machine_mut(&mut cf_mut.file, Some(&item), &fields[0])
+        {
+            if fields[1] == "description" {
+                *mc_desc = None;
+                return Ok((ns, canon));
+            }
+            if let MachineTail::Inline { members, .. } = &mut mc.tail {
+                let before = members.len();
+                members.retain(|m| match m {
+                    MachineMember::Counter(c) => c.name != fields[1],
+                    MachineMember::Transition(t) => t.name.as_deref() != Some(fields[1].as_str()),
+                });
+                if members.len() < before {
+                    return Ok((ns, canon));
+                }
+            }
+        }
+
+        // 1c. Port clause (`comp.port.<clause>`).
+        if let Some(cf_mut) = catalog.files.get_mut(&ns) {
+            let rel_path = cf_mut.rel_path.clone();
+            if let Some(comp) = find_comp_mut(&mut cf_mut.file, &item)
+                && let Some(member) = find_port_member_mut(comp, &fields[0])
+            {
+                let clause = fields[1].as_str();
+                check_port_decorator_conflict(
+                    &member.macro_attrs,
+                    origins,
+                    &ns,
+                    &rel_path,
+                    &item,
+                    &fields[0],
+                    clause,
+                    None,
+                    op_index,
+                )?;
+                if delete_port_clause(member, clause) {
+                    return Ok((ns, canon));
+                }
+            }
+            // 1d. Flow step or block clause (`flow.<step_or_block>.<retry|catch|next|description>`).
+            if let Some(flow) = find_flow_mut(&mut cf_mut.file, &item) {
+                if let Some(step) = find_step_mut(flow, &fields[0]) {
+                    match fields[1].as_str() {
+                        "retry" => {
+                            step.retry = None;
+                            return Ok((ns, canon));
+                        }
+                        "catch" => {
+                            step.catch = None;
+                            return Ok((ns, canon));
+                        }
+                        "next" => {
+                            step.transfer = None;
+                            return Ok((ns, canon));
+                        }
+                        "description" => {
+                            step.description = None;
+                            return Ok((ns, canon));
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(block) = find_block_mut(flow, &fields[0]) {
+                    match fields[1].as_str() {
+                        "retry" => {
+                            block.retry = None;
+                            return Ok((ns, canon));
+                        }
+                        "catch" => {
+                            block.catch = None;
+                            return Ok((ns, canon));
+                        }
+                        "next" => {
+                            block.transfer = None;
+                            return Ok((ns, canon));
+                        }
+                        "description" => {
+                            block.description = None;
+                            return Ok((ns, canon));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Delete flow step `in_map.<param>` (`del flow.step.in_map.<param>`).
+    if fields.len() == 3
+        && fields[1] == "in_map"
+        && let Some(cf) = catalog.files.get_mut(&ns)
+        && let Some(flow) = find_flow_mut(&mut cf.file, &item)
+        && let Some(step) = find_step_mut(flow, &fields[0])
+    {
+        let param_name = &fields[2];
+        let before = step.args.len();
+        step.args
+            .retain(|a| a.name.as_deref() != Some(param_name.as_str()));
+        if step.args.len() < before {
+            return Ok((ns, canon));
+        }
+    }
+
+    // 3. Single-field deletions (`flow.<step_or_block>`, `db.<schema>`, `comp.<port|Machine>`,
+    //    top-level `Machine.<counter|transition>`, `<item>.description`, `flow.enforces`).
+    if fields.len() == 1 {
+        let member = &fields[0];
+        // 3a. Flow step, block unwrap, or flow clause.
+        if let Some(cf_mut) = catalog.files.get_mut(&ns)
+            && let Some(flow_entry) = cf_mut
+                .file
+                .entries
+                .iter_mut()
+                .find(|e| matches!(&e.kind, TopEntryKind::Flow(f) if f.name == item))
+        {
+            if member == "enforces" {
+                flow_entry.bracket_attrs.retain(|a| {
+                    !matches!(
+                        a,
+                        faro_syntax::syntax::ast::AttrItem::Named {
+                            key: faro_syntax::syntax::ast::AttrKey::Word(k),
+                            ..
+                        } if k == "enforces"
+                    )
+                });
+                return Ok((ns, canon));
+            }
+            if member == "description" {
+                flow_entry.description = None;
+                return Ok((ns, canon));
+            }
+            if let TopEntryKind::Flow(flow) = &mut flow_entry.kind {
+                if flow_has_block(flow, member) && unwrap_scoped_block(flow, member) {
+                    return Ok((ns, canon));
+                }
+                if flow_has_step(flow, member) {
+                    let refs = find_step_references(flow, member);
+                    if !refs.is_empty() {
+                        return Err(dangling_err(op_index, canon, "step", member, refs));
+                    }
+                    if is_last_normal_step(flow, member) {
+                        return Err(op_apply_err(
+                            op_index,
+                            &canon,
+                            format!(
+                                "cannot delete the last normal step `{member}` of flow `{item}`; delete flow `{item}` instead"
+                            ),
+                        ));
+                    }
+                    if delete_step(flow, member) {
+                        return Ok((ns, canon));
+                    }
+                }
+            }
+        }
+
+        // 3b. Nested schema (`del db.schema`).
+        if catalog
+            .files
+            .get(&ns)
+            .is_some_and(|cf| find_schema(&cf.file, &item, member).is_some())
+        {
+            let resolved = resolve_catalog(catalog);
+            let refs = find_schema_references(catalog, &resolved, &ns, &item, member);
+            if !refs.is_empty() {
+                return Err(dangling_err(
+                    op_index,
+                    canon,
+                    "schema",
                     &format!("{item}.{member}"),
                     refs,
                 ));
             }
             if let Some(cf_mut) = catalog.files.get_mut(&ns)
-                && let Some(schema) = find_schema_mut(&mut cf_mut.file, &item)
+                && let Some(ds) = find_datastore_mut(&mut cf_mut.file, &item)
             {
-                schema
-                    .members
-                    .retain(|m| !matches!(m, SchemaMember::Column(c) if c.name == *member));
+                ds.schemas.retain(|s| s.name != *member);
                 return Ok((ns, canon));
             }
         }
-        if member == "description"
-            && let Some(cf_mut) = catalog.files.get_mut(&ns)
-            && let Some(schema) = find_schema_mut(&mut cf_mut.file, &item)
-        {
-            schema.description = None;
-            return Ok((ns, canon));
-        }
-        // Delete inline machine member (`machine.<counter>`, `machine.<transition>`, `machine.description`).
-        let is_ghost_counter = catalog.files.get(&ns).is_some_and(|cf| {
+
+        // 3c. Top-level machine member (`Machine.<counter|transition>`).
+        let is_top_counter = catalog.files.get(&ns).is_some_and(|cf| {
             cf.file.entries.iter().any(|e| {
-                matches!(&e.kind, TopEntryKind::Component(c) if c.members.iter().any(|m| {
-                    matches!(&m.kind, CompMemberKind::Machine(mc) if mc.name == item && matches!(&mc.kind, MachineKind::Inline { members, .. } if members.iter().any(|mm| matches!(mm, MachineMember::GhostCounter { name, .. } if name == member))))
-                }))
+                matches!(
+                    &e.kind,
+                    TopEntryKind::Machine(mc)
+                        if mc.name == item
+                        && matches!(
+                            &mc.tail,
+                            MachineTail::Inline { members, .. }
+                            if members.iter().any(|mm| matches!(mm, MachineMember::Counter(c) if c.name == *member))
+                        )
+                )
             })
         });
-        if is_ghost_counter {
+        if is_top_counter {
             let resolved = resolve_catalog(catalog);
-            let refs = find_counter_references(catalog, &resolved, &ns, &item, member);
+            let refs = find_counter_references(catalog, &resolved, &ns, None, &item, member);
             if !refs.is_empty() {
                 return Err(dangling_err(
                     op_index,
@@ -162,30 +341,20 @@ pub(super) fn apply_del(
             }
         }
         if let Some(cf_mut) = catalog.files.get_mut(&ns)
-            && let Some(mc) = find_machine_mut(&mut cf_mut.file, &item)
-            && let MachineKind::Inline { members, .. } = &mut mc.kind
+            && let Some((_, _, mc)) = find_machine_mut(&mut cf_mut.file, None, &item)
+            && let MachineTail::Inline { members, .. } = &mut mc.tail
         {
-            if member == "description" {
-                members.retain(|m| !matches!(m, MachineMember::Description(_)));
-                return Ok((ns, canon));
-            }
             let before = members.len();
             members.retain(|m| match m {
-                MachineMember::GhostCounter { name, .. } => name != member,
+                MachineMember::Counter(c) => c.name != *member,
                 MachineMember::Transition(t) => t.name.as_deref() != Some(member.as_str()),
-                _ => true,
             });
             if members.len() < before {
                 return Ok((ns, canon));
             }
         }
-        if member == "description"
-            && let Some(cf_mut) = catalog.files.get_mut(&ns)
-            && let Some(comp) = find_comp_mut(&mut cf_mut.file, &item)
-        {
-            comp.description = None;
-            return Ok((ns, canon));
-        }
+
+        // 3d. Component member (`comp.<port|Machine|Macro>`).
         let comp_member_check = catalog.files.get(&ns).and_then(|cf| {
             let comp = find_comp(&cf.file, &item)?;
             for m in &comp.members {
@@ -214,9 +383,16 @@ pub(super) fn apply_del(
                     }
                 }
                 "machine" => {
-                    let refs = find_machine_references(catalog, &resolved, &ns, member);
+                    let refs =
+                        find_machine_references(catalog, &resolved, &ns, Some(&item), member);
                     if !refs.is_empty() {
-                        return Err(dangling_err(op_index, canon, "machine", member, refs));
+                        return Err(dangling_err(
+                            op_index,
+                            canon,
+                            "machine",
+                            &format!("{item}.{member}"),
+                            refs,
+                        ));
                     }
                 }
                 _ => {}
@@ -235,244 +411,68 @@ pub(super) fn apply_del(
                 }
             }
         }
-        // Delete `.description` on top-level `datastore`, `lock`, `obligation`, `source`,
-        // `type`, `spec_fn`, `invariant`, or `Macro` declarations.
+
+        // 3e. Struct field (`del Struct.field`).
+        if let Some(cf_mut) = catalog.files.get_mut(&ns)
+            && let Some(st) = cf_mut
+                .file
+                .entries
+                .iter_mut()
+                .find_map(|e| match &mut e.kind {
+                    TopEntryKind::Struct(s) if s.name == item => Some(s),
+                    _ => None,
+                })
+        {
+            let before = st.fields.len();
+            st.fields.retain(|f| f.name != *member);
+            if st.fields.len() < before {
+                return Ok((ns, canon));
+            }
+        }
+
+        // 3f. `.description` on any top-level entry.
         if member == "description"
             && let Some(cf_mut) = catalog.files.get_mut(&ns)
         {
             for entry in &mut cf_mut.file.entries {
-                match &mut entry.kind {
-                    TopEntryKind::Datastore(d) if d.name == item => {
-                        d.description = None;
-                        return Ok((ns, canon));
-                    }
+                let matches_item = match &entry.kind {
+                    TopEntryKind::Datastore(d) => d.name == item,
+                    TopEntryKind::Struct(s) => s.name == item,
+                    TopEntryKind::Type(t) => t.name == item,
+                    TopEntryKind::ExternFn(ef) => ef.name == item,
                     TopEntryKind::Lock(d)
                     | TopEntryKind::Obligation(d)
-                    | TopEntryKind::Source(d)
-                        if d.name == item =>
-                    {
-                        d.description = None;
-                        return Ok((ns, canon));
-                    }
-                    TopEntryKind::Type(t) if t.name == item => {
-                        t.description = None;
-                        return Ok((ns, canon));
-                    }
-                    TopEntryKind::SpecFn(sf) if sf.name == item => {
-                        sf.description = None;
-                        return Ok((ns, canon));
-                    }
-                    TopEntryKind::Invariant(inv) if inv.name == item => {
-                        inv.description = None;
-                        return Ok((ns, canon));
-                    }
-                    TopEntryKind::Macro(m) if m.name == item => {
-                        if let Some(body) = &mut m.body {
-                            body.retain(|i| {
-                                !matches!(i, crate::syntax::ast::MacroBodyItem::Description(_))
-                            });
-                        }
-                        return Ok((ns, canon));
-                    }
-                    _ => {}
+                    | TopEntryKind::Source(d) => d.name == item,
+                    TopEntryKind::Invariant(i) => i.name == item,
+                    TopEntryKind::Machine(m) => m.name == item,
+                    TopEntryKind::Component(c) => c.name == item,
+                    TopEntryKind::Flow(f) => f.name == item,
+                    TopEntryKind::Macro(m) => m.name == item,
+                    TopEntryKind::Relaxations(_)
+                    | TopEntryKind::Import(_)
+                    | TopEntryKind::Use(_) => false,
+                };
+                if matches_item {
+                    entry.description = None;
+                    return Ok((ns, canon));
                 }
             }
         }
     }
 
-    // 2. Delete port clause (`comp.port.<clause>`) or flow step clause (`flow.step.<clause>`).
-    if fields.len() == 2 {
-        let Some(cf) = catalog.files.get_mut(&ns) else {
-            return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
-        };
-        let rel_path = cf.rel_path.clone();
-        if let Some(comp) = find_comp_mut(&mut cf.file, &item)
-            && let Some((attrs, port)) = find_port_member_mut(comp, &fields[0])
-        {
-            match fields[1].as_str() {
-                "idempotent" | "env" | "effects" | "assumes" | "atomic" => {
-                    let clause_name = fields[1].as_str();
-                    check_port_decorator_conflict(
-                        attrs,
-                        origins,
-                        &ns,
-                        &rel_path,
-                        &item,
-                        &fields[0],
-                        clause_name,
-                        None,
-                        op_index,
-                    )?;
-                    match clause_name {
-                        "idempotent" => port
-                            .tail
-                            .clauses
-                            .retain(|c| !matches!(c, PortClause::Idempotent(_))),
-                        "env" => port
-                            .tail
-                            .clauses
-                            .retain(|c| !matches!(c, PortClause::Env(_))),
-                        "effects" => port
-                            .tail
-                            .clauses
-                            .retain(|c| !matches!(c, PortClause::Effects(_))),
-                        "atomic" => port
-                            .tail
-                            .clauses
-                            .retain(|c| !matches!(c, PortClause::Atomic(_))),
-                        _ => {
-                            if let Some(body) = &mut port.tail.body {
-                                body.retain(|i| !matches!(i, PortBodyItem::Assumes(_)));
-                            }
-                        }
-                    }
-                    return Ok((ns, canon));
-                }
-                "out" => {
-                    port.tail.ret = None;
-                    return Ok((ns, canon));
-                }
-                "fails" => {
-                    port.tail
-                        .clauses
-                        .retain(|c| !matches!(c, PortClause::Fails(_)));
-                    return Ok((ns, canon));
-                }
-                "ok_when" => {
-                    if let Some(body) = &mut port.tail.body {
-                        body.retain(|i| !matches!(i, PortBodyItem::OkWhen(_)));
-                    }
-                    return Ok((ns, canon));
-                }
-                "requires" => {
-                    if let Some(body) = &mut port.tail.body {
-                        body.retain(|i| !matches!(i, PortBodyItem::Requires(_)));
-                    }
-                    return Ok((ns, canon));
-                }
-                "ensures_ok" => {
-                    if let Some(body) = &mut port.tail.body {
-                        body.retain(|i| !matches!(i, PortBodyItem::EnsuresOk(_)));
-                    }
-                    return Ok((ns, canon));
-                }
-                "creates_on_ok" => {
-                    if let Some(body) = &mut port.tail.body {
-                        body.retain(|i| !matches!(i, PortBodyItem::CreatesOnOk(_)));
-                    }
-                    return Ok((ns, canon));
-                }
-                "creates_on_fail" => {
-                    if let Some(body) = &mut port.tail.body {
-                        body.retain(|i| !matches!(i, PortBodyItem::CreatesOnFail(_)));
-                    }
-                    return Ok((ns, canon));
-                }
-                "creates_on_env" => {
-                    if let Some(body) = &mut port.tail.body {
-                        body.retain(|i| !matches!(i, PortBodyItem::CreatesOnEnv(_)));
-                    }
-                    return Ok((ns, canon));
-                }
-                "discharges_on_ok" => {
-                    if let Some(body) = &mut port.tail.body {
-                        body.retain(|i| !matches!(i, PortBodyItem::DischargesOnOk(_)));
-                    }
-                    return Ok((ns, canon));
-                }
-                "discharges_if_active_on_ok" => {
-                    if let Some(body) = &mut port.tail.body {
-                        body.retain(|i| !matches!(i, PortBodyItem::DischargesIfActiveOnOk(_)));
-                    }
-                    return Ok((ns, canon));
-                }
-                "discharges_on_fail" => {
-                    if let Some(body) = &mut port.tail.body {
-                        body.retain(|i| !matches!(i, PortBodyItem::DischargesOnFail(_)));
-                    }
-                    return Ok((ns, canon));
-                }
-                "description" => {
-                    if let Some(body) = &mut port.tail.body {
-                        body.retain(|i| !matches!(i, PortBodyItem::Description(_)));
-                    }
-                    return Ok((ns, canon));
-                }
-                _ => {}
-            }
-        }
-        if let Some(flow) = find_flow_mut(&mut cf.file, &item)
-            && let Some(step) = find_step_mut(flow, &fields[0])
-        {
-            match fields[1].as_str() {
-                "retry" => {
-                    step.tail.retry = None;
-                    return Ok((ns, canon));
-                }
-                "next" => {
-                    step.tail.next = None;
-                    return Ok((ns, canon));
-                }
-                "on_fail" => {
-                    step.tail
-                        .outcomes
-                        .retain(|c| !matches!(c, StepOutcomeClause::OnFail(_)));
-                    return Ok((ns, canon));
-                }
-                "on_env" => {
-                    step.tail
-                        .outcomes
-                        .retain(|c| !matches!(c, StepOutcomeClause::OnEnv(_)));
-                    return Ok((ns, canon));
-                }
-                "fails" => {
-                    step.tail
-                        .outcomes
-                        .retain(|c| !matches!(c, StepOutcomeClause::PropagateFail(_)));
-                    return Ok((ns, canon));
-                }
-                "env" => {
-                    step.tail
-                        .outcomes
-                        .retain(|c| !matches!(c, StepOutcomeClause::PropagateEnv(_)));
-                    return Ok((ns, canon));
-                }
-                _ => {}
-            }
-        }
-    }
-
-    // 2b. Delete flow step `in_map.<param>` (`del flow.step.in_map.<param>`).
-    if fields.len() == 3
-        && fields[1] == "in_map"
-        && let Some(cf) = catalog.files.get_mut(&ns)
-        && let Some(flow) = find_flow_mut(&mut cf.file, &item)
-        && let Some(step) = find_step_mut(flow, &fields[0])
-    {
-        let param_name = &fields[2];
-        let before = step.tail.args.len();
-        step.tail
-            .args
-            .retain(|a| a.name.as_deref() != Some(param_name.as_str()));
-        if step.tail.args.len() < before {
-            return Ok((ns, canon));
-        }
-    }
-
-    // 3. Delete top-level declaration (`del inv_name`, `del flow_name`, `del A_extra`, `del Type`, `del OrderM`, etc.).
+    // 4. Delete top-level declaration (`del inv`, `del flow`, `del relaxation`, `del comp`, etc.).
     if fields.is_empty() {
         let Some(cf_ro) = catalog.files.get(&ns) else {
             return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
         };
-        let target_kind = classify_top_target(&cf_ro.file, &item);
-        if let Some(kind_label) = target_kind {
+        if let Some(kind_label) = classify_top_target(&cf_ro.file, &item) {
             if kind_label == "component"
                 && let Some(comp) = find_comp(&cf_ro.file, &item)
             {
                 check_component_children_pattern_owned(comp, origins, &ns, op_index)?;
             }
             let resolved = if kind_label == "macro" {
-                let expanded = crate::expand::expand_catalog(catalog);
+                let expanded = expand_catalog(catalog);
                 resolve_catalog(&expanded.catalog)
             } else {
                 resolve_catalog(catalog)
@@ -486,18 +486,7 @@ pub(super) fn apply_del(
             {
                 let self_comp = format!("{ns}::{item}");
                 let self_prefix = format!("{self_comp}.");
-                let owned_members: BTreeSet<String> = comp
-                    .members
-                    .iter()
-                    .filter_map(|m| match &m.kind {
-                        CompMemberKind::Machine(mc) => Some(format!("{ns}::{}", mc.name)),
-                        CompMemberKind::Macro(mac) => Some(format!("{ns}::{}", mac.name)),
-                        CompMemberKind::Port(_) => None,
-                    })
-                    .collect();
-                let is_self_ref = |r: &str| {
-                    r == self_comp || r.starts_with(&self_prefix) || owned_members.contains(r)
-                };
+                let is_self_ref = |r: &str| r == self_comp || r.starts_with(&self_prefix);
                 for m in &comp.members {
                     match &m.kind {
                         CompMemberKind::Port(p) => {
@@ -508,7 +497,13 @@ pub(super) fn apply_del(
                             }
                         }
                         CompMemberKind::Machine(mc) => {
-                            for r in find_machine_references(catalog, &resolved, &ns, &mc.name) {
+                            for r in find_machine_references(
+                                catalog,
+                                &resolved,
+                                &ns,
+                                Some(&item),
+                                &mc.name,
+                            ) {
                                 if !is_self_ref(&r) {
                                     refs_set.insert(r);
                                 }
@@ -530,35 +525,83 @@ pub(super) fn apply_del(
             let Some(cf) = catalog.files.get_mut(&ns) else {
                 return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
             };
-            let removed = delete_top_entry(&mut cf.file, &item);
-            if removed {
+            if delete_top_entry(&mut cf.file, &item) {
                 return Ok((ns, canon));
-            }
-        } else if cf_ro.file.entries.iter().any(|e| {
-            matches!(&e.kind, TopEntryKind::Component(c) if c.members.iter().any(|m| {
-                matches!(&m.kind, CompMemberKind::Machine(mc) if mc.name == item)
-            }))
-        }) {
-            let resolved = resolve_catalog(catalog);
-            let refs = find_machine_references(catalog, &resolved, &ns, &item);
-            if !refs.is_empty() {
-                return Err(dangling_err(op_index, canon, "machine", &item, refs));
-            }
-            if let Some(cf) = catalog.files.get_mut(&ns) {
-                for e in &mut cf.file.entries {
-                    if let TopEntryKind::Component(c) = &mut e.kind {
-                        let before = c.members.len();
-                        c.members.retain(
-                            |m| !matches!(&m.kind, CompMemberKind::Machine(mc) if mc.name == item),
-                        );
-                        if c.members.len() < before {
-                            return Ok((ns, canon));
-                        }
-                    }
-                }
             }
         }
     }
 
     Err(unknown_id_err(catalog, default_ns, op_index, &raw_target))
+}
+
+fn delete_port_clause(member: &mut faro_syntax::syntax::ast::CompMember, clause: &str) -> bool {
+    match clause {
+        "description" => {
+            member.description = None;
+            true
+        }
+        "reads"
+        | "writes"
+        | "external"
+        | "acquires"
+        | "releases"
+        | "atomic"
+        | "idempotent_by"
+        | "relaxed_by"
+        | "without_relaxations"
+        | "enforces" => {
+            member.bracket_attrs.retain(|a| {
+                !matches!(
+                    a,
+                    faro_syntax::syntax::ast::AttrItem::Named {
+                        key: faro_syntax::syntax::ast::AttrKey::Word(k),
+                        ..
+                    } if k == clause
+                )
+            });
+            true
+        }
+        "pure" | "nondet" | "compensation" => {
+            member.bracket_attrs.retain(|a| {
+                !matches!(
+                    a,
+                    faro_syntax::syntax::ast::AttrItem::Positional(
+                        faro_syntax::syntax::ast::AttrVal::Expr(
+                            faro_syntax::syntax::ast::Expr::FieldPath(fp)
+                        )
+                    ) if fp.fields.is_empty() && fp.path.segments.len() == 1 && fp.path.segments[0] == clause
+                )
+            });
+            true
+        }
+        "requires" | "ensures" | "ok" | "logic_err" | "env_err" => {
+            let Some(port) = port_from_member_mut(member) else {
+                return false;
+            };
+            if let Some(body) = &mut port.body {
+                match clause {
+                    "requires" => body.requires = None,
+                    "ensures" => body.ensures = None,
+                    "ok" => {
+                        if let Some(ret) = &mut body.returns {
+                            ret.ok = None;
+                        }
+                    }
+                    "logic_err" => {
+                        if let Some(ret) = &mut body.returns {
+                            ret.logic_err = None;
+                        }
+                    }
+                    "env_err" => {
+                        if let Some(ret) = &mut body.returns {
+                            ret.env_err = None;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            true
+        }
+        _ => false,
+    }
 }

@@ -1,10 +1,13 @@
-//! Slice seed resolution, visibility filtering, radius BFS, and top-level `run_slice` entry point.
+//! Slice seed resolution, visibility filtering, radius BFS, and top-level `run_slice` entry point
+//! for `.faro` v0.2.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::catalog::Catalog;
 use crate::check::CheckReport;
 use crate::check::e0_resolve::{self, ResolvedCatalog};
+use crate::expand::ExpandedCatalog;
+use crate::query::scoped::is_visible_to;
 use crate::query::{OutputFormat, estimate_tokens, nearest_candidates};
 
 use super::index::{build_graph_index, format_macro_callsite_hint};
@@ -14,6 +17,8 @@ use super::{
     SliceView, TargetResolution,
 };
 
+/// Builds a budget-capped error [`SliceResult`] payload.
+#[must_use]
 pub fn make_error_slice_result(
     catalog_name: &str,
     base_digest: String,
@@ -21,9 +26,9 @@ pub fn make_error_slice_result(
     errors: Vec<SliceError>,
     format: OutputFormat,
 ) -> SliceResult {
-    let short_base = &base_digest[..base_digest.len().min(7)];
+    let short_base = crate::query::short_digest(&base_digest);
     let (rendered, truncated_count) =
-        render_slice_error(catalog_name, short_base, max_tokens, &errors, format);
+        render_slice_error(catalog_name, &short_base, max_tokens, &errors, format);
     SliceResult {
         catalog_name: catalog_name.to_owned(),
         base_digest,
@@ -42,28 +47,31 @@ pub fn make_error_slice_result(
 /// Visibility-checked node scope returned by [`resolve_scoped_targets`] for reuse by `faro_packet`.
 #[derive(Debug, Clone)]
 pub struct ScopedSliceSelection {
-    pub(crate) node_ids: BTreeSet<String>,
-    pub(crate) seed_ids: BTreeSet<String>,
-    pub(crate) node_ns_map: BTreeMap<String, String>,
-    pub(crate) visible_ids: BTreeSet<String>,
-    pub(crate) public_ids: BTreeSet<String>,
-    pub(crate) boundary_namespaces: BTreeSet<String>,
-    pub(crate) boundary_only_nodes: BTreeSet<String>,
-    pub(crate) unknowns: Vec<String>,
-    pub(crate) total_ports: usize,
+    /// Selected node FQNs within radius 1.
+    pub node_ids: BTreeSet<String>,
+    /// Explicitly targeted seed node FQNs.
+    pub seed_ids: BTreeSet<String>,
+    /// Owning namespace per selected node.
+    pub node_ns_map: BTreeMap<String, String>,
+    /// All catalog node FQNs visible to the current viewer/view.
+    pub visible_ids: BTreeSet<String>,
+    /// All globally `pub` node FQNs in the catalog.
+    pub public_ids: BTreeSet<String>,
+    /// Namespaces restricted to `@boundary` (`pub` only).
+    pub boundary_namespaces: BTreeSet<String>,
+    /// Nodes reached strictly via `@boundary` or facade re-exports.
+    pub boundary_only_nodes: BTreeSet<String>,
+    /// Unmodeled ambient-failure warnings in scope.
+    pub unknowns: Vec<String>,
+    /// Count of port nodes in scope.
+    pub total_ports: usize,
 }
 
 impl ScopedSliceSelection {
     /// Returns `true` when `target_fqn` is visible to the current query from `from_node_id` in
-    /// `from_ns`, enforcing `default_ns`, `@boundary` namespaces, and boundary-only radius-1 /
-    /// facade nodes without conflating visibility with radius-1 BFS membership (`node_ids`).
+    /// `from_ns`.
     #[must_use]
-    pub(crate) fn is_ref_visible(
-        &self,
-        from_node_id: &str,
-        from_ns: &str,
-        target_fqn: &str,
-    ) -> bool {
+    pub fn is_ref_visible(&self, from_node_id: &str, from_ns: &str, target_fqn: &str) -> bool {
         if !self.visible_ids.contains(target_fqn) {
             return false;
         }
@@ -97,15 +105,15 @@ pub fn resolve_scoped_targets(
     )
 }
 
-/// Resolves `targets` with radius 1 over an already-expanded and resolved catalog.
+/// Resolves `targets` with radius 1 over an already-expanded and resolved `v0.2` catalog.
 ///
 /// # Errors
 ///
 /// Returns the [`SliceError`] list if any target is unknown or inaccessible from `default_ns`.
 pub fn resolve_scoped_targets_from_expanded(
     raw_catalog: &Catalog,
-    expanded_cat: &crate::expand::ExpandedCatalog,
-    resolved: &e0_resolve::ResolvedCatalog,
+    expanded_cat: &ExpandedCatalog,
+    resolved: &ResolvedCatalog,
     targets: &[String],
     default_ns: Option<&str>,
 ) -> Result<ScopedSliceSelection, Vec<SliceError>> {
@@ -197,7 +205,7 @@ pub fn resolve_scoped_targets_from_expanded(
 #[allow(clippy::too_many_lines)]
 pub fn run_slice(raw_catalog: &Catalog, check: &CheckReport, req: &SliceRequest) -> SliceResult {
     let base_digest = check.semantic_digest.clone();
-    let short_base = &base_digest[..base_digest.len().min(7)];
+    let short_base = crate::query::short_digest(&base_digest);
     if req.max_tokens < MIN_SLICE_TOKENS {
         let err = SliceError {
             code: "E_BUDGET",
@@ -296,7 +304,7 @@ pub fn run_slice(raw_catalog: &Catalog, check: &CheckReport, req: &SliceRequest)
 
     let Some(fitted) = fit_to_budget(
         &raw_catalog.manifest.name,
-        short_base,
+        &short_base,
         req.max_tokens,
         req.format,
         &selected,
@@ -355,11 +363,11 @@ pub(super) fn ns_empty_visible(
         Some(table) if table.is_empty() => true,
         Some(table) => table
             .values()
-            .any(|sym| crate::query::is_visible_to(&sym.vis, target_ns, viewer_ns)),
+            .any(|sym| is_visible_to(&sym.vis, target_ns, viewer_ns)),
     }
 }
 
-pub(super) fn node_allowed_by_view(
+fn node_allowed_by_view(
     index: &GraphIndex,
     node: &SliceNode,
     view: SliceView,
@@ -381,7 +389,7 @@ pub(super) fn node_allowed_by_view(
 }
 
 #[allow(clippy::too_many_lines)]
-pub(super) fn resolve_slice_seeds(
+fn resolve_slice_seeds(
     index: &GraphIndex,
     resolved: &ResolvedCatalog,
     req: &SliceRequest,
@@ -522,15 +530,13 @@ pub(super) fn resolve_slice_seeds(
             }
         }
     }
-    // Never let an `@boundary` facade target poison a namespace that was also explicitly targeted
-    // in `Full` mode (e.g. `["OAuth::refresh_session_flow", "Authentication@boundary"]`).
     for full_ns in &explicit_full_namespaces {
         boundary_namespaces.remove(full_ns);
     }
     (full_seeds, boundary_seeds, boundary_namespaces, errors)
 }
 
-pub(super) fn collect_cycle_strings(check: &CheckReport) -> Vec<String> {
+fn collect_cycle_strings(check: &CheckReport) -> Vec<String> {
     let set: BTreeSet<String> = check
         .diagnostics
         .iter()
@@ -549,7 +555,7 @@ pub(super) fn collect_cycle_strings(check: &CheckReport) -> Vec<String> {
     set.into_iter().collect()
 }
 
-pub(super) fn bfs_radius(
+fn bfs_radius(
     index: &GraphIndex,
     full_seeds: &BTreeSet<String>,
     boundary_seeds: &BTreeSet<String>,

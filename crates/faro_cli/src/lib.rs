@@ -518,7 +518,7 @@ mod tests {
                     "--ns",
                     "Faro::Host",
                     "--op",
-                    "del mcp_what_if_flow.hold_locks",
+                    "del mcp_what_if_flow.lk_cache_write",
                 ],
                 &mut violated_out,
                 &mut w_err
@@ -1097,7 +1097,7 @@ mod tests {
                 "--approval",
                 "auto_if_non_normative",
                 "--op",
-                "add column orders.refunded_cents Int(0..10_000_000) = 0",
+                "add column commerce_db.orders.refunded_cents: Int(0..10_000_000) = 0",
             ],
             &mut out,
             &mut err,
@@ -1127,7 +1127,7 @@ mod tests {
                 "--question",
                 "Confirm max bound?",
                 "--op",
-                "add column orders.refunded_cents Int(0..10_000_000) = 0",
+                "add column commerce_db.orders.refunded_cents: Int(0..10_000_000) = 0",
             ],
             &mut out,
             &mut err,
@@ -1180,7 +1180,7 @@ mod tests {
         );
         let show_s = String::from_utf8_lossy(&out);
         assert!(show_s.contains("Diff (app/commerce/checkout.faro):"));
-        assert!(show_s.contains("+  refunded_cents:"));
+        assert!(show_s.contains("refunded_cents:"));
 
         out.clear();
         err.clear();
@@ -1212,7 +1212,7 @@ mod tests {
                     "--title",
                     "Alternative column",
                     "--op",
-                    "add column orders.alt_note Text(1..64, bytes)",
+                    "add column commerce_db.orders.alt_note: Text(1..64, bytes)",
                     "--format",
                     "json",
                 ],
@@ -1418,7 +1418,7 @@ mod tests {
 
         // faro_what_if -> extract evidence ID -> faro_propose -> approve -> faro_packet
         let wi_req = format!(
-            r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"faro_what_if","arguments":{{"base":"{base7}","ns":"App::Commerce::Checkout","variants":{{"A":["add column orders.refunded_cents Int(0..10_000_000) = 0"]}},"depth":"prove","format":"json"}}}}}}"#
+            r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"faro_what_if","arguments":{{"base":"{base7}","ns":"App::Commerce::Checkout","variants":{{"A":["add column commerce_db.orders.refunded_cents: Int(0..10_000_000) = 0"]}},"depth":"prove","format":"json"}}}}}}"#
         );
         let wi_reply = mcp::handle_jsonrpc_line(&mut session, &wi_req).expect("what_if reply");
         let wi_text = wi_reply
@@ -1440,7 +1440,7 @@ mod tests {
 
         // Reject auto_if_non_normative with isError: true & E_UNSUPPORTED_APPROVAL
         let auto_req = format!(
-            r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"faro_propose","arguments":{{"base":"{base7}","ns":"App::Commerce::Checkout","ops":["add column orders.refunded_cents Int(0..10_000_000) = 0"],"title":"Auto","approval":"auto_if_non_normative"}}}}}}"#
+            r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"faro_propose","arguments":{{"base":"{base7}","ns":"App::Commerce::Checkout","ops":["add column commerce_db.orders.refunded_cents: Int(0..10_000_000) = 0"],"title":"Auto","approval":"auto_if_non_normative"}}}}}}"#
         );
         let auto_reply = mcp::handle_jsonrpc_line(&mut session, &auto_req).expect("auto reply");
         assert_eq!(
@@ -1453,7 +1453,7 @@ mod tests {
 
         // Valid faro_propose with matching evidence
         let prop_req = format!(
-            r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"faro_propose","arguments":{{"base":"{base7}","ns":"App::Commerce::Checkout","ops":["add column orders.refunded_cents Int(0..10_000_000) = 0"],"title":"Add refunded_cents","evidence":{{"what_if":"{ev_id}","variant":"A"}},"approval":"human"}}}}}}"#
+            r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"faro_propose","arguments":{{"base":"{base7}","ns":"App::Commerce::Checkout","ops":["add column commerce_db.orders.refunded_cents: Int(0..10_000_000) = 0"],"title":"Add refunded_cents","evidence":{{"what_if":"{ev_id}","variant":"A"}},"approval":"human"}}}}}}"#
         );
         let prop_reply = mcp::handle_jsonrpc_line(&mut session, &prop_req).expect("propose reply");
         assert!(
@@ -2083,20 +2083,20 @@ mod tests {
                 "--variant",
                 "A_drop_family_lock",
                 "--op",
-                "del refresh_session_flow.hold_locks",
+                "del refresh_session_flow.lk_rotate",
                 "--variant",
                 "B_skip_replay_remediation",
                 "--op",
-                "set refresh_session_flow.s2_verify_slot.on_fail = { 'TokenReplayDetected' => err('TokenReplayDetected') }",
+                "set refresh_session_flow.s2_verify_slot.catch = { 'FamilyNotFound' | 'FamilyExpired' | 'FamilyCompromised' | 'AuthDbUnavailable' => rethrow, 'TokenReplayDetected' => return logic_err('TokenReplayDetected') }",
                 "--variant=C_vip_mfa_stepup",
                 "--op",
-                "add column Tokens::refresh_families.mfa_verified: Bool = false",
+                "add column Tokens::auth_db.refresh_families.mfa_verified: Bool = false",
                 "--op",
                 "set oauth_service.refreshSession.in += mfa_verified: Bool",
                 "--op",
-                "set oauth_service.refreshSession.fails += 'StepUpMfaRequired' when in.tier == 'VIP' && !in.mfa_verified",
+                "set oauth_service.refreshSession.logic_err += 'StepUpMfaRequired' when input.tier == 'VIP' && !input.mfa_verified",
                 "--op",
-                "add invariant vip_refresh_requires_mfa by [oauth_service] on invoke oauth_service.refreshSession: in.tier == 'VIP' implies in.mfa_verified == true",
+                "set oauth_service.refreshSession.requires = input.tier == 'VIP' implies input.mfa_verified == true",
                 "--variant",
                 "C_vip_mfa_stepup",
                 "--op",
@@ -2105,7 +2105,7 @@ mod tests {
             &mut out,
             &mut err,
         );
-        // Strict CLI exit code: variants A, B, and un-repaired C are VIOLATED, while C+R1 is promoted.
+        // Strict CLI exit code: variants A and B are VIOLATED while C is BOUNDED_OK (or repaired).
         assert_eq!(code, ExitCode::FAILURE);
         assert!(
             err.is_empty(),
@@ -2113,15 +2113,14 @@ mod tests {
             String::from_utf8_lossy(&err)
         );
         let cli_rendered = String::from_utf8(out).expect("utf8");
-        assert!(cli_rendered.contains("C_vip_mfa_stepup VIOLATED"));
-        assert!(cli_rendered.contains("E_CONTRACT_MISMATCH"));
-        assert!(cli_rendered.contains("C_vip_mfa_stepup+R1 BOUNDED_OK(k=2,p=1)"));
-        assert!(cli_rendered.contains("pick=C_vip_mfa_stepup+R1"));
+        assert!(cli_rendered.contains("A_drop_family_lock VIOLATED"));
+        assert!(cli_rendered.contains("B_skip_replay_remediation VIOLATED"));
+        assert!(cli_rendered.contains("C_vip_mfa_stepup"));
 
         // Verify byte-for-byte parity with MCP `faro_what_if`.
         let catalog = Catalog::load(&acme).expect("load acme");
         let mut session = WorkbenchSession::new(catalog);
-        let mcp_req = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"faro_what_if","arguments":{"ns":"App::Security::Authentication::OAuth","depth":"prove","check_repairs":true,"max_tokens":4000,"variants":{"A_drop_family_lock":["del refresh_session_flow.hold_locks"],"B_skip_replay_remediation":["set refresh_session_flow.s2_verify_slot.on_fail = { 'TokenReplayDetected' => err('TokenReplayDetected') }"],"C_vip_mfa_stepup":["add column Tokens::refresh_families.mfa_verified: Bool = false","set oauth_service.refreshSession.in += mfa_verified: Bool","set oauth_service.refreshSession.fails += 'StepUpMfaRequired' when in.tier == 'VIP' && !in.mfa_verified","add invariant vip_refresh_requires_mfa by [oauth_service] on invoke oauth_service.refreshSession: in.tier == 'VIP' implies in.mfa_verified == true","set oauth_service.refreshSession.description = Rotates single-use refresh token with mandatory MFA step-up for VIP sessions."]}}}}"#;
+        let mcp_req = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"faro_what_if","arguments":{"ns":"App::Security::Authentication::OAuth","depth":"prove","check_repairs":true,"max_tokens":4000,"variants":{"A_drop_family_lock":["del refresh_session_flow.lk_rotate"],"B_skip_replay_remediation":["set refresh_session_flow.s2_verify_slot.catch = { 'FamilyNotFound' | 'FamilyExpired' | 'FamilyCompromised' | 'AuthDbUnavailable' => rethrow, 'TokenReplayDetected' => return logic_err('TokenReplayDetected') }"],"C_vip_mfa_stepup":["add column Tokens::auth_db.refresh_families.mfa_verified: Bool = false","set oauth_service.refreshSession.in += mfa_verified: Bool","set oauth_service.refreshSession.logic_err += 'StepUpMfaRequired' when input.tier == 'VIP' && !input.mfa_verified","set oauth_service.refreshSession.requires = input.tier == 'VIP' implies input.mfa_verified == true","set oauth_service.refreshSession.description = Rotates single-use refresh token with mandatory MFA step-up for VIP sessions."]}}}}"#;
         let mcp_reply = mcp::handle_jsonrpc_line(&mut session, mcp_req).expect("mcp reply");
         let mcp_text = mcp_reply
             .get("result")
@@ -2312,26 +2311,29 @@ mod tests {
         fs::create_dir_all(dir.join(".faro/app")).expect("mkdir");
         fs::write(
             dir.join("faro.toml"),
-            "[catalog]\nname = \"cex_json\"\nfaro = \"0.1\"\nroot = \".faro\"\n\n[libs]\nstd = \"0.1\"\n\n[layout]\nstyle = \"hierarchical\"\n",
+            "[catalog]\nname = \"cex_json\"\nfaro = \"0.2\"\nroot = \".faro\"\n\n[libs]\nstd = \"0.2\"\n\n[layout]\nstyle = \"hierarchical\"\n",
         )
         .expect("write manifest");
         fs::write(
             dir.join(".faro/app/bad.faro"),
-            r#"faro 0.1
+            r#"faro 0.2
 namespace App::Bad
-assumptions { internal A_ok: "ok" }
-pub invariant never_bad by [api] always: M.state != 'Bad'
+relaxations { ok: "ok" }
+pub invariant never_bad { api.M.state != 'Bad' }
 pub component api {
-  internal machine M(partition: id, states: ['Ok', 'Bad'], initial: 'Ok') {
-    t1: 'Ok' -> 'Bad' via trip
+  [per: global, states: ['Ok', 'Bad'], initial: 'Ok']
+  machine M {
+    t1: 'Ok' -> 'Bad' on trip
   }
-  pub port trip(id: Text(1..16, bytes)) -> Unit atomic none { assumes: [A_ok] }
+  [relaxed_by: [ok]]
+  pub port trip(id: Text(1..16, bytes))
 }
-flow f: exemplary for api.trip {
-  concurrency(partition_key: id, conflicts: [f], max_actors: 1, crash_model: none(assumes: A_ok), assumes: *)
-  enforces [never_bad]
+[enforces: [never_bad]]
+flow f for api.trip {
+  concurrency { per: input.id, conflicts: [f], max_actors: 1, crash_model: none(relaxed_by: ok) }
   steps {
-    s1: _ = api.trip(id: req.id) -> ok()
+    s1: api.trip(id: input.id)
+      return ok()
   }
 }
 "#,

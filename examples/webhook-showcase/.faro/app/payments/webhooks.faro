@@ -1,21 +1,26 @@
-faro 0.1
+faro 0.2
+
+/// PSP settlement webhook endpoint lowered onto closed Core Kernel.
 namespace App::Payments::Webhooks
-description "PSP settlement webhook endpoint lowered onto closed Core Kernel."
 
 use std::http::webhook
 
-assumptions {
-  pub A_hmac_secret_rotated: "Webhook shared HMAC secret is uncompromised."
-  pub A_replay_clock_skew: "Edge gateway clock skew stays within 300s replay window."
+relaxations {
+  pub hmac_secret_rotated: "Webhook shared HMAC secret is uncompromised."
+  pub replay_clock_skew: "Edge gateway clock skew stays within 300s replay window."
 }
 
-pub webhook! PspSettlementWebhook(
+/// Lowers onto `Lifecycle(instances: 2)` + explicit consumer `source(max_events: 2, max_duplicates: 1)`.
+pub @webhook PspSettlementWebhook(
   signature: hmac_sha256,
   replay_window_ms: 300_000,
-  dedup_key: delivery_id,
-  partition: order_id,
-  assumes: [A_hmac_secret_rotated, A_replay_clock_skew]
+  dedup_key: payload.delivery_id,
+  per: payload.order_id,
+  relaxed_by: [hmac_secret_rotated, replay_clock_skew],
 ) {
-  description "Lowers onto Lifecycle(instances: 2) + explicit consumer source(max_events: 2, max_duplicates: 1)."
-  payload: { delivery_id: Text(1..128, bytes), order_id: Text(1..64, bytes), settled_cents: Int(1..10_000_000) }
+  payload: {
+    delivery_id: Text(1..128, bytes),
+    order_id: Text(1..64, bytes),
+    settled_cents: Int(1..10_000_000),
+  }
 }

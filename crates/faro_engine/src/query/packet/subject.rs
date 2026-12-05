@@ -1,15 +1,19 @@
-//! Packet subject resolution (catalog target vs proposal), scope derivation, and `run_packet`.
+//! Packet subject resolution (catalog target vs proposal), scope derivation, and `run_packet`
+//! for `.faro` v0.2.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::catalog::{Catalog, sha256_hex};
+use faro_syntax::diag::Severity;
+
+use crate::catalog::Catalog;
+use crate::catalog::manifest::sha256_hex;
 use crate::check::e2_smt::{self, SmtResult, Z3SubprocessSolver};
-use crate::diag::Severity;
 use crate::query::patch::apply_ops;
 use crate::query::propose::{
     ProposalStatus, ProposeError, atomic_write_non_faro_tmp, compute_reapplied_after_source_digest,
-    compute_structural_diff, load_proposal_by_id, validate_proposal_id,
+    compute_structural_diff, ensure_contained_artifact_dir, load_proposal_by_id,
+    validate_proposal_id,
 };
 use crate::query::slice::resolve_scoped_targets;
 use crate::query::{OutputFormat, WorkbenchSession, short_digest};
@@ -28,12 +32,20 @@ use super::{
     PacketResult, ResolvedSubject, sanitize_artifact_stem,
 };
 
+/// Executes `faro_packet` directly against an in-memory or disk [`Catalog`] (target mode only
+/// when `workspace_dir` is `None`).
+#[must_use]
+pub fn run_packet_catalog(
+    catalog: &Catalog,
+    workspace_dir: Option<&Path>,
+    req: &PacketRequest,
+) -> PacketResult {
+    let mut session =
+        WorkbenchSession::from_catalog(catalog.clone(), workspace_dir.map(Path::to_path_buf));
+    run_packet(&mut session, req)
+}
+
 /// Executes `faro_packet` against a resident [`WorkbenchSession`].
-///
-/// - `PacketFormat::Checklist` is **purely read-only** (never writes `.faro/out/`).
-/// - `PacketFormat::Scenarios` writes `<workspace>/.faro/out/<stem>.scenarios.json` atomically.
-/// - `PacketFormat::WorkPackage` writes `<workspace>/.faro/out/<stem>.work_package.json` atomically.
-/// - `PacketFormat::Ddl` writes `<workspace>/.faro/out/<stem>.sql` atomically.
 #[allow(clippy::too_many_lines)]
 pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> PacketResult {
     if let Err(msg) = session.refresh_from_disk() {
@@ -140,45 +152,28 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
             && selection.boundary_namespaces.is_empty()
             && selection.boundary_only_nodes.is_empty());
     let mut visible_rel_paths: BTreeSet<&str> = BTreeSet::new();
-    let mut rel_to_ns: std::collections::BTreeMap<&str, &str> = std::collections::BTreeMap::new();
     for (ns, cf) in &check.expanded.catalog.files {
-        rel_to_ns.insert(cf.rel_path.as_str(), ns.as_str());
-        let ns_nodes: Vec<&String> = selection
-            .node_ids
-            .iter()
-            .filter(|id| selection.node_ns_map.get(*id).map(String::as_str) == Some(ns.as_str()))
-            .collect();
-        let in_selection = !ns_nodes.is_empty();
-        let all_ns_nodes_boundary = in_selection
-            && ns_nodes
-                .iter()
-                .all(|id| selection.boundary_only_nodes.contains(*id));
-        let is_boundary_only = selection.boundary_namespaces.contains(ns) || all_ns_nodes_boundary;
+        let in_non_boundary_selection = selection.node_ids.iter().any(|id| {
+            selection.node_ns_map.get(id).map(String::as_str) == Some(ns.as_str())
+                && !selection.boundary_only_nodes.contains(id)
+        });
         let ns_matches_viewer = resolved_subject
             .default_ns
             .as_deref()
             .is_none_or(|viewer_ns| ns == viewer_ns);
-        if unrestricted_scope || (in_selection && !is_boundary_only && ns_matches_viewer) {
+        let ns_is_boundary = selection.boundary_namespaces.contains(ns);
+        if unrestricted_scope || (in_non_boundary_selection && ns_matches_viewer && !ns_is_boundary)
+        {
             visible_rel_paths.insert(cf.rel_path.as_str());
         }
     }
 
-    let resolved = (!unrestricted_scope)
-        .then(|| crate::check::e0_resolve::resolve_catalog(&check.expanded.catalog));
     let mut static_honesty: BTreeSet<String> = BTreeSet::new();
     for (rel, diag) in &check.diagnostics {
         let diag_visible = unrestricted_scope || visible_rel_paths.contains(rel.as_str());
-        let diag_ns = rel_to_ns.get(rel.as_str()).copied();
         if diag.severity == Severity::Error {
             if diag_visible {
-                let msg = sanitize_packet_diag_msg(
-                    &diag.message,
-                    diag_ns,
-                    resolved_subject.default_ns.as_deref(),
-                    resolved.as_ref(),
-                    &selection,
-                );
-                static_honesty.insert(format!("VIOLATED({}): {rel} {msg}", diag.code));
+                static_honesty.insert(format!("VIOLATED({}): {rel} {}", diag.code, diag.message));
             } else {
                 static_honesty.insert(format!(
                     "VIOLATED({}): static error outside visible scope (E3 skipped)",
@@ -187,14 +182,7 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
             }
         } else if diag.code == "W_UNKNOWN_VERDICT" {
             if diag_visible {
-                let msg = sanitize_packet_diag_msg(
-                    &diag.message,
-                    diag_ns,
-                    resolved_subject.default_ns.as_deref(),
-                    resolved.as_ref(),
-                    &selection,
-                );
-                static_honesty.insert(format!("UNKNOWN(static_unknown): {rel} {msg}"));
+                static_honesty.insert(format!("UNKNOWN(static_unknown): {rel} {}", diag.message));
             } else {
                 static_honesty.insert(
                     "UNKNOWN(static_unknown): static unknown outside visible scope".to_owned(),
@@ -203,23 +191,35 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
         }
     }
 
-    // Honor `static_clean_before_e3`: skip E2b SMT & E3 exploration when static checks fail.
     let mut smt_no_solver_scoped = false;
     let (scenarios, mut honesty_unknowns, trusted_contracts) = if check.is_ok() {
         let mut smt_solver = Z3SubprocessSolver::try_spawn();
-        let smt = e2_smt::run_smt_realizability(&check.expanded.catalog, &mut smt_solver);
+        let smt = e2_smt::run_smt_realizability(
+            &check.expanded.catalog,
+            &check.resolved,
+            &mut smt_solver,
+        );
         for q in &smt.queries {
+            let port_ns = q.port_fqn.rsplit_once("::").map(|(ns, _)| ns);
+            let port_visible = unrestricted_scope
+                || (selection.node_ids.contains(&q.port_fqn)
+                    && selection.visible_ids.contains(&q.port_fqn)
+                    && port_ns.is_none_or(|ns| {
+                        !selection.boundary_namespaces.contains(ns)
+                            || selection.public_ids.contains(&q.port_fqn)
+                    })
+                    && (!selection.boundary_only_nodes.contains(&q.port_fqn)
+                        || selection.public_ids.contains(&q.port_fqn)));
             match &q.result {
                 SmtResult::Sat => {
-                    if unrestricted_scope || selection.node_ids.contains(&q.port_fqn) {
+                    if port_visible {
                         static_honesty.insert(format!(
                             "VIOLATED(E_CONTRACT_MISMATCH): {} contract is unrealizable (SMT counterexample found)",
                             q.port_fqn
                         ));
                     } else {
                         static_honesty.insert(
-                            "VIOLATED(E_CONTRACT_MISMATCH): static contract mismatch outside visible scope"
-                                .to_owned(),
+                            "VIOLATED(E_CONTRACT_MISMATCH): contract outside visible scope is unrealizable (SMT counterexample found)".to_owned(),
                         );
                     }
                 }
@@ -234,7 +234,7 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
                     } else {
                         reason.as_str()
                     };
-                    if unrestricted_scope || selection.node_ids.contains(&q.port_fqn) {
+                    if port_visible {
                         static_honesty.insert(format!(
                             "UNKNOWN({tag}): {} SMT realizability incomplete",
                             q.port_fqn
@@ -287,7 +287,6 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
             let items = build_checklist_items(
                 &check.expanded.catalog,
                 &selection,
-                resolved_subject.default_ns.as_deref(),
                 resolved_subject.proposal_record.as_ref(),
                 resolved_subject.approved,
                 &resolved_subject.stem,
@@ -320,12 +319,22 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
                     req.output_format,
                 );
             };
-            let rel_artifact = format!(".faro/out/{}.scenarios.json", resolved_subject.stem);
-            let abs_artifact = workspace_dir
-                .join(".faro")
-                .join("out")
-                .join(format!("{}.scenarios.json", resolved_subject.stem));
-            let pack_json = scenarios_pack_to_json(
+            let out_dir = match ensure_contained_artifact_dir(&workspace_dir, &[".faro", "out"]) {
+                Ok(d) => d,
+                Err(err) => {
+                    return make_error_packet_result(
+                        &catalog_name,
+                        &resolved_subject.digest,
+                        err,
+                        req.max_tokens,
+                        req.output_format,
+                    );
+                }
+            };
+            let file_name = format!("{}.scenarios.json", resolved_subject.stem);
+            let rel_path = format!(".faro/out/{file_name}");
+            let abs_path = out_dir.join(&file_name);
+            let payload = scenarios_pack_to_json(
                 &catalog_name,
                 &resolved_subject.subject_label,
                 resolved_subject.approved,
@@ -335,8 +344,7 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
                 smt_no_solver_scoped,
             )
             .to_json_pretty();
-            let digest16 = sha256_hex(pack_json.as_bytes())[..16].to_owned();
-            if let Err(err) = atomic_write_non_faro_tmp(&abs_artifact, pack_json.as_bytes()) {
+            if let Err(err) = atomic_write_non_faro_tmp(&abs_path, payload.as_bytes()) {
                 return make_error_packet_result(
                     &catalog_name,
                     &resolved_subject.digest,
@@ -347,8 +355,8 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
             }
             let artifact = PacketArtifact {
                 format: "scenarios".to_owned(),
-                path: rel_artifact,
-                digest: digest16,
+                path: rel_path,
+                digest: short_digest(&sha256_hex(payload.as_bytes())),
                 count: scenarios.len(),
             };
             render_artifact_summary_result(
@@ -362,20 +370,107 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
                 req.output_format,
             )
         }
-        PacketFormat::WorkPackage => {
-            let resolved_ref = resolved.unwrap_or_else(|| {
-                crate::check::e0_resolve::resolve_catalog(&check.expanded.catalog)
-            });
-            let built = build_work_packages(
+        PacketFormat::Ddl => {
+            let Some(workspace_dir) = session.workspace_dir().map(Path::to_path_buf) else {
+                return make_error_packet_result(
+                    &catalog_name,
+                    &resolved_subject.digest,
+                    ProposeError::new(
+                        "E_NO_WORKSPACE",
+                        "cannot write ddl artifact: catalog has no workspace directory",
+                    ),
+                    req.max_tokens,
+                    req.output_format,
+                );
+            };
+            let built = build_postgres_ddl(
                 &check.expanded.catalog,
-                &resolved_ref,
+                &check.resolved,
                 &selection,
                 resolved_subject.default_ns.as_deref(),
                 &catalog_name,
                 &resolved_subject,
+                &honesty_unknowns,
+            );
+            if built.table_count == 0 {
+                return make_unknown_packet_result(
+                    &catalog_name,
+                    &resolved_subject.subject_label,
+                    resolved_subject.approved,
+                    &resolved_subject.digest,
+                    "no_relational_schemas",
+                    PacketFormat::Ddl,
+                    &honesty_unknowns,
+                    req.max_tokens,
+                    req.output_format,
+                );
+            }
+            honesty_unknowns.extend(built.extra_unknowns);
+            honesty_unknowns
+                .sort_by(|a, b| honesty_rank(a).cmp(&honesty_rank(b)).then_with(|| a.cmp(b)));
+            honesty_unknowns.dedup();
+            let out_dir = match ensure_contained_artifact_dir(&workspace_dir, &[".faro", "out"]) {
+                Ok(d) => d,
+                Err(err) => {
+                    return make_error_packet_result(
+                        &catalog_name,
+                        &resolved_subject.digest,
+                        err,
+                        req.max_tokens,
+                        req.output_format,
+                    );
+                }
+            };
+            let file_name = format!("{}.sql", resolved_subject.stem);
+            let rel_path = format!(".faro/out/{file_name}");
+            let abs_path = out_dir.join(&file_name);
+            if let Err(err) = atomic_write_non_faro_tmp(&abs_path, built.sql.as_bytes()) {
+                return make_error_packet_result(
+                    &catalog_name,
+                    &resolved_subject.digest,
+                    err,
+                    req.max_tokens,
+                    req.output_format,
+                );
+            }
+            let artifact = PacketArtifact {
+                format: "ddl".to_owned(),
+                path: rel_path,
+                digest: short_digest(&sha256_hex(built.sql.as_bytes())),
+                count: built.table_count,
+            };
+            render_artifact_summary_result(
+                &catalog_name,
+                &resolved_subject,
+                selection.total_ports,
+                artifact,
+                scenarios,
+                &honesty_unknowns,
+                req.max_tokens,
+                req.output_format,
+            )
+        }
+        PacketFormat::WorkPackage => {
+            let Some(workspace_dir) = session.workspace_dir().map(Path::to_path_buf) else {
+                return make_error_packet_result(
+                    &catalog_name,
+                    &resolved_subject.digest,
+                    ProposeError::new(
+                        "E_NO_WORKSPACE",
+                        "cannot write work_package artifact: catalog has no workspace directory",
+                    ),
+                    req.max_tokens,
+                    req.output_format,
+                );
+            };
+            let built = build_work_packages(
+                &check.expanded.catalog,
+                &check.resolved,
+                &selection,
+                &catalog_name,
+                &resolved_subject,
                 &scenarios,
                 &honesty_unknowns,
-                &trusted_contracts,
                 smt_no_solver_scoped,
             );
             if built.package_count == 0 {
@@ -391,26 +486,23 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
                     req.output_format,
                 );
             }
-            let Some(workspace_dir) = session.workspace_dir().map(Path::to_path_buf) else {
-                return make_error_packet_result(
-                    &catalog_name,
-                    &resolved_subject.digest,
-                    ProposeError::new(
-                        "E_NO_WORKSPACE",
-                        "cannot write work_package artifact: catalog has no workspace directory",
-                    ),
-                    req.max_tokens,
-                    req.output_format,
-                );
+            let out_dir = match ensure_contained_artifact_dir(&workspace_dir, &[".faro", "out"]) {
+                Ok(d) => d,
+                Err(err) => {
+                    return make_error_packet_result(
+                        &catalog_name,
+                        &resolved_subject.digest,
+                        err,
+                        req.max_tokens,
+                        req.output_format,
+                    );
+                }
             };
-            let rel_artifact = format!(".faro/out/{}.work_package.json", resolved_subject.stem);
-            let abs_artifact = workspace_dir
-                .join(".faro")
-                .join("out")
-                .join(format!("{}.work_package.json", resolved_subject.stem));
-            let pack_json = built.json.to_json_pretty();
-            let digest16 = sha256_hex(pack_json.as_bytes())[..16].to_owned();
-            if let Err(err) = atomic_write_non_faro_tmp(&abs_artifact, pack_json.as_bytes()) {
+            let file_name = format!("{}.work_package.json", resolved_subject.stem);
+            let rel_path = format!(".faro/out/{file_name}");
+            let abs_path = out_dir.join(&file_name);
+            let payload = built.json.to_json_pretty();
+            if let Err(err) = atomic_write_non_faro_tmp(&abs_path, payload.as_bytes()) {
                 return make_error_packet_result(
                     &catalog_name,
                     &resolved_subject.digest,
@@ -421,8 +513,8 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
             }
             let artifact = PacketArtifact {
                 format: "work_package".to_owned(),
-                path: rel_artifact,
-                digest: digest16,
+                path: rel_path,
+                digest: short_digest(&sha256_hex(payload.as_bytes())),
                 count: built.package_count,
             };
             render_artifact_summary_result(
@@ -437,22 +529,23 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
             )
         }
         PacketFormat::Blueprint => {
-            let resolved_ref = resolved.unwrap_or_else(|| {
-                crate::check::e0_resolve::resolve_catalog(&check.expanded.catalog)
-            });
             let built = build_work_packages(
                 &check.expanded.catalog,
-                &resolved_ref,
+                &check.resolved,
                 &selection,
-                resolved_subject.default_ns.as_deref(),
                 &catalog_name,
                 &resolved_subject,
                 &scenarios,
                 &honesty_unknowns,
-                &trusted_contracts,
                 smt_no_solver_scoped,
             );
-            if built.package_count == 0 {
+            if built.package_count == 0
+                && built
+                    .json
+                    .get("flows")
+                    .and_then(|v| v.as_array())
+                    .is_none_or(<[crate::json::JsonValue]>::is_empty)
+            {
                 return make_unknown_packet_result(
                     &catalog_name,
                     &resolved_subject.subject_label,
@@ -476,368 +569,234 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
                 req.output_format,
             )
         }
-        PacketFormat::Ddl => {
-            let resolved_ref = resolved.unwrap_or_else(|| {
-                crate::check::e0_resolve::resolve_catalog(&check.expanded.catalog)
-            });
-            let built = build_postgres_ddl(
-                &check.expanded.catalog,
-                &resolved_ref,
-                &selection,
-                resolved_subject.default_ns.as_deref(),
-                &catalog_name,
-                &resolved_subject,
-                &honesty_unknowns,
-            );
-            if !built.extra_unknowns.is_empty() {
-                honesty_unknowns.extend(built.extra_unknowns);
-                honesty_unknowns
-                    .sort_by(|a, b| honesty_rank(a).cmp(&honesty_rank(b)).then_with(|| a.cmp(b)));
-                honesty_unknowns.dedup();
-            }
-            if built.table_count == 0 {
-                return make_unknown_packet_result(
-                    &catalog_name,
-                    &resolved_subject.subject_label,
-                    resolved_subject.approved,
-                    &resolved_subject.digest,
-                    "no_relational_schemas",
-                    PacketFormat::Ddl,
-                    &honesty_unknowns,
-                    req.max_tokens,
-                    req.output_format,
-                );
-            }
-            let Some(workspace_dir) = session.workspace_dir().map(Path::to_path_buf) else {
-                return make_error_packet_result(
-                    &catalog_name,
-                    &resolved_subject.digest,
-                    ProposeError::new(
-                        "E_NO_WORKSPACE",
-                        "cannot write ddl artifact: catalog has no workspace directory",
-                    ),
-                    req.max_tokens,
-                    req.output_format,
-                );
-            };
-            let rel_artifact = format!(".faro/out/{}.sql", resolved_subject.stem);
-            let abs_artifact = workspace_dir
-                .join(".faro")
-                .join("out")
-                .join(format!("{}.sql", resolved_subject.stem));
-            let digest16 = sha256_hex(built.sql.as_bytes())[..16].to_owned();
-            if let Err(err) = atomic_write_non_faro_tmp(&abs_artifact, built.sql.as_bytes()) {
-                return make_error_packet_result(
-                    &catalog_name,
-                    &resolved_subject.digest,
-                    err,
-                    req.max_tokens,
-                    req.output_format,
-                );
-            }
-            let artifact = PacketArtifact {
-                format: "ddl".to_owned(),
-                path: rel_artifact,
-                digest: digest16,
-                count: built.table_count,
-            };
-            render_artifact_summary_result(
-                &catalog_name,
-                &resolved_subject,
-                selection.total_ports,
-                artifact,
-                scenarios,
-                &honesty_unknowns,
-                req.max_tokens,
-                req.output_format,
-            )
-        }
     }
 }
 
 #[allow(clippy::too_many_lines)]
-pub(super) fn resolve_subject(
+fn resolve_subject(
     session: &WorkbenchSession,
     req: &PacketRequest,
 ) -> Result<ResolvedSubject, ProposeError> {
-    match (&req.proposal, &req.target) {
-        (Some(_), Some(_)) | (None, None) => Err(ProposeError::new(
-            "E_INVALID_REQUEST",
-            "specify exactly one of `proposal` or `target`",
-        )),
-        (Some(_), None) if req.default_ns.is_some() => Err(ProposeError::new(
-            "E_INVALID_REQUEST",
-            "`ns` cannot be combined with `proposal`; omit `ns` or use `target`",
-        )),
-        (Some(prop_id), None) => {
-            let workspace_dir =
-                session
-                    .workspace_dir()
-                    .map(Path::to_path_buf)
-                    .ok_or_else(|| {
-                        ProposeError::new(
-                            "E_NO_WORKSPACE",
-                            "cannot load proposal: catalog has no workspace directory",
-                        )
-                    })?;
-            let record = load_proposal_by_id(&workspace_dir, prop_id)?;
-            if record.status == ProposalStatus::Rejected {
-                return Err(ProposeError::new(
-                    "E_PROPOSAL_REJECTED",
-                    format!(
-                        "proposal `{prop_id}` was rejected; cannot build implementation packet"
-                    ),
-                ));
-            }
-            let live = session.catalog().clone();
-            if !live.diagnostics.is_empty() {
-                return Err(ProposeError::new(
-                    "E_CATALOG_LOAD",
-                    format!(
-                        "catalog on disk has {} syntax/load diagnostic(s); fix parse errors before building packet for proposal `{prop_id}`",
-                        live.diagnostics.len()
-                    ),
-                ));
-            }
-            let cur_sem = live.semantic_digest();
-            let cur_src = live.source_digest();
-            match record.status {
-                ProposalStatus::Approved => {
-                    let matches_after = cur_sem == record.digest_after
-                        && (!record.is_non_normative() || cur_src == record.after_source_digest);
-                    if !matches_after {
-                        let cur7 = short_digest(&cur_sem);
-                        let msg = if cur_sem == record.digest_after {
-                            format!(
-                                "approved non-normative proposal `{prop_id}` landed at source `{}` but current source is `{}`; use `target` for the live catalog",
-                                short_digest(&record.after_source_digest),
-                                short_digest(&cur_src),
-                            )
-                        } else {
-                            format!(
-                                "approved proposal `{prop_id}` landed at `{}` but current catalog is `{cur7}`; use `target` for the live catalog",
-                                short_digest(&record.digest_after),
-                            )
-                        };
-                        let mut err =
-                            ProposeError::new("E_STALE_BASE", msg).with_detail("current", cur7);
-                        if cur_sem == record.digest_after {
-                            err = err.with_detail("current_source", short_digest(&cur_src));
-                        }
-                        return Err(err);
-                    }
-                    let touched = if record.applied_files.is_empty() {
-                        &record.diff.touched_files
-                    } else {
-                        &record.applied_files
-                    };
-                    let scope_targets = derive_proposal_scope_targets(&live, touched);
-                    Ok(ResolvedSubject {
-                        subject_label: record.id.clone(),
-                        stem: sanitize_artifact_stem(Some(&record.id), None),
-                        approved: true,
-                        digest: cur_sem,
-                        catalog: live,
-                        proposal_record: Some(record),
-                        scope_targets,
-                        default_ns: None,
-                    })
-                }
-                ProposalStatus::Pending => {
-                    let matches_base = cur_sem == record.base_digest
-                        && (!record.is_non_normative() || cur_src == record.base_source_digest);
-                    if !matches_base {
-                        let cur7 = short_digest(&cur_sem);
-                        let msg = if cur_sem == record.base_digest {
-                            format!(
-                                "pending non-normative proposal `{prop_id}` expects base source `{}` but current source is `{}`",
-                                short_digest(&record.base_source_digest),
-                                short_digest(&cur_src),
-                            )
-                        } else {
-                            format!(
-                                "pending proposal `{prop_id}` expects base `{}` but current catalog is `{cur7}`",
-                                short_digest(&record.base_digest),
-                            )
-                        };
-                        let mut err =
-                            ProposeError::new("E_STALE_BASE", msg).with_detail("current", cur7);
-                        if cur_sem == record.base_digest {
-                            err = err.with_detail("current_source", short_digest(&cur_src));
-                        }
-                        return Err(err);
-                    }
-                    let expanded = crate::expand_catalog(&live);
-                    let mut parsed_ops = Vec::with_capacity(record.ops.len());
-                    for line in &record.ops {
-                        let parsed = crate::parse_opline(line);
-                        if let Some(op) = parsed.value
-                            && parsed.diagnostics.is_empty()
-                        {
-                            parsed_ops.push(op);
-                        } else {
-                            return Err(ProposeError::new(
-                                "E_OP_PARSE",
-                                format!("pending proposal `{prop_id}` contains invalid op-line"),
-                            ));
-                        }
-                    }
-                    let (patched, patch_summary) = apply_ops(
-                        &live,
-                        &expanded.origins,
-                        record.default_ns.as_deref(),
-                        &parsed_ops,
-                    )
-                    .map_err(|errs| {
-                        let code = errs.first().map_or("E_OP_APPLY", |e| e.code);
-                        let msg = errs.first().map_or_else(
-                            || "failed to reconstruct proposal".to_owned(),
-                            |e| e.message.clone(),
-                        );
-                        ProposeError::new(code, msg)
-                    })?;
-                    let (recomputed_diff, _) =
-                        compute_structural_diff(&live, &patched, &patch_summary);
-                    let scope_targets =
-                        derive_proposal_scope_targets(&patched, &recomputed_diff.touched_files);
-                    let digest = patched.semantic_digest();
-                    if digest != record.digest_after {
-                        return Err(ProposeError::new(
-                            "E_DIGEST_MISMATCH",
-                            format!(
-                                "re-applied pending proposal `{prop_id}` digest `{}` does not match recorded digest_after `{}`",
-                                short_digest(&digest),
-                                short_digest(&record.digest_after),
-                            ),
-                        ));
-                    }
-                    if record.is_non_normative() || cur_src == record.base_source_digest {
-                        let reapplied_src = compute_reapplied_after_source_digest(&live, &patched);
-                        if reapplied_src != record.after_source_digest {
-                            return Err(ProposeError::new(
-                                "E_DIGEST_MISMATCH",
-                                format!(
-                                    "re-applied pending proposal `{prop_id}` source digest `{}` does not match recorded after_source_digest `{}`",
-                                    short_digest(&reapplied_src),
-                                    short_digest(&record.after_source_digest),
-                                ),
-                            ));
-                        }
-                    }
-                    Ok(ResolvedSubject {
-                        subject_label: record.id.clone(),
-                        stem: sanitize_artifact_stem(Some(&record.id), None),
-                        approved: false,
-                        digest,
-                        catalog: patched,
-                        proposal_record: Some(record),
-                        scope_targets,
-                        default_ns: None,
-                    })
-                }
-                ProposalStatus::Rejected => unreachable!("checked above"),
-            }
+    if let Some(target) = &req.target {
+        if !session.catalog().diagnostics.is_empty() {
+            return Err(ProposeError::new(
+                "E_CATALOG_LOAD",
+                format!(
+                    "catalog on disk has {} syntax/load diagnostic(s)",
+                    session.catalog().diagnostics.len()
+                ),
+            ));
         }
-        (None, Some(target)) => {
-            let live = session.catalog().clone();
-            if !live.diagnostics.is_empty() {
-                return Err(ProposeError::new(
-                    "E_CATALOG_LOAD",
-                    format!(
-                        "catalog on disk has {} syntax/load diagnostic(s); fix parse errors before building packet for `{target}`",
-                        live.diagnostics.len()
-                    ),
-                ));
-            }
-            let digest = live.semantic_digest();
-            let stem_input = if target.contains("::") {
-                target.clone()
-            } else if let Some(ns) = &req.default_ns {
-                format!("{ns}::{target}")
-            } else {
-                target.clone()
-            };
-            Ok(ResolvedSubject {
-                subject_label: target.clone(),
-                stem: sanitize_artifact_stem(None, Some(&stem_input)),
-                approved: true,
-                digest,
-                catalog: live,
-                proposal_record: None,
-                scope_targets: vec![target.clone()],
-                default_ns: req.default_ns.clone(),
-            })
-        }
+        let stem = sanitize_artifact_stem(None, Some(target));
+        return Ok(ResolvedSubject {
+            subject_label: target.clone(),
+            stem,
+            approved: true,
+            digest: session.base_digest().to_owned(),
+            catalog: session.catalog().clone(),
+            proposal_record: None,
+            scope_targets: vec![target.clone()],
+            default_ns: req.default_ns.clone(),
+        });
     }
-}
 
-pub(super) fn derive_proposal_scope_targets(
-    catalog: &Catalog,
-    touched_files: &[String],
-) -> Vec<String> {
-    let mut seeds = BTreeSet::new();
-    for rel in touched_files {
-        for (ns, cf) in &catalog.files {
-            if &cf.rel_path == rel {
-                seeds.insert(ns.clone());
-            }
-        }
-    }
-    if seeds.is_empty() {
-        for ns in catalog.files.keys() {
-            seeds.insert(ns.clone());
-        }
-    }
-    seeds.into_iter().collect()
-}
-
-fn sanitize_packet_diag_msg(
-    msg: &str,
-    diag_ns: Option<&str>,
-    viewer_ns: Option<&str>,
-    resolved: Option<&crate::check::e0_resolve::ResolvedCatalog>,
-    selection: &crate::query::slice::ScopedSliceSelection,
-) -> String {
-    let Some(resolved) = resolved else {
-        return msg.to_owned();
+    let pid = req.proposal.as_deref().unwrap_or_default();
+    let Some(workspace_dir) = session.workspace_dir() else {
+        return Err(ProposeError::new(
+            "E_NO_WORKSPACE",
+            "cannot resolve proposal: catalog has no workspace directory",
+        ));
     };
-    if let Some(v_ns) = viewer_ns {
-        return crate::query::sensitivity::sanitize_message_for_viewer(
-            msg,
-            resolved,
-            diag_ns,
-            Some(v_ns),
-        );
+    let rec = load_proposal_by_id(workspace_dir, pid)?;
+    if rec.status == ProposalStatus::Rejected {
+        return Err(ProposeError::new(
+            "E_PROPOSAL_REJECTED",
+            format!("proposal `{pid}` was rejected and cannot generate an implementation packet"),
+        ));
     }
-    let mut trimmed = msg;
-    if let Some(port_fqn) = trimmed
-        .strip_prefix("on invoke contract mismatch on `")
-        .and_then(|tail| tail.split_once('`'))
-        .map(|(fqn, _)| fqn.trim())
-    {
-        let pns = port_fqn.rsplit_once("::").map(|(n, _)| n);
-        let comp_fqn = port_fqn.rsplit_once('.').map(|(c, _)| c);
-        let port_is_boundary = pns.is_some_and(|ns| selection.boundary_namespaces.contains(ns))
-            || selection.boundary_only_nodes.contains(port_fqn)
-            || comp_fqn.is_some_and(|c| selection.boundary_only_nodes.contains(c));
-        if port_is_boundary {
-            if let Some((head, _)) = trimmed.split_once(" (core: ") {
-                trimmed = head;
+    let cur_cat = session.catalog();
+    if !cur_cat.diagnostics.is_empty() {
+        return Err(ProposeError::new(
+            "E_CATALOG_LOAD",
+            format!(
+                "catalog on disk has {} syntax/load diagnostic(s)",
+                cur_cat.diagnostics.len()
+            ),
+        ));
+    }
+
+    let cur_sem = cur_cat.semantic_digest();
+    let cur_src = cur_cat.source_digest();
+    let (catalog, approved, digest) = match rec.status {
+        ProposalStatus::Approved => {
+            if cur_sem != rec.digest_after {
+                return Err(ProposeError::new(
+                    "E_STALE_BASE",
+                    format!(
+                        "approved proposal `{pid}` expects digest_after `{}`, current disk catalog is `{}`",
+                        short_digest(&rec.digest_after),
+                        short_digest(&cur_sem)
+                    ),
+                ));
             }
-            if let Some((head, _)) = trimmed.split_once(": violated at [") {
-                trimmed = head;
+            (cur_cat.clone(), true, rec.digest_after.clone())
+        }
+        ProposalStatus::Pending => {
+            if cur_sem != rec.base_digest
+                || (rec.is_non_normative() && cur_src != rec.base_source_digest)
+            {
+                return Err(ProposeError::new(
+                    "E_STALE_BASE",
+                    format!(
+                        "pending proposal `{pid}` expects base `{}`, current disk catalog is `{}`",
+                        short_digest(&rec.base_digest),
+                        short_digest(&cur_sem)
+                    ),
+                ));
+            }
+            let expanded = crate::expand::expand_catalog(cur_cat);
+            let mut parsed_ops = Vec::with_capacity(rec.ops.len());
+            for line in &rec.ops {
+                let parsed = faro_syntax::syntax::opline::parse_line(line);
+                if let Some(op) = parsed.value
+                    && parsed.diagnostics.is_empty()
+                {
+                    parsed_ops.push(op);
+                } else {
+                    return Err(ProposeError::new(
+                        "E_OP_PARSE",
+                        format!("proposal `{pid}` contains invalid op-line"),
+                    ));
+                }
+            }
+            let (patched, summary) = apply_ops(
+                cur_cat,
+                &expanded.origins,
+                rec.default_ns.as_deref(),
+                &parsed_ops,
+            )
+            .map_err(|errs| {
+                let msg = errs.first().map_or_else(
+                    || "failed to apply proposal ops".to_owned(),
+                    |e| e.message.clone(),
+                );
+                ProposeError::new("E_OP_APPLY", msg)
+            })?;
+            let _ = compute_structural_diff(cur_cat, &patched, &summary);
+            let patched_sem = patched.semantic_digest();
+            if patched_sem != rec.digest_after {
+                return Err(ProposeError::new(
+                    "E_DIGEST_MISMATCH",
+                    format!("proposal `{pid}` re-applied semantic digest mismatch"),
+                ));
+            }
+            if rec.is_non_normative() {
+                let patched_src = compute_reapplied_after_source_digest(cur_cat, &patched);
+                if patched_src != rec.after_source_digest {
+                    return Err(ProposeError::new(
+                        "E_DIGEST_MISMATCH",
+                        format!("proposal `{pid}` re-applied source digest mismatch"),
+                    ));
+                }
+            }
+            (patched, false, rec.digest_after.clone())
+        }
+        ProposalStatus::Rejected => unreachable!(),
+    };
+
+    let scope_targets: Vec<String> = if rec.diff.touched_targets.is_empty() {
+        catalog.files.keys().cloned().collect()
+    } else {
+        let mut normalized = BTreeSet::new();
+        for raw_t in &rec.diff.touched_targets {
+            normalized.insert(normalize_proposal_scope_target(&catalog, raw_t));
+        }
+        normalized.into_iter().collect()
+    };
+
+    Ok(ResolvedSubject {
+        subject_label: format!("proposal:{pid}"),
+        stem: sanitize_artifact_stem(Some(pid), None),
+        approved,
+        digest,
+        catalog,
+        default_ns: rec.default_ns.clone(),
+        proposal_record: Some(rec),
+        scope_targets,
+    })
+}
+
+fn normalize_proposal_scope_target(catalog: &Catalog, raw: &str) -> String {
+    use faro_syntax::syntax::ast::{CompMemberKind, SchemaMemberKind, TopEntryKind};
+
+    let Some((ns, rest)) = raw.rsplit_once("::") else {
+        return raw.to_owned();
+    };
+    let Some(cf) = catalog.files.get(ns) else {
+        return raw.to_owned();
+    };
+    let parts: Vec<&str> = rest.split('.').collect();
+    let head = parts[0];
+    let top_exists = cf.file.entries.iter().any(|e| match &e.kind {
+        TopEntryKind::Component(c) => c.name == head,
+        TopEntryKind::Datastore(d) => d.name == head,
+        TopEntryKind::Flow(f) => f.name == head,
+        TopEntryKind::Machine(m) => m.name == head,
+        TopEntryKind::Struct(s) => s.name == head,
+        TopEntryKind::Type(t) => t.name == head,
+        TopEntryKind::Lock(d) | TopEntryKind::Obligation(d) | TopEntryKind::Source(d) => {
+            d.name == head
+        }
+        TopEntryKind::Invariant(i) => i.name == head,
+        TopEntryKind::ExternFn(f) => f.name == head,
+        TopEntryKind::Macro(m) => m.name == head,
+        TopEntryKind::Relaxations(r) => r.entries.iter().any(|x| x.name == head),
+        TopEntryKind::Use(_) | TopEntryKind::Import(_) => false,
+    });
+    if !top_exists {
+        // Proposal deleted this top-level item; keep its namespace in scope.
+        return ns.to_owned();
+    }
+    if parts.len() >= 2 {
+        let is_flow = cf
+            .file
+            .entries
+            .iter()
+            .any(|e| matches!(&e.kind, TopEntryKind::Flow(f) if f.name == head));
+        if is_flow {
+            return format!("{ns}::{head}");
+        }
+        if let Some(ds) = cf.file.entries.iter().find_map(|e| match &e.kind {
+            TopEntryKind::Datastore(d) if d.name == head => Some(d),
+            _ => None,
+        }) {
+            let schema_exists = ds.schemas.iter().any(|s| s.name == parts[1]);
+            if !schema_exists {
+                return ns.to_owned();
+            }
+            if parts.len() >= 3 {
+                let _ = ds.schemas.iter().any(|s| {
+                    s.name == parts[1]
+                        && s.members.iter().any(
+                            |m| matches!(&m.kind, SchemaMemberKind::Column(c) if c.name == parts[2]),
+                        )
+                });
+                return format!("{ns}::{head}.{}", parts[1]);
+            }
+        }
+        if let Some(comp) = cf.file.entries.iter().find_map(|e| match &e.kind {
+            TopEntryKind::Component(c) if c.name == head => Some(c),
+            _ => None,
+        }) {
+            let member_exists = comp.members.iter().any(|m| match &m.kind {
+                CompMemberKind::Port(p) => p.name == parts[1],
+                CompMemberKind::Machine(mc) => mc.name == parts[1],
+                CompMemberKind::Macro(mac) => mac.name == parts[1],
+            });
+            if !member_exists {
+                return format!("{ns}::{head}");
             }
         }
     }
-    diag_ns.map_or_else(
-        || trimmed.to_owned(),
-        |d_ns| {
-            crate::query::sensitivity::sanitize_message_for_viewer(
-                trimmed,
-                resolved,
-                diag_ns,
-                Some(d_ns),
-            )
-        },
-    )
+    raw.to_owned()
 }

@@ -1,58 +1,47 @@
-//! Honest 5-tier Assumption-Sensitivity Report engine (`docs/phase1/03` §4.1, `docs/phase1/05` §5.2).
-//!
-//! Evaluates every visible declared assumption in a [`Catalog`], indexing its wired semantic hooks,
-//! lifting modeled hooks one by one, classifying sensitivity across five disjoint tiers
-//! (`LoadBearing`, `UnknownOnLift`, `NonLoadBearing`, `Unmodeled`, `Unwired`), and running a
-//! combined pessimistic `E3` runtime defaults-ON bundle (`defaults_bundle`).
+//! Honest 5-tier Relaxation/Assumption Sensitivity Report engine for `.faro` v0.2.
 
-mod exercised;
-mod render;
-mod sanitize;
-mod sites;
-
-use exercised::collect_exercised_runtime_sites;
-pub(crate) use render::entry_to_json;
-pub(crate) use sanitize::{is_fqn_visible_to, sanitize_message_for_viewer};
-pub use sites::collect_wired_assumption_sites;
+pub mod exercised;
+pub mod render;
+pub mod sanitize;
+pub mod sites;
 
 use std::collections::{BTreeMap, BTreeSet};
+
+use faro_syntax::diag::{Diagnostic, Severity};
+use faro_syntax::syntax::ast::Visibility;
 
 use crate::catalog::Catalog;
 use crate::check::e0_resolve::{self, ResolvedCatalog};
 use crate::check::e3::VerdictStatus;
-use crate::diag::{Diagnostic, Severity};
+use crate::query::OutputFormat;
+use crate::query::scoped::is_visible_to;
+use crate::query::what_if::assumptions::{collect_all_assumptions, filter_lifted_unwired_warnings};
+use crate::query::what_if::lift::{lift_assumptions_resolved, lift_runtime_e3_opt_outs_resolved};
 use crate::query::what_if::{WhatIfDepth, diag_multiset, run_verification};
-use crate::query::{OutputFormat, is_visible_to};
-use crate::syntax::ast::Visibility;
 
-use super::what_if::assumptions::{collect_all_assumptions, filter_lifted_unwired_warnings};
-use super::what_if::lift::{lift_assumptions_resolved, lift_runtime_e3_opt_outs_resolved};
+use exercised::collect_exercised_runtime_sites;
+pub use render::entry_to_json;
+pub use sanitize::{is_fqn_visible_to, sanitize_message_for_viewer};
 use sites::collect_sites_internal;
+pub use sites::collect_wired_assumption_sites;
 
-/// Honest 5-valued classification for a single declared assumption when lifted.
+/// Honest 5-valued classification for a single declared relaxation when lifted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssumptionSensitivityStatus {
-    /// Lifting introduces ≥ 1 new `Severity::Error` (`E0`–`E3`).
+    /// Lifting introduces >= 1 new `Severity::Error` (`E0`–`E3`).
     LoadBearing,
-    /// Lifting introduces 0 new errors, but degrades ≥ 1 `Proved` flow to `UNKNOWN(...)`
-    /// or introduces a new `W_UNKNOWN_VERDICT`.
+    /// Lifting introduces 0 new errors, but degrades >= 1 `Proved` flow to `UNKNOWN(...)`.
     UnknownOnLift,
-    /// Clean `Prove` baseline with ≥ 1 flow, active in ≥ 1 flow, wired exclusively to
-    /// single-lift-effective `E3`-modeled transition hooks (`commit_outcome`, `crash_model`,
-    /// single-guarded `auto_env` `inhibited_under`, `idempotent`), and lifting still proves
-    /// with 0 new errors and 0 new `Unknown`s.
+    /// Clean `Prove` baseline where lifting an exercised single-lift-effective runtime hook still proves.
     NonLoadBearing,
-    /// Wired to ≥ 1 hook not modeled by single-assumption `E3` lifting in v0.1 (`isolation`,
-    /// `consistency`, `liveness`, `ordering`, multi-OR-guarded `inhibited_under`, contract-ledger
-    /// `macro_assumes` / `port_assumes`), inactive in all flows, or evaluated under `Impact` / a
-    /// broken or zero-flow baseline.
+    /// Wired to unmodeled hooks, inactive in flows, or evaluated under `Impact` / broken baseline.
     Unmodeled,
-    /// Declared assumption has 0 wired sites anywhere in the catalog (`W_ASSUMPTION_UNWIRED`).
+    /// Declared relaxation has 0 wired sites anywhere in the catalog (`W_ASSUMPTION_UNWIRED`).
     Unwired,
 }
 
 impl AssumptionSensitivityStatus {
-    /// Returns the canonical `snake_case` tag (`load_bearing`, `unknown_on_lift`, etc.).
+    /// Returns the canonical `snake_case` tag.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -75,109 +64,103 @@ impl AssumptionSensitivityStatus {
     }
 }
 
-/// A single resolved site wiring a declared assumption into a `.faro` construct.
+/// A single resolved site wiring a declared relaxation into a `.faro` v0.2 construct.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct WiredAssumptionSite {
     /// Canonical site identifier (`<kind>:<fqn>[.<clause>]`).
     pub site_id: String,
-    /// Semantic hook category (`commit_outcome`, `crash_model`, `inhibited_under`,
-    /// `inhibited_under_multi`, `inhibited_under_non_auto_env`, `idempotent`, `external_env_guard`,
-    /// `macro_assumes`, `isolation`, `consistency`, `liveness`, `ordering`, `source_assumes`,
-    /// `port_assumes`, `flow_entry_assumes`, `flow_assumes`).
+    /// Semantic hook category.
     pub hook_kind: &'static str,
-    /// `true` when lifting can trigger a static `E0`/`M1` error or an `E3` transition relaxation.
+    /// `true` when lifting can trigger a static error or an `E3` transition relaxation.
     pub lift_checkable: bool,
-    /// `true` strictly when lifting relaxes an `E3` explicit-state runtime transition behavior
-    /// (`commit_outcome`, `crash_model`, `auto_env` `inhibited_under`, `idempotent`), qualifying
-    /// for `defaults_bundle`.
+    /// `true` when lifting relaxes an `E3` runtime transition hook.
     pub runtime_e3_opt_out: bool,
-    /// `true` when lifting this single assumption alone relaxes the `E3` runtime hook (false on
-    /// multi-assumption `auto_env` `inhibited_under: [A_1, A_2]` OR-lists).
+    /// `true` when lifting this single relaxation alone relaxes the `E3` runtime hook.
     pub single_lift_effective: bool,
 }
 
-/// Complete sensitivity record for one declared assumption (shared with `VariantOutcome.asm_rank`).
+/// Complete sensitivity record for one declared relaxation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssumptionSensitivityEntry {
-    /// Canonical FQN (`Ns::A_*`) of the declared assumption.
+    /// Canonical FQN (`Ns::name`).
     pub assumption: String,
-    /// Canonical visibility label (`pub`, `pub(parent)`, `pub(in ...)`, `internal`).
+    /// Canonical visibility label.
     pub visibility: String,
     /// Honest 5-tier sensitivity classification.
     pub status: AssumptionSensitivityStatus,
-    /// Sorted, `viewer_ns`-visible site identifiers wiring this assumption.
+    /// Sorted, `viewer_ns`-visible site identifiers wiring this relaxation.
     pub wired_sites: Vec<String>,
-    /// Sorted unmodeled hook tags explaining `Unmodeled` entries (empty for other tiers).
+    /// Sorted unmodeled hook tags explaining `Unmodeled` entries.
     pub unmodeled_hooks: Vec<String>,
-    /// Verdict string after lifting (`BOUNDED_OK(k=2,p=1)`, `VIOLATED`, `UNKNOWN(...)`, `IMPACT_OK`).
+    /// Verdict string after lifting.
     pub verdict_after: String,
-    /// Sorted deduplicated FQNs of broken invariants, flows, ports, or macros (`viewer_ns`-filtered).
+    /// Sorted deduplicated FQNs of broken invariants, flows, ports, or macros.
     pub broken_ids: Vec<String>,
-    /// New error or `UNKNOWN` degradation messages (`<code>: <message>`, `viewer_ns`-filtered).
+    /// New error or `UNKNOWN` degradation messages.
     pub breaks: Vec<String>,
-    /// Baseline explored `E3` state count across all flows.
+    /// Baseline explored `E3` state count.
     pub states_base: usize,
-    /// Explored `E3` state count after lifting this assumption.
+    /// Explored `E3` state count after lifting.
     pub states_after: usize,
-    /// Signed state-count delta (`states_after - states_base`, saturating to `isize`).
+    /// Signed state-count delta.
     pub states_delta: isize,
-    /// Baseline escalated terminal exits across all flows.
+    /// Baseline escalated exits.
     pub escalated_base: usize,
-    /// Baseline total terminal exits across all flows.
+    /// Baseline total terminal exits.
     pub terminal_base: usize,
-    /// Escalated terminal exits after lifting this assumption.
+    /// Escalated exits after lifting.
     pub escalated_after: usize,
-    /// Total terminal exits after lifting this assumption.
+    /// Total terminal exits after lifting.
     pub terminal_after: usize,
 }
 
-/// Combined pessimistic runtime stress summary (`docs/lang/03` §4.3 defaults-ON check).
+/// Combined pessimistic runtime stress summary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefaultsBundleSummary {
-    /// Sorted FQNs of visible `runtime_e3_opt_out` assumptions lifted simultaneously.
+    /// Sorted FQNs of visible `runtime_e3_opt_out` relaxations lifted simultaneously.
     pub lifted_assumptions: Vec<String>,
     /// Verdict after lifting all runtime opt-outs together.
     pub verdict_after: String,
     /// Sorted deduplicated FQNs of broken invariants or flows.
     pub broken_ids: Vec<String>,
-    /// Count of new error/unknown breaks under the combined lift.
+    /// Count of new error/unknown breaks.
     pub breaks_count: usize,
     /// Total `E3` states explored with pessimistic runtime defaults ON.
     pub states_after: usize,
-    /// Escalated terminal exits under pessimistic runtime defaults ON.
+    /// Escalated terminal exits.
     pub escalated_after: usize,
-    /// Total terminal exits under pessimistic runtime defaults ON.
+    /// Total terminal exits.
     pub terminal_after: usize,
 }
 
-/// Deterministic catalog/namespace Assumption-Sensitivity Report.
+/// Deterministic catalog/namespace Relaxation-Sensitivity Report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssumptionSensitivityReport {
-    /// Manifest name of the analyzed catalog (`faro.toml`).
+    /// Manifest name of the analyzed catalog.
     pub catalog_name: String,
     /// Full SHA-256 semantic digest of the baseline catalog.
     pub base_digest: String,
-    /// Verification depth used to evaluate each lifted assumption (`Impact` or `Prove`).
+    /// Verification depth used (`Impact` or `Prove`).
     pub depth: WhatIfDepth,
     /// Per-flow explicit-state exploration cap (`E3`).
     pub max_states: usize,
-    /// `true` iff the baseline catalog contains zero `Severity::Error` diagnostics.
+    /// `true` iff baseline has zero `Severity::Error` diagnostics.
     pub baseline_ok: bool,
-    /// Canonical baseline verdict string (`BOUNDED_OK(...)`, `UNKNOWN(...)`, `VIOLATED`, `IMPACT_OK`).
+    /// Canonical baseline verdict string.
     pub baseline_verdict: String,
-    /// Total baseline explored `E3` states across all flows.
+    /// Total baseline explored `E3` states.
     pub baseline_states: usize,
-    /// Total baseline escalated terminal exits across all flows.
+    /// Total baseline escalated terminal exits.
     pub baseline_escalated: usize,
-    /// Total baseline terminal exits across all flows.
+    /// Total baseline terminal exits.
     pub baseline_terminal: usize,
-    /// Optional skip note (`skipped_due_to_baseline_errors` or `catalog_load_error: ...`).
+    /// Optional skip note.
     pub skipped_reason: Option<String>,
-    /// Ranked sensitivity entries for every visible declared assumption.
+    /// Ranked sensitivity entries.
     pub entries: Vec<AssumptionSensitivityEntry>,
-    /// Combined pessimistic `E3` runtime defaults-ON bundle summary (`Prove` mode with ≥ 1 flow).
+    /// Combined pessimistic `E3` runtime defaults-ON bundle summary.
     pub defaults_bundle: Option<DefaultsBundleSummary>,
-    /// Pre-rendered deterministic `Line` or `Json` representation of this report.
+    /// Pre-rendered `Line` or `Json` representation.
     pub rendered: String,
 }
 
@@ -373,7 +356,9 @@ fn collect_unmodeled_reasons(
     reasons.into_iter().map(str::to_owned).collect()
 }
 
-pub(crate) fn make_catalog_load_error_sensitivity_report(
+/// Builds a catalog-load-error sensitivity report when disk reload fails.
+#[must_use]
+pub fn make_catalog_load_error_sensitivity_report(
     catalog_name: &str,
     base_digest: &str,
     msg: &str,
@@ -398,7 +383,7 @@ pub(crate) fn make_catalog_load_error_sensitivity_report(
     report
 }
 
-/// Runs a complete, deterministic 5-tier Assumption-Sensitivity Report over `catalog`.
+/// Runs a complete, deterministic 5-tier Relaxation-Sensitivity Report over `catalog`.
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn run_assumption_sensitivity(
@@ -523,7 +508,8 @@ pub fn run_assumption_sensitivity(
 
         let has_lift_checkable = full_sites.iter().any(|s| s.lift_checkable);
         let has_runtime_e3 = full_sites.iter().any(|s| s.runtime_e3_opt_out);
-        let active_in_flow = full_sites.iter().any(|s| s.hook_kind == "flow_assumes");
+        let active_in_flow = full_sites.iter().any(|s| s.hook_kind == "flow_assumes")
+            || ex_rep.exercised_sites.contains_key(&asm_fqn);
         let exercised_for_asm = ex_rep.exercised_sites.get(&asm_fqn);
         let all_runtime_sites_exercised = full_sites
             .iter()
@@ -665,24 +651,30 @@ pub fn run_assumption_sensitivity(
         .iter()
         .filter_map(|(fqn, sites)| {
             (sites.iter().any(|s| s.runtime_e3_opt_out)
-                && sites.iter().any(|s| s.hook_kind == "flow_assumes"))
+                && (sites.iter().any(|s| s.hook_kind == "flow_assumes")
+                    || ex_rep.exercised_sites.contains_key(fqn)))
             .then_some(fqn.clone())
         })
         .collect();
 
+    let bundle_targets: Vec<String> = if default_ns.is_some() {
+        runtime_bundle_asms.clone()
+    } else {
+        all_runtime_bundle_asms
+    };
+
     let defaults_bundle = if baseline_ok
         && depth == WhatIfDepth::Prove
         && has_flows
-        && !all_runtime_bundle_asms.is_empty()
+        && !bundle_targets.is_empty()
         && !runtime_bundle_asms.is_empty()
     {
         let mut bundle_cat = catalog.clone();
-        let target_refs: BTreeSet<&str> =
-            all_runtime_bundle_asms.iter().map(String::as_str).collect();
+        let target_refs: BTreeSet<&str> = bundle_targets.iter().map(String::as_str).collect();
         let collateral =
             lift_runtime_e3_opt_outs_resolved(&mut bundle_cat, &raw_resolved, &target_refs);
         let bundle_ver = run_verification(&bundle_cat, depth, max_states);
-        let mut lifted_set: BTreeSet<String> = all_runtime_bundle_asms.iter().cloned().collect();
+        let mut lifted_set: BTreeSet<String> = bundle_targets.into_iter().collect();
         lifted_set.extend(collateral);
         let filtered_diags = filter_lifted_unwired_warnings(bundle_ver.diagnostics, &lifted_set);
         let bundle_exp_resolved = e0_resolve::resolve_catalog(&bundle_ver.expanded.catalog);
@@ -727,4 +719,22 @@ pub fn run_assumption_sensitivity(
     };
     report.rendered = render::render_report(&report, format);
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sensitivity_catalog_load_error_and_budget_error_cover_line_and_json() {
+        for fmt in [OutputFormat::Line, OutputFormat::Json] {
+            let err = make_catalog_load_error_sensitivity_report(
+                "broken_dom",
+                "abcdef0123456789",
+                "catalog failed to load from disk",
+                fmt,
+            );
+            assert!(!err.rendered.is_empty());
+        }
+    }
 }

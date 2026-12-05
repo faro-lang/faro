@@ -1,138 +1,132 @@
-faro 0.1
-namespace Faro::Engine
-description "Deterministic verification engines E0 (resolve), E1 (4-cycle), E2a/E2b (interval+Z3), and E3 (BFS+vacuity)."
+faro 0.2
 
-import Faro::Catalog as Catalog
-use std::patterns::stutter_on_err
+/// Deterministic verification engines E0, E1, E2a/E2b, and E3 (BFS+vacuity).
+namespace Faro::Engine
+
+import Faro::Catalog
 use std::props::{bounded_counter, no_active_obligations, conservation_table}
 
-assumptions {
-  pub A_z3_process_terminates:
+relaxations {
+  pub z3_process_terminates:
     "Recycling a timed-out or broken z3 -in child process reliably releases its OS handle."
 }
 
-pub type VerdictKind = Enum['Proved', 'Violated', 'Unknown'] {
-  description "Honest 3-valued verification verdict; unsupported features or caps emit Unknown, never silent Proved."
+pub type VerdictKind = Enum['Proved', 'Violated', 'Unknown']
+
+pub struct StaticCheckSummary {
+  error_count: Int(0..10_000)
+  warning_count: Int(0..10_000)
+  passed: Bool
 }
 
-pub type StaticCheckSummary = { error_count: Int(0..10_000), warning_count: Int(0..10_000), passed: Bool } {
-  description "Combined deterministic output of E0 resolution, E1 four-cycle graphs, and E2a intervals/nullability."
+pub struct ProofSummary {
+  verdict: VerdictKind
+  states_explored: Int(0..100_000)
+  vacuous_count: Int(0..1000)
 }
 
-pub type ProofSummary = { verdict: VerdictKind, states_explored: Int(0..100_000), vacuous_count: Int(0..1000) } {
-  description "Complete E3 bounded model checking verdict with deterministic state count and vacuity summary."
-}
+[cleanup_via: smt_adapter.popFrame]
+pub obligation SolverFrameOpen
 
-pub obligation SolverFrameOpen(scope: actor_local, cleanup_via: smt_adapter.popFrame) {
-  description "Linear obligation created by (push 1) on persistent z3 -in subprocess; forbids leaking solver stack frames."
-}
+[allow_open_on_err: true]
+pub obligation SolverRecycled
 
-pub obligation SolverRecycled(scope: actor_local, terminal_allowed_on_err: true) {
-  description "Terminal witness that a wedged z3 -in child process was safely killed and recorded as UNKNOWN."
-}
-
-pub invariant expanded_before_static_check by [static_checker] on invoke static_checker.runE0E1E2a:
-  in.catalog.expanded == true
-
-pub invariant static_clean_before_e3 by [model_checker] on invoke model_checker.exploreBfs:
-  in.catalog.expanded == true && in.static_summary.passed == true
-
-pub invariant no_leaked_solver_frames by [smt_adapter] on terminal_exit =
+[check: on_flow_exit]
+pub invariant no_leaked_solver_frames {
   no_active_obligations([SolverFrameOpen])
+}
 
-pub invariant bounded_solver_depth by [smt_adapter] always =
-  bounded_counter(SolverLifecycle.frame_depth, 0..1)
+pub invariant bounded_solver_depth {
+  bounded_counter(smt_adapter.SolverLifecycle.frame_depth, 0..1)
+}
 
-pub invariant solver_stack_conservation by [smt_adapter] on quiescence =
-  conservation_table(cols: [SolverLifecycle.state, SolverLifecycle.frame_depth], rows: [['Idle', 0], ['Recycled', 0]], or_escalated: SolverRecycled)
+[check: on_quiescence]
+pub invariant solver_stack_conservation {
+  conservation_table(
+    cols: [smt_adapter.SolverLifecycle.state, smt_adapter.SolverLifecycle.frame_depth],
+    rows: [['Idle', 0], ['Recycled', 0]],
+    or_escalated: SolverRecycled,
+  )
+}
 
-pub component static_checker deps [Catalog::catalog_loader] {
-  description "Synchronous zero-dependency E0 resolver, E1 four-cycle detector, and E2a interval/nullability analyzer."
-
-  pub port runE0E1E2a(catalog: Catalog::CatalogHandle) -> StaticCheckSummary
-    fails ['StaticErrors']
-    effects [pure]
-    atomic none
-  {
-    description "Runs E0 visibility/hygiene, E1 four-cycle detection, and E2a nullability/interval/realizability checks."
-    requires: in.catalog.expanded == true
-    ensures_ok: out.passed == true && out.error_count == 0
+[deps: [Catalog::catalog_loader]]
+pub component static_checker {
+  pub port runE0E1E2a(catalog: Catalog::CatalogHandle) {
+    requires: input.catalog.expanded == true
+    returns {
+      ok: StaticCheckSummary,
+      logic_err: ['StaticErrors'],
+    }
+    ensures: result.passed == true && result.error_count == 0
   }
 }
 
 pub component smt_adapter {
-  description "Optional E2b z3 -in SMT-LIB2 (LIA) adapter emitting honest UNKNOWN(no_solver) when z3 is absent."
-
-  pub machine SolverLifecycle(
-    partition: catalog_id,
-    states: ['Idle', 'Pushed', 'Recycled'],
-    initial: 'Idle'
-  ) {
-    ghost counter frame_depth: Int(0..2) = 0
-    @stutter_on_err(pushFrame#'NoSolver': ['Idle', 'Recycled'], checkSat#'Unrealizable': ['Pushed'])
-    t_push: ['Idle', 'Recycled'] -> 'Pushed' via pushFrame delta(frame_depth: +1)
-    t_check: 'Pushed' -> 'Pushed' via checkSat
-    t_pop: 'Pushed' -> 'Idle' via popFrame delta(frame_depth: -1)
-    t_recycle: 'Pushed' -> 'Recycled' via recycleProcess delta(frame_depth: -1)
-    t_recycle_idle: ['Idle', 'Recycled'] -> 'Recycled' via recycleProcess
+  [per: global, states: ['Idle', 'Pushed', 'Recycled']]
+  pub machine SolverLifecycle {
+    counter frame_depth: Int(0..2) = 0
+    t_push_no_solver: ['Idle', 'Recycled'] -> self on pushFrame.logic_err('NoSolver')
+    t_check_unreal: 'Pushed' -> self on checkSat.logic_err('Unrealizable')
+    t_push: ['Idle', 'Recycled'] -> 'Pushed' on pushFrame { frame_depth += 1 }
+    t_check: 'Pushed' -> 'Pushed' on checkSat
+    t_pop: 'Pushed' -> 'Idle' on popFrame { frame_depth -= 1 }
+    t_recycle: 'Pushed' -> 'Recycled' on recycleProcess { frame_depth -= 1 }
+    t_recycle_idle: ['Idle', 'Recycled'] -> 'Recycled' on recycleProcess
   }
 
-  pub port pushFrame() -> Unit
-    fails ['NoSolver']
-    env ['SolverIoError']
-    effects [external(z3_subprocess)]
-    atomic none
-  {
-    description "Sends (push 1) to persistent z3 -in subprocess, or fails cleanly with NoSolver if z3 is absent."
-    creates_on_ok: [SolverFrameOpen]
+  [external: [z3_subprocess]]
+  pub port pushFrame() {
+    returns {
+      ok: void
+        creates [SolverFrameOpen],
+      logic_err: ['NoSolver'],
+      env_err: ['SolverIoError'],
+    }
   }
 
-  pub port checkSat(query_count: Int(1..1000)) -> VerdictKind
-    fails ['Unrealizable']
-    env ['SolverIoError']
-    effects [external(z3_subprocess)]
-    atomic none
-  {
-    description "Evaluates SMT-LIB2 LIA realizability query inside an active solver frame."
-    requires: in.query_count >= 1
+  [external: [z3_subprocess]]
+  pub port checkSat(query_count: Int(1..1000)) {
+    requires: input.query_count >= 1
+    returns {
+      ok: VerdictKind,
+      logic_err: ['Unrealizable'],
+      env_err: ['SolverIoError'],
+    }
   }
 
-  pub port popFrame() -> Unit
-    env ['SolverIoError']
-    effects [external(z3_subprocess)]
-    atomic none
-  {
-    description "Sends (pop 1) to restore clean solver context and discharge SolverFrameOpen."
-    discharges_if_active_on_ok: [SolverFrameOpen]
+  [external: [z3_subprocess]]
+  pub port popFrame() {
+    returns {
+      ok: void
+        discharges_if_active [SolverFrameOpen],
+      env_err: ['SolverIoError'],
+    }
   }
 
-  pub compensation port recycleProcess() -> Unit
-    env []
-    effects [external(z3_subprocess)]
-    atomic none
-  {
-    description "Kills and drops a broken z3 -in child process so dirty frames never bleed across queries."
-    assumes: [A_z3_process_terminates]
-    transforms_on_ok: [SolverFrameOpen] => SolverRecycled
+  [compensation, external: [z3_subprocess], relaxed_by: [z3_process_terminates]]
+  pub port recycleProcess() {
+    returns {
+      ok: void
+        transforms [SolverFrameOpen] => SolverRecycled,
+      env_err: [],
+    }
   }
 }
 
-pub component model_checker deps [static_checker] {
-  description "Deterministic explicit-state BFS explorer (E3) with actor symmetry, state cap, and vacuity mutants."
-
+[deps: [static_checker]]
+pub component model_checker {
   pub port exploreBfs(
     catalog: Catalog::CatalogHandle,
     static_summary: StaticCheckSummary,
     max_states: Int(1..100_000),
-    check_vacuity: Bool
-  ) -> ProofSummary
-    fails ['InvariantViolated', 'ObligationLeak', 'StateCapReached']
-    effects [pure]
-    atomic none
-  {
-    description "Explores canonical BFS state graph under deterministic counter cap; emits StateCapReached -> UNKNOWN."
-    requires: in.catalog.expanded == true && in.static_summary.passed == true && in.max_states in 1..100_000
-    ok_when: in.max_states >= 1
-    ensures_ok: out.states_explored >= 0 && out.states_explored <= in.max_states
+    check_vacuity: Bool,
+  ) {
+    requires: input.catalog.expanded == true && input.static_summary.passed == true && input.max_states in 1..100_000
+    returns {
+      ok: ProofSummary
+        when input.max_states >= 1,
+      logic_err: ['InvariantViolated', 'ObligationLeak', 'StateCapReached'],
+    }
+    ensures: result.states_explored >= 0 && result.states_explored <= input.max_states
   }
 }

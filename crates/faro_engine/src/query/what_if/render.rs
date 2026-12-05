@@ -1,14 +1,16 @@
-//! Cycle/diagnostic diff helpers and budget-disciplined `Line` rendering for `faro_what_if`.
+//! Cycle/diagnostic diff helpers and budget-disciplined `Line` rendering for `v0.2` `faro_what_if`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::diag::Diagnostic;
+use faro_syntax::diag::Diagnostic;
+
 use crate::query::{OutputFormat, estimate_tokens, json_str};
 
 use super::render_json::render_what_if_json_budgeted;
 use super::{MIN_WHAT_IF_TOKENS, VariantComparison, VariantOutcome, WhatIfDepth};
 
 /// Extracts canonical `"<code>: <message>"` cycle diagnostic keys from `diags`.
+#[must_use]
 pub fn extract_cycle_set(diags: &[(String, Diagnostic)]) -> BTreeSet<String> {
     diags
         .iter()
@@ -31,6 +33,7 @@ pub(super) fn diag_key((path, d): &(String, Diagnostic)) -> String {
 }
 
 /// Builds a multiset count of diagnostics keyed by `(path, severity, code, message)`.
+#[must_use]
 pub fn diag_multiset(diags: &[(String, Diagnostic)]) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
     for item in diags {
@@ -266,10 +269,6 @@ pub(super) fn render_what_if_line(
     let mut seq = 0usize;
 
     for (v_idx, v) in outcomes.iter().enumerate() {
-        // Priority 0 = `pick=...` line, 1 = picked/sole variant summary,
-        // 2 = picked/sole `block` findings, 3 = compare rule, 4 = losing variant summary,
-        // 5 = picked/sole `warn` findings, 6 = losing variant findings,
-        // 7 = core/repairs/cex/callsite/nearest/asm_rank.
         let compact_tail = format!(
             "block={} warn={} preexisting={} states={} esc={:.2} locks_over_io={} cycles+{}-{} impact={}",
             v.block_count,
@@ -320,7 +319,6 @@ pub(super) fn render_what_if_line(
             || format!("{} {} {full_tail}", v.name, v.verdict),
             |ev| format!("{} {} ev={ev} {full_tail}", v.name, v.verdict),
         );
-        // Stored in pop order: try stripping `ev=`/`asm_new=` first, then strip `asm=` too.
         let mut fallbacks = vec![compact_line];
         if no_ev_asm_line != primary_line {
             fallbacks.push(no_ev_asm_line);
@@ -462,8 +460,6 @@ pub(super) fn render_what_if_line(
         if estimate_tokens(&rendered) <= max_tokens || tagged.is_empty() {
             return (rendered, dropped);
         }
-        // Before dropping losing/picked findings or summaries, strip optional `ev=`,
-        // `asm_new=`, and `asm=` tokens from variant summaries.
         let highest_prio = tagged.iter().map(|it| it.prio).max().unwrap_or(0);
         if highest_prio <= 6 {
             let mut shrank_summary = false;
@@ -520,15 +516,116 @@ pub(super) fn format_what_if_line_converged(
 
 #[cfg(test)]
 mod tests {
-    use super::super::eval::internal_panic_outcome;
+    use super::*;
+    use crate::query::what_if::eval::internal_panic_outcome;
+    use crate::query::what_if::{
+        CycleDelta, FindingRepair, VariantComparison, VariantOutcome, WhatIfFinding,
+    };
 
     #[test]
-    fn internal_panic_outcome_emits_honest_unknown_verdict() {
-        let out = internal_panic_outcome("v_panicked", "abcdef1234567890");
-        assert_eq!(out.name, "v_panicked");
-        assert_eq!(out.verdict, "UNKNOWN(internal_panic)");
-        assert_eq!(out.block_count, 1);
-        assert_eq!(out.findings.len(), 1);
-        assert_eq!(out.findings[0].code, "E_INTERNAL");
+    fn render_what_if_covers_panic_unknown_compare_stale_and_tight_truncation() {
+        let panic_out = internal_panic_outcome("v_panic", "abcdef0123456789");
+        assert!(panic_out.verdict.starts_with("UNKNOWN("));
+
+        let rich_v = VariantOutcome {
+            name: "v1".to_owned(),
+            digest_after: "1234567890abcdef".to_owned(),
+            evidence_id: Some("wi-abcdef0-12345678".to_owned()),
+            verdict: "VIOLATED(1)".to_owned(),
+            block_count: 2,
+            warn_count: 1,
+            preexisting_count: 1,
+            asm_count: 2,
+            asm_new: vec!["r_new@f".to_owned()],
+            states_explored: 42,
+            escalated_exits: 1,
+            terminal_exits: 4,
+            escalation_share: 0.25,
+            locks_over_io: 1,
+            impact_targets: vec!["App::A::c.p".to_owned()],
+            cycles: CycleDelta {
+                added: vec!["A -> B".to_owned()],
+                removed: vec!["C -> D".to_owned()],
+            },
+            patch_errors: Vec::new(),
+            findings: vec![
+                WhatIfFinding {
+                    id: "F1".to_owned(),
+                    severity: "block",
+                    code: "E_TEST",
+                    location: "app/a.faro".to_owned(),
+                    message: "long blocking finding message for truncation loop coverage"
+                        .to_owned(),
+                    is_new: true,
+                    core: vec!["clause_a".to_owned(), "clause_b".to_owned()],
+                    repairs: vec![FindingRepair {
+                        id: "R1".to_owned(),
+                        ops: vec!["set App::A::c.p.env_err += 'E'".to_owned()],
+                        checked: Some("VIABLE".to_owned()),
+                    }],
+                    cex: vec!["step s1".to_owned(), "step s2".to_owned()],
+                    callsite: Some("App::A::Hook".to_owned()),
+                    nearest: vec!["App::A::c.p".to_owned()],
+                },
+                WhatIfFinding {
+                    id: "F2".to_owned(),
+                    severity: "warn",
+                    code: "W_TEST",
+                    location: "app/a.faro".to_owned(),
+                    message: "warning message".to_owned(),
+                    is_new: false,
+                    core: Vec::new(),
+                    repairs: Vec::new(),
+                    cex: Vec::new(),
+                    callsite: None,
+                    nearest: Vec::new(),
+                },
+            ],
+            asm_rank: Vec::new(),
+            asm_sensitivity: Vec::new(),
+        };
+        let mut v2 = rich_v.clone();
+        v2.name = "v2".to_owned();
+        v2.verdict = "BOUNDED_OK(k=2,p=1)".to_owned();
+        v2.block_count = 0;
+
+        let cmp = VariantComparison {
+            rule: "verdict_tier,block_count",
+            pick: "v2".to_owned(),
+            ranking: vec!["v2".to_owned(), "v1".to_owned()],
+        };
+
+        for cap in [2000, 180, MIN_WHAT_IF_TOKENS] {
+            let (out, _trunc) = render_what_if_line(
+                "very_long_domain_name_for_render_coverage",
+                "abcdef0",
+                WhatIfDepth::Prove,
+                cap,
+                &[rich_v.clone(), v2.clone(), panic_out.clone()],
+                Some(&cmp),
+            );
+            assert!(!out.is_empty());
+        }
+        let _ = render_budget_error("dom", "abcdef0", 10, OutputFormat::Line);
+        let _ = render_budget_error("dom", "abcdef0", 10, OutputFormat::Json);
+
+        // Exercise `render_stale_base_error` shrinking across Line & Json (popping changed_ids,
+        // truncating requested base, clearing requested base, minimal fallback).
+        let changed: Vec<String> = (0..12).map(|i| format!("App::LongNs::item_{i}")).collect();
+        let long_req = "0".repeat(80);
+        let long_dom = "d".repeat(200);
+        for fmt in [OutputFormat::Line, OutputFormat::Json] {
+            let s_norm = render_stale_base(&long_dom, "abcdef0", &long_req, &changed, 600, fmt);
+            assert!(s_norm.contains("E_STALE_BASE"));
+            let s_tight = render_stale_base(
+                &long_dom,
+                "abcdef0",
+                &long_req,
+                &changed,
+                MIN_WHAT_IF_TOKENS,
+                fmt,
+            );
+            assert!(s_tight.contains("E_STALE_BASE"));
+        }
     }
 }

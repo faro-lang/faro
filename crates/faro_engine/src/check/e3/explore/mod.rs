@@ -1,9 +1,14 @@
-//! Deterministic explicit-state BFS explorer for `E3`.
+//! Deterministic explicit-state BFS explorer for `v0.2` `E3`.
 
-mod actor;
-mod invariants;
-mod scenarios;
-mod sources;
+pub mod actor;
+pub mod actor_locks;
+pub mod actor_outcomes;
+pub mod eval_pred;
+pub mod invariants;
+pub mod scenarios;
+pub mod sources;
+pub mod sources_redeliver;
+pub mod trace_snapshot;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -11,8 +16,10 @@ use crate::check::e3::model::{CompiledTransitionKind, FlowModel, SigmaPred};
 use crate::check::e3::{Counterexample, FlowVerdict, ProofOptions, TraceStep, VerdictStatus};
 
 use invariants::{check_always_invariants, check_deterministic_escalation, check_quiescence};
-pub(crate) use scenarios::collect_flow_scenarios_scoped;
-pub use scenarios::{FlowScenario, ScenarioCategory, ScenarioCollection, collect_flow_scenarios};
+pub use scenarios::{
+    FlowScenario, ScenarioCategory, ScenarioCollection, collect_flow_scenarios,
+    collect_flow_scenarios_scoped,
+};
 use sources::{
     can_source_dispatch_mandatory, can_source_duplicate, check_inescapable_env_quiescence,
     generate_successors, is_quiescent,
@@ -24,69 +31,69 @@ pub(super) fn fqn_owner_ns(fqn: &str) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum ExitKind {
+pub(super) enum ExitKind {
     Ok,
-    Err(String),
-    Env(String),
+    LogicErr(String),
+    EnvErr(String),
     Crashed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum ActorPc {
+pub(super) enum ActorPc {
     Step(u16),
     Done(ExitKind),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-struct ActorState {
-    flow_idx: u8,
-    pc: ActorPc,
-    attempt: u8,
-    obligations: u64,
-    tracked_outcomes: Vec<(u16, String)>,
-    idem_applied: Vec<u16>,
-    slot_idx: Option<u8>,
-    data_facts: Vec<String>,
-    had_callee_env: bool,
-    retry_callee_env: bool,
+pub(super) struct ActorState {
+    pub(super) flow_idx: u8,
+    pub(super) pc: ActorPc,
+    pub(super) attempt: u8,
+    pub(super) obligations: u64,
+    pub(super) tracked_outcomes: Vec<(u16, String)>,
+    pub(super) idem_applied: Vec<u16>,
+    pub(super) slot_idx: Option<u8>,
+    pub(super) data_facts: Vec<String>,
+    pub(super) had_callee_env: bool,
+    pub(super) retry_callee_env: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct SourceState {
-    events_spawned: u16,
-    duplicates_used: u8,
-    redeliveries_used: u8,
-    slot_inflight: u8,
-    slot_pending: u8,
-    last_wave_callee_env: bool,
-    wave_had_crash: bool,
+pub(super) struct SourceState {
+    pub(super) events_spawned: u16,
+    pub(super) duplicates_used: u8,
+    pub(super) redeliveries_used: u8,
+    pub(super) slot_inflight: u8,
+    pub(super) slot_pending: u8,
+    pub(super) last_wave_callee_env: bool,
+    pub(super) wave_had_crash: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct State {
-    machine_states: Vec<Vec<u8>>,
-    machine_counters: Vec<Vec<Vec<i8>>>,
-    /// Per-lock ownership: `Some((owner_actor, port_depth, span_held))`.
-    locks: Vec<Option<(u8, u8, bool)>>,
-    partition_obligations: u64,
-    actors: Vec<ActorState>,
-    source: Option<SourceState>,
+pub(super) struct State {
+    pub(super) machine_states: Vec<Vec<u8>>,
+    pub(super) machine_counters: Vec<Vec<Vec<i8>>>,
+    /// Per-lock ownership: `Some((owner_actor, port_depth, scope_depth))`.
+    pub(super) locks: Vec<Option<(u8, u8, u8)>>,
+    pub(super) partition_obligations: u64,
+    pub(super) actors: Vec<ActorState>,
+    pub(super) source: Option<SourceState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StepProvenance {
+pub(super) enum StepProvenance {
     FlowPort { flow_idx: usize, port_idx: usize },
     FlowCrash { flow_idx: usize },
     Source,
-    AutoEnv { machine_idx: usize },
+    Timer { machine_idx: usize },
 }
 
 #[derive(Debug, Clone)]
-struct ParentLink {
-    prev_idx: usize,
-    step: TraceStep,
-    provenance: StepProvenance,
-    state: State,
+pub(super) struct ParentLink {
+    pub(super) prev_idx: usize,
+    pub(super) step: TraceStep,
+    pub(super) provenance: StepProvenance,
+    pub(super) state: State,
 }
 
 pub(super) struct ViolationCollector {
@@ -182,7 +189,7 @@ pub fn explore_model(model: &FlowModel, options: ProofOptions) -> FlowVerdict {
 /// Runs exploration, optionally recording only violations matching `target_inv_fqn` (for vacuity).
 #[must_use]
 #[allow(clippy::too_many_lines)]
-pub(crate) fn explore_model_filtered(
+pub fn explore_model_filtered(
     model: &FlowModel,
     options: ProofOptions,
     target_inv_fqn: Option<&str>,
@@ -227,13 +234,12 @@ pub(crate) fn explore_model_filtered(
     let mut exercised_opt_out_sites: BTreeSet<String> = BTreeSet::new();
 
     while let Some((state, node_idx)) = queue.pop_front() {
-        states_explored += 1;
-        if states_explored > options.max_states {
+        if states_explored >= options.max_states {
             hit_cap = true;
             break;
         }
+        states_explored += 1;
 
-        // Check `always` invariants.
         check_always_invariants(
             model,
             &state,
@@ -248,7 +254,6 @@ pub(crate) fn explore_model_filtered(
             break;
         }
 
-        // Check quiescence (all actors done and no mandatory source progress pending).
         if is_quiescent(model, &state) {
             if track_source_graph {
                 quiescent_nodes[node_idx] = true;
@@ -266,7 +271,6 @@ pub(crate) fn explore_model_filtered(
             if collector.should_stop(states_explored) {
                 break;
             }
-            // Still explore optional post-completion duplicate deliveries if any remain.
             let has_optional_dup = matches!(
                 (&model.source, &state.source),
                 (Some(src), Some(ss)) if can_source_duplicate(model, &state, src, ss)
@@ -399,10 +403,13 @@ fn compute_model_touched_machines(model: &FlowModel) -> Vec<bool> {
                     .any(|inv| pred_touches_machine(&inv.pred, m_idx))
                 || called_ports.iter().any(|&p_idx| {
                     model.ports.get(p_idx).is_some_and(|p| {
-                        p.ok_when
-                            .as_ref()
-                            .is_some_and(|g| pred_touches_machine(g, m_idx))
-                            || p.fails.iter().any(|(_, g)| {
+                        p.requires_preds
+                            .iter()
+                            .any(|r| pred_touches_machine(r, m_idx))
+                            || p.ok_when
+                                .as_ref()
+                                .is_some_and(|g| pred_touches_machine(g, m_idx))
+                            || p.logic_err.iter().any(|(_, g)| {
                                 g.as_ref().is_some_and(|gp| pred_touches_machine(gp, m_idx))
                             })
                     })
@@ -415,7 +422,7 @@ fn compute_model_touched_machines(model: &FlowModel) -> Vec<bool> {
                         | CompiledTransitionKind::Env { via_port, .. } => {
                             called_ports.contains(via_port)
                         }
-                        CompiledTransitionKind::AutoEnv { .. } => false,
+                        CompiledTransitionKind::Timer { .. } => false,
                     })
         })
         .collect()
@@ -489,15 +496,15 @@ fn finalize_verdict(
     }
 }
 
-struct SuccEdge {
-    state: State,
-    step: TraceStep,
-    provenance: StepProvenance,
-    is_adversarial_fault: bool,
+pub(super) struct SuccEdge {
+    pub(super) state: State,
+    pub(super) step: TraceStep,
+    pub(super) provenance: StepProvenance,
+    pub(super) is_adversarial_fault: bool,
 }
 
 impl SuccEdge {
-    const fn normal(state: State, step: TraceStep, provenance: StepProvenance) -> Self {
+    pub(super) const fn normal(state: State, step: TraceStep, provenance: StepProvenance) -> Self {
         Self {
             state,
             step,
@@ -506,7 +513,11 @@ impl SuccEdge {
         }
     }
 
-    const fn adversarial(state: State, step: TraceStep, provenance: StepProvenance) -> Self {
+    pub(super) const fn adversarial(
+        state: State,
+        step: TraceStep,
+        provenance: StepProvenance,
+    ) -> Self {
         Self {
             state,
             step,
@@ -516,7 +527,7 @@ impl SuccEdge {
     }
 }
 
-fn build_initial_states(model: &FlowModel) -> Vec<State> {
+pub(super) fn build_initial_states(model: &FlowModel) -> Vec<State> {
     let mut base_configs = vec![
         model
             .machines
@@ -544,9 +555,6 @@ fn build_initial_states(model: &FlowModel) -> Vec<State> {
             .collect();
 
         if let Some(src) = &model.source {
-            // Seed slot 0 in `src.ready_state` (derived generically from `via dispatch_port`).
-            // `partition_obligations` and `slot_pending` start cleared and are activated when
-            // `append_source_transitions` actually fires `dispatch_port`.
             if !machine_states[src.slot_machine_idx].is_empty() {
                 machine_states[src.slot_machine_idx][0] = src.ready_state;
             }
@@ -568,9 +576,8 @@ fn build_initial_states(model: &FlowModel) -> Vec<State> {
             });
         } else {
             let entry = u8::try_from(model.entry_flow_idx).unwrap_or(0);
-            // Seed homogeneous concurrency (`max_actors` copies of `entry_flow`).
             let actors = (0..model.max_actors)
-                .map(|_| new_actor(entry, None))
+                .map(|_| new_actor(model, entry, None))
                 .collect();
             out.push(State {
                 machine_states: machine_states.clone(),
@@ -580,7 +587,6 @@ fn build_initial_states(model: &FlowModel) -> Vec<State> {
                 actors,
                 source: None,
             });
-            // Also seed pairwise conflicts (`entry_flow` + each conflicting peer flow).
             if model.max_actors >= 2 {
                 for peer_idx in 0..model.flows.len() {
                     if peer_idx == model.entry_flow_idx {
@@ -592,7 +598,7 @@ fn build_initial_states(model: &FlowModel) -> Vec<State> {
                         machine_counters: machine_counters.clone(),
                         locks: vec![None; model.locks.len()],
                         partition_obligations: 0,
-                        actors: vec![new_actor(entry, None), new_actor(peer, None)],
+                        actors: vec![new_actor(model, entry, None), new_actor(model, peer, None)],
                         source: None,
                     });
                 }
@@ -602,10 +608,15 @@ fn build_initial_states(model: &FlowModel) -> Vec<State> {
     out
 }
 
-const fn new_actor(flow_idx: u8, slot_idx: Option<u8>) -> ActorState {
+pub(super) fn new_actor(model: &FlowModel, flow_idx: u8, slot_idx: Option<u8>) -> ActorState {
+    let pc = if model.flows[usize::from(flow_idx)].steps.is_empty() {
+        ActorPc::Done(ExitKind::Ok)
+    } else {
+        ActorPc::Step(0)
+    };
     ActorState {
         flow_idx,
-        pc: ActorPc::Step(0),
+        pc,
         attempt: 1,
         obligations: 0,
         tracked_outcomes: Vec::new(),
@@ -617,8 +628,7 @@ const fn new_actor(flow_idx: u8, slot_idx: Option<u8>) -> ActorState {
     }
 }
 
-fn canonicalize(state: &State) -> State {
-    // Only sort actors when no lock is currently held (preserves lock owner index semantics).
+pub(super) fn canonicalize(state: &State) -> State {
     if state.locks.iter().all(Option::is_none) && state.actors.len() > 1 {
         let mut canon = state.clone();
         canon.actors.sort();
