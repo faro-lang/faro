@@ -86,6 +86,7 @@ pub fn estimate_box_width(title: &str, subtitle: &str, min_w: i32, max_w: i32) -
 
 /// Computes a deterministic layered DAG layout for `raw_nodes` and `raw_edges`.
 #[allow(clippy::too_many_lines)]
+#[must_use]
 pub fn compute_layered_layout(
     raw_nodes: &[LayoutNodeInput],
     raw_edges: &[LayoutEdgeInput],

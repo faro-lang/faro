@@ -11,6 +11,7 @@ pub mod expand;
 pub mod ide;
 pub mod json;
 pub mod query;
+pub mod v02;
 
 use crate::catalog::Catalog;
 use crate::check::e3::ProofOptions;

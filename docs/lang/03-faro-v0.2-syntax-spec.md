@@ -99,11 +99,11 @@ relaxations {
 Schemas live inside their owning `datastore` and are always referenced via `datastore.schema`:
 
 ```faro
-datastore commerce_db: relational {
+pub datastore commerce_db: relational {
   [writable_by_components: [inventory]]
   schema inventory_holds {
     [pk] hold_id: Uuid
-    [unique] order_id: Fk<commerce_db.orders(order_id)>
+    [unique] order_id: Id<commerce_db.orders>
     status: Enum['Held', 'Committed', 'Released', 'Expired']
   }
 
@@ -739,11 +739,11 @@ component pkce {
 
 ```faro
 [isolation: snapshot(relaxed_by: atomic_txn), commit_outcome: known_rollback(relaxed_by: commit_outcome_known)]
-datastore commerce_db: relational {
+pub datastore commerce_db: relational {
   [writable_by_components: [inventory]]
   schema inventory_holds {
     [pk] hold_id: Uuid
-    [unique] order_id: Fk<commerce_db.orders(order_id)>
+    [unique] order_id: Id<commerce_db.orders>
     status: Enum['Held', 'Committed', 'Released', 'Expired']
   }
 

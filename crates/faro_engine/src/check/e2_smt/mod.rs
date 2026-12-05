@@ -4,39 +4,24 @@
 //! honestly rather than silently passing.
 
 mod encode;
-mod solver;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::catalog::Catalog;
 use crate::check::{e0_resolve, e2_interval};
-use crate::diag::Span;
 use crate::syntax::ast::{
     BaseType, CompMemberKind, Expr, Param, PortBodyItem, PortDecl, TopEntryKind, TypeExpr,
 };
 
+pub use crate::check::smt_solver::{
+    NullSolver, SmtQueryOutcome, SmtReport, SmtResult, SmtSolver, Z3SubprocessSolver,
+    parse_smt_response,
+};
 use encode::{
     emit_int_bounds_assert, expr_has_i128_overflow, expr_mentions_smt_ref, expr_to_smt_bool,
     format_i128_smt, split_conjuncts,
 };
-pub use solver::{NullSolver, SmtResult, SmtSolver, Z3SubprocessSolver, parse_smt_response};
-
-/// Summary of `E2b` SMT realizability queries over a catalog.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SmtReport {
-    pub solver: String,
-    pub queries: Vec<SmtQueryOutcome>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SmtQueryOutcome {
-    pub port_fqn: String,
-    pub rel_path: String,
-    pub span: Span,
-    pub script: String,
-    pub result: SmtResult,
-}
 
 /// Runs `E2b` SMT-LIB2 realizability checks for all integer-bounded ports in `catalog`.
 pub fn run_smt_realizability(catalog: &Catalog, solver: &mut dyn SmtSolver) -> SmtReport {

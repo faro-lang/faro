@@ -8,6 +8,7 @@ pub mod pool;
 pub mod propose;
 mod refs;
 pub mod render;
+pub mod render_shared;
 pub mod sensitivity;
 pub mod slice;
 pub mod what_if;

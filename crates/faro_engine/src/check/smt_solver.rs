@@ -1,7 +1,9 @@
-//! SMT-LIB2 solver trait, null solver, and `z3 -in` subprocess adapter.
+//! AST-independent SMT-LIB2 solver trait, null solver, `z3 -in` subprocess adapter, and report types.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+use crate::diag::Span;
 
 /// Result of a single SMT-LIB2 satisfiability query.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,6 +11,23 @@ pub enum SmtResult {
     Sat,
     Unsat { core: Vec<String> },
     Unknown(String),
+}
+
+/// Summary of `E2b` SMT realizability queries over a catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmtReport {
+    pub solver: String,
+    pub queries: Vec<SmtQueryOutcome>,
+}
+
+/// Outcome of a single port realizability SMT query.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmtQueryOutcome {
+    pub port_fqn: String,
+    pub rel_path: String,
+    pub span: Span,
+    pub script: String,
+    pub result: SmtResult,
 }
 
 /// Abstract SMT-LIB2 backend (`z3 -in`, null solver, or deterministic test mock).

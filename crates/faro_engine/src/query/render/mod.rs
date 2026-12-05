@@ -13,12 +13,13 @@ mod extract_sanitize;
 mod extract_scope;
 mod extract_topology;
 mod html;
-mod html_assets;
 mod html_failures;
-mod layout;
 mod mermaid;
 pub mod model;
 mod svg;
+
+pub use crate::query::render_shared::{MAX_SVG_EDGES_PER_DIAGRAM, MAX_SVG_NODES_PER_DIAGRAM};
+use crate::query::render_shared::{html_assets, layout};
 
 use std::path::Path;
 
@@ -31,12 +32,6 @@ use crate::query::propose::{
 };
 use crate::query::short_digest;
 use crate::query::what_if::VerificationOutput;
-
-/// Deterministic hard cap on nodes rendered in any single SVG diagram (`render_cap`).
-pub const MAX_SVG_NODES_PER_DIAGRAM: usize = 200;
-
-/// Deterministic hard cap on edges rendered in any single SVG diagram (`render_cap`).
-pub const MAX_SVG_EDGES_PER_DIAGRAM: usize = 600;
 
 /// Target output format for [`render_catalog`] and [`render_proposal`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

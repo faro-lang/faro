@@ -6,6 +6,9 @@ pub mod e1_graph;
 pub mod e2_interval;
 pub mod e2_smt;
 pub mod e3;
+pub mod graph_cycles;
+pub mod interval;
+pub mod smt_solver;
 
 use crate::catalog::Catalog;
 use crate::diag::{Diagnostic, Severity};

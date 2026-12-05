@@ -1,6 +1,7 @@
-//! Static offline CSS stylesheet and minimal vanilla JS (3-lens tabs, CEX step scrubber with
-//! non-step `E3` event support, theme toggle, and `file://` clipboard fallback) for single-file
-//! Faro offline HTML artifacts.
+//! Static offline CSS stylesheet and minimal vanilla JS for Faro HTML artifacts.
+//!
+//! Includes 3-lens tabs, CEX step scrubber with non-step `E3` event support, theme toggle,
+//! and `file://` clipboard fallback.
 
 /// Embedded offline CSS (zero external fonts, zero external URLs).
 pub const INLINE_CSS: &str = r#"
