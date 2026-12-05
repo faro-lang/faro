@@ -16,13 +16,13 @@ Rules:
 
 | | |
 |---|---|
-| **Updated** | 2026-12-05 (Completed **`M2a` ✅** — extracted 6 neutral shared modules, fixed `03` §3.4/§8.4, implemented `crates/faro_engine/src/v02/{catalog, expand, check/{e0_resolve, e1_graph}}` across 20 modules [max `687` LOC], `15` new integration tests, `92.35%` line coverage on `faro_engine/src/v02/*`, `make ci` green at `90.91%` workspace coverage) |
+| **Updated** | 2026-12-05 (Completed **`M2b` ✅** — implemented `crates/faro_engine/src/v02/check/{e2_interval, e2_smt, e3}` across 27 new modules [`47` total `v02/` modules, max `795` non-test LOC], wired `check_catalog`/`prove_catalog*`, added `17` integration tests in `v02_e2_e3.rs` incl. in-memory `v0.2` proofs of `webhook-showcase`, `acme-platform`, and `faro-self` + Self-mutants 1–4 with `0` `W_VACUOUS_INVARIANT`, `92.07%` line coverage on `faro_engine/src/v02/*`, `make ci` green at `91.05%` workspace coverage) |
 | **Branch** | `v0.2` (`faro-lang` branched from `ac5d53d`; sibling `../faro-studio` on `main`) |
 | **Last commit** | `M2a` checkpoint on `v0.2` (building on `e89fce6` `M1` `faro_syntax::v02`) |
-| **Uncommitted** | None (clean `M2a` checkpoint on branch `v0.2`). |
-| **Current milestone** | **M2 — `faro_engine` Core `v0.2` Rewrite, 3 Catalogs, `query`/`ide`/`faro_cli` Cutover & `v0.1` Deletion** (`🟡` In progress — **`M2a` ✅** → **`M2b` next**; locked plan [`m2-engine-v02.plan.md`](../plans/m2-engine-v02.plan.md) + [`milestones/m2.md`](milestones/m2.md)). |
-| **Next step** | Execute **`M2b`** (`v02::check::{e2_interval, e2_smt, e3}` with pre-split `actor*`/`invariants*`, `bool_const`, unified `port.requires` / `E_REQUIRES_VIOLATED`, `TrustedContract`, RAII scoped `lock(...)`, unconditional `UNKNOWN(m3_tx_semantics_pending)`, and in-memory `v0.2` proofs of all 3 catalogs) with `src/v02/*` ≥ 92% coverage and green `make ci`. |
-| **Tests** | All workspace tests passing (`275` tests total, including `17` `v02` syntax tests and `15` `v02` engine `M2a` tests; `90.91%` workspace line coverage, `92.35%` `faro_engine/src/v02/*` line coverage). |
+| **Uncommitted** | Completed **`M2b`** implementation, tests, and roadmap updates ready on branch `v0.2` (verified with `make ci`). |
+| **Current milestone** | **M2 — `faro_engine` Core `v0.2` Rewrite, 3 Catalogs, `query`/`ide`/`faro_cli` Cutover & `v0.1` Deletion** (`🟡` In progress — **`M2a` ✅** → **`M2b` ✅** → **`M2c` next**; locked plan [`m2-engine-v02.plan.md`](../plans/m2-engine-v02.plan.md) + [`milestones/m2.md`](milestones/m2.md)). |
+| **Next step** | Execute **`M2c`** (`v02::catalog::overlay`, `v02::query/*` with 6 query pre-splits, native SQL `UUID`/`IDENTITY`/`Fk` DDL, Studio bridge `FlowBlockGroup`/`active_blocks`, `v0.2` `guide`, and `v02::ide/*` with pre-split `navigation`/`hover`) with `src/v02/*` ≥ 92% coverage and green `make ci`. |
+| **Tests** | All workspace tests passing (`292` tests total, including `17` `v02` syntax tests, `15` `v02` engine `M2a` tests, and `17` `v02` engine `M2b` tests; `91.05%` workspace line coverage, `92.07%` `faro_engine/src/v02/*` line coverage). |
 | **Quality gate** | `make ci` at the end of every slice; `make verify-gates`, `make verify-eval`, `make docs`, `make jetbrains-plugin`, and `make -C ../faro-studio ci-all` at milestone gates (`M4`–`M5`). |
 
 ## 2. Milestones
@@ -31,7 +31,7 @@ Rules:
 |---|---|
 | **M0** `v0.1` baseline & `v0.2` language specification lock | ✅ Done (`73483fb` + [`03-faro-v0.2-syntax-spec.md`](../lang/03-faro-v0.2-syntax-spec.md) + [`prototypes/settlement.faro`](../lang/prototypes/settlement.faro) + `plan-critic` roadmap audit) |
 | **M1** `faro_syntax` `v0.2` lexer, AST, LL(2) parser, `opline` & lossless `faro fmt` | ✅ Done — [details](milestones/m1.md) (`M1a` ✅ → `M1b` ✅ → `M1c` ✅ + fresh-context review clear, `make ci` `90.72%`) |
-| **M2** `faro_engine` core `v0.2` rewrite, 3 catalogs, `query`/`ide`/`faro_cli` cutover & `v0.1` deletion | 🟡 In progress — [details](milestones/m2.md) (`M2a` ✅ → `M2b` `E2`/`E3`+scoped `lock` → `M2c` `query`/DDL/LSP → `M2d` 3 catalogs + CLI cutover & `v0.1` deletion; plan **GO** in [`m2-engine-v02.plan.md`](../plans/m2-engine-v02.plan.md)) |
+| **M2** `faro_engine` core `v0.2` rewrite, 3 catalogs, `query`/`ide`/`faro_cli` cutover & `v0.1` deletion | 🟡 In progress — [details](milestones/m2.md) (`M2a` ✅ → `M2b` ✅ → `M2c` `query`/DDL/LSP → `M2d` 3 catalogs + CLI cutover & `v0.1` deletion; plan **GO** in [`m2-engine-v02.plan.md`](../plans/m2-engine-v02.plan.md)) |
 | **M3** Deep `E3` SQL semantics (`transaction(db)` rollback, implicit row write-locks, isolation & version stamps) | ⬜ Planned (`M3a` Multi-step `transaction` & post-tx crash leak → `M3b` Reentrant write-locks & isolation → `M3c` Version tokens & vacuity) — create `milestones/m3.md` before starting |
 | **M4** `iam-showcase`, `faro_strict_parse.py`, `verify-gates` & sibling `faro-studio` `v0.2` sync | ⬜ Planned (`M4a` `iam-showcase` + `verify-gates` → `M4b` `../faro-studio` crates/tests/UI/specs `ci-all` sync) — create `milestones/m4.md` before starting |
 | **M5** Offline eval replay (`verify-eval`), shared grammars, Learn portal (`make docs`), Rider & `v0.2.0` | ⬜ Planned (`M5a` `verify-eval` + bench → `M5b` `editors/grammars/` + `learn/` + Rider + `0.2.0` release) — create `milestones/m5.md` before starting |
@@ -62,12 +62,18 @@ Milestone scope and "done when": [`docs/roadmap/roadmap.md`](roadmap.md).
 - [x] Implemented `crates/faro_engine/src/v02/` side-by-side (`20` modules, max `687` non-test LOC, zero `unsafe`, zero `#[allow(dead_code)]`): `catalog`, `expand` (all 11 §7.1 `std::*` constructs, `require_states` inside `PortBody.requires`, `M1` relaxation validator, user-namespace `use` guardrails), `check/e0_resolve` (Go-style qualification, `narrower_vis` nested schemas + opaque `Id<internal>`, `writable_by_components`, disjoint outcome tags, compiler-checked `per:`, flat step/block IDs, CFG/lock-across-external-IO, `relaxations` spreads/`without_relaxations`/`W_ASSUMPTION_UNWIRED`), and `check/e1_graph` (4 cycle classes, `E_CROSS_DATASTORE_FK`, inferred component writes, nested `lock(l)` rank order, `W_EXTERNAL_IO_IN_TXN`)
 - [x] Verified `crates/faro_engine/tests/v02_expand_e0_e1.rs` (`15` integration tests covering `settlement.faro`, §8.1–§8.5, Must-fail rows 1–4, scoped visibility, expression/flow field-path & call visibility, multi-hop `pub import` facades, port hygiene); passed `92.35%` line coverage on `faro_engine/src/v02/*` and `make ci` (`90.91%` workspace coverage)
 
+### `faro_engine` `v0.2` `E2` Interval/SMT & Core `E3` Explorer + Scoped `lock(...)` (`M2b` ✅)
+
+- [x] Implemented `crates/faro_engine/src/v02/check/{e2_interval, e2_smt, e3}` across `27` new modules (`47` total `v02/` modules, max `795` non-test LOC, zero `unsafe`, zero `#[allow(dead_code)]`): `e2_interval/{mod,eval,ports,flows,refine,requires,type_checks}`, `e2_smt/{mod,encode}`, `e3/{mod,vacuity}`, `e3/model/{mod,primitives,flows_sources,contracts,pred,helpers}`, and pre-split `e3/explore/{mod,actor,actor_locks,actor_outcomes,invariants,eval_pred,trace_snapshot,sources,sources_redeliver,scenarios}`; wired `check_catalog`, `check_catalog_without_digest`, `prove_catalog`, and `prove_catalog_with_solver`
+- [x] Enforced `R7`/`R8` semantics: unified `port.requires` (`E2a` data conjuncts + `bool_const` + `UNKNOWN(unsupported_requires_expr)` and `E3` callsite `E_REQUIRES_VIOLATED`, non-blocking during vacuity probes), `E_STATE_IN_DATA_ENSURES` (allowing bounded `counter` equality), nominal PK/FK tags, `TrustedContract`, RAII scoped `lock(...)` with early-`goto` release + `drop_lock_scope` vacuity mutant, default `machine` `initial`, and unconditional `UNKNOWN(m3_tx_semantics_pending)` for `FlowStepItem::Transaction`
+- [x] Verified `crates/faro_engine/tests/v02_e2_e3.rs` (`17` integration tests covering Must-fail rows 5–6, `E2a`/`E2b`/`E3` edge matrices, and in-memory `v0.2` proofs of `webhook-showcase`, `acme-platform`, and `faro-self` + Self-mutants 1–4 — all `PROVED` with `0` `W_VACUOUS_INVARIANT`); passed `92.07%` line coverage on `faro_engine/src/v02/*` and green `make ci` (`91.05%` workspace coverage, `292` tests)
+
 ## 4. Next
 
 The active milestone's remaining steps live in its progress file; this list holds only the next one or two concrete steps.
 
-- [ ] **Execute `M2b`** (`v02::check::{e2_interval, e2_smt, e3}` with pre-split `actor*`/`invariants*`, unified `port.requires` / `E_REQUIRES_VIOLATED`, RAII scoped `lock(...)`, unconditional `UNKNOWN(m3_tx_semantics_pending)`, and in-memory `v0.2` proofs of all 3 catalogs), passing `src/v02/*` ≥ 92% coverage and `make ci`.
-- [ ] **Execute `M2c`** (`v02::catalog::overlay`, `v02::query/*` with 6 query pre-splits, native SQL `UUID`/`IDENTITY`/`Fk` DDL, Studio bridge `FlowBlockGroup`/`active_blocks`, `v0.2` `guide`, and `v02::ide/*`), passing `src/v02/*` ≥ 92% coverage and `make ci`.
+- [ ] **Execute `M2c`** (`v02::catalog::overlay`, `v02::query/*` with 6 query pre-splits, native SQL `UUID`/`IDENTITY`/`Fk` DDL, Studio bridge `FlowBlockGroup`/`active_blocks`, `v0.2` `guide`, and `v02::ide/*` with pre-split `navigation`/`hover`), passing `src/v02/*` ≥ 92% coverage and `make ci`.
+- [ ] **Execute `M2d`** (migrate all 3 disk catalogs incl. `F5` `refund_flow` relaxation inheritance, promote `faro_syntax::v02` & `faro_engine::v02`, delete all `v0.1` code, cut over `faro_cli` & curated behavioral test suites, pass `make ci`, 3-catalog `prove --vacuity`, and `fresh-context-review-loop`).
 
 ## 5. Known issues and open points
 
@@ -90,6 +96,12 @@ Standard commands from `/Users/pawelr/work/faro-studio/code/faro-lang` (`make he
 - `make -C ../faro-studio ci-all` — sibling Faro Studio Rust + TypeScript/Vitest + production UI build gate (`M4b` onward)
 
 ## 7. Session log
+
+### 2026-12-05 — Shipped `M2b` (`v02` `E2` Interval/SMT & Core `E3` Explorer + Scoped `lock(...)` + 3-Catalog In-Memory Proofs) ✅
+
+- Implemented `crates/faro_engine/src/v02/check/{e2_interval, e2_smt, e3}` (`27` new modules; `47` total `v02/` modules, max `795` non-test LOC, zero `unsafe`, zero `#[allow(dead_code)]`) with pre-split `actor*`/`invariants*`/`sources*`/`type_checks`, `bool_const`, unified `port.requires` (`E_REQUIRES_VIOLATED`), `TrustedContract`, RAII scoped `lock(...)` incl. early-`goto` release, default `machine` `initial`, and unconditional `UNKNOWN(m3_tx_semantics_pending)` for `FlowStepItem::Transaction`.
+- Added `17` integration tests in `crates/faro_engine/tests/v02_e2_e3.rs` covering Must-fail rows 5–6, `E2a`/`E2b`/`E3` edge cases, and in-memory `v0.2` proofs of `webhook-showcase`, `acme-platform`, and `faro-self` (+ Self-mutants 1–4) — all `PROVED` with `0` `W_VACUOUS_INVARIANT`. Unified `port.requires` surfaced a real `v0.1` spec gap in `acme-platform`'s `refund_flow` (recorded as `F5` in `milestones/m2.md` for `M2d`).
+- Verified `92.07%` line coverage on `faro_engine/src/v02/*` and green `make ci` (`91.05%` workspace coverage, `292` tests).
 
 ### 2026-12-05 — Locked `M2` Plan (`GO`) & Shipped `M2a` (6 Neutral Shared Modules, `v02` Catalog, `std::*` Expanders, Go-Style `E0` & `E1` Graph) ✅
 
@@ -123,10 +135,10 @@ Start by reading, in this order:
 4. docs/plans/m2-engine-v02.plan.md (locked GO implementation plan for M2b–M2d)
 5. docs/lang/03-faro-v0.2-syntax-spec.md and docs/lang/prototypes/settlement.faro (locked v0.2 reference spec & prototype)
 
-State: M0, M1 (`crates/faro_syntax/src/v02/`), and M2a (`6` neutral shared modules + `crates/faro_engine/src/v02/{catalog, expand, check/{e0_resolve, e1_graph}}`) are complete on branch `v0.2` with `make ci` green (`90.91%` workspace coverage, `92.35%` on `faro_engine/src/v02/*`, `275` tests).
+State: M0, M1 (`crates/faro_syntax/src/v02/`), M2a (`6` neutral shared modules + `crates/faro_engine/src/v02/{catalog, expand, check/{e0_resolve, e1_graph}}`), and M2b (`crates/faro_engine/src/v02/check/{e2_interval, e2_smt, e3}` + in-memory `v0.2` proofs of `webhook-showcase`, `acme-platform`, and `faro-self` with `0` `W_VACUOUS_INVARIANT`) are complete on branch `v0.2` with `make ci` green (`91.05%` workspace coverage, `92.07%` on `faro_engine/src/v02/*`, `292` tests).
 
 Next task:
-- Execute `M2b` (`crates/faro_engine/src/v02/check/{e2_interval, e2_smt, e3}` with pre-split `actor*`/`invariants*`, `bool_const`, unified `port.requires` / `E_REQUIRES_VIOLATED`, `TrustedContract`, RAII scoped `lock(...)` incl. early-`goto` release, unconditional `UNKNOWN(m3_tx_semantics_pending)` for `FlowStepItem::Transaction`, and `crates/faro_engine/tests/v02_e2_e3.rs` including in-memory `v0.2` proofs of `webhook-showcase`, `acme-platform`, and `faro-self` with `0` `W_VACUOUS_INVARIANT`).
+- Execute `M2c` (`crates/faro_engine/src/v02/catalog/overlay.rs`, `crates/faro_engine/src/v02/query/*` with the 6 query pre-splits `extract_scope*`/`extract*`/`html*`/`eval*`/`core_extract*`/`repairs*`, native SQL `UUID`/`IDENTITY`/`Fk` DDL, Studio bridge `FlowBlockGroup`/`active_blocks`, `v0.2` `guide`, `crates/faro_engine/src/v02/ide/*` with pre-split `navigation`/`hover`, and `crates/faro_engine/tests/v02_query_ide.rs` covering Must-fail row 7, DDL, `what-if` scoped block ops, `propose`, `render`, and `ide`).
 
 Rules: follow all AGENTS.md invariants and locked rules R1–R10 (`<= 800` non-test LOC guardrail in `v02/`, zero `#[allow(dead_code)]`, zero `unsafe`, `>= 92%` line coverage on `faro_engine/src/v02/*`, `make ci` green); update `docs/roadmap/milestones/m2.md` and `docs/roadmap/progress.md` as slices complete; do not commit or push unless I ask.
 ```
