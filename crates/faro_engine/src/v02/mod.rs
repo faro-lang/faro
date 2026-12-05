@@ -3,6 +3,8 @@
 pub mod catalog;
 pub mod check;
 pub mod expand;
+pub mod ide;
+pub mod query;
 
 use catalog::Catalog;
 use check::{CheckReport, FullProofReport, StaticE0E1Report};

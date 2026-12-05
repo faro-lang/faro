@@ -1,6 +1,8 @@
 //! Multi-file `.faro` v0.2 catalog loader, version gate (`E_UNSUPPORTED_FARO_VERSION`), and
 //! prose/comment-insensitive SHA-256 semantic digest.
 
+pub mod overlay;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
