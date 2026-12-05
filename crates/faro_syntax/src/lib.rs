@@ -4,6 +4,7 @@
 pub mod diag;
 pub mod fmt;
 pub mod syntax;
+pub mod v02;
 
 use crate::diag::Diagnostic;
 use crate::syntax::ParseResult;

@@ -16,13 +16,13 @@ Rules:
 
 | | |
 |---|---|
-| **Updated** | 2026-12-05 (Locked `.faro` `v0.2` language & `E3` SQL specification in [`docs/lang/03-faro-v0.2-syntax-spec.md`](../lang/03-faro-v0.2-syntax-spec.md) + reference prototype [`docs/lang/prototypes/settlement.faro`](../lang/prototypes/settlement.faro), created RaviaUI-style `docs/roadmap/` + [`milestones/m1.md`](milestones/m1.md), and applied all 10 `plan-critic` audit fixes — **`M0` complete ✅**) |
-| **Branch** | `main` (`faro-lang` at `73483fb`; sibling `../faro-studio` on `main` at `1ec908c` — create a dedicated `v0.2` branch before committing `M1`–`M5` work!) |
-| **Last commit** | `73483fb` Add initial support for Faro JetBrains plugin with LSP integration and configuration settings |
-| **Uncommitted** | Untracked `v0.2` spec, prototype & roadmap files in `faro-lang`: `docs/lang/03-faro-v0.2-syntax-spec.md`, `docs/lang/prototypes/settlement.faro`, and `docs/roadmap/*`. Zero Rust or `examples/` files modified yet. |
-| **Current milestone** | **M1 — `faro_syntax` `v0.2` Lexer, AST, LL(2) Parser, Op-Lines & Lossless `faro fmt`** (`⬜` Ready to start — detailed slices `M1a`–`M1c` and locked `§0` rules `R1`–`R7` in [`milestones/m1.md`](milestones/m1.md)). |
-| **Next step** | Create branch `v0.2` (or implement locally first) and execute **`M1a` (`v0.2` Lexer, Token Set, `///` Doc Comments & Complete AST)** under `crates/faro_syntax/src/v02/` per [`milestones/m1.md`](milestones/m1.md), verifying `make ci` passes (`≥ 90%` coverage). |
-| **Tests** | Baseline `v0.1.1` (`73483fb`) 100% intact (`docs/lang/prototypes/settlement.faro` lives outside `examples/*/.faro/` so `Catalog::load` and `make ci` stay completely green across `M1` and `M2a`–`M2c`). |
+| **Updated** | 2026-12-05 (Completed **`M1` ✅** — zero-dep MIT `crates/faro_syntax/src/v02/` lexer, AST, LL(2)+Pratt parser, `opline` parser, and lossless idempotent `faro fmt`, fresh-context review clear with `13/13` fixes + regression tests, `make ci` green at `90.72%` workspace line coverage) |
+| **Branch** | `v0.2` (`faro-lang` branched from `ac5d53d`; sibling `../faro-studio` on `main`) |
+| **Last commit** | `ac5d53d` Add roadmap and progress documentation for Faro v0.2 milestones |
+| **Uncommitted** | Complete `M1` implementation on branch `v0.2`: `crates/faro_syntax/src/v02/*`, `crates/faro_syntax/src/lib.rs`, `crates/faro_syntax/tests/v02_*.rs`, and updated `docs/roadmap/{progress.md,milestones/m1.md}` (ready for user commit). |
+| **Current milestone** | **M2 — `faro_engine` Core `v0.2` Rewrite, 3 Catalogs, `query`/`ide`/`faro_cli` Cutover & `v0.1` Deletion** (`⬜` Ready to plan `milestones/m2.md` and start `M2a`). |
+| **Next step** | Create [`docs/roadmap/milestones/m2.md`](milestones/m2.md) locking `§0` module-split boundaries for the 7 near-1,000-LOC engine files, then execute **`M2a`** (`std::*` expanders, Go-style `E0` resolver, `E1` architecture/lock graph) side-by-side under `crates/faro_engine/src/v02/` with green `make ci`. |
+| **Tests** | All workspace tests passing (`259` tests total, including `17` new `v02` lexer/AST/parser/opline/fmt tests; `90.72%` workspace line coverage, `95.09%` `faro_syntax` line coverage). |
 | **Quality gate** | `make ci` at the end of every slice; `make verify-gates`, `make verify-eval`, `make docs`, `make jetbrains-plugin`, and `make -C ../faro-studio ci-all` at milestone gates (`M4`–`M5`). |
 
 ## 2. Milestones
@@ -30,7 +30,7 @@ Rules:
 | Milestone | Status |
 |---|---|
 | **M0** `v0.1` baseline & `v0.2` language specification lock | ✅ Done (`73483fb` + [`03-faro-v0.2-syntax-spec.md`](../lang/03-faro-v0.2-syntax-spec.md) + [`prototypes/settlement.faro`](../lang/prototypes/settlement.faro) + `plan-critic` roadmap audit) |
-| **M1** `faro_syntax` `v0.2` lexer, AST, LL(2) parser, `opline` & lossless `faro fmt` | ⬜ Ready — [details](milestones/m1.md) (`M1a` Lexer/AST → `M1b` LL(2)+Pratt Parser → `M1c` `opline` & `faro fmt`) |
+| **M1** `faro_syntax` `v0.2` lexer, AST, LL(2) parser, `opline` & lossless `faro fmt` | ✅ Done — [details](milestones/m1.md) (`M1a` ✅ → `M1b` ✅ → `M1c` ✅ + fresh-context review clear, `make ci` `90.72%`) |
 | **M2** `faro_engine` core `v0.2` rewrite, 3 catalogs, `query`/`ide`/`faro_cli` cutover & `v0.1` deletion | ⬜ Planned (`M2a` Expanders/`E0`/`E1` → `M2b` `E2`/`E3`+scoped `lock` → `M2c` `query`/DDL/LSP → `M2d` 3 catalogs + CLI cutover & `v0.1` deletion) — create `milestones/m2.md` before starting |
 | **M3** Deep `E3` SQL semantics (`transaction(db)` rollback, implicit row write-locks, isolation & version stamps) | ⬜ Planned (`M3a` Multi-step `transaction` & post-tx crash leak → `M3b` Reentrant write-locks & isolation → `M3c` Version tokens & vacuity) — create `milestones/m3.md` before starting |
 | **M4** `iam-showcase`, `faro_strict_parse.py`, `verify-gates` & sibling `faro-studio` `v0.2` sync | ⬜ Planned (`M4a` `iam-showcase` + `verify-gates` → `M4b` `../faro-studio` crates/tests/UI/specs `ci-all` sync) — create `milestones/m4.md` before starting |
@@ -49,12 +49,18 @@ Milestone scope and "done when": [`docs/roadmap/roadmap.md`](roadmap.md).
 - [x] Authored canonical `v0.2` settlement webhook prototype ([`docs/lang/prototypes/settlement.faro`](../lang/prototypes/settlement.faro))
 - [x] Authored & `plan-critic`-hardened unified `v0.2` & Phase-2 roadmap (`M0`–`M7`) and `M1` execution tracker ([`roadmap.md`](roadmap.md), [`milestones/m1.md`](milestones/m1.md), [`known-issues-later.md`](known-issues-later.md))
 
+### `faro_syntax` `v0.2` Front-End (`M1` ✅)
+
+- [x] Implemented zero-dependency MIT `crates/faro_syntax/src/v02/` side-by-side (`token`, `lexer`, `ast`, `ast_flow`, `expr`, `parser/{mod,decls,schemas_types,ports_machines,flows}`, `opline`, `fmt/{mod,decls,flows}` — all files `≤ 683` non-test LOC, zero `unsafe`, zero `#[allow(dead_code)]`)
+- [x] Verified zero-error parsing on `docs/lang/prototypes/settlement.faro` + all 5 §8 domain examples, exact canonical `format(settlement.faro) == settlement.faro`, strict `fmt(fmt(x)) == fmt(x)` idempotence, and all §6 op-lines
+- [x] Completed fresh-context adversarial code review (`13/13` fixes applied + regression tests + clear delta re-verification) and passed `make ci` (`90.72%` workspace line coverage)
+
 ## 4. Next
 
 The active milestone's remaining steps live in its progress file; this list holds only the next one or two concrete steps.
 
-- [ ] **Execute `M1a` (`v0.2` Lexer, Token Set, `///` Doc Comments & Complete AST in `crates/faro_syntax/src/v02/`)** ([`milestones/m1.md`](milestones/m1.md) §1–§2): implement `DocComment` (`///` with single-space `strip_prefix(' ')` vs. `//`/`////`), 41 reserved keywords + contextual keywords + `Word`, full `pub` `v0.2` AST with unescaped `description`/`RelaxationEntry.text` and exact declaration `Span`s, unit tests, and pass `make ci` (`≥ 90%` coverage).
-- [ ] **Execute `M1b` (`v0.2` Left-Factored LL(2) Parser + Pratt `FaroExpr`)** ([`milestones/m1.md`](milestones/m1.md) §1–§2): parse `docs/lang/prototypes/settlement.faro` and all 5 domain specs in `03-faro-v0.2-syntax-spec.md` (with `.logic_err`/`PatternCall`/`@Path` left-factoring and `E_UNATTACHED_DOC_COMMENT`), and pass `make ci`.
+- [ ] **Author `docs/roadmap/milestones/m2.md` & execute `M2a`** (`std::*` expanders, Go-style `E0` resolver, and `E1` architecture/lock graph side-by-side under `crates/faro_engine/src/v02/`), passing `make ci`.
+- [ ] **Execute `M2b`** (`E2` interval/SMT + unified `port.requires` + pre-split `E3` core + RAII scoped `lock`), passing `make ci`.
 
 ## 5. Known issues and open points
 
@@ -78,6 +84,12 @@ Standard commands from `/Users/pawelr/work/faro-studio/code/faro-lang` (`make he
 
 ## 7. Session log
 
+### 2026-12-05 — Shipped `M1` (`faro_syntax::v02` Lexer, AST, LL(2)+Pratt Parser, `opline` & Lossless Idempotent `faro fmt`) ✅
+
+- Created `v0.2` branch from `ac5d53d` and implemented `M1a`–`M1c` cleanly under `crates/faro_syntax/src/v02/` (`15` source modules, max `683` LOC, zero external dependencies, zero `unsafe`, zero `#[allow(dead_code)]`) with green `make ci` at every slice checkpoint.
+- Verified zero-error parsing on `docs/lang/prototypes/settlement.faro` and all 5 §8 domain examples in `03-faro-v0.2-syntax-spec.md`, byte-exact `format(settlement.faro) == settlement.faro`, strict `fmt(fmt(x)) == fmt(x)` idempotence across all §8 examples, and all §6 op-lines (`add [attrs...]`, `add transaction`/`lock_scope`, `ok.creates`/`ok.when`, parenthesized `retry`, unquoted `description`).
+- Ran fresh-context adversarial review on `crates/faro_syntax/src/v02/`, fixing all 13 findings (UTF-8 triple-quoted string scanning, unlabeled `['A', 'B'] ->` `StateSet` disambiguation, over-100-col bare `OutcomeSpec` comma preservation, idempotent indented multi-line block comments, contextual `retry:` / `in:` / `opaque::` / `distinct.` guards, lossless comments across `BaseType::Record`/`Option<{...}>`/`PortBody`/`ReturnsBlock`/`InvariantDecl`/`ConcurrencyBlock`/`CatchBlock`, top-level `///` recovery stop tokens, `parse_tokens` synthetic `Eof` hardening, inner `E_UNATTACHED_DOC_COMMENT`, and `pub use`/`pub relaxations` rejection) with regression tests and clear delta re-verification; final `make ci` green at `90.72%` workspace line coverage (`95.09%` `faro_syntax`).
+
 ### 2026-12-05 — Locked `.faro` `v0.2` Language & SQL Prover Specification + `plan-critic`-Hardened `M0`–`M7` Roadmap (`M0` ✅)
 
 - Designed and locked `.faro` `v0.2` in [`docs/lang/03-faro-v0.2-syntax-spec.md`](../lang/03-faro-v0.2-syntax-spec.md) and prototype [`docs/lang/prototypes/settlement.faro`](../lang/prototypes/settlement.faro): one role per bracket/sigil (`///` Markdown doc comments, prefix `[...]`, `@` macros only, `{...}` scopes, `(...)` params/actions), implicit `internal`, Go-style cross-file qualification, `relaxations`/`relaxed_by` + `[...local, ...]`, real-world defaults, nested `datastore.schema` with `[writable_by_components]`, physical `Uuid`/`Int` PKs + `Fk<...>` + `Pick<...>`, `struct` & `extern fn`, unified `port { requires, returns, ensures }` (retiring all 10 `on invoke` invariants, `modifies`, `cleanup_via`, `enforced_by`), `let` / `let _`, `retry` + `catch` + `if / else`, plus practitioner IAM capabilities (multi-step `transaction(db) { ... }`, RAII scoped `lock(l) { ... }`, real `read_committed` vs. `snapshot` isolation in `E3`, reentrant implicit row write-locks, and bounded version stamps).
@@ -98,10 +110,10 @@ Start by reading, in this order:
 4. docs/roadmap/milestones/m1.md (locked §0 rules R1–R7 and M1a–M1c slice breakdown)
 5. docs/lang/03-faro-v0.2-syntax-spec.md and docs/lang/prototypes/settlement.faro (locked v0.2 reference spec & prototype)
 
-State: M0 (v0.2 language & SQL semantics lock + plan-critic-audited roadmap) is complete. Branch `main` at `73483fb` with untracked v0.2 spec/roadmap files (`docs/lang/03-faro-v0.2-syntax-spec.md`, `docs/lang/prototypes/settlement.faro`, `docs/roadmap/*`). Zero Rust or `examples/` files have been modified yet, so `make ci` is 100% green.
+State: M0 and M1 (faro_syntax::v02 lexer, AST, LL(2)+Pratt parser, opline, and lossless idempotent fmt under crates/faro_syntax/src/v02/) are complete on branch `v0.2` with `make ci` green (`90.72%` workspace coverage).
 
 Next task:
-- Create/switch to a `v0.2` git branch (per progress.md §5 `docs.yml` guardrail), then execute `M1` (`faro_syntax` v0.2 rewrite under `crates/faro_syntax/src/v02/` with `pub` items so workspace `make ci` stays green with zero `dead_code` lints), starting with `M1a` (v0.2 Lexer, `///` DocComment single-space `strip_prefix(' ')` vs `//`/`////`, 41 reserved keywords + contextual keywords + `Word`, and complete v0.2 AST with unescaped `description`/`RelaxationEntry.text` and exact declaration `Span`s), followed by `M1b` (left-factored LL(2) + Pratt parser) and `M1c` (`opline` + lossless idempotent `faro fmt`).
+- Create `docs/roadmap/milestones/m2.md` (locking §0 pre-splits for the 7 near-1,000-LOC engine files and side-by-side `v02` staging rules), then execute `M2a` (`std::*` expanders, Go-style `E0` resolver, and `E1` architecture/lock graph under `crates/faro_engine/src/v02/`) with green `make ci` at every slice checkpoint.
 
 Rules: follow all AGENTS.md invariants (MIT zero-dependency `faro_syntax`, zero `#[allow(dead_code)]`, zero `unsafe`, <= 1,000 non-test LOC per file, `make ci` >= 90% line coverage at the end of every slice); update `docs/roadmap/milestones/m1.md` and `docs/roadmap/progress.md` as slices complete; do not commit or push unless I ask.
 ```
