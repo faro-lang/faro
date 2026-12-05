@@ -9,6 +9,7 @@ use faro_syntax::syntax::ast_flow::FlowDecl;
 use faro_syntax::syntax::ast_flow::TerminalTransfer;
 
 use crate::catalog::Catalog;
+use crate::check::e0_resolve::visibility_helpers::is_visible;
 use crate::check::e0_resolve::{ResolvedCatalog, SymbolKind};
 use crate::check::e3::TrustedContract;
 use crate::expand::patterns::find_named;
@@ -19,8 +20,8 @@ use super::helpers::{
 };
 use super::pred::resolve_visible_item;
 use super::{
-    Builder, CompiledFlow, CompiledSimpleTarget, CompiledTransitionKind, MachineDef, PortDef,
-    SourceDef,
+    Builder, CommitOutcome, CompiledFlow, CompiledSimpleTarget, CompiledTransitionKind,
+    IsolationLevel, MachineDef, PortDef, SourceDef,
 };
 
 /// Derives all [`TrustedContract`] pairs and catalog-level `UNKNOWN` reasons across every machine,
@@ -35,7 +36,10 @@ pub fn catalog_trusted_contracts_and_unknowns(
         catalog,
         resolved,
         active_relaxations: BTreeSet::new(),
-        datastores: BTreeMap::new(),
+        datastores: Vec::new(),
+        datastore_idx: BTreeMap::new(),
+        schemas: Vec::new(),
+        schema_idx: BTreeMap::new(),
         machines: Vec::new(),
         machine_idx: BTreeMap::new(),
         ports: Vec::new(),
@@ -486,37 +490,134 @@ pub(super) fn is_datastore_unknown_on_err(
     (true, Vec::new())
 }
 
-pub(super) fn extract_stored_in_ds_unknown(
+/// Evaluates `[isolation: repeatable_read|snapshot|serializable(relaxed_by: ...)]` on a `v0.2` datastore.
+/// Returns `(effective_isolation, required_relaxation_fqns)`.
+pub(super) fn extract_datastore_isolation(
+    resolved: &ResolvedCatalog,
+    attrs: &[AttrItem],
+    active_relaxations: &BTreeSet<String>,
+    ns: &str,
+) -> (IsolationLevel, Vec<String>) {
+    for item in attrs {
+        if let AttrItem::Named {
+            key: AttrKey::Word(k),
+            value,
+        } = item
+            && k == "isolation"
+        {
+            return match value {
+                AttrVal::Expr(Expr::Call { callee, args }) => {
+                    let level = match callee.path.segments.last().map(String::as_str) {
+                        Some("repeatable_read") => IsolationLevel::RepeatableRead,
+                        Some("snapshot") => IsolationLevel::Snapshot,
+                        Some("serializable") => IsolationLevel::Serializable,
+                        _ => return (IsolationLevel::ReadCommitted, Vec::new()),
+                    };
+                    let mut needed = Vec::new();
+                    for a in args {
+                        if let AttrItem::Named {
+                            key: AttrKey::Word(ak),
+                            value: av,
+                        } = a
+                            && ak == "relaxed_by"
+                        {
+                            needed.extend(super::helpers::extract_relaxation_paths_in_ns(
+                                resolved, ns, av,
+                            ));
+                        }
+                    }
+                    let mut needed_fqns = Vec::new();
+                    let all_active = !needed.is_empty()
+                        && needed.iter().all(|p| {
+                            resolve_visible_item(resolved, ns, p).is_some_and(|(tns, tname)| {
+                                let fqn = format!("{tns}::{tname}");
+                                needed_fqns.push(fqn.clone());
+                                is_declared_relaxation(resolved, &tns, &tname)
+                                    && active_relaxations.contains(&fqn)
+                            })
+                        });
+                    if all_active {
+                        (level, needed_fqns)
+                    } else {
+                        (IsolationLevel::ReadCommitted, needed_fqns)
+                    }
+                }
+                _ => (IsolationLevel::ReadCommitted, Vec::new()),
+            };
+        }
+    }
+    (IsolationLevel::ReadCommitted, Vec::new())
+}
+
+/// Resolves a machine's backing `(datastore_idx, schema_idx, unknown_on_err, known_rb_ds, rb_rels)`
+/// from `stored_in: db.schema.col`, falling back to `per: db.schema.col` (`R6`).
+pub(super) fn extract_machine_ds_schema(
     b: &Builder<'_>,
     ns: &str,
     attrs: &[AttrItem],
     unsupported: &mut Option<&'static str>,
-) -> (bool, Option<String>, Vec<String>) {
-    let Some(fp) = find_attr_fp(attrs, "stored_in") else {
-        return (false, None, Vec::new());
-    };
-    if fp.fields.len() < 2 {
-        unsupported.get_or_insert("unresolved_schema");
-        return (true, None, Vec::new());
-    }
-    let schema_fp = FieldPath {
-        path: fp.path,
-        fields: vec![fp.fields[0].clone()],
-    };
-    let Some(sum) = b.resolved.resolve_schema(ns, &schema_fp) else {
-        unsupported.get_or_insert("unresolved_schema");
-        return (true, None, Vec::new());
-    };
-    if let Some((unknown, rb_rels)) = b.datastores.get(&sum.datastore_fqn) {
-        (
-            *unknown,
-            (!*unknown).then_some(sum.datastore_fqn.clone()),
-            rb_rels.clone(),
-        )
-    } else {
+) -> (
+    Option<usize>,
+    Option<usize>,
+    bool,
+    Option<String>,
+    Vec<String>,
+) {
+    if let Some(fp) = find_attr_fp(attrs, "stored_in") {
+        if fp.fields.len() < 2 {
+            unsupported.get_or_insert("unresolved_schema");
+            return (None, None, true, None, Vec::new());
+        }
+        let schema_fp = FieldPath {
+            path: fp.path,
+            fields: vec![fp.fields[0].clone()],
+        };
+        let Some(sum) = b
+            .resolved
+            .resolve_schema(ns, &schema_fp)
+            .filter(|s| is_visible(&s.effective_vis, &s.ns, ns))
+        else {
+            unsupported.get_or_insert("unresolved_schema");
+            return (None, None, true, None, Vec::new());
+        };
+        let schema_fqn = format!("{}.{}", sum.datastore_fqn, sum.name);
+        let s_idx = b.schema_idx.get(&schema_fqn).copied();
+        if let Some(&ds_idx) = b.datastore_idx.get(&sum.datastore_fqn) {
+            let ds = &b.datastores[ds_idx];
+            let unknown = ds.commit_outcome == CommitOutcome::UnknownOnErr;
+            return (
+                Some(ds_idx),
+                s_idx,
+                unknown,
+                (!unknown).then_some(ds.fqn.clone()),
+                ds.rollback_relaxations.clone(),
+            );
+        }
         unsupported.get_or_insert("unresolved_datastore");
-        (true, None, Vec::new())
+        return (None, s_idx, true, None, Vec::new());
     }
+
+    // Fallback: `per: db.schema.col` (used by counter-only machines like `SettlementWriteLifecycle`).
+    if let Some(fp) = find_attr_fp(attrs, "per")
+        && fp.fields.len() >= 2
+    {
+        let schema_fp = FieldPath {
+            path: fp.path,
+            fields: vec![fp.fields[0].clone()],
+        };
+        if let Some(sum) = b
+            .resolved
+            .resolve_schema(ns, &schema_fp)
+            .filter(|s| is_visible(&s.effective_vis, &s.ns, ns))
+        {
+            let schema_fqn = format!("{}.{}", sum.datastore_fqn, sum.name);
+            let s_idx = b.schema_idx.get(&schema_fqn).copied();
+            let ds_idx = b.datastore_idx.get(&sum.datastore_fqn).copied();
+            return (ds_idx, s_idx, false, None, Vec::new());
+        }
+    }
+
+    (None, None, false, None, Vec::new())
 }
 
 impl Builder<'_> {

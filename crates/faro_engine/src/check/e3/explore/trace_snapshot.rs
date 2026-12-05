@@ -96,6 +96,16 @@ pub(super) fn build_trace_snapshot(
                 .push(lock_def.fqn.clone());
         }
     }
+    for (s_idx, slot) in state.implicit_row_locks.iter().enumerate() {
+        if let Some(owner) = *slot
+            && let Some(schema_ref) = model.schemas.get(s_idx)
+        {
+            held_locks
+                .entry(usize::from(owner))
+                .or_default()
+                .push(format!("row_lock:{}", schema_ref.fqn));
+        }
+    }
     for list in held_locks.values_mut() {
         list.sort();
         list.dedup();

@@ -75,7 +75,7 @@ pub struct ScenarioCollection {
     pub scenarios: Vec<FlowScenario>,
     /// `true` when BFS reached `options.max_states` before exhaustion.
     pub hit_state_cap: bool,
-    /// Non-`None` when `model` has an unsupported construct (e.g. `m3_tx_semantics_pending`).
+    /// Non-`None` when `model` has an unsupported construct (e.g. `nested_transaction_unsupported`).
     pub unsupported_reason: Option<String>,
     /// `true` when any violation was detected during scenario collection.
     pub had_violation: bool,

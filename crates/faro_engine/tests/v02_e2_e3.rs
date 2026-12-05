@@ -295,7 +295,8 @@ flow bypass_flow for api.bypass {
 
 #[test]
 fn must_fail_row6_transaction_emits_unknown_and_early_goto_releases_lock_scope() {
-    // 6a. `transaction(db) { ... }` emits unconditional UNKNOWN(m3_tx_semantics_pending).
+    // 6a. `transaction(db) { ... }` proves cleanly in M3a, while nested transactions emit
+    //     honest `UNKNOWN(nested_transaction_unsupported)` propagated to `collect_flow_scenarios`.
     let tx_src = r#"faro 0.2
 namespace App::Txpending
 
@@ -338,28 +339,37 @@ flow rotate_password_flow for auth_api.rotate_password {
     let proof_tx = prove_catalog_with_solver(&cat_tx, proof_opts(true), &mut null_solver);
     assert!(
         proof_tx.is_ok(),
-        "UNKNOWN should be a warning, not an error: {:?}",
-        proof_tx.diagnostics
-    );
-    assert!(
-        diag_codes(&proof_tx.diagnostics).contains("W_UNKNOWN_VERDICT"),
-        "expected W_UNKNOWN_VERDICT for transaction block, got: {:?}",
+        "unexpected errors: {:?}",
         proof_tx.diagnostics
     );
     let v = &proof_tx.e3.flow_verdicts["App::Txpending::rotate_password_flow"];
-    assert_eq!(
-        v.status,
-        VerdictStatus::Unknown("m3_tx_semantics_pending".to_owned())
+    assert_eq!(v.status, VerdictStatus::Proved);
+
+    // Nested transaction emits honest UNKNOWN(nested_transaction_unsupported) & propagates to scenarios.
+    let nested_tx_src = tx_src.replace(
+        "tx: transaction(auth_db) {\n      s1: user_repo.update_pwd(uid: input.uid)\n    }",
+        "tx: transaction(auth_db) {\n      tx_inner: transaction(auth_db) {\n        s1: user_repo.update_pwd(uid: input.uid)\n      }\n    }",
     );
-    // Scenarios collection must also faithfully propagate unsupported_reason.
+    let cat_nested = Catalog::from_sources("tx_nested", &[("app/txpending.faro", &nested_tx_src)]);
+    let proof_nested = prove_catalog_with_solver(&cat_nested, proof_opts(false), &mut null_solver);
+    assert!(proof_nested.is_ok(), "{:?}", proof_nested.diagnostics);
+    assert!(
+        diag_codes(&proof_nested.diagnostics).contains("W_UNKNOWN_VERDICT"),
+        "expected W_UNKNOWN_VERDICT for nested transaction, got: {:?}",
+        proof_nested.diagnostics
+    );
+    assert_eq!(
+        proof_nested.e3.flow_verdicts["App::Txpending::rotate_password_flow"].status,
+        VerdictStatus::Unknown("nested_transaction_unsupported".to_owned())
+    );
     let models = compile_catalog_models(
-        &proof_tx.expanded.catalog,
-        &check_static_e0_e1(&cat_tx).resolved,
+        &proof_nested.expanded.catalog,
+        &check_static_e0_e1(&cat_nested).resolved,
     );
     let sc = collect_flow_scenarios(&models[0], proof_opts(false));
     assert_eq!(
         sc.unsupported_reason.as_deref(),
-        Some("m3_tx_semantics_pending")
+        Some("nested_transaction_unsupported")
     );
 
     // 6b. Early-exit `goto` jumping out of `lock(cache_lock) { ... }` releases `cache_lock`
@@ -3115,9 +3125,10 @@ component dedup_ledger {
     t_dup_done: ['Committed', 'Poisoned'] -> self on claimEvent.logic_err('AlreadyProcessed')
     t_dup_active: 'Claimed' -> self on claimEvent.logic_err('ConcurrentDeliveryActive')
     t_claim: 'Unseen' -> 'Claimed' on claimEvent
-    t_commit: ['Unseen', 'Claimed'] -> 'Committed' on markCommitted
+    t_commit: ['Unseen', 'Claimed', 'Committed', 'Poisoned'] -> 'Committed' on markCommitted
     t_release: ['Unseen', 'Claimed', 'Committed', 'Poisoned'] -> 'Unseen' on releaseClaim
     t_poison: ['Unseen', 'Claimed', 'Poisoned'] -> 'Poisoned' on markPoisoned
+    t_poison_committed: 'Committed' -> self on markPoisoned
   }
 
   @tx_rw(warehouse_db.dedup_claims, lock: event_dedup_lock, env_err: 'WarehouseUnavailable')

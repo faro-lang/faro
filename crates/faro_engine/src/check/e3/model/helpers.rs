@@ -150,6 +150,7 @@ pub(super) fn collect_pred_machines(pred: &SigmaPred, out: &mut BTreeSet<usize>)
         SigmaPred::MachineStateEq { machine_idx, .. }
         | SigmaPred::MachineStateIn { machine_idx, .. }
         | SigmaPred::CounterCmp { machine_idx, .. }
+        | SigmaPred::CounterParamCmp { machine_idx, .. }
         | SigmaPred::CounterInRange { machine_idx, .. } => {
             out.insert(*machine_idx);
         }
@@ -174,11 +175,6 @@ pub(super) fn detect_flow_unsupported_reason(
     has_unresolved_port: bool,
     extra_unsupported: Option<&'static str>,
 ) -> Option<String> {
-    if let Some(r) = extra_unsupported
-        && r == "m3_tx_semantics_pending"
-    {
-        return Some(r.to_owned());
-    }
     if let Some(r) = actor_cap_reason {
         return Some(r.to_owned());
     }
@@ -256,6 +252,9 @@ pub(super) fn detect_flow_unsupported_reason(
                 collect_pred_machines(g, &mut used_machines);
             }
         }
+        for &(_, m_idx, _) in &port.ensures_counter_captures {
+            used_machines.insert(m_idx);
+        }
         if port_has_obligation_cap_overflow(port) {
             return Some("obligation_cap".to_owned());
         }
@@ -326,7 +325,9 @@ pub(super) fn port_has_obligation_cap_overflow(port: &PortDef) -> bool {
 
 pub(super) fn pred_uses_counter(pred: &SigmaPred) -> bool {
     match pred {
-        SigmaPred::CounterCmp { .. } | SigmaPred::CounterInRange { .. } => true,
+        SigmaPred::CounterCmp { .. }
+        | SigmaPred::CounterParamCmp { .. }
+        | SigmaPred::CounterInRange { .. } => true,
         SigmaPred::Not(p) => pred_uses_counter(p),
         SigmaPred::And(a, b) | SigmaPred::Or(a, b) | SigmaPred::Implies(a, b) => {
             pred_uses_counter(a) || pred_uses_counter(b)

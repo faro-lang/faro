@@ -16,13 +16,13 @@ Rules:
 
 | | |
 |---|---|
-| **Updated** | 2026-12-05 (Completed **`M2d` & `M2` ✅** — migrated all 3 disk catalogs [`webhook-showcase`, `acme-platform`, `faro-self`, `16` `.faro` files, `0` fmt diffs], promoted `faro_syntax::v02` & `faro_engine::v02` to root [`LANGUAGE_VERSION = "0.2"`], deleted all `v0.1` syntax/fmt/engine code, cut over `faro_cli`/benches/all 9 curated behavioral test suites, cleared 2-round dual-lens `fresh-context-review-loop` [`Critical: 0, High: 0`], and verified `make ci` at `92.00%` line coverage across `198` tests [`176` source files, max `825` non-test LOC] + `faro prove --vacuity` `PROVED` on all 3 catalogs [`19/19` vacuity mutants, `smt=z3`, `0` errors, `0` warnings]) |
+| **Updated** | 2026-12-05 (Completed **`M3` (`M3a`–`M3c`) ✅** — implemented Deep `E3` SQL Semantics: multi-step `transaction(db)` staged writes/ordered obligations with atomic rollback & commit-boundary `unknown_on_err`, post-tx crash `E_OBLIGATION_LEAK`, reentrant implicit row write-locks + `canonicalize` guard + `row_lock:` deadlock diagnostics, `read_committed`/`repeatable_read`/`snapshot`/`serializable` isolation with `E0`/`E3` `'SerializationConflict'` + `isolation` sensitivity lifting, dynamic reachable-state `E_PORT_NON_TOTAL` on `writes` ports, bounded version-stamp registers (`ensures` capture + `CounterParamCmp` + CFG dominance + budget `UNKNOWN`s), and SQL vacuity mutants (`drop_tx_scope`, `relax_isolation`, `drop_version_check`); cleared 2-round dual-lens `fresh-context-review-loop` [`Critical: 0, High: 0`], `make ci` green at `91.76%` line coverage across `210` tests [`181` source files, max `819` non-test LOC], and 3-catalog `faro prove --vacuity` `19/19` [`0` errors, `0` warnings]) |
 | **Branch** | `v0.2` (`faro-lang` branched from `ac5d53d`; sibling `../faro-studio` on `main`) |
 | **Last commit** | `7f990e7` (`M2c` checkpoint on `v0.2`) |
-| **Uncommitted** | Completed **`M2d`** atomic cutover, Round 1 & Round 2 review fixes + regression tests, and roadmap updates ready on branch `v0.2` (verified with `make ci` and 3-catalog `faro prove --vacuity`). |
-| **Current milestone** | **M2** ✅ Done ([`milestones/m2.md`](milestones/m2.md)); next milestone: **M3 — Deep `E3` SQL Semantics** (`M3a` Multi-step `transaction(db)` rollback & post-tx crash leak → `M3b` Reentrant row write-locks, `read_committed` vs. `snapshot` isolation & `E_PORT_NON_TOTAL` → `M3c` Version tokens & vacuity). |
-| **Next step** | Create `docs/roadmap/milestones/m3.md`, lock the **`M3`** plan (via `plan-critique-loop` against [`03-faro-v0.2-syntax-spec.md`](../lang/03-faro-v0.2-syntax-spec.md) §5 + [`roadmap.md`](roadmap.md) §M3), and implement **`M3a`** (multi-step `transaction(db)` rollback, commit-boundary `unknown_on_err`, and post-tx crash `scope: flow` obligation leak). |
-| **Tests** | All workspace tests passing (`198` tests across `faro_syntax`, `faro_engine`, and `faro_cli`, including `12` `M2d` review regression tests + `3` LSP stdio tests; `92.00%` workspace line coverage, `176` source files, max `825` non-test LOC). |
+| **Uncommitted** | Completed **`M2d` + `M3` (`M3a`–`M3c`)** implementation, Round 1 & Round 2 review fixes + regression tests, and roadmap updates ready on branch `v0.2` (verified with `make ci` and 3-catalog `faro prove --vacuity`). |
+| **Current milestone** | **M3** ✅ Done ([`milestones/m3.md`](milestones/m3.md)); next milestone: **M4 — `iam-showcase`, `faro_strict_parse.py`, `verify-gates` & Sibling `faro-studio` `v0.2` Sync** (`M4a` → `M4b`). |
+| **Next step** | Create `docs/roadmap/milestones/m4.md`, lock the **`M4`** plan (`M4a` `examples/iam-showcase` + `tools/faro_ref/faro_strict_parse.py` + `tools/ci/verify_gates.py` + delete `docs/lang/prototypes/settlement.faro` → `M4b` sibling `../faro-studio` `v0.2` crates/tests/UI/Trial-1 specs `ci-all` sync), and execute `M4a`. |
+| **Tests** | All workspace tests passing (`210` tests across `faro_syntax`, `faro_engine`, and `faro_cli`, including `12` `M3` SQL & review regression tests; `91.76%` workspace line coverage, `181` source files, max `819` non-test LOC). |
 | **Quality gate** | `make ci` at the end of every slice; `make verify-gates`, `make verify-eval`, `make docs`, `make jetbrains-plugin`, and `make -C ../faro-studio ci-all` at milestone gates (`M4`–`M5`). |
 
 ## 2. Milestones
@@ -32,7 +32,7 @@ Rules:
 | **M0** `v0.1` baseline & `v0.2` language specification lock | ✅ Done (`73483fb` + [`03-faro-v0.2-syntax-spec.md`](../lang/03-faro-v0.2-syntax-spec.md) + [`prototypes/settlement.faro`](../lang/prototypes/settlement.faro) + `plan-critic` roadmap audit) |
 | **M1** `faro_syntax` `v0.2` lexer, AST, LL(2) parser, `opline` & lossless `faro fmt` | ✅ Done — [details](milestones/m1.md) (`M1a` ✅ → `M1b` ✅ → `M1c` ✅ + fresh-context review clear, `make ci` `90.72%`) |
 | **M2** `faro_engine` core `v0.2` rewrite, 3 catalogs, `query`/`ide`/`faro_cli` cutover & `v0.1` deletion | ✅ Done — [details](milestones/m2.md) (`M2a` ✅ → `M2b` ✅ → `M2c` ✅ → `M2d` ✅ + 2-round dual-lens review clear, `make ci` `92.00%`, 3-catalog `prove --vacuity` `19/19`) |
-| **M3** Deep `E3` SQL semantics (`transaction(db)` rollback, implicit row write-locks, isolation & version stamps) | ⬜ Planned (`M3a` Multi-step `transaction` & post-tx crash leak → `M3b` Reentrant write-locks & isolation → `M3c` Version tokens & vacuity) — create `milestones/m3.md` before starting |
+| **M3** Deep `E3` SQL semantics (`transaction(db)` rollback, implicit row write-locks, isolation & version stamps) | ✅ Done — [details](milestones/m3.md) (`M3a` ✅ → `M3b` ✅ → `M3c` ✅ + 2-round dual-lens review clear, `make ci` `91.76%`, 3-catalog `prove --vacuity` `19/19`) |
 | **M4** `iam-showcase`, `faro_strict_parse.py`, `verify-gates` & sibling `faro-studio` `v0.2` sync | ⬜ Planned (`M4a` `iam-showcase` + `verify-gates` → `M4b` `../faro-studio` crates/tests/UI/specs `ci-all` sync) — create `milestones/m4.md` before starting |
 | **M5** Offline eval replay (`verify-eval`), shared grammars, Learn portal (`make docs`), Rider & `v0.2.0` | ⬜ Planned (`M5a` `verify-eval` + bench → `M5b` `editors/grammars/` + `learn/` + Rider + `0.2.0` release) — create `milestones/m5.md` before starting |
 | **M6** Post-`v0.2` `faro diff`, counterexample-driven `scenarios` & `what-if --save-proposal` | ⬜ Outline only — needs `milestones/m6.md` before starting |
@@ -80,12 +80,18 @@ Milestone scope and "done when": [`docs/roadmap/roadmap.md`](roadmap.md).
 - [x] Promoted `faro_syntax::v02` and `faro_engine::v02` to crate roots (`LANGUAGE_VERSION = "0.2"`), deleted all `v0.1` syntax/fmt/engine code (`on_invoke*.rs`, etc.), and cut over `crates/faro_cli`, `crates/faro_engine/benches/latency.rs`, `crates/faro_syntax/tests/`, and all 9 curated behavioral `crates/faro_engine/tests/*.rs` suites
 - [x] Completed 2-round dual-lens fresh-context code review (Gemini 4 Neon (High) + Gemini 4 Carbon (High)) with all findings fixed, `12` engine + `1` CLI/LSP regression tests added (`m2d_review_regressions.rs`, `lsp_stdio.rs`), delta verification clear (`Critical: 0, High: 0, Medium: 0, Low: 0`), and final `make ci` green at `92.00%` line coverage across `198` tests (`176` source files, max `825` non-test LOC, zero `#[allow(dead_code)]`, zero `unsafe`)
 
+### Deep `E3` SQL Semantics (`M3` ✅)
+
+- [x] Pre-split near-ceiling `E3` modules (`primitives.rs` → `primitives.rs` + `primitives_ports.rs`, `flows_sources.rs` → `flows.rs` + `sources.rs`, `actor_tx.rs` + `actor_tx_iso.rs`, `actor_outcomes.rs` + `actor_outcomes_env.rs` — `181` total source files, max `819` non-test LOC, zero `unsafe`, zero `#[allow(dead_code)]`)
+- [x] Implemented `M3a`–`M3c` per locked Path A (`R1`–`R9` in [`docs/plans/m3-sql-e3.plan.md`](../plans/m3-sql-e3.plan.md)): multi-step `transaction(db)` staged machine/counter/ordered-obligation buffering with atomic rollback, separate `tx_attempt`, commit-boundary `unknown_on_err`, post-tx crash `E_OBLIGATION_LEAK`, reentrant implicit row write-locks (`row_lock:<schema_fqn>`) + `canonicalize` guard, `read_committed`/`repeatable_read`/`snapshot`/`serializable` isolation with `E0`/`E3` `'SerializationConflict'` + `isolation` sensitivity lifting, dynamic reachable-state `E_PORT_NON_TOTAL` on `writes` ports (surfacing and fixing 2 missing transitions in `acme-platform`'s `DedupLifecycle`), CFG-dominated bounded version-stamp registers (`ensures` capture + `CounterParamCmp` + budget `UNKNOWN`s), and SQL vacuity mutants (`drop_tx_scope`, `relax_isolation`, `drop_version_check`)
+- [x] Verified `12` new `M3` SQL & review regression tests (`crates/faro_engine/tests/m3_sql_e3.rs`, `0.03s` warm), cleared 2-round dual-lens `fresh-context-review-loop` (`Critical: 0, High: 0`), and passed final `make ci` (`91.76%` workspace coverage, `210` tests, `0` Clippy warnings) + 3-catalog `faro prove --vacuity` (`19/19`, `smt=z3`, `0` warnings)
+
 ## 4. Next
 
 The active milestone's remaining steps live in its progress file; this list holds only the next one or two concrete steps.
 
-- [ ] **Plan & start `M3`** (create `docs/roadmap/milestones/m3.md`, lock the `M3` implementation plan, and execute `M3a`–`M3c`: deep `E3` SQL semantics — multi-step `transaction(db)` rollback & post-tx crash obligation leak, reentrant implicit row write-locks, `read_committed` vs. `snapshot` isolation + `E_PORT_NON_TOTAL`, and bounded version stamps + vacuity).
-- [ ] **Follow with `M4`** (`iam-showcase` multi-step transactional catalog, `faro_strict_parse.py`, `make verify-gates`, and sibling `../faro-studio` `v0.2` `ci-all` sync).
+- [ ] **Plan & start `M4`** (create `docs/roadmap/milestones/m4.md`, lock `M4a`–`M4b` plan: `examples/iam-showcase` multi-step transactional catalog, `tools/faro_ref/faro_strict_parse.py` v0.2 grammar update, `tools/ci/verify_gates.py` + `make verify-gates` green across all 4 catalogs, delete `docs/lang/prototypes/settlement.faro`, and sync sibling `../faro-studio` `v0.2` crates/tests/UI/Trial-1 specs with `make -C ../faro-studio ci-all` green).
+- [ ] **Follow with `M5`** (offline eval replay `make verify-eval`, shared TextMate grammars `editors/grammars/`, Starlight `learn/` `make docs`, JetBrains Rider plugin, and `v0.2.0` release).
 
 ## 5. Known issues and open points
 
@@ -108,6 +114,12 @@ Standard commands from `/Users/pawelr/work/faro-studio/code/faro-lang` (`make he
 - `make -C ../faro-studio ci-all` — sibling Faro Studio Rust + TypeScript/Vitest + production UI build gate (`M4b` onward)
 
 ## 7. Session log
+
+### 2026-12-05 — Shipped `M3` (`M3a`–`M3c` Deep `E3` SQL Semantics & Dual-Lens Review) ✅
+
+- Locked Path A (`R1`–`R9`) via `/plan-critique-loop` ([`docs/plans/m3-sql-e3.plan.md`](../plans/m3-sql-e3.plan.md), [`m3-sql-e3.review.md`](../plans/m3-sql-e3.review.md), [`docs/roadmap/milestones/m3.md`](milestones/m3.md)) and pre-split near-ceiling `E3` modules (`primitives.rs` + `primitives_ports.rs`, `flows.rs` + `sources.rs`, `actor_tx.rs` + `actor_tx_iso.rs`, `actor_outcomes.rs` + `actor_outcomes_env.rs`).
+- Implemented full Deep `E3` SQL Semantics across `M3a`–`M3c`: staged multi-step `transaction(db)` writes + ordered `(set, clear)` obligation buffering with atomic rollback, separate `tx_attempt`, happy-path commit-boundary `unknown_on_err`, post-tx crash `E_OBLIGATION_LEAK`, actor-reentrant implicit row write-locks (`row_lock:<schema_fqn>`) acquired before crash edges + `canonicalize` guard, `read_committed`/`repeatable_read`/`snapshot`/`serializable` isolation with `TxReadSnapshot` + FCW/SSI `'SerializationConflict'` + `E0` mandatory conflict handling + `isolation` sensitivity lifting (`lift.rs`, `sites.rs`), dynamic reachable-state `E_PORT_NON_TOTAL` on `writes` ports (catching & fixing 2 genuine missing transitions in `acme-platform`'s `DedupLifecycle` plus an early-stop BFS truncation guard on `check_inescapable_env_quiescence`), CFG-dominated bounded version-stamp registers (`ensures` capture + `CounterParamCmp` + `version_register_budget`/`unbound_version_param` `UNKNOWN`s), and SQL vacuity mutants (`drop_tx_scope`, `relax_isolation`, `drop_version_check`, `skip_step` `entry_step_idx` update).
+- Completed 2-round dual-lens `fresh-context-review-loop` (`gemini-4-neon-high` + `gemini-4-carbon-high`), fixing all Round 1 (6 High, 6 Medium, 4 Low) and Round 2 (2 High, 4 Medium, 1 Low) findings with regression tests until both reviewers cleared (`Critical: 0, High: 0`); verified final `make ci` at **`91.76%`** workspace line coverage (`210` tests, `0` warnings, `181` source files, max `819` non-test LOC), `faro fmt --check` (`16` files, `0` changed), and 3-catalog `faro prove --vacuity` (`19/19` vacuity, `smt=z3`, `0` errors, `0` warnings).
 
 ### 2026-12-05 — Shipped `M2d` & Completed `M2` (Atomic `v0.2` Cutover, 3 Disk Catalogs, `faro_cli`, `v0.1` Deletion & Dual-Lens Review) ✅
 
@@ -133,12 +145,6 @@ Standard commands from `/Users/pawelr/work/faro-studio/code/faro-lang` (`make he
 - Extracted 6 AST-independent neutral modules (`catalog/{manifest,discover_core}.rs`, `check/{graph_cycles,interval,smt_solver}.rs`, `query/render_shared/{mod,layout,html_assets}.rs`) shared between `v0.1` and `v02`, and fixed `03-faro-v0.2-syntax-spec.md` §3.4 & §8.4 (`pub datastore commerce_db` + breaking the mutual FK cycle via `Id<commerce_db.orders>`).
 - Implemented `crates/faro_engine/src/v02/` (`20` modules, max `687` non-test LOC, zero `unsafe`, zero `#[allow(dead_code)]`) covering `catalog`, `expand`, `check/e0_resolve`, and `check/e1_graph` plus `15` integration tests in `crates/faro_engine/tests/v02_expand_e0_e1.rs`. Passed `92.35%` line coverage on `faro_engine/src/v02/*` and green `make ci` (`90.91%` workspace coverage, `275` tests).
 
-### 2026-12-05 — Shipped `M1` (`faro_syntax::v02` Lexer, AST, LL(2)+Pratt Parser, `opline` & Lossless Idempotent `faro fmt`) ✅
-
-- Created `v0.2` branch from `ac5d53d` and implemented `M1a`–`M1c` cleanly under `crates/faro_syntax/src/v02/` (`15` source modules, max `683` LOC, zero external dependencies, zero `unsafe`, zero `#[allow(dead_code)]`) with green `make ci` at every slice checkpoint.
-- Verified zero-error parsing on `docs/lang/prototypes/settlement.faro` and all 5 §8 domain examples in `03-faro-v0.2-syntax-spec.md`, byte-exact `format(settlement.faro) == settlement.faro`, strict `fmt(fmt(x)) == fmt(x)` idempotence across all §8 examples, and all §6 op-lines (`add [attrs...]`, `add transaction`/`lock_scope`, `ok.creates`/`ok.when`, parenthesized `retry`, unquoted `description`).
-- Ran fresh-context adversarial review on `crates/faro_syntax/src/v02/`, fixing all 13 findings (UTF-8 triple-quoted string scanning, unlabeled `['A', 'B'] ->` `StateSet` disambiguation, over-100-col bare `OutcomeSpec` comma preservation, idempotent indented multi-line block comments, contextual `retry:` / `in:` / `opaque::` / `distinct.` guards, lossless comments across `BaseType::Record`/`Option<{...}>`/`PortBody`/`ReturnsBlock`/`InvariantDecl`/`ConcurrencyBlock`/`CatchBlock`, top-level `///` recovery stop tokens, `parse_tokens` synthetic `Eof` hardening, inner `E_UNATTACHED_DOC_COMMENT`, and `pub use`/`pub relaxations` rejection) with regression tests and clear delta re-verification; final `make ci` green at `90.72%` workspace line coverage (`95.09%` `faro_syntax`).
-
 ## 8. Prompt for the next session
 
 Copy everything inside the block into a new chat in this repository.
@@ -147,21 +153,19 @@ Copy everything inside the block into a new chat in this repository.
 You are continuing the Faro v0.2 rewrite in `/Users/pawelr/work/faro-studio/code/faro-lang` (with sibling `/Users/pawelr/work/faro-studio/code/faro-studio`).
 
 Start by reading, in this order:
-1. AGENTS.md (3-crate MIT/BSL boundary, zero unsafe, zero #[allow(dead_code)], <= 1,000 non-test LOC, BTreeMap determinism, >= 90% coverage)
+1. AGENTS.md (in both `faro-lang` and `../faro-studio`: 3-crate MIT/BSL boundary, engine-vs-Studio split, zero unsafe, zero #[allow(dead_code)], <= 1,000 non-test LOC, BTreeMap determinism, >= 90% coverage)
 2. docs/roadmap/progress.md (live snapshot, next step, known issues)
-3. docs/roadmap/roadmap.md (§M3 Deep E3 SQL semantics scope and done-when)
-4. docs/lang/03-faro-v0.2-syntax-spec.md (§5 Deep E3 SQL Semantics & §8.1–§8.5 examples)
-5. docs/roadmap/milestones/m2.md (locked R7/R8 deferrals into M3a/M3b, incl. `UNKNOWN(m3_tx_semantics_pending)` and `E_PORT_NON_TOTAL`)
+3. docs/roadmap/roadmap.md (§M4 `iam-showcase`, `faro_strict_parse.py`, `verify-gates` & sibling `faro-studio` sync scope and done-when)
+4. docs/lang/03-faro-v0.2-syntax-spec.md (§8.5 IAM Password Rotation & §6/§7 EBNF grammar)
+5. docs/roadmap/milestones/m3.md (completed M3 SQL semantics & vacuity gates)
 
-State: M0, M1 (`faro_syntax` v0.2), and M2 (`M2a`–`M2d` — full `faro_engine` + `faro_cli` v0.2 cutover, all `v0.1` code deleted, all 3 disk catalogs `examples/{webhook-showcase, acme-platform, faro-self}` migrated and `PROVED` with `19/19` vacuity mutants and `0` warnings, 2-round dual-lens `fresh-context-review-loop` clear) are complete on branch `v0.2` with `make ci` green (`92.00%` workspace line coverage across `198` tests, `176` source files, max `825` non-test LOC).
+State: M0, M1 (`faro_syntax` v0.2), M2 (`M2a`–`M2d` full `v0.2` cutover + `v0.1` deletion), and M3 (`M3a`–`M3c` Deep `E3` SQL Semantics — multi-step `transaction(db)` rollback, commit-boundary `unknown_on_err`, post-tx crash `E_OBLIGATION_LEAK`, reentrant implicit row write-locks, `read_committed`/`repeatable_read`/`snapshot`/`serializable` isolation + `E0`/`E3` `'SerializationConflict'` + `isolation` sensitivity, dynamic `E_PORT_NON_TOTAL`, bounded version stamps, SQL vacuity mutants `drop_tx_scope`/`relax_isolation`/`drop_version_check`, 2-round dual-lens `fresh-context-review-loop` clear) are complete on branch `v0.2` with `make ci` green (`91.76%` workspace line coverage across `210` tests, `181` source files, max `819` non-test LOC) and all 3 disk catalogs (`webhook-showcase`, `acme-platform`, `faro-self`) `PROVED` (`19/19` vacuity, `0` warnings).
 
 Next task:
-- Plan and execute **`M3` (Deep `E3` SQL Semantics)**:
-  1. Create `docs/roadmap/milestones/m3.md` and run `/plan-critique-loop` to lock the `M3a`–`M3c` implementation plan (`docs/plans/m3-sql-e3.plan.md`):
-     - `M3a`: Multi-step `transaction(db) { ... }` semantics in `E3` (buffered staged machine/counter writes with atomic rollback on error/crash, commit-boundary `unknown_on_err` unless relaxed, post-tx crash `scope: flow` obligation leak, replacing `UNKNOWN(m3_tx_semantics_pending)`).
-     - `M3b`: Reentrant implicit row write-locks per `(datastore, schema, key)`, `read_committed` vs. `snapshot` isolation (`'SerializationConflict'` on read-before-write / write-skew), and `E_PORT_NON_TOTAL` alongside guarded SQL writes (carrying `F3` from `m2.md`).
-     - `M3c`: Bounded version stamps / optimistic concurrency checks and SQL-specific vacuity mutants (`drop_tx_scope`, `relax_isolation`, `drop_version_check`).
-  2. Implement `M3a` first (or through `M3c` per locked plan), keeping all non-test files `<= 1,000` LOC (pre-splitting any file approaching `800` LOC, watching `check/e3/model/primitives.rs` at `825` LOC).
+- Plan and execute **`M4` (`iam-showcase`, `faro_strict_parse.py`, `verify-gates` & Sibling `faro-studio` `v0.2` Sync)**:
+  1. Create `docs/roadmap/milestones/m4.md` and lock the `M4a`–`M4b` plan:
+     - `M4a` (`faro-lang`): Add disk catalog `examples/iam-showcase/` (§8.5 multi-step transactional password rotation + outbox + version stamp, `PROVED` with `faro prove --vacuity` and `0` warnings), update `tools/faro_ref/faro_strict_parse.py` to the locked `v0.2` EBNF, update `tools/ci/verify_gates.py` so `make verify-gates` passes cleanly across all 4 disk catalogs (`webhook-showcase`, `acme-platform`, `faro-self`, `iam-showcase`), and delete `docs/lang/prototypes/settlement.faro`.
+     - `M4b` (`../faro-studio`): Sync `faro_studio_core`, `faro_studio_server`, `ui/` (including `FlowBlockGroup` / `active_blocks` / `row_lock:` rendering), and `tools/v01_eval/authoring/` Trial 1 specs to `faro_syntax`/`faro_engine` `v0.2` until `make -C ../faro-studio ci-all` is green.
 
-Rules: follow all AGENTS.md invariants (zero `#[allow(dead_code)]`, zero `unsafe`, `<= 1,000` non-test LOC, `BTreeMap` determinism, `make ci` green with `>= 90%` coverage); update `docs/roadmap/milestones/m3.md` and `docs/roadmap/progress.md` when complete; do not commit or push unless I ask.
+Rules: follow all AGENTS.md invariants in both repos (zero `#[allow(dead_code)]`, zero `unsafe`, `<= 1,000` non-test LOC, `BTreeMap` determinism, `make ci` / `make verify-gates` / `make -C ../faro-studio ci-all` green with `>= 90%` coverage); update `docs/roadmap/milestones/m4.md` and `docs/roadmap/progress.md` when complete; do not commit or push unless I ask.
 ```

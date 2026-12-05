@@ -68,6 +68,7 @@ pub fn is_fqn_visible_to(resolved: &ResolvedCatalog, fqn: &str, viewer_ns: Optio
     let Some(v_ns) = viewer_ns else {
         return true;
     };
+    let fqn = fqn.strip_prefix("row_lock:").unwrap_or(fqn);
     if fqn.starts_with("std::") || resolved.symbols.contains_key(fqn) {
         return true;
     }
@@ -113,17 +114,33 @@ pub fn sanitize_message_for_viewer(
     let Some(v_ns) = viewer_ns else {
         return msg.to_owned();
     };
-    let is_cross_ns = diag_ns.is_some_and(|dns| dns != v_ns);
+    let is_cross_ns = diag_ns != Some(v_ns);
+    let filtered_same_ns: String;
     let base_msg = if is_cross_ns {
         let stripped = msg
             .split_once(": violated at [")
             .map_or(msg, |(head, _)| head);
+        let stripped = stripped
+            .split_once(": state [")
+            .map_or(stripped, |(head, _)| head);
         stripped
             .split_once(" (core: ")
             .map_or(stripped, |(head, _)| head)
+    } else if let Some((head, tail)) = msg.split_once(": state [")
+        && let Some(inner) = tail.strip_suffix(']')
+    {
+        filtered_same_ns = filter_same_ns_state_suffix(head, inner, resolved, v_ns);
+        filtered_same_ns.as_str()
     } else {
         msg
     };
+    let flow_hidden = is_cross_ns
+        && base_msg
+            .split_once(": ")
+            .map(|(head, _)| head)
+            .is_some_and(|ffqn| {
+                ffqn.contains("::") && !is_fqn_visible_to(resolved, ffqn, Some(v_ns))
+            });
 
     let mut out = String::with_capacity(base_msg.len());
     let bytes = base_msg.as_bytes();
@@ -149,7 +166,10 @@ pub fn sanitize_message_for_viewer(
             let tok = &base_msg[start..i];
             let trimmed = tok.trim_end_matches(['.', ':']);
             let suffix = &tok[trimmed.len()..];
-            if trimmed.contains("::") && !is_fqn_visible_to(resolved, trimmed, Some(v_ns)) {
+            let fqn_check = trimmed.strip_prefix("row_lock:").unwrap_or(trimmed);
+            if (fqn_check.contains("::") && !is_fqn_visible_to(resolved, fqn_check, Some(v_ns)))
+                || (flow_hidden && in_backtick && out.ends_with("at step `"))
+            {
                 out.push_str("<inaccessible>");
                 out.push_str(suffix);
             } else if let Some(dns) = diag_ns
@@ -181,4 +201,35 @@ pub fn sanitize_message_for_viewer(
         }
     }
     out
+}
+
+fn filter_same_ns_state_suffix(
+    head: &str,
+    inner: &str,
+    resolved: &ResolvedCatalog,
+    v_ns: &str,
+) -> String {
+    let kept: Vec<&str> = inner
+        .split(", ")
+        .filter(|entry| {
+            let m_name = entry.split('=').next().unwrap_or("").trim();
+            let mut found_any = false;
+            for (m_ns, tbl) in &resolved.machines {
+                for ms in tbl.values() {
+                    if ms.name == m_name {
+                        found_any = true;
+                        if !is_visible_to(&ms.effective_vis, m_ns, v_ns) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            found_any
+        })
+        .collect();
+    if kept.is_empty() {
+        head.to_owned()
+    } else {
+        format!("{head}: state [{}]", kept.join(", "))
+    }
 }

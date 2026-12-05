@@ -180,7 +180,7 @@ fn disk_faro_self_proves_all_eight_flows_zero_vacuous_and_catches_self_mutants()
 }
 
 #[test]
-fn transaction_block_emits_honest_m3_pending_unknown() {
+fn transaction_block_proves_cleanly_in_m3() {
     let src = r"faro 0.2
 namespace App::TxPending
 
@@ -211,6 +211,6 @@ flow tx_flow for svc.step_a {
     let rep = prove_catalog(&cat, ProofOptions::default());
     assert_eq!(
         rep.e3.flow_verdicts["App::TxPending::tx_flow"].status,
-        VerdictStatus::Unknown("m3_tx_semantics_pending".to_owned())
+        VerdictStatus::Proved
     );
 }

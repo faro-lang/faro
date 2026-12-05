@@ -53,7 +53,7 @@ pub enum VerdictStatus {
     Proved,
     /// At least one counterexample trace was found.
     Violated,
-    /// Bounded verification could not conclude honestly (e.g. `m3_tx_semantics_pending`, `state_cap`).
+    /// Bounded verification could not conclude honestly (e.g. `nested_transaction_unsupported`, `state_cap`).
     Unknown(String),
 }
 

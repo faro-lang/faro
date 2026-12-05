@@ -8,6 +8,8 @@ use crate::check::e3::model::{
 use crate::check::e3::{Counterexample, TraceStep};
 
 use super::actor_locks::{release_actor_locks, release_exited_lock_scopes, release_port_locks};
+use super::actor_tx::{effective_machine_counter, rollback_active_tx, stage_machine_counter};
+use super::actor_tx_iso::{release_actor_implicit_row_locks, release_step_implicit_row_locks};
 use super::eval_pred::{eval_pred, is_obl_active};
 use super::scenarios::reconstruct_trace_with_snapshots;
 use super::trace_snapshot::{build_trace_snapshot, port_lock_fqns, summarize_state};
@@ -43,9 +45,16 @@ pub(super) fn finish_transition(
 
     let port = &model.ports[step.callee_port];
     release_port_locks(port, actor_u8, &mut next.locks);
+    release_step_implicit_row_locks(model, &mut next, actor_idx, port);
 
     match target {
         CompiledSimpleTarget::Step(next_step) => {
+            let staying_in_same_tx = step.enclosing_tx.is_some()
+                && next_step_ref.is_some_and(|ns| ns.enclosing_tx == step.enclosing_tx);
+            if !staying_in_same_tx {
+                next.actors[actor_idx].tx_attempt = 1;
+                rollback_active_tx(&mut next, actor_idx);
+            }
             next.actors[actor_idx].pc = ActorPc::Step(u16::try_from(*next_step).unwrap_or(0));
             next.actors[actor_idx].attempt = 1;
             next.actors[actor_idx].retry_callee_env = false;
@@ -73,6 +82,9 @@ pub(super) fn finish_transition(
                 CompiledSimpleTarget::Step(_) => unreachable!(),
             };
             next.actors[actor_idx].pc = ActorPc::Done(exit_kind.clone());
+            next.actors[actor_idx].tx_attempt = 1;
+            rollback_active_tx(&mut next, actor_idx);
+            release_actor_implicit_row_locks(&mut next, actor_idx);
             let had_callee_env = next.actors[actor_idx].had_callee_env;
             next.actors[actor_idx].had_callee_env = false;
             next.actors[actor_idx].retry_callee_env = false;
@@ -385,6 +397,7 @@ pub(super) fn apply_deltas(
     m_idx: usize,
     inst: usize,
     deltas: &[(usize, i8)],
+    stage_to_tx: bool,
     actor_idx: usize,
     flow: &CompiledFlow,
     step: &CompiledStep,
@@ -395,10 +408,20 @@ pub(super) fn apply_deltas(
 ) -> Option<Counterexample> {
     for &(c_idx, delta) in deltas {
         let cdef = &model.machines[m_idx].counters[c_idx];
-        let next_i16 = i16::from(next.machine_counters[m_idx][inst][c_idx]) + i16::from(delta);
+        let cur = if stage_to_tx {
+            effective_machine_counter(next, Some(actor_idx), m_idx, inst, c_idx)
+        } else {
+            next.machine_counters[m_idx][inst][c_idx]
+        };
+        let next_i16 = i16::from(cur) + i16::from(delta);
         let out_of_bounds = next_i16 < i16::from(cdef.lo) || next_i16 > i16::from(cdef.hi);
-        next.machine_counters[m_idx][inst][c_idx] =
+        let clamped =
             i8::try_from(next_i16).unwrap_or(if next_i16 < 0 { i8::MIN } else { i8::MAX });
+        if stage_to_tx {
+            stage_machine_counter(next, actor_idx, m_idx, inst, c_idx, clamped);
+        } else {
+            next.machine_counters[m_idx][inst][c_idx] = clamped;
+        }
         if target_inv_fqn.is_none() && out_of_bounds {
             let (mut steps, dropped) =
                 reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);

@@ -252,14 +252,14 @@ fn propose_stale_tampered_allow_unknown_force_and_render_edge_cases() {
         Some("E_INVALID_REQUEST")
     );
 
-    // Stage P-0001 with a transaction wrap (UNKNOWN), then approve with `allow_unknown: true`.
+    // Stage P-0001 with max_actors = 3 (UNKNOWN(actor_cap)), then approve with `allow_unknown: true`.
     let p1 = run_propose(
         &mut session,
         &ProposeRequest {
             base,
             default_ns: Some("App::Billing".to_owned()),
-            ops: vec!["add transaction App::Billing::settle_flow.tx1(db) { charge }".to_owned()],
-            title: "Wrap charge in transaction".to_owned(),
+            ops: vec!["set App::Billing::settle_flow.max_actors = 3".to_owned()],
+            title: "Bump max_actors to 3".to_owned(),
             rationale: "Test allow_unknown".to_owned(),
             format: OutputFormat::Line,
             ..ProposeRequest::default()

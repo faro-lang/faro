@@ -3,6 +3,9 @@
 pub mod actor;
 pub mod actor_locks;
 pub mod actor_outcomes;
+pub mod actor_outcomes_env;
+pub mod actor_tx;
+pub mod actor_tx_iso;
 pub mod eval_pred;
 pub mod invariants;
 pub mod scenarios;
@@ -44,18 +47,64 @@ pub(super) enum ActorPc {
     Done(ExitKind),
 }
 
+/// Transaction-start read snapshot for `repeatable_read` / `snapshot` / `serializable` isolation (`R6`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) struct TxReadSnapshot {
+    /// Sorted `(machine_idx, inst, state)` of `db`-backed machines captured at tx entry.
+    pub(super) states: Vec<(u16, u8, u8)>,
+    /// Sorted `(machine_idx, inst, counter_idx, val)` of `db`-backed machines captured at tx entry.
+    pub(super) counters: Vec<(u16, u8, u8, i8)>,
+}
+
+/// Per-actor uncommitted multi-step `transaction(db)` staged write & obligation buffer (`R2`, `R6`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) struct ActiveTx {
+    pub(super) tx_idx: u16,
+    pub(super) datastore_idx: u16,
+    /// Sorted `(machine_idx, inst, state)` staged mutations.
+    pub(super) staged_states: Vec<(u16, u8, u8)>,
+    /// Sorted `(machine_idx, inst, counter_idx, value)` staged mutations.
+    pub(super) staged_counters: Vec<(u16, u8, u8, i8)>,
+    /// Ordered actor-scoped obligation creations staged inside this tx.
+    pub(super) staged_actor_obls_set: u64,
+    /// Ordered actor-scoped obligation discharges staged inside this tx.
+    pub(super) staged_actor_obls_clear: u64,
+    /// Ordered partition-scoped obligation creations staged inside this tx.
+    pub(super) staged_part_obls_set: u64,
+    /// Ordered partition-scoped obligation discharges staged inside this tx.
+    pub(super) staged_part_obls_clear: u64,
+    /// Optional tx-start committed snapshot (`Some` when `isolation >= RepeatableRead`).
+    pub(super) read_snapshot: Option<TxReadSnapshot>,
+    /// Sorted unique `db`-backed machine indices read inside this tx.
+    pub(super) read_machines: Vec<u16>,
+    /// Sorted unique `db`-backed machine indices written inside this tx.
+    pub(super) written_machines: Vec<u16>,
+}
+
+/// Identifies why an actor was blocked waiting on a lock during a step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BlockedBy {
+    /// Blocked on an explicit `lock` declaration index.
+    ExplicitLock(usize),
+    /// Blocked on an implicit schema row write-lock index (`FlowModel::schemas`).
+    RowLock(usize),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) struct ActorState {
     pub(super) flow_idx: u8,
     pub(super) pc: ActorPc,
     pub(super) attempt: u8,
+    pub(super) tx_attempt: u8,
     pub(super) obligations: u64,
     pub(super) tracked_outcomes: Vec<(u16, String)>,
     pub(super) idem_applied: Vec<u16>,
     pub(super) slot_idx: Option<u8>,
     pub(super) data_facts: Vec<String>,
+    pub(super) version_regs: Vec<(String, i8)>,
     pub(super) had_callee_env: bool,
     pub(super) retry_callee_env: bool,
+    pub(super) active_tx: Option<ActiveTx>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -75,6 +124,8 @@ pub(super) struct State {
     pub(super) machine_counters: Vec<Vec<Vec<i8>>>,
     /// Per-lock ownership: `Some((owner_actor, port_depth, scope_depth))`.
     pub(super) locks: Vec<Option<(u8, u8, u8)>>,
+    /// Per-schema actor-reentrant implicit row write-lock ownership (`Some(owner_actor)`).
+    pub(super) implicit_row_locks: Vec<Option<u8>>,
     pub(super) partition_obligations: u64,
     pub(super) actors: Vec<ActorState>,
     pub(super) source: Option<SourceState>,
@@ -337,9 +388,8 @@ pub fn explore_model_filtered(
         }
     }
 
-    let stop_after_first_hit =
-        collector.stop_on_first && collector.first_bfs_violation_state.is_some();
-    if track_source_graph && !hit_cap && !stop_after_first_hit && !env_deferred.is_empty() {
+    let stopped_early = collector.should_stop(states_explored);
+    if track_source_graph && !hit_cap && !stopped_early && !env_deferred.is_empty() {
         check_inescapable_env_quiescence(
             model,
             &rev_edges,
@@ -373,6 +423,7 @@ fn pred_touches_machine(pred: &SigmaPred, want_m: usize) -> bool {
         SigmaPred::MachineStateEq { machine_idx, .. }
         | SigmaPred::MachineStateIn { machine_idx, .. }
         | SigmaPred::CounterCmp { machine_idx, .. }
+        | SigmaPred::CounterParamCmp { machine_idx, .. }
         | SigmaPred::CounterInRange { machine_idx, .. } => *machine_idx == want_m,
         SigmaPred::True
         | SigmaPred::ObligationActive { .. }
@@ -562,6 +613,7 @@ pub(super) fn build_initial_states(model: &FlowModel) -> Vec<State> {
                 machine_states,
                 machine_counters,
                 locks: vec![None; model.locks.len()],
+                implicit_row_locks: vec![None; model.schemas.len()],
                 partition_obligations: 0,
                 actors: Vec::new(),
                 source: Some(SourceState {
@@ -583,6 +635,7 @@ pub(super) fn build_initial_states(model: &FlowModel) -> Vec<State> {
                 machine_states: machine_states.clone(),
                 machine_counters: machine_counters.clone(),
                 locks: vec![None; model.locks.len()],
+                implicit_row_locks: vec![None; model.schemas.len()],
                 partition_obligations: 0,
                 actors,
                 source: None,
@@ -597,6 +650,7 @@ pub(super) fn build_initial_states(model: &FlowModel) -> Vec<State> {
                         machine_states: machine_states.clone(),
                         machine_counters: machine_counters.clone(),
                         locks: vec![None; model.locks.len()],
+                        implicit_row_locks: vec![None; model.schemas.len()],
                         partition_obligations: 0,
                         actors: vec![new_actor(model, entry, None), new_actor(model, peer, None)],
                         source: None,
@@ -618,18 +672,25 @@ pub(super) fn new_actor(model: &FlowModel, flow_idx: u8, slot_idx: Option<u8>) -
         flow_idx,
         pc,
         attempt: 1,
+        tx_attempt: 1,
         obligations: 0,
         tracked_outcomes: Vec::new(),
         idem_applied: Vec::new(),
         slot_idx,
         data_facts: Vec::new(),
+        version_regs: Vec::new(),
         had_callee_env: false,
         retry_callee_env: false,
+        active_tx: None,
     }
 }
 
 pub(super) fn canonicalize(state: &State) -> State {
-    if state.locks.iter().all(Option::is_none) && state.actors.len() > 1 {
+    if state.locks.iter().all(Option::is_none)
+        && state.implicit_row_locks.iter().all(Option::is_none)
+        && state.actors.iter().all(|a| a.active_tx.is_none())
+        && state.actors.len() > 1
+    {
         let mut canon = state.clone();
         canon.actors.sort();
         canon

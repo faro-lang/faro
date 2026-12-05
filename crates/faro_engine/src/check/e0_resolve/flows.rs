@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use faro_syntax::diag::{Diagnostic, Span};
-use faro_syntax::syntax::ast::TopEntryKind;
+use faro_syntax::syntax::ast::{AttrItem, AttrKey, AttrVal, Expr, TopEntryKind};
 use faro_syntax::syntax::ast_flow::{
     CatchAction, CatchBlock, FlowDecl, StepTransfer, TerminalTransfer,
 };
@@ -24,7 +24,15 @@ pub fn check_flows(catalog: &Catalog, resolved: &mut ResolvedCatalog) {
             let TopEntryKind::Flow(flow) = &entry.kind else {
                 continue;
             };
-            check_single_flow(resolved, ns, &cf.rel_path, flow, entry.span, &mut new_diags);
+            check_single_flow(
+                catalog,
+                resolved,
+                ns,
+                &cf.rel_path,
+                flow,
+                entry.span,
+                &mut new_diags,
+            );
         }
     }
     resolved.diagnostics.extend(new_diags);
@@ -32,6 +40,7 @@ pub fn check_flows(catalog: &Catalog, resolved: &mut ResolvedCatalog) {
 
 #[allow(clippy::too_many_lines)]
 fn check_single_flow(
+    catalog: &Catalog,
     resolved: &ResolvedCatalog,
     ns: &str,
     rel_path: &str,
@@ -142,20 +151,7 @@ fn check_single_flow(
             match resolved.lookup_item(ns, &b.block.target.path) {
                 ItemLookup::Found(tns, tname) => {
                     if let Some(sym) = resolved.symbols.get(&tns).and_then(|t| t.get(&tname)) {
-                        if sym.kind != expected_kind {
-                            diags.push((
-                                rel_path.to_owned(),
-                                Diagnostic::error(
-                                    "E_ATTR_TYPE",
-                                    b.block.span,
-                                    format!(
-                                        "flow `{}` `{kind_label}` block target `{}` is not a {kind_label}",
-                                        flow.name,
-                                        format_field_path(&b.block.target)
-                                    ),
-                                ),
-                            ));
-                        } else if !is_visible(&sym.vis, &tns, ns) {
+                        if !is_visible(&sym.vis, &tns, ns) {
                             diags.push((
                                 rel_path.to_owned(),
                                 Diagnostic::error(
@@ -168,6 +164,32 @@ fn check_single_flow(
                                     ),
                                 ),
                             ));
+                        } else if sym.kind != expected_kind {
+                            diags.push((
+                                rel_path.to_owned(),
+                                Diagnostic::error(
+                                    "E_ATTR_TYPE",
+                                    b.block.span,
+                                    format!(
+                                        "flow `{}` `{kind_label}` block target `{}` is not a {kind_label}",
+                                        flow.name,
+                                        format_field_path(&b.block.target)
+                                    ),
+                                ),
+                            ));
+                        } else if b.is_transaction {
+                            let require_handled =
+                                datastore_requires_serialization_conflict(catalog, &tns, &tname);
+                            check_tx_serialization_conflict_handling(
+                                flow,
+                                rel_path,
+                                b,
+                                &tns,
+                                &tname,
+                                require_handled,
+                                entry_port,
+                                diags,
+                            );
                         }
                     }
                 }
@@ -403,6 +425,106 @@ fn check_step_outcomes(
                 ),
             ));
         }
+    }
+}
+
+fn datastore_requires_serialization_conflict(catalog: &Catalog, ns: &str, name: &str) -> bool {
+    let Some(cf) = catalog.files.get(ns) else {
+        return false;
+    };
+    let Some((entry, ds)) = cf.file.entries.iter().find_map(|e| match &e.kind {
+        TopEntryKind::Datastore(ds) if ds.name == name => Some((e, ds)),
+        _ => None,
+    }) else {
+        return false;
+    };
+    if ds.kind != "relational" {
+        return false;
+    }
+    entry.bracket_attrs.iter().any(|item| {
+        let AttrItem::Named {
+            key: AttrKey::Word(k),
+            value,
+        } = item
+        else {
+            return false;
+        };
+        if k != "isolation" {
+            return false;
+        }
+        let iso_name = match value {
+            AttrVal::Expr(Expr::Call { callee, .. }) => {
+                callee.path.segments.last().map(String::as_str)
+            }
+            AttrVal::Expr(Expr::FieldPath(fp)) if fp.fields.is_empty() => {
+                fp.path.segments.last().map(String::as_str)
+            }
+            _ => None,
+        };
+        matches!(
+            iso_name,
+            Some("repeatable_read" | "snapshot" | "serializable")
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_tx_serialization_conflict_handling(
+    flow: &FlowDecl,
+    rel_path: &str,
+    info: &super::flows_cfg::FlatBlockInfo<'_>,
+    ds_ns: &str,
+    ds_name: &str,
+    require_handled: bool,
+    entry_port: Option<&PortSummary>,
+    diags: &mut Vec<(String, Diagnostic)>,
+) {
+    const TAG: &str = "'SerializationConflict'";
+    let mut handled = false;
+    for blk in std::iter::once(info.block).chain(info.enclosing_blocks.iter().rev().copied()) {
+        let Some(catch) = &blk.catch else {
+            continue;
+        };
+        let mut blk_handled = false;
+        for arm in &catch.arms {
+            if arm.tags.iter().any(|t| t == TAG) {
+                blk_handled = true;
+                if matches!(arm.action, CatchAction::Rethrow)
+                    && let Some(entry) = entry_port
+                    && !entry.env_err.contains(TAG)
+                {
+                    diags.push((
+                        rel_path.to_owned(),
+                        Diagnostic::error(
+                            "E_UNHANDLED_PORT_OUTCOME",
+                            arm.span,
+                            format!(
+                                "flow `{}` rethrows `{TAG}`, which is not declared on target port `{}.{}`",
+                                flow.name, entry.comp, entry.name
+                            ),
+                        ),
+                    ));
+                }
+            }
+        }
+        if blk_handled {
+            handled = true;
+            break;
+        }
+    }
+    if require_handled && !handled {
+        diags.push((
+            rel_path.to_owned(),
+            Diagnostic::error(
+                "E_UNHANDLED_PORT_OUTCOME",
+                info.block.span,
+                format!(
+                    "flow `{}` `transaction({})` on `{ds_ns}::{ds_name}` does not handle `{TAG}`",
+                    flow.name,
+                    format_field_path(&info.block.target)
+                ),
+            ),
+        ));
     }
 }
 

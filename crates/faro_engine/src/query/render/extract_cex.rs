@@ -33,6 +33,27 @@ pub(super) fn extract_counterexamples(
         let eff_viewer = scope.effective_viewer_for(flow_ns, Some(flow_fqn));
         for cex in &fv.counterexamples {
             seq += 1;
+            let mut actor_ctx: BTreeMap<usize, (&str, bool)> = BTreeMap::new();
+            for st in &cex.steps {
+                if st.flow == "env" || actor_ctx.contains_key(&st.actor) {
+                    continue;
+                }
+                let a_ns = if st.owner_ns.is_empty() {
+                    flow_ns
+                } else {
+                    st.owner_ns.as_str()
+                };
+                let a_fqn = if st.flow.contains("::") {
+                    st.flow.clone()
+                } else {
+                    format!("{a_ns}::{}", st.flow)
+                };
+                let a_viewer =
+                    eff_viewer.or_else(|| scope.effective_viewer_for(a_ns, Some(&a_fqn)));
+                let a_vis = is_fqn_visible_to(resolved, &a_fqn, a_viewer);
+                actor_ctx.insert(st.actor, (a_ns, a_vis));
+            }
+            let default_flow_vis = is_fqn_visible_to(resolved, flow_fqn, eff_viewer);
             let steps: Vec<CexStepView> = cex
                 .steps
                 .iter()
@@ -73,10 +94,17 @@ pub(super) fn extract_counterexamples(
                     } else {
                         sanitize_text(&s.action, resolved, Some(step_ns), step_viewer)
                     };
-                    let snapshot = s
-                        .snapshot
-                        .as_ref()
-                        .map(|sn| sanitize_snapshot(sn, resolved, step_ns, step_viewer));
+                    let snapshot = s.snapshot.as_ref().map(|sn| {
+                        sanitize_snapshot(
+                            sn,
+                            resolved,
+                            step_ns,
+                            flow_ns,
+                            default_flow_vis,
+                            &actor_ctx,
+                            step_viewer,
+                        )
+                    });
                     let state_summary = if step_viewer.is_some() {
                         snapshot.as_ref().map_or_else(
                             || {
@@ -169,6 +197,9 @@ fn sanitize_snapshot(
     sn: &TraceSnapshot,
     resolved: &ResolvedCatalog,
     step_ns: &str,
+    flow_ns: &str,
+    default_flow_vis: bool,
+    actor_ctx: &BTreeMap<usize, (&str, bool)>,
     viewer: Option<&str>,
 ) -> TraceSnapshot {
     if viewer.is_none() {
@@ -233,13 +264,18 @@ fn sanitize_snapshot(
         .active_blocks
         .iter()
         .map(|(&actor, blocks)| {
+            let (a_ns, a_vis) = actor_ctx
+                .get(&actor)
+                .copied()
+                .unwrap_or((flow_ns, default_flow_vis));
             let sanitized: Vec<String> = blocks
                 .iter()
-                .map(|b| sanitize_text(b, resolved, Some(step_ns), viewer))
+                .map(|b| sanitize_active_block(b, resolved, a_ns, a_vis, viewer))
                 .collect();
             (actor, sanitized)
         })
         .collect();
+    let _ = step_ns;
     TraceSnapshot {
         machines,
         held_locks,
@@ -249,4 +285,46 @@ fn sanitize_snapshot(
         partition_obligations,
         active_blocks,
     }
+}
+
+fn sanitize_active_block(
+    label: &str,
+    resolved: &ResolvedCatalog,
+    actor_ns: &str,
+    actor_flow_visible: bool,
+    viewer: Option<&str>,
+) -> String {
+    let Some(v_ns) = viewer else {
+        return label.to_owned();
+    };
+    if !actor_flow_visible {
+        return "<internal>".to_owned();
+    }
+    let (prefix_lbl, kind_part) = label.split_once(':').map_or((None, label), |(l, rest)| {
+        if rest.starts_with("transaction(") || rest.starts_with("lock(") {
+            (Some(l), rest)
+        } else {
+            (None, label)
+        }
+    });
+    for kind in ["transaction", "lock"] {
+        if let Some(inner) = kind_part
+            .strip_prefix(&format!("{kind}("))
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            let path = faro_syntax::syntax::ast::Path {
+                segments: inner.split("::").map(str::to_owned).collect(),
+            };
+            let target_visible = resolved.resolve_item(actor_ns, &path).map_or_else(
+                || inner.contains("::") && is_fqn_visible_to(resolved, inner, Some(v_ns)),
+                |(tns, tname)| is_fqn_visible_to(resolved, &format!("{tns}::{tname}"), Some(v_ns)),
+            );
+            let safe_target = if target_visible { inner } else { "<internal>" };
+            return prefix_lbl.map_or_else(
+                || format!("{kind}({safe_target})"),
+                |l| format!("{l}:{kind}({safe_target})"),
+            );
+        }
+    }
+    sanitize_text(label, resolved, Some(actor_ns), viewer)
 }

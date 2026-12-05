@@ -1,10 +1,12 @@
 //! Lowers expanded `.faro` v0.2 AST declarations into compact integer-indexed `E3` models.
 
 pub mod contracts;
-pub mod flows_sources;
+pub mod flows;
 pub mod helpers;
 pub mod pred;
 pub mod primitives;
+pub mod primitives_ports;
+pub mod sources;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,6 +35,10 @@ pub struct FlowModel {
     pub rel_path: String,
     /// Exact declaration span of the entry flow.
     pub span: Span,
+    /// All datastores in the catalog in deterministic index order.
+    pub datastores: Vec<DatastoreDef>,
+    /// All datastore schemas in the catalog in deterministic index order.
+    pub schemas: Vec<SchemaRef>,
     /// All state machines in the catalog in deterministic index order.
     pub machines: Vec<MachineDef>,
     /// All ports in the catalog in deterministic index order.
@@ -61,9 +67,50 @@ pub struct FlowModel {
     pub entry_flow_idx: usize,
     /// Additional initial machine states to explore (e.g. `'Active'` for standalone refresh flows).
     pub extra_initial_states: Vec<Vec<u8>>,
-    /// Non-`None` when the flow contains `FlowStepItem::Transaction` (`m3_tx_semantics_pending`),
-    /// exceeds bounded verification capabilities, or uses an unsupported predicate.
+    /// Non-`None` when the flow exceeds bounded verification capabilities or uses an unsupported
+    /// construct or predicate.
     pub unsupported_reason: Option<String>,
+}
+
+/// SQL isolation level configured on a relational datastore (`03` §3.8, §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum IsolationLevel {
+    /// Default `PostgreSQL` / SQL Server isolation (`read_committed`).
+    ReadCommitted,
+    /// Snapshot-backed repeatable read (`repeatable_read`).
+    RepeatableRead,
+    /// First-committer-wins snapshot isolation (`snapshot`).
+    Snapshot,
+    /// Serializable snapshot isolation preventing write-skew (`serializable`).
+    Serializable,
+}
+
+/// Compiled datastore metadata for `E3` transactional and isolation semantics.
+#[derive(Debug, Clone)]
+pub struct DatastoreDef {
+    /// Canonical datastore FQN (`ns::db`).
+    pub fqn: String,
+    /// Local datastore name.
+    pub name: String,
+    /// `true` when declared `datastore db: relational`, `false` for `kv` or other kinds.
+    pub is_relational: bool,
+    /// Effective commit outcome model (`UnknownOnErr` unless `known_rollback` relaxations are active).
+    pub commit_outcome: CommitOutcome,
+    /// Relaxation FQNs that keep `known_rollback` active for this datastore.
+    pub rollback_relaxations: Vec<String>,
+    /// Effective SQL isolation level (falls back to `ReadCommitted` if relaxations are inactive).
+    pub isolation: IsolationLevel,
+    /// Relaxation FQNs that keep non-`ReadCommitted` isolation active for this datastore.
+    pub isolation_relaxations: Vec<String>,
+}
+
+/// Compiled datastore schema index entry for implicit row write-locks and read/write tracking.
+#[derive(Debug, Clone)]
+pub struct SchemaRef {
+    /// Canonical schema FQN (`ns::db.schema`).
+    pub fqn: String,
+    /// Owning datastore index in [`FlowModel::datastores`].
+    pub datastore_idx: usize,
 }
 
 /// Compiled `v0.2` state machine (component-owned `comp.Machine` or top-level shared `Machine`).
@@ -85,6 +132,10 @@ pub struct MachineDef {
     pub counters: Vec<CounterDef>,
     /// Compiled state transitions.
     pub transitions: Vec<TransitionDef>,
+    /// Backing datastore index resolved from `stored_in:`, `per:`, or driving `writes:` ports.
+    pub datastore_idx: Option<usize>,
+    /// Backing schema index resolved alongside [`Self::datastore_idx`].
+    pub schema_idx: Option<usize>,
     /// `true` when backed by a datastore with `commit_outcome: unknown_on_err`.
     pub datastore_unknown_on_err: bool,
     /// Canonical datastore FQN when `known_rollback` is active.
@@ -192,6 +243,14 @@ pub struct PortDef {
     pub is_idempotent: bool,
     /// Relaxation FQNs guarding idempotency (`[relaxed_by: [...]]` on an idempotent port).
     pub idempotent_relaxations: Vec<String>,
+    /// `true` when `[writes: [...]]` is non-empty on the port declaration.
+    pub has_writes: bool,
+    /// Sorted unique datastore indices written by `[writes]` / `[atomic: db_txn | single_writer]`.
+    pub writes_datastores: Vec<usize>,
+    /// Sorted unique schema indices written by `[writes]` / `[atomic: single_writer]`.
+    pub writes_schemas: Vec<usize>,
+    /// Sorted unique schema indices read by `[reads]`.
+    pub reads_schemas: Vec<usize>,
     /// Commit outcome model derived from backing datastores of `[writes]` / `[atomic: db_txn]`.
     pub commit_outcome: CommitOutcome,
     /// Datastore FQNs whose `known_rollback` relaxation applies to this port.
@@ -222,8 +281,12 @@ pub struct PortDef {
     pub discharges_if_active_on_env_err: BTreeMap<String, Vec<usize>>,
     /// Obligation transformations `[from...] => to` on `ok`.
     pub transforms_on_ok: Vec<(Vec<usize>, usize)>,
+    /// Ordered parameter names from the port declaration (for positional callsite binding).
+    pub param_names: Vec<String>,
     /// Output fields asserted `result.<field> == true` in `ensures`.
     pub ensures_bool_fields: Vec<String>,
+    /// Bounded version-stamp counter captures asserted `result[.field] == M.counter` in `ensures` (`R8`).
+    pub ensures_counter_captures: Vec<(Option<String>, usize, usize)>,
     /// Non-`None` when the port references an unresolved lock, datastore, schema, or obligation.
     pub unsupported_reason: Option<&'static str>,
 }
@@ -254,7 +317,28 @@ pub struct ObligationDef {
     pub allow_open_on_err: bool,
 }
 
-/// Compiled executable flow with flat steps and RAII lock-block ownership.
+/// Compiled multi-step `transaction(db) { ... }` block metadata within a [`CompiledFlow`].
+#[derive(Debug, Clone)]
+pub struct TxBlockDef {
+    /// Unique scoped-block ID within the flow.
+    pub block_id: usize,
+    /// Human-readable block label (`tx_commit_rotation` or `transaction(db)`).
+    pub label: String,
+    /// Target datastore index in [`FlowModel::datastores`].
+    pub datastore_idx: usize,
+    /// First executable step index inside this transaction block.
+    pub entry_step_idx: usize,
+    /// Block-level retryable `env_err` tags (`retry(on: [...])`).
+    pub retry_env: BTreeSet<String>,
+    /// Block-level retry attempt cap (`1` without `retry`, defaults to `2` when `retry` omits `max_attempts`).
+    pub max_attempts: u8,
+    /// Block-level `env_err` catch routing (merged from outer enclosing blocks + this tx block).
+    pub on_env_err: BTreeMap<String, CompiledSimpleTarget>,
+    /// Sorted deduplicated `env_err` tags declared on inner steps that write to [`Self::datastore_idx`].
+    pub db_env_tags: Vec<String>,
+}
+
+/// Compiled executable flow with flat steps, RAII lock-block ownership, and transaction blocks.
 #[derive(Debug, Clone)]
 pub struct CompiledFlow {
     /// Canonical flow FQN.
@@ -263,6 +347,8 @@ pub struct CompiledFlow {
     pub name: String,
     /// Flattened executable steps (`steps` followed by `compensate`).
     pub steps: Vec<CompiledStep>,
+    /// Compiled multi-step `transaction(db)` blocks in deterministic source order.
+    pub tx_blocks: Vec<TxBlockDef>,
 }
 
 /// Single compiled executable step inside a [`CompiledFlow`].
@@ -274,8 +360,8 @@ pub struct CompiledStep {
     pub is_compensate: bool,
     /// `let <bind> = ...` variable name (`None` for void or `let _ =`).
     pub bind: Option<String>,
-    /// Maps named call parameter (`param: var`) to bound variable name (`var`).
-    pub arg_bindings: BTreeMap<String, String>,
+    /// Maps call parameter (`param: var[.field]`) to `(bound_var_name, optional_field)`.
+    pub arg_bindings: BTreeMap<String, (String, Option<String>)>,
     /// Callee port index in [`FlowModel::ports`].
     pub callee_port: usize,
     /// Retryable `env_err` tags (`retry(on: [...])`).
@@ -288,10 +374,16 @@ pub struct CompiledStep {
     pub on_logic_err: BTreeMap<String, CompiledSimpleTarget>,
     /// Routing for `env_err` tags (after step + enclosing block `catch` bubbling).
     pub on_env_err: BTreeMap<String, CompiledSimpleTarget>,
+    /// `logic_err` tags whose winning handler originated from an enclosing `transaction` (or outer) block.
+    pub tx_caught_logic_err: BTreeSet<String>,
+    /// `env_err` tags whose winning handler originated from an enclosing `transaction` (or outer) block.
+    pub tx_caught_env_err: BTreeSet<String>,
     /// `true` when a downstream `if <step>.outcome ...` inspects this step's outcome.
     pub track_outcome: bool,
     /// Enclosing RAII `lock(l) { ... }` blocks as `(block_id, lock_idx)` from outermost to innermost.
     pub enclosing_lock_blocks: Vec<(usize, usize)>,
+    /// Enclosing `transaction(db) { ... }` block index into [`CompiledFlow::tx_blocks`], if any.
+    pub enclosing_tx: Option<usize>,
     /// Human-readable active block labels/targets for [`crate::check::e3::TraceSnapshot::active_blocks`].
     pub active_block_labels: Vec<String>,
 }
@@ -427,6 +519,19 @@ pub enum SigmaPred {
         /// Constant integer value.
         value: i8,
     },
+    /// Bounded counter comparison against a captured step-output parameter (`M.c op input.p[.f]`) (`R8`).
+    CounterParamCmp {
+        /// Machine index.
+        machine_idx: usize,
+        /// Counter index.
+        counter_idx: usize,
+        /// Comparison operator (with machine counter on the LHS).
+        op: CmpOp,
+        /// Callee parameter name.
+        param: String,
+        /// Optional record field on `param`.
+        field: Option<String>,
+    },
     /// Bounded counter range membership (`M.c in lo..hi`).
     CounterInRange {
         /// Machine index.
@@ -456,7 +561,7 @@ pub enum SigmaPred {
     Unsupported(&'static str),
 }
 
-/// Comparison operator for [`SigmaPred::CounterCmp`].
+/// Comparison operator for [`SigmaPred::CounterCmp`] and [`SigmaPred::CounterParamCmp`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CmpOp {
     /// `==`
@@ -471,6 +576,21 @@ pub enum CmpOp {
     Gt,
     /// `>=`
     Ge,
+}
+
+impl CmpOp {
+    /// Returns the flipped comparison operator for swapping LHS and RHS (`a < b` <=> `b > a`).
+    #[must_use]
+    pub const fn flip(self) -> Self {
+        match self {
+            Self::Eq => Self::Eq,
+            Self::Ne => Self::Ne,
+            Self::Lt => Self::Gt,
+            Self::Le => Self::Ge,
+            Self::Gt => Self::Lt,
+            Self::Ge => Self::Le,
+        }
+    }
 }
 
 /// Compiles every flow in `catalog` into an independent, deterministic [`FlowModel`].
@@ -499,8 +619,10 @@ pub(super) struct Builder<'a> {
     pub(super) catalog: &'a Catalog,
     pub(super) resolved: &'a ResolvedCatalog,
     pub(super) active_relaxations: BTreeSet<String>,
-    /// `ds_fqn -> (unknown_on_err, rollback_relaxation_fqns)`.
-    pub(super) datastores: BTreeMap<String, (bool, Vec<String>)>,
+    pub(super) datastores: Vec<DatastoreDef>,
+    pub(super) datastore_idx: BTreeMap<String, usize>,
+    pub(super) schemas: Vec<SchemaRef>,
+    pub(super) schema_idx: BTreeMap<String, usize>,
     pub(super) machines: Vec<MachineDef>,
     /// Maps `"ns::comp.Machine"` or `"ns::Machine"` -> `machine_idx`.
     pub(super) machine_idx: BTreeMap<String, usize>,
@@ -540,7 +662,10 @@ fn compile_single_flow_model(
         catalog,
         resolved,
         active_relaxations,
-        datastores: BTreeMap::new(),
+        datastores: Vec::new(),
+        datastore_idx: BTreeMap::new(),
+        schemas: Vec::new(),
+        schema_idx: BTreeMap::new(),
         machines: Vec::new(),
         machine_idx: BTreeMap::new(),
         ports: Vec::new(),
@@ -624,6 +749,8 @@ fn compile_single_flow_model(
         flow_fqn: entry_fqn,
         rel_path: rel_path.to_owned(),
         span,
+        datastores: b.datastores,
+        schemas: b.schemas,
         machines: b.machines,
         ports: b.ports,
         locks: b.locks,

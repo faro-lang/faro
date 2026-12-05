@@ -174,7 +174,16 @@ pub(super) fn collect_sites_internal(
                                     ("commit_outcome_unmodeled", false, false)
                                 }
                             }
-                            "isolation" => ("isolation", false, false),
+                            "isolation" => {
+                                if is_e3_opt_out_call(value, "repeatable_read")
+                                    || is_e3_opt_out_call(value, "snapshot")
+                                    || is_e3_opt_out_call(value, "serializable")
+                                {
+                                    ("isolation", true, true)
+                                } else {
+                                    ("isolation", false, false)
+                                }
+                            }
                             "consistency" => ("consistency", false, false),
                             _ => continue,
                         };

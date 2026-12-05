@@ -69,9 +69,10 @@ component dedup_ledger {
     t_dup_done: ['Committed', 'Poisoned'] -> self on claimEvent.logic_err('AlreadyProcessed')
     t_dup_active: 'Claimed' -> self on claimEvent.logic_err('ConcurrentDeliveryActive')
     t_claim: 'Unseen' -> 'Claimed' on claimEvent
-    t_commit: ['Unseen', 'Claimed'] -> 'Committed' on markCommitted
+    t_commit: ['Unseen', 'Claimed', 'Committed', 'Poisoned'] -> 'Committed' on markCommitted
     t_release: ['Unseen', 'Claimed', 'Committed', 'Poisoned'] -> 'Unseen' on releaseClaim
     t_poison: ['Unseen', 'Claimed', 'Poisoned'] -> 'Poisoned' on markPoisoned
+    t_poison_committed: 'Committed' -> self on markPoisoned
   }
 
   @tx_rw(warehouse_db.dedup_claims, lock: event_dedup_lock, env_err: 'WarehouseUnavailable')

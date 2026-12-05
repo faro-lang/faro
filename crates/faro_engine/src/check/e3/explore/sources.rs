@@ -14,7 +14,7 @@ use super::sources_redeliver::{
 };
 use super::trace_snapshot::{build_trace_snapshot, summarize_state};
 use super::{
-    ActorPc, ActorState, ParentLink, SourceState, State, StepProvenance, SuccEdge,
+    ActorPc, ActorState, BlockedBy, ParentLink, SourceState, State, StepProvenance, SuccEdge,
     ViolationCollector, fqn_owner_ns, new_actor,
 };
 
@@ -168,6 +168,7 @@ pub(super) fn can_source_dispatch_mandatory(
         && find_normal_transition(
             model,
             state,
+            None,
             src.slot_machine_idx,
             0,
             src.dispatch_port_idx,
@@ -320,10 +321,19 @@ pub(super) fn generate_successors(
         if collector.should_stop(states_explored) {
             return out;
         }
-        if let Some(l_idx) = blocked_lock {
+        if let Some(blocked) = blocked_lock {
             blocked_count += 1;
-            if let Some(lock_def) = model.locks.get(l_idx) {
-                waiting_on.insert(actor_idx, lock_def.fqn.clone());
+            match blocked {
+                BlockedBy::ExplicitLock(l_idx) => {
+                    if let Some(lock_def) = model.locks.get(l_idx) {
+                        waiting_on.insert(actor_idx, lock_def.fqn.clone());
+                    }
+                }
+                BlockedBy::RowLock(s_idx) => {
+                    if let Some(schema_ref) = model.schemas.get(s_idx) {
+                        waiting_on.insert(actor_idx, format!("row_lock:{}", schema_ref.fqn));
+                    }
+                }
             }
         }
     }
@@ -391,6 +401,7 @@ fn append_source_transitions(
         && let Some((to_st, deltas)) = find_normal_transition(
             model,
             state,
+            None,
             src.slot_machine_idx,
             0,
             src.dispatch_port_idx,

@@ -1,21 +1,54 @@
-//! Port `ok`, `logic_err`, and `env_err` execution and idempotent secret-commit handling for `v0.2` `E3` (`R3`).
+//! Port `ok` and `logic_err` execution, transaction isolation conflict hooks, and dynamic
+//! reachable-state `E_PORT_NON_TOTAL` checks for `v0.2` `E3` (`R3`, `R6`, `R7`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::e3::model::{
-    CommitOutcome, CompiledFlow, CompiledSimpleTarget, CompiledStep, FlowModel, PortDef,
+    CompiledFlow, CompiledSimpleTarget, CompiledStep, FlowModel, PortDef,
 };
 use crate::check::e3::{Counterexample, TraceStep};
 
-use super::actor_locks::release_port_locks;
+use super::actor_outcomes_env::{apply_port_env_err, idem_suppresses_effect};
+use super::actor_tx::{
+    clear_slot_pending_if_discharged, commit_active_tx, effective_machine_counter,
+    emit_tx_commit_boundary_errors, machine_stages_in_tx, port_is_tx_db_step,
+    port_stages_obls_in_tx, rollback_active_tx, stage_clear_obl, stage_machine_state,
+    stage_set_obl, target_aborts_tx, target_commits_tx,
+};
+use super::actor_tx_iso::{
+    check_tx_serialization_conflict, emit_serialization_conflict, record_tx_port_writes,
+    record_tx_written_machine,
+};
 use super::eval_pred::{
     apply_obligations_create, apply_obligations_discharge, clear_obl, eval_pred,
-    find_normal_transition, has_env_applied_branch, is_obl_active, port_idem_active,
-    resolve_step_target, set_obl, set_tracked_outcome,
+    find_normal_transition, is_obl_active, port_idem_active, resolve_step_target, set_obl,
+    set_tracked_outcome,
 };
 use super::invariants::{apply_deltas, finish_transition};
-use super::trace_snapshot::summarize_state;
+use super::scenarios::reconstruct_trace_with_snapshots;
+use super::trace_snapshot::{build_trace_snapshot, port_lock_fqns, summarize_state};
 use super::{ParentLink, State, StepProvenance, SuccEdge, ViolationCollector, fqn_owner_ns};
+
+struct TxCommitInfo {
+    tx_idx: usize,
+    pre_commit_state: State,
+    committed_state: State,
+    had_staged_changes: bool,
+}
+
+enum PortOkOutcome {
+    Applied(Box<(State, TraceStep, Option<TxCommitInfo>)>),
+    SerializationConflict(Box<(usize, State)>),
+    CounterViolation,
+    NoTransition,
+}
+
+enum PortLogicErrOutcome {
+    Applied(Box<(State, TraceStep, Option<TxCommitInfo>)>),
+    SerializationConflict(Box<(usize, State)>),
+    CounterViolation,
+    NoTransition,
+}
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn step_actor_outcomes(
@@ -51,8 +84,8 @@ pub(super) fn step_actor_outcomes(
         .ok_when
         .as_ref()
         .is_none_or(|g| eval_pred(g, model, base_state, Some(actor_idx)));
-    if ok_guard_holds
-        && let Some((ns, ts)) = apply_port_ok(
+    if ok_guard_holds {
+        match apply_port_ok(
             model,
             base_state,
             actor_idx,
@@ -64,15 +97,81 @@ pub(super) fn step_actor_outcomes(
             max_trace,
             target_inv_fqn,
             states_explored,
+            exercised_sites,
             collector,
             terminal_exits,
             escalated_exits,
-        )
-    {
-        non_env_enabled = true;
-        out.push(SuccEdge::normal(ns, ts, step_prov));
-        if collector.should_stop(states_explored) {
-            return;
+        ) {
+            PortOkOutcome::Applied(boxed) => {
+                let (ns, ts, tx_commit) = *boxed;
+                non_env_enabled = true;
+                out.push(SuccEdge::normal(ns, ts, step_prov));
+                if collector.should_stop(states_explored) {
+                    return;
+                }
+                if let Some(info) = tx_commit
+                    && let Some(tx) = flow.tx_blocks.get(info.tx_idx)
+                {
+                    emit_tx_commit_boundary_errors(
+                        model,
+                        &info.pre_commit_state,
+                        &info.committed_state,
+                        actor_idx,
+                        step_idx,
+                        inst,
+                        tx,
+                        info.had_staged_changes,
+                        step_prov,
+                        node_idx,
+                        trace_nodes,
+                        max_trace,
+                        target_inv_fqn,
+                        states_explored,
+                        exercised_sites,
+                        collector,
+                        terminal_exits,
+                        escalated_exits,
+                        out,
+                    );
+                    if collector.should_stop(states_explored) {
+                        return;
+                    }
+                }
+            }
+            PortOkOutcome::SerializationConflict(boxed) => {
+                let (tx_idx, pre_commit_state) = *boxed;
+                non_env_enabled = true;
+                if let Some(tx) = flow.tx_blocks.get(tx_idx) {
+                    emit_serialization_conflict(
+                        model,
+                        &pre_commit_state,
+                        actor_idx,
+                        step_idx,
+                        inst,
+                        tx,
+                        step_prov,
+                        node_idx,
+                        trace_nodes,
+                        max_trace,
+                        target_inv_fqn,
+                        states_explored,
+                        collector,
+                        terminal_exits,
+                        escalated_exits,
+                        out,
+                    );
+                    if collector.should_stop(states_explored) {
+                        return;
+                    }
+                }
+            }
+            PortOkOutcome::CounterViolation => {
+                non_env_enabled = true;
+                if collector.should_stop(states_explored) {
+                    return;
+                }
+            }
+            PortOkOutcome::NoTransition => {}
         }
     }
 
@@ -104,7 +203,7 @@ pub(super) fn step_actor_outcomes(
             if !guard_holds {
                 continue;
             }
-            if let Some((ns, ts)) = apply_port_logic_err(
+            match apply_port_logic_err(
                 model,
                 base_state,
                 actor_idx,
@@ -117,16 +216,103 @@ pub(super) fn step_actor_outcomes(
                 max_trace,
                 target_inv_fqn,
                 states_explored,
+                exercised_sites,
                 collector,
                 terminal_exits,
                 escalated_exits,
             ) {
-                non_env_enabled = true;
-                out.push(SuccEdge::normal(ns, ts, step_prov));
-                if collector.should_stop(states_explored) {
-                    return;
+                PortLogicErrOutcome::Applied(boxed) => {
+                    let (ns, ts, tx_commit) = *boxed;
+                    non_env_enabled = true;
+                    out.push(SuccEdge::normal(ns, ts, step_prov));
+                    if collector.should_stop(states_explored) {
+                        return;
+                    }
+                    if let Some(info) = tx_commit
+                        && let Some(tx) = flow.tx_blocks.get(info.tx_idx)
+                    {
+                        emit_tx_commit_boundary_errors(
+                            model,
+                            &info.pre_commit_state,
+                            &info.committed_state,
+                            actor_idx,
+                            step_idx,
+                            inst,
+                            tx,
+                            info.had_staged_changes,
+                            step_prov,
+                            node_idx,
+                            trace_nodes,
+                            max_trace,
+                            target_inv_fqn,
+                            states_explored,
+                            exercised_sites,
+                            collector,
+                            terminal_exits,
+                            escalated_exits,
+                            out,
+                        );
+                        if collector.should_stop(states_explored) {
+                            return;
+                        }
+                    }
                 }
+                PortLogicErrOutcome::SerializationConflict(boxed) => {
+                    let (tx_idx, pre_commit_state) = *boxed;
+                    non_env_enabled = true;
+                    if let Some(tx) = flow.tx_blocks.get(tx_idx) {
+                        emit_serialization_conflict(
+                            model,
+                            &pre_commit_state,
+                            actor_idx,
+                            step_idx,
+                            inst,
+                            tx,
+                            step_prov,
+                            node_idx,
+                            trace_nodes,
+                            max_trace,
+                            target_inv_fqn,
+                            states_explored,
+                            collector,
+                            terminal_exits,
+                            escalated_exits,
+                            out,
+                        );
+                        if collector.should_stop(states_explored) {
+                            return;
+                        }
+                    }
+                }
+                PortLogicErrOutcome::CounterViolation => {
+                    non_env_enabled = true;
+                    if collector.should_stop(states_explored) {
+                        return;
+                    }
+                }
+                PortLogicErrOutcome::NoTransition => {}
             }
+        }
+    }
+
+    // Dynamic reachable-state totality check (`R7`): a `writes` port invoked in a reachable state
+    // must have at least one enabled `ok` or `logic_err` outcome.
+    if port.has_writes && !non_env_enabled && !already_idem_applied && target_inv_fqn.is_none() {
+        record_port_non_total(
+            model,
+            base_state,
+            actor_idx,
+            flow,
+            step,
+            port,
+            node_idx,
+            trace_nodes,
+            max_trace,
+            states_explored,
+            collector,
+        );
+        if collector.should_stop(states_explored) {
+            return;
         }
     }
 
@@ -164,7 +350,7 @@ pub(super) fn step_actor_outcomes(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn apply_port_ok(
     model: &FlowModel,
     base: &State,
@@ -177,10 +363,11 @@ fn apply_port_ok(
     max_trace: usize,
     target_inv_fqn: Option<&str>,
     states_explored: usize,
+    exercised_sites: &mut BTreeSet<String>,
     collector: &mut ViolationCollector,
     terminal_exits: &mut usize,
     escalated_exits: &mut usize,
-) -> Option<(State, TraceStep)> {
+) -> PortOkOutcome {
     let flow = &model.flows[usize::from(base.actors[actor_idx].flow_idx)];
     let step = &flow.steps[step_idx];
     let port = &model.ports[step.callee_port];
@@ -192,13 +379,28 @@ fn apply_port_ok(
     let mut next = base.clone();
     if !already_idem_applied {
         for &m_idx in driving_machines {
-            let Some((to_st, deltas)) =
-                find_normal_transition(model, base, m_idx, inst, step.callee_port, None)
-            else {
-                return None; // Derived permission (Decision 1 / V1)
+            let Some((to_st, deltas)) = find_normal_transition(
+                model,
+                base,
+                Some(actor_idx),
+                m_idx,
+                inst,
+                step.callee_port,
+                None,
+            ) else {
+                return PortOkOutcome::NoTransition; // Derived permission (Decision 1 / V1)
             };
+            let stage_m = machine_stages_in_tx(model, base, actor_idx, port, m_idx);
             if let Some(st) = to_st {
-                next.machine_states[m_idx][inst] = st;
+                if stage_m {
+                    stage_machine_state(&mut next, actor_idx, m_idx, inst, st);
+                    record_tx_written_machine(model, &mut next, actor_idx, m_idx);
+                } else {
+                    next.machine_states[m_idx][inst] = st;
+                }
+            }
+            if !deltas.is_empty() && stage_m {
+                record_tx_written_machine(model, &mut next, actor_idx, m_idx);
             }
             if let Some(cex) = apply_deltas(
                 model,
@@ -206,6 +408,7 @@ fn apply_port_ok(
                 m_idx,
                 inst,
                 &deltas,
+                stage_m,
                 actor_idx,
                 flow,
                 step,
@@ -216,33 +419,64 @@ fn apply_port_ok(
             ) {
                 let key = format!("counter:{}:{}", model.machines[m_idx].fqn, cex.message);
                 collector.record_bfs(key, None, cex, states_explored);
-                return None;
+                return PortOkOutcome::CounterViolation;
             }
         }
+        record_tx_port_writes(model, &mut next, actor_idx, port);
     }
 
-    apply_obligations_create(model, &mut next, actor_idx, &port.creates_on_ok);
-    apply_obligations_discharge(model, &mut next, actor_idx, &port.discharges_on_ok);
-    apply_obligations_discharge(
-        model,
-        &mut next,
-        actor_idx,
-        &port.discharges_if_active_on_ok,
-    );
-    for (from_list, to_obl) in &port.transforms_on_ok {
-        let mut any_active = false;
-        for &f_obl in from_list {
-            if is_obl_active(model, &next, actor_idx, f_obl) {
-                clear_obl(model, &mut next, actor_idx, f_obl);
-                any_active = true;
+    let stage_obls = port_stages_obls_in_tx(base, actor_idx, port);
+    if stage_obls {
+        for &o in &port.creates_on_ok {
+            stage_set_obl(model, &mut next, actor_idx, o);
+        }
+        for &o in port
+            .discharges_on_ok
+            .iter()
+            .chain(port.discharges_if_active_on_ok.iter())
+        {
+            stage_clear_obl(model, &mut next, actor_idx, o);
+        }
+        for (from_list, to_obl) in &port.transforms_on_ok {
+            let mut any_active = false;
+            for &f_obl in from_list {
+                if is_obl_active(model, &next, actor_idx, f_obl) {
+                    stage_clear_obl(model, &mut next, actor_idx, f_obl);
+                    any_active = true;
+                }
+            }
+            if any_active {
+                stage_set_obl(model, &mut next, actor_idx, *to_obl);
             }
         }
-        if any_active {
-            set_obl(model, &mut next, actor_idx, *to_obl);
+    } else {
+        apply_obligations_create(model, &mut next, actor_idx, &port.creates_on_ok);
+        apply_obligations_discharge(model, &mut next, actor_idx, &port.discharges_on_ok);
+        apply_obligations_discharge(
+            model,
+            &mut next,
+            actor_idx,
+            &port.discharges_if_active_on_ok,
+        );
+        for (from_list, to_obl) in &port.transforms_on_ok {
+            let mut any_active = false;
+            for &f_obl in from_list {
+                if is_obl_active(model, &next, actor_idx, f_obl) {
+                    clear_obl(model, &mut next, actor_idx, f_obl);
+                    any_active = true;
+                }
+            }
+            if any_active {
+                set_obl(model, &mut next, actor_idx, *to_obl);
+            }
         }
+        clear_slot_pending_if_discharged(model, &mut next, inst);
     }
 
-    clear_slot_pending_if_discharged(model, &mut next, inst);
+    // Snapshot state after step side effects (tx-db changes staged; external/db2 changes global)
+    // and BEFORE `ok`-only `data_facts`/`version_regs`/`tracked_outcomes`, so commit-boundary
+    // error branches neither erase non-atomic external/db2 effects nor leak `ok` bindings.
+    let pre_commit_state = step.enclosing_tx.map(|_| next.clone());
 
     if let Some(bind_name) = &step.bind
         && !port.ensures_bool_fields.is_empty()
@@ -256,19 +490,65 @@ fn apply_port_ok(
         next.actors[actor_idx].data_facts.sort();
     }
 
+    if let Some(bind_name) = &step.bind
+        && !port.ensures_counter_captures.is_empty()
+    {
+        for &(ref field_opt, m_idx, c_idx) in &port.ensures_counter_captures {
+            let slot = inst.min(next.machine_counters[m_idx].len().saturating_sub(1));
+            let val = effective_machine_counter(&next, Some(actor_idx), m_idx, slot, c_idx);
+            let key = field_opt
+                .as_ref()
+                .map_or_else(|| bind_name.clone(), |f| format!("{bind_name}.{f}"));
+            let regs = &mut next.actors[actor_idx].version_regs;
+            match regs.binary_search_by(|(k, _)| k.cmp(&key)) {
+                Ok(pos) => regs[pos].1 = val,
+                Err(pos) => regs.insert(pos, (key, val)),
+            }
+        }
+    }
+
     if step.track_outcome {
         set_tracked_outcome(&mut next.actors[actor_idx], step_idx, "'ok'");
     }
 
     let target = resolve_step_target(&step.next, &next.actors[actor_idx]);
-    Some(finish_transition(
+    let mut tx_commit = None;
+    let mut action = format!("{}.{} -> ok", port.comp, port.name);
+    if let Some(tx_idx) = step.enclosing_tx {
+        let pre_state = pre_commit_state.unwrap_or_else(|| base.clone());
+        let commits = target_commits_tx(flow, tx_idx, &target);
+        let writes_tx_ds = port_is_tx_db_step(base, actor_idx, port);
+        if ((!already_idem_applied && writes_tx_ds) || commits)
+            && check_tx_serialization_conflict(model, &next, actor_idx, inst, exercised_sites)
+        {
+            return PortOkOutcome::SerializationConflict(Box::new((tx_idx, pre_state)));
+        }
+        if commits {
+            let had_staged = commit_active_tx(model, &mut next, actor_idx, inst);
+            let mut committed_err_state = pre_state.clone();
+            commit_active_tx(model, &mut committed_err_state, actor_idx, inst);
+            if let Some(tx) = flow.tx_blocks.get(tx_idx) {
+                action = format!("{}.{} -> ok (commit `{}`)", port.comp, port.name, tx.label);
+            }
+            tx_commit = Some(TxCommitInfo {
+                tx_idx,
+                pre_commit_state: pre_state,
+                committed_state: committed_err_state,
+                had_staged_changes: had_staged,
+            });
+        } else if target_aborts_tx(flow, tx_idx, &target) {
+            rollback_active_tx(&mut next, actor_idx);
+        }
+    }
+
+    let (ns, ts) = finish_transition(
         model,
         next,
         actor_idx,
         step_idx,
         &target,
         false,
-        format!("{}.{} -> ok", port.comp, port.name),
+        action,
         node_idx,
         trace_nodes,
         max_trace,
@@ -277,10 +557,11 @@ fn apply_port_ok(
         collector,
         terminal_exits,
         escalated_exits,
-    ))
+    );
+    PortOkOutcome::Applied(Box::new((ns, ts, tx_commit)))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn apply_port_logic_err(
     model: &FlowModel,
     base: &State,
@@ -294,20 +575,39 @@ fn apply_port_logic_err(
     max_trace: usize,
     target_inv_fqn: Option<&str>,
     states_explored: usize,
+    exercised_sites: &mut BTreeSet<String>,
     collector: &mut ViolationCollector,
     terminal_exits: &mut usize,
     escalated_exits: &mut usize,
-) -> Option<(State, TraceStep)> {
+) -> PortLogicErrOutcome {
     let flow = &model.flows[usize::from(base.actors[actor_idx].flow_idx)];
     let step = &flow.steps[step_idx];
     let port = &model.ports[step.callee_port];
     let mut next = base.clone();
 
     for &m_idx in driving_machines {
-        let (to_st, deltas) =
-            find_normal_transition(model, base, m_idx, inst, step.callee_port, Some(tag))?;
+        let Some((to_st, deltas)) = find_normal_transition(
+            model,
+            base,
+            Some(actor_idx),
+            m_idx,
+            inst,
+            step.callee_port,
+            Some(tag),
+        ) else {
+            return PortLogicErrOutcome::NoTransition;
+        };
+        let stage_m = machine_stages_in_tx(model, base, actor_idx, port, m_idx);
         if let Some(st) = to_st {
-            next.machine_states[m_idx][inst] = st;
+            if stage_m {
+                stage_machine_state(&mut next, actor_idx, m_idx, inst, st);
+                record_tx_written_machine(model, &mut next, actor_idx, m_idx);
+            } else {
+                next.machine_states[m_idx][inst] = st;
+            }
+        }
+        if !deltas.is_empty() && stage_m {
+            record_tx_written_machine(model, &mut next, actor_idx, m_idx);
         }
         if let Some(cex) = apply_deltas(
             model,
@@ -315,6 +615,7 @@ fn apply_port_logic_err(
             m_idx,
             inst,
             &deltas,
+            stage_m,
             actor_idx,
             flow,
             step,
@@ -325,37 +626,100 @@ fn apply_port_logic_err(
         ) {
             let key = format!("counter:{}:{}", model.machines[m_idx].fqn, cex.message);
             collector.record_bfs(key, None, cex, states_explored);
-            return None;
+            return PortLogicErrOutcome::CounterViolation;
         }
     }
 
-    if let Some(obls) = port.creates_on_logic_err.get(tag) {
-        apply_obligations_create(model, &mut next, actor_idx, obls);
-    }
-    if let Some(obls) = port.discharges_on_logic_err.get(tag) {
-        apply_obligations_discharge(model, &mut next, actor_idx, obls);
-        clear_slot_pending_if_discharged(model, &mut next, inst);
-    }
-    if let Some(obls) = port.discharges_if_active_on_logic_err.get(tag) {
-        apply_obligations_discharge(model, &mut next, actor_idx, obls);
-        clear_slot_pending_if_discharged(model, &mut next, inst);
-    }
-    if step.track_outcome {
-        set_tracked_outcome(&mut next.actors[actor_idx], step_idx, tag);
-    }
     let target = step
         .on_logic_err
         .get(tag)
         .cloned()
         .unwrap_or_else(|| CompiledSimpleTarget::LogicErr(tag.to_owned()));
-    Some(finish_transition(
+    let aborts_tx = step.enclosing_tx.is_some_and(|tx_idx| {
+        step.tx_caught_logic_err.contains(tag) || target_aborts_tx(flow, tx_idx, &target)
+    });
+    let commits_tx = step
+        .enclosing_tx
+        .is_some_and(|_| !aborts_tx && matches!(target, CompiledSimpleTarget::Ok));
+    let stage_obls = !aborts_tx && port_stages_obls_in_tx(&next, actor_idx, port);
+    if aborts_tx {
+        rollback_active_tx(&mut next, actor_idx);
+    }
+
+    if stage_obls {
+        if let Some(obls) = port.creates_on_logic_err.get(tag) {
+            for &o in obls {
+                stage_set_obl(model, &mut next, actor_idx, o);
+            }
+        }
+        if let Some(obls) = port.discharges_on_logic_err.get(tag) {
+            for &o in obls {
+                stage_clear_obl(model, &mut next, actor_idx, o);
+            }
+        }
+        if let Some(obls) = port.discharges_if_active_on_logic_err.get(tag) {
+            for &o in obls {
+                stage_clear_obl(model, &mut next, actor_idx, o);
+            }
+        }
+    } else {
+        if let Some(obls) = port.creates_on_logic_err.get(tag) {
+            apply_obligations_create(model, &mut next, actor_idx, obls);
+        }
+        if let Some(obls) = port.discharges_on_logic_err.get(tag) {
+            apply_obligations_discharge(model, &mut next, actor_idx, obls);
+            clear_slot_pending_if_discharged(model, &mut next, inst);
+        }
+        if let Some(obls) = port.discharges_if_active_on_logic_err.get(tag) {
+            apply_obligations_discharge(model, &mut next, actor_idx, obls);
+            clear_slot_pending_if_discharged(model, &mut next, inst);
+        }
+    }
+
+    let mut tx_commit = None;
+    if let Some(tx_idx) = step.enclosing_tx
+        && !aborts_tx
+    {
+        let pre_state = next.clone();
+        let writes_tx_ds = port_is_tx_db_step(base, actor_idx, port);
+        if (writes_tx_ds || commits_tx)
+            && check_tx_serialization_conflict(model, &next, actor_idx, inst, exercised_sites)
+        {
+            return PortLogicErrOutcome::SerializationConflict(Box::new((tx_idx, pre_state)));
+        }
+        if commits_tx {
+            let had_staged = commit_active_tx(model, &mut next, actor_idx, inst);
+            let mut committed_err_state = pre_state.clone();
+            commit_active_tx(model, &mut committed_err_state, actor_idx, inst);
+            tx_commit = Some(TxCommitInfo {
+                tx_idx,
+                pre_commit_state: pre_state,
+                committed_state: committed_err_state,
+                had_staged_changes: had_staged,
+            });
+        }
+    }
+    if step.track_outcome {
+        set_tracked_outcome(&mut next.actors[actor_idx], step_idx, tag);
+    }
+    let action = if aborts_tx {
+        format!(
+            "{}.{} -> logic_err {tag} (tx rollback)",
+            port.comp, port.name
+        )
+    } else if commits_tx {
+        format!("{}.{} -> logic_err {tag} (tx commit)", port.comp, port.name)
+    } else {
+        format!("{}.{} -> logic_err {tag}", port.comp, port.name)
+    };
+    let (ns, ts) = finish_transition(
         model,
         next,
         actor_idx,
         step_idx,
         &target,
         false,
-        format!("{}.{} -> logic_err {tag}", port.comp, port.name),
+        action,
         node_idx,
         trace_nodes,
         max_trace,
@@ -364,321 +728,61 @@ fn apply_port_logic_err(
         collector,
         terminal_exits,
         escalated_exits,
-    ))
-}
-
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn apply_port_env_err(
-    model: &FlowModel,
-    base: &State,
-    actor_idx: usize,
-    step_idx: usize,
-    inst: usize,
-    driving_machines: &[usize],
-    tag: &str,
-    non_env_enabled: bool,
-    node_idx: usize,
-    trace_nodes: &[Option<ParentLink>],
-    max_trace: usize,
-    target_inv_fqn: Option<&str>,
-    states_explored: usize,
-    exercised_sites: &mut BTreeSet<String>,
-    collector: &mut ViolationCollector,
-    terminal_exits: &mut usize,
-    escalated_exits: &mut usize,
-) -> Vec<(State, TraceStep)> {
-    let flow = &model.flows[usize::from(base.actors[actor_idx].flow_idx)];
-    let step = &flow.steps[step_idx];
-    let port = &model.ports[step.callee_port];
-    let mut results = Vec::new();
-
-    let can_apply = port.is_external
-        || port.commit_outcome == CommitOutcome::UnknownOnErr
-        || driving_machines.iter().any(|&m_idx| {
-            model.machines[m_idx].datastore_unknown_on_err
-                || has_env_applied_branch(&model.machines[m_idx], step.callee_port, tag)
-        });
-
-    if !can_apply && !driving_machines.is_empty() {
-        let mut probe = base.clone();
-        let would_apply = match apply_env_secret_commit(
-            model,
-            base,
-            &mut probe,
-            actor_idx,
-            flow,
-            step,
-            port,
-            inst,
-            driving_machines,
-            node_idx,
-            trace_nodes,
-            max_trace,
-            target_inv_fqn,
-        ) {
-            EnvCommitResult::Skip => false,
-            EnvCommitResult::Violation(_) => true,
-            EnvCommitResult::Applied => {
-                probe.machine_states != base.machine_states
-                    || probe.machine_counters != base.machine_counters
-                    || probe.partition_obligations != base.partition_obligations
-                    || probe.source != base.source
-                    || (!port.logic_err.is_empty()
-                        && probe.actors[actor_idx].idem_applied
-                            != base.actors[actor_idx].idem_applied)
-            }
-        };
-        if would_apply {
-            for ds in &port.known_rollback_datastores {
-                exercised_sites.insert(format!("datastore:{ds}.commit_outcome"));
-            }
-            for &m_idx in driving_machines {
-                if let Some(ds) = &model.machines[m_idx].known_rollback_datastore {
-                    exercised_sites.insert(format!("datastore:{ds}.commit_outcome"));
-                }
-            }
-        }
-    }
-
-    let branches: &[bool] = if can_apply && !driving_machines.is_empty() {
-        &[false, true]
-    } else {
-        &[false]
-    };
-
-    for &applied in branches {
-        let mut next = base.clone();
-        if applied {
-            match apply_env_secret_commit(
-                model,
-                base,
-                &mut next,
-                actor_idx,
-                flow,
-                step,
-                port,
-                inst,
-                driving_machines,
-                node_idx,
-                trace_nodes,
-                max_trace,
-                target_inv_fqn,
-            ) {
-                EnvCommitResult::Skip => continue,
-                EnvCommitResult::Violation(cex) => {
-                    let key = format!("counter:env:{}", cex.message);
-                    collector.record_bfs(key, None, cex, states_explored);
-                    if collector.should_stop(states_explored) {
-                        return results;
-                    }
-                    continue;
-                }
-                EnvCommitResult::Applied => {}
-            }
-        }
-
-        if step.retry_env.contains(tag) && next.actors[actor_idx].attempt < step.max_attempts {
-            let actor_u8 = u8::try_from(actor_idx).unwrap_or(0);
-            release_port_locks(port, actor_u8, &mut next.locks);
-            next.actors[actor_idx].attempt += 1;
-            next.actors[actor_idx].retry_callee_env |= non_env_enabled;
-            let suffix = if applied {
-                "[applied]"
-            } else {
-                "[not_applied]"
-            };
-            let summary = summarize_state(model, &next);
-            results.push((
-                next,
-                TraceStep {
-                    actor: actor_idx,
-                    owner_ns: fqn_owner_ns(&flow.fqn),
-                    flow: flow.name.clone(),
-                    step: step.name.clone(),
-                    action: format!(
-                        "{}.{} -> env_err {tag}{suffix} (retry attempt {})",
-                        port.comp,
-                        port.name,
-                        base.actors[actor_idx].attempt + 1
-                    ),
-                    state_summary: summary,
-                    snapshot: None,
-                },
-            ));
-            continue;
-        }
-
-        let effective_callee_env = non_env_enabled
-            || std::mem::replace(&mut next.actors[actor_idx].retry_callee_env, false);
-        if effective_callee_env {
-            next.actors[actor_idx].had_callee_env = true;
-        }
-        if let Some(obls) = port.creates_on_env_err.get(tag) {
-            apply_obligations_create(model, &mut next, actor_idx, obls);
-        }
-        if let Some(obls) = port.discharges_on_env_err.get(tag) {
-            apply_obligations_discharge(model, &mut next, actor_idx, obls);
-            clear_slot_pending_if_discharged(model, &mut next, inst);
-        }
-        if let Some(obls) = port.discharges_if_active_on_env_err.get(tag) {
-            apply_obligations_discharge(model, &mut next, actor_idx, obls);
-            clear_slot_pending_if_discharged(model, &mut next, inst);
-        }
-        if step.track_outcome {
-            set_tracked_outcome(&mut next.actors[actor_idx], step_idx, tag);
-        }
-        let target = step
-            .on_env_err
-            .get(tag)
-            .cloned()
-            .unwrap_or_else(|| CompiledSimpleTarget::EnvErr(tag.to_owned()));
-        let suffix = if applied {
-            "[applied]"
-        } else {
-            "[not_applied]"
-        };
-        results.push(finish_transition(
-            model,
-            next,
-            actor_idx,
-            step_idx,
-            &target,
-            effective_callee_env,
-            format!("{}.{} -> env_err {tag}{suffix}", port.comp, port.name),
-            node_idx,
-            trace_nodes,
-            max_trace,
-            target_inv_fqn,
-            states_explored,
-            collector,
-            terminal_exits,
-            escalated_exits,
-        ));
-        if collector.should_stop(states_explored) {
-            return results;
-        }
-    }
-    results
-}
-
-enum EnvCommitResult {
-    Applied,
-    Skip,
-    Violation(Counterexample),
+    );
+    PortLogicErrOutcome::Applied(Box::new((ns, ts, tx_commit)))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn apply_env_secret_commit(
+fn record_port_non_total(
     model: &FlowModel,
-    base: &State,
-    next: &mut State,
+    base_state: &State,
     actor_idx: usize,
     flow: &CompiledFlow,
     step: &CompiledStep,
     port: &PortDef,
-    inst: usize,
-    driving_machines: &[usize],
     node_idx: usize,
     trace_nodes: &[Option<ParentLink>],
     max_trace: usize,
-    target_inv_fqn: Option<&str>,
-) -> EnvCommitResult {
-    let port_u16 = u16::try_from(step.callee_port).unwrap_or(0);
-    let already_idem =
-        port_idem_active(model, port) && next.actors[actor_idx].idem_applied.contains(&port_u16);
-    let mut any_fired = false;
-    if !already_idem {
-        for &m_idx in driving_machines {
-            if let Some((to_st, deltas)) =
-                find_normal_transition(model, base, m_idx, inst, step.callee_port, None)
-            {
-                any_fired = true;
-                if let Some(st) = to_st {
-                    next.machine_states[m_idx][inst] = st;
-                }
-                if let Some(cex) = apply_deltas(
-                    model,
-                    next,
-                    m_idx,
-                    inst,
-                    &deltas,
-                    actor_idx,
-                    flow,
-                    step,
-                    node_idx,
-                    trace_nodes,
-                    max_trace,
-                    target_inv_fqn,
-                ) {
-                    return EnvCommitResult::Violation(cex);
-                }
-            }
-        }
-        if any_fired && port_idem_active(model, port) {
-            next.actors[actor_idx].idem_applied.push(port_u16);
-            next.actors[actor_idx].idem_applied.sort_unstable();
-        }
+    states_explored: usize,
+    collector: &mut ViolationCollector,
+) {
+    let key = format!("port_non_total:{}:{}", port.fqn, step.name);
+    if collector.has_key(&key) {
+        return;
     }
-    if !any_fired && !already_idem {
-        return EnvCommitResult::Skip;
-    }
-    for &o in port
-        .discharges_on_ok
-        .iter()
-        .chain(port.discharges_if_active_on_ok.iter())
-    {
-        if model.obligations[o].partition_scope {
-            clear_obl(model, next, actor_idx, o);
-        }
-    }
-    clear_slot_pending_if_discharged(model, next, inst);
-    EnvCommitResult::Applied
-}
-
-const fn clear_slot_pending_if_discharged(model: &FlowModel, state: &mut State, inst: usize) {
-    if let (Some(src), Some(ss)) = (&model.source, &mut state.source)
-        && let Some(p_obl) = src.pending_obligation_idx
-        && p_obl < 64
-        && (state.partition_obligations & (1u64 << p_obl)) == 0
-    {
-        ss.slot_pending &= !(1u8 << inst);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn idem_suppresses_effect(
-    model: &FlowModel,
-    base: &State,
-    actor_idx: usize,
-    port_idx: usize,
-    inst: usize,
-    driving_machines: &[usize],
-    port: &PortDef,
-    ok_guard_holds: bool,
-) -> bool {
-    let any_machine_delta = driving_machines.iter().any(|&m_idx| {
-        find_normal_transition(model, base, m_idx, inst, port_idx, None).is_some_and(
-            |(to_st, deltas)| {
-                to_st.is_some_and(|st| st != base.machine_states[m_idx][inst]) || !deltas.is_empty()
-            },
-        )
+    let summary = summarize_state(model, base_state);
+    let (mut steps, dropped) =
+        reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
+    steps.push(TraceStep {
+        actor: actor_idx,
+        owner_ns: fqn_owner_ns(&flow.fqn),
+        flow: flow.name.clone(),
+        step: step.name.clone(),
+        action: format!(
+            "writes port {}.{} has no enabled `ok` or `logic_err` outcome",
+            port.comp, port.name
+        ),
+        state_summary: summary.clone(),
+        snapshot: Some(build_trace_snapshot(
+            model,
+            base_state,
+            port_lock_fqns(model, port),
+            BTreeMap::new(),
+        )),
     });
-    let ok_blocked_without_idem = ok_guard_holds
-        && driving_machines.iter().any(|&m_idx| {
-            find_normal_transition(model, base, m_idx, inst, port_idx, None).is_none()
-        });
-    if ok_blocked_without_idem || (ok_guard_holds && any_machine_delta) {
-        return true;
-    }
-    if !port.env_err.is_empty() && any_machine_delta {
-        return true;
-    }
-    port.logic_err.iter().any(|(tag, guard)| {
-        guard
-            .as_ref()
-            .is_none_or(|g| eval_pred(g, model, base, Some(actor_idx)))
-            && driving_machines.iter().all(|&m_idx| {
-                find_normal_transition(model, base, m_idx, inst, port_idx, Some(tag)).is_some()
-            })
-    })
+    collector.record_bfs(
+        key,
+        None,
+        Counterexample {
+            code: "E_PORT_NON_TOTAL",
+            message: format!(
+                "writes port `{}` has no enabled `ok` or `logic_err` outcome in reachable state at step `{}`: state [{summary}]",
+                port.fqn, step.name
+            ),
+            steps,
+            truncated: dropped > 0,
+            dropped_prefix_steps: dropped,
+        },
+        states_explored,
+    );
 }

@@ -32,6 +32,8 @@ pub struct FlatBlockInfo<'a> {
     pub block: &'a ScopedBlock,
     /// Enclosing `lock(<path>)` targets strictly outside this block.
     pub enclosing_locks: Vec<&'a FieldPath>,
+    /// Enclosing `ScopedBlock`s strictly outside this block (outermost to innermost).
+    pub enclosing_blocks: Vec<&'a ScopedBlock>,
     /// First executable step name inside this block (for `goto <block_label>` resolution).
     pub first_step: Option<&'a str>,
     /// `true` when declared inside `compensate { ... }`.
@@ -126,6 +128,7 @@ fn walk_items<'a>(
                     is_transaction: true,
                     block,
                     enclosing_locks: locks.clone(),
+                    enclosing_blocks: blk_stack.clone(),
                     first_step,
                     in_compensate,
                 });
@@ -149,6 +152,7 @@ fn walk_items<'a>(
                     is_transaction: false,
                     block,
                     enclosing_locks: locks.clone(),
+                    enclosing_blocks: blk_stack.clone(),
                     first_step,
                     in_compensate,
                 });

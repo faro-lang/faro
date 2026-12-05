@@ -1,5 +1,5 @@
 //! Exact `E3`-grounded attribution of exercised runtime relaxation hooks (`crash_model`,
-//! `commit_outcome`, and `timer` `unless_relaxed_by`) per flow in `.faro` v0.2.
+//! `commit_outcome`, `isolation`, and `timer` `unless_relaxed_by`) per flow in `.faro` v0.2.
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -88,6 +88,7 @@ fn extract_core_for_finding(
         "E_EXTERNAL_WITHOUT_ENV" => extract_external_no_env_core(f, file_ctx, resolved, default_ns),
         "E_INVARIANT_VIOLATED" => extract_invariant_core(f, ver, file_ctx, resolved, default_ns),
         "E_OBLIGATION_LEAK" => extract_obligation_leak_core(f, ver, file_ctx, resolved, default_ns),
+        "E_PORT_NON_TOTAL" => extract_port_non_total_core(f, file_ctx, resolved, default_ns),
         "E_LOCK_ORDER_CYCLE"
         | "E_SELF_DEADLOCK"
         | "E_COMPONENT_CYCLE"
@@ -169,6 +170,39 @@ fn extract_contract_mismatch_core(
     let diag_ns = file_ctx.map(|(ns, _)| ns);
     let sanitized = sanitize_message_for_viewer(&f.message, resolved, diag_ns, default_ns);
     vec![format!("{} at {}: {sanitized}", f.code, f.location)]
+}
+
+fn extract_port_non_total_core(
+    f: &WhatIfFinding,
+    file_ctx: Option<(&str, &CatalogFile)>,
+    resolved: &ResolvedCatalog,
+    default_ns: Option<&str>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some((ffqn, _)) = f.message.split_once(": ")
+        && ffqn.contains("::")
+        && is_fqn_visible_to(resolved, ffqn, default_ns)
+    {
+        out.push(format!("flow {ffqn}"));
+    }
+    if let Some(port_fqn) = backtick_tokens(&f.message)
+        .into_iter()
+        .find(|t| t.contains("::") && is_fqn_visible_to(resolved, t, default_ns))
+    {
+        out.push(format!(
+            "writes port {port_fqn} non-total in reachable state"
+        ));
+    }
+    if let Some(last_step) = f.cex.last()
+        && default_ns.is_none()
+    {
+        out.push(format!("witness: {last_step}"));
+    }
+    if out.is_empty() {
+        fallback_core(f, file_ctx, resolved, default_ns)
+    } else {
+        out
+    }
 }
 
 fn extract_external_no_env_core(

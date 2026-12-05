@@ -182,7 +182,7 @@ Verification Pipeline (E0..E3 + z3):
   - E2a:    Pure-Rust interval, nullability (`E_NULLABILITY_LEAK`, `E_NESTED_OPTION`), nominal-key (`Id`/`Fk`), and data-plane `port.requires` (`E_REQUIRES_VIOLATED`, `E_CONTRACT_MISMATCH`).
   - E2b:    Optional `z3` SMT-LIB2 realizability (`UNKNOWN(no_solver)` when z3 is absent — never a silent pass).
   - E3:     Bounded concurrency model checker (`k=2` actors, `p=1` preemption/crash): invariants (`E_INVARIANT_VIOLATED`), state-plane `port.requires` (`E_REQUIRES_VIOLATED`), linear obligation leaks (`E_OBLIGATION_LEAK`), deadlocks (`E_DEADLOCK`), and vacuity checks (`W_VACUOUS_INVARIANT`).
-  - Honest unknowns: `transaction(...)` blocks emit `UNKNOWN(m3_tx_semantics_pending)` until M3 transactional semantics ship.";
+  - SQL transactions: `transaction(db)` buffers staged writes/obligations with atomic rollback, commit-boundary `unknown_on_err`, reentrant implicit row write-locks, `read_committed`/`snapshot`/`serializable` isolation, and bounded version-stamp checks (`ensures: result == M.c`).";
 
 const STD: &str = "\
 Built-in Standard Library Macros (`std = \"0.2\"`):

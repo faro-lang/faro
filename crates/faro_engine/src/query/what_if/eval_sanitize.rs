@@ -122,7 +122,16 @@ pub(super) fn sanitize_cex_line_for_viewer(
     };
     let mut safe_action =
         sanitize_message_for_viewer(action_rest, exp_resolved, step_ns, Some(v_ns));
-    for arrow in ["<inaccessible> -> logic_err ", "<inaccessible> -> env_err "] {
+    if safe_step == "<inaccessible>" {
+        safe_action = redact_backtick_after(safe_action, "commit `");
+        safe_action = redact_backtick_after(safe_action, "retry tx `");
+    }
+    for arrow in [
+        "<inaccessible> -> logic_err ",
+        "<inaccessible> -> env_err ",
+        "commit `<inaccessible>` -> env_err ",
+        "commit `transaction(<inaccessible>)` -> env_err ",
+    ] {
         if let Some(tail) = safe_action.strip_prefix(arrow) {
             let suffix = tail.find(['[', ' ']).map_or("", |pos| &tail[pos..]);
             safe_action = format!("{arrow}<inaccessible>{suffix}");
@@ -130,6 +139,21 @@ pub(super) fn sanitize_cex_line_for_viewer(
         }
     }
     format!("{actor_tok} {safe_step} {safe_action}")
+}
+
+fn redact_backtick_after(input: String, marker: &str) -> String {
+    let Some(pos) = input.find(marker) else {
+        return input;
+    };
+    let after = pos + marker.len();
+    let Some(end_rel) = input[after..].find('`') else {
+        return input;
+    };
+    format!(
+        "{}<inaccessible>{}",
+        &input[..after],
+        &input[after + end_rel..]
+    )
 }
 
 pub(super) fn compute_variant_asm_delta(

@@ -8,6 +8,7 @@
 //! 5. `skip_step(<step>)`
 //! 6. `lift_relaxation(<relaxation>)`
 //! 7. `relax_derived_perm(<machine>.<tr_name>)` (Decision 1 / `V1`)
+//! 8. `drop_tx_scope(<label>)`, `relax_isolation(<datastore>)`, `drop_version_check(<port>)` (`M3c`)
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +17,7 @@ use faro_syntax::diag::Diagnostic;
 use crate::check::e3::explore::explore_model_filtered;
 use crate::check::e3::model::{
     CommitOutcome, CompiledSimpleTarget, CompiledStepTarget, CompiledTransitionKind, FlowModel,
+    IsolationLevel, SigmaPred,
 };
 use crate::check::e3::{FlowVerdict, InvariantVacuity, ProofOptions, VerdictStatus};
 
@@ -129,10 +131,18 @@ fn generate_mutants(base: &FlowModel) -> Vec<(String, FlowModel)> {
 
     push_flow_step_mutants(base, &mut mutants);
 
-    // 6. Lift each active relaxation (re-enabling `unknown_on_err` on datastores wired to it).
+    // 6. Lift each active relaxation (re-enabling `unknown_on_err` and downgrading `isolation`).
     for relax in &base.active_relaxations {
         let mut m = base.clone();
         m.active_relaxations.remove(relax);
+        for ds in &mut m.datastores {
+            if ds.rollback_relaxations.contains(relax) {
+                ds.commit_outcome = CommitOutcome::UnknownOnErr;
+            }
+            if ds.isolation_relaxations.contains(relax) {
+                ds.isolation = IsolationLevel::ReadCommitted;
+            }
+        }
         for port in &mut m.ports {
             if port.rollback_relaxations.contains(relax) {
                 port.commit_outcome = CommitOutcome::UnknownOnErr;
@@ -146,7 +156,10 @@ fn generate_mutants(base: &FlowModel) -> Vec<(String, FlowModel)> {
         mutants.push((format!("lift_relaxation({relax})"), m));
     }
 
-    // 7. Relax derived port permissions (Decision 1 / V1): allow `ok` from omitted states.
+    // 7. SQL vacuity mutants (`M3c`): `drop_tx_scope`, `relax_isolation`, `drop_version_check`.
+    push_sql_mutants(base, &called_ports, &mut mutants);
+
+    // 8. Relax derived port permissions (Decision 1 / V1): allow `ok` from omitted states.
     for (m_idx, mach) in base.machines.iter().enumerate() {
         let all_mask = if mach.states.len() >= 32 {
             u32::MAX
@@ -214,6 +227,13 @@ fn push_flow_step_mutants(base: &FlowModel, mutants: &mut Vec<(String, FlowModel
                     m.flows[f_idx].steps[prev_i].next =
                         CompiledStepTarget::Simple(CompiledSimpleTarget::Step(next_i));
                 }
+                for (tx_idx, tx) in m.flows[f_idx].tx_blocks.iter_mut().enumerate() {
+                    if tx.entry_step_idx == skip_i
+                        && flow.steps[next_i].enclosing_tx == Some(tx_idx)
+                    {
+                        tx.entry_step_idx = next_i;
+                    }
+                }
             } else if pos > 0 {
                 let prev_i = normal_steps[pos - 1];
                 let replacement = flow.steps[skip_i].next.clone();
@@ -239,5 +259,126 @@ fn push_flow_step_mutants(base: &FlowModel, mutants: &mut Vec<(String, FlowModel
             }
             mutants.push((format!("skip_step({})", flow.steps[skip_i].name), m));
         }
+    }
+}
+
+fn push_sql_mutants(
+    base: &FlowModel,
+    called_ports: &BTreeSet<usize>,
+    mutants: &mut Vec<(String, FlowModel)>,
+) {
+    // 7a. `drop_tx_scope(<label>)`: strip transaction scoping from each tx block.
+    for (f_idx, flow) in base.flows.iter().enumerate() {
+        for (tx_idx, tx) in flow.tx_blocks.iter().enumerate() {
+            let mut m = base.clone();
+            for step in &mut m.flows[f_idx].steps {
+                if step.enclosing_tx == Some(tx_idx) {
+                    step.enclosing_tx = None;
+                    step.active_block_labels
+                        .retain(|l| !l.contains("transaction("));
+                }
+            }
+            mutants.push((format!("drop_tx_scope({})", tx.label), m));
+        }
+    }
+
+    // 7b. `relax_isolation(<ds_fqn>)`: downgrade `isolation > ReadCommitted` to `ReadCommitted`.
+    for (d_idx, ds) in base.datastores.iter().enumerate() {
+        if ds.isolation > IsolationLevel::ReadCommitted {
+            let mut m = base.clone();
+            m.datastores[d_idx].isolation = IsolationLevel::ReadCommitted;
+            mutants.push((format!("relax_isolation({})", ds.fqn), m));
+        }
+    }
+
+    // 7c. `drop_version_check(<port>)`: relax `CounterParamCmp` guards on `ok` and suppress stale-version `logic_err`.
+    for &p_idx in called_ports {
+        let port = &base.ports[p_idx];
+        let port_has_cmp = port.ok_when.as_ref().is_some_and(pred_has_version_cmp)
+            || port
+                .logic_err
+                .iter()
+                .any(|(_, g)| g.as_ref().is_some_and(pred_has_version_cmp));
+        let mach_has_cmp = base.machines.iter().any(|mach| {
+            mach.transitions.iter().any(|tr| {
+                matches!(
+                    &tr.kind,
+                    CompiledTransitionKind::Normal {
+                        via_port,
+                        guard: Some(g),
+                        ..
+                    } if *via_port == p_idx && pred_has_version_cmp(g)
+                )
+            })
+        });
+        if !port_has_cmp && !mach_has_cmp {
+            continue;
+        }
+        let mut m = base.clone();
+        if let Some(g) = &mut m.ports[p_idx].ok_when {
+            *g = relax_version_cmp_pred(g, true);
+        }
+        for (_, g) in &mut m.ports[p_idx].logic_err {
+            if g.as_ref().is_some_and(pred_has_version_cmp) {
+                *g = Some(SigmaPred::Not(Box::new(SigmaPred::True)));
+            }
+        }
+        for mach in &mut m.machines {
+            for tr in &mut mach.transitions {
+                if let CompiledTransitionKind::Normal {
+                    via_port,
+                    via_err,
+                    guard: Some(g),
+                    ..
+                } = &mut tr.kind
+                    && *via_port == p_idx
+                    && pred_has_version_cmp(g)
+                {
+                    *g = if via_err.is_none() {
+                        relax_version_cmp_pred(g, true)
+                    } else {
+                        SigmaPred::Not(Box::new(SigmaPred::True))
+                    };
+                }
+            }
+        }
+        mutants.push((format!("drop_version_check({})", port.name), m));
+    }
+}
+
+fn pred_has_version_cmp(pred: &SigmaPred) -> bool {
+    match pred {
+        SigmaPred::CounterParamCmp { .. } => true,
+        SigmaPred::Not(p) => pred_has_version_cmp(p),
+        SigmaPred::And(a, b) | SigmaPred::Or(a, b) | SigmaPred::Implies(a, b) => {
+            pred_has_version_cmp(a) || pred_has_version_cmp(b)
+        }
+        _ => false,
+    }
+}
+
+fn relax_version_cmp_pred(pred: &SigmaPred, positive: bool) -> SigmaPred {
+    match pred {
+        SigmaPred::CounterParamCmp { .. } => {
+            if positive {
+                SigmaPred::True
+            } else {
+                SigmaPred::Not(Box::new(SigmaPred::True))
+            }
+        }
+        SigmaPred::Not(p) => SigmaPred::Not(Box::new(relax_version_cmp_pred(p, !positive))),
+        SigmaPred::And(a, b) => SigmaPred::And(
+            Box::new(relax_version_cmp_pred(a, positive)),
+            Box::new(relax_version_cmp_pred(b, positive)),
+        ),
+        SigmaPred::Or(a, b) => SigmaPred::Or(
+            Box::new(relax_version_cmp_pred(a, positive)),
+            Box::new(relax_version_cmp_pred(b, positive)),
+        ),
+        SigmaPred::Implies(a, b) => SigmaPred::Implies(
+            Box::new(relax_version_cmp_pred(a, !positive)),
+            Box::new(relax_version_cmp_pred(b, positive)),
+        ),
+        other => other.clone(),
     }
 }

@@ -282,6 +282,57 @@ pub(super) fn extract_unhandled_outcome_core(
         && let Some((flow, flow_vis)) = find_flow(cf, flow_name)
         && default_ns.is_none_or(|v| is_visible_to(&flow_vis, ns, v))
     {
+        let tag = toks
+            .iter()
+            .copied()
+            .find(|t| t.starts_with('\'') && t.ends_with('\''))
+            .or_else(|| {
+                f.message
+                    .split_whitespace()
+                    .find(|w| w.starts_with('\'') && w.ends_with('\''))
+            })
+            .unwrap_or("'<outcome>'");
+
+        // Transaction `'SerializationConflict'` unhandled outcome (`e0_resolve/flows.rs`).
+        if step_name.starts_with("transaction(") && toks.len() >= 3 {
+            let ds_fqn = toks[2];
+            let ds_visible = is_fqn_visible_to(resolved, ds_fqn, default_ns);
+            let target_lbl = if ds_visible {
+                step_name
+            } else {
+                "transaction(<inaccessible>)"
+            };
+            let mut clauses = Vec::new();
+            if ds_visible {
+                clauses.push(format!("{ds_fqn} may emit env_err {tag}"));
+            }
+            clauses.push(format!(
+                "{ns}::{}.{target_lbl} omits env_err {tag} handler",
+                flow.name
+            ));
+            return clauses;
+        }
+
+        // Flow `rethrows` undeclared outcome on entry target port (`e0_resolve/flows.rs`).
+        if f.message.contains("rethrows") {
+            let kind = if tag == "'SerializationConflict'" || f.message.contains("env_err") {
+                "env_err"
+            } else {
+                "logic_err"
+            };
+            let entry_label = resolved
+                .resolve_port(ns, &flow.target)
+                .filter(|p| default_ns.is_none_or(|v| is_visible_to(&p.vis, &p.ns, v)))
+                .map_or_else(
+                    || "<inaccessible>".to_owned(),
+                    |p| format!("{}::{}.{}", p.ns, p.comp, p.name),
+                );
+            return vec![format!(
+                "{ns}::{} rethrows {kind} {tag} undeclared on {entry_label}",
+                flow.name
+            )];
+        }
+
         let step_label =
             if default_ns.is_some_and(|v| v != ns) && is_compensate_step(flow, step_name) {
                 "<inaccessible>"
@@ -293,16 +344,6 @@ pub(super) fn extract_unhandled_outcome_core(
         } else {
             "logic_err"
         };
-        let tag = toks
-            .iter()
-            .copied()
-            .find(|t| t.starts_with('\'') && t.ends_with('\''))
-            .or_else(|| {
-                f.message
-                    .split_whitespace()
-                    .find(|w| w.starts_with('\'') && w.ends_with('\''))
-            })
-            .unwrap_or("'<outcome>'");
         if let Some(step) = collect_flow_steps_flat(flow)
             .into_iter()
             .find(|s| s.name == step_name)

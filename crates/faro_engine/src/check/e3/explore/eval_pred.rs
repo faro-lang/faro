@@ -5,6 +5,9 @@ use crate::check::e3::model::{
     PortDef, SigmaPred,
 };
 
+use super::actor_tx::{
+    effective_is_obl_active, effective_machine_counter, effective_machine_state,
+};
 use super::{ActorPc, ActorState, State};
 
 pub(super) type TransitionEffect = (Option<u8>, Vec<(usize, i8)>);
@@ -27,12 +30,13 @@ pub(super) fn find_driving_machines(model: &FlowModel, port_idx: usize) -> Vec<u
 pub(super) fn find_normal_transition(
     model: &FlowModel,
     state: &State,
+    actor: Option<usize>,
     m_idx: usize,
     inst: usize,
     port_idx: usize,
     via_err: Option<&str>,
 ) -> Option<TransitionEffect> {
-    let cur_st = state.machine_states[m_idx][inst];
+    let cur_st = effective_machine_state(state, actor, m_idx, inst);
     let cur_bit = 1u32 << cur_st;
     for tr in &model.machines[m_idx].transitions {
         if (tr.from_mask & cur_bit) == 0 {
@@ -49,7 +53,7 @@ pub(super) fn find_normal_transition(
             && tr_err.as_deref() == via_err
             && guard
                 .as_ref()
-                .is_none_or(|g| eval_pred_inst(g, model, state, None, inst))
+                .is_none_or(|g| eval_pred_inst(g, model, state, actor, inst))
         {
             return Some((*to, deltas.clone()));
         }
@@ -114,14 +118,14 @@ pub(super) fn eval_pred_inst(
             state: target,
         } => {
             let slot = inst.min(state.machine_states[*machine_idx].len().saturating_sub(1));
-            state.machine_states[*machine_idx][slot] == *target
+            effective_machine_state(state, actor, *machine_idx, slot) == *target
         }
         SigmaPred::MachineStateIn {
             machine_idx,
             states,
         } => {
             let slot = inst.min(state.machine_states[*machine_idx].len().saturating_sub(1));
-            states.contains(&state.machine_states[*machine_idx][slot])
+            states.contains(&effective_machine_state(state, actor, *machine_idx, slot))
         }
         SigmaPred::CounterCmp {
             machine_idx,
@@ -130,16 +134,26 @@ pub(super) fn eval_pred_inst(
             value,
         } => {
             let slot = inst.min(state.machine_counters[*machine_idx].len().saturating_sub(1));
-            let cur = state.machine_counters[*machine_idx][slot][*counter_idx];
-            match op {
-                CmpOp::Eq => cur == *value,
-                CmpOp::Ne => cur != *value,
-                CmpOp::Lt => cur < *value,
-                CmpOp::Le => cur <= *value,
-                CmpOp::Gt => cur > *value,
-                CmpOp::Ge => cur >= *value,
-            }
+            let cur = effective_machine_counter(state, actor, *machine_idx, slot, *counter_idx);
+            eval_cmp(*op, cur, *value)
         }
+        SigmaPred::CounterParamCmp {
+            machine_idx,
+            counter_idx,
+            op,
+            param,
+            field,
+        } => eval_counter_param_cmp(
+            model,
+            state,
+            actor,
+            inst,
+            *machine_idx,
+            *counter_idx,
+            *op,
+            param,
+            field.as_deref(),
+        ),
         SigmaPred::CounterInRange {
             machine_idx,
             counter_idx,
@@ -147,26 +161,13 @@ pub(super) fn eval_pred_inst(
             hi,
         } => {
             let slot = inst.min(state.machine_counters[*machine_idx].len().saturating_sub(1));
-            let cur = state.machine_counters[*machine_idx][slot][*counter_idx];
+            let cur = effective_machine_counter(state, actor, *machine_idx, slot, *counter_idx);
             cur >= *lo && cur <= *hi
         }
         SigmaPred::ObligationActive {
             obligation_idx,
             any_actor,
-        } => {
-            if model.obligations[*obligation_idx].partition_scope {
-                *obligation_idx < 64
-                    && (state.partition_obligations & (1u64 << obligation_idx)) != 0
-            } else if *any_actor || actor.is_none() {
-                state.actors.iter().any(|a| {
-                    *obligation_idx < 64 && (a.obligations & (1u64 << obligation_idx)) != 0
-                })
-            } else {
-                let a_idx = actor.unwrap_or(0);
-                *obligation_idx < 64
-                    && (state.actors[a_idx].obligations & (1u64 << obligation_idx)) != 0
-            }
-        }
+        } => effective_is_obl_active(model, state, actor, *obligation_idx, *any_actor),
         SigmaPred::InputBoolFact { param, field } => {
             let Some(a_idx) = actor else {
                 return false;
@@ -181,14 +182,71 @@ pub(super) fn eval_pred_inst(
             let Some(step) = flow.steps.get(usize::from(step_u16)) else {
                 return false;
             };
-            let Some(var_name) = step.arg_bindings.get(param) else {
+            let Some((var_name, arg_field)) = step.arg_bindings.get(param) else {
                 return false;
             };
+            if arg_field.is_some() {
+                return false;
+            }
             actor_state
                 .data_facts
                 .contains(&format!("{var_name}.{field}"))
         }
         SigmaPred::Unsupported(_) => false,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_counter_param_cmp(
+    model: &FlowModel,
+    state: &State,
+    actor: Option<usize>,
+    inst: usize,
+    machine_idx: usize,
+    counter_idx: usize,
+    op: CmpOp,
+    param: &str,
+    field: Option<&str>,
+) -> bool {
+    let Some(a_idx) = actor else {
+        return false;
+    };
+    let actor_state = &state.actors[a_idx];
+    let ActorPc::Step(step_u16) = actor_state.pc else {
+        return false;
+    };
+    let Some(flow) = model.flows.get(usize::from(actor_state.flow_idx)) else {
+        return false;
+    };
+    let Some(step) = flow.steps.get(usize::from(step_u16)) else {
+        return false;
+    };
+    let reg_key = match (step.arg_bindings.get(param), field) {
+        (Some((var, None)), None) => var.clone(),
+        (Some((var, Some(f))), None) => format!("{var}.{f}"),
+        (Some((var, None)), Some(f)) => format!("{var}.{f}"),
+        _ => return false,
+    };
+    let Ok(pos) = actor_state
+        .version_regs
+        .binary_search_by(|(k, _)| k.cmp(&reg_key))
+    else {
+        return false;
+    };
+    let expected = actor_state.version_regs[pos].1;
+    let slot = inst.min(state.machine_counters[machine_idx].len().saturating_sub(1));
+    let cur = effective_machine_counter(state, actor, machine_idx, slot, counter_idx);
+    eval_cmp(op, cur, expected)
+}
+
+const fn eval_cmp(op: CmpOp, lhs: i8, rhs: i8) -> bool {
+    match op {
+        CmpOp::Eq => lhs == rhs,
+        CmpOp::Ne => lhs != rhs,
+        CmpOp::Lt => lhs < rhs,
+        CmpOp::Le => lhs <= rhs,
+        CmpOp::Gt => lhs > rhs,
+        CmpOp::Ge => lhs >= rhs,
     }
 }
 
@@ -245,14 +303,7 @@ pub(super) fn apply_obligations_discharge(
 }
 
 pub(super) fn is_obl_active(model: &FlowModel, state: &State, actor_idx: usize, o: usize) -> bool {
-    if o >= 64 {
-        return false;
-    }
-    if model.obligations[o].partition_scope {
-        (state.partition_obligations & (1u64 << o)) != 0
-    } else {
-        (state.actors[actor_idx].obligations & (1u64 << o)) != 0
-    }
+    effective_is_obl_active(model, state, Some(actor_idx), o, false)
 }
 
 pub(super) fn set_obl(model: &FlowModel, state: &mut State, actor_idx: usize, o: usize) {

@@ -26,6 +26,40 @@ pub(super) fn extract_input_bool_fact(expr: &Expr) -> Option<SigmaPred> {
     }
 }
 
+fn extract_input_param_ref(expr: &Expr) -> Option<(String, Option<String>)> {
+    if let Expr::FieldPath(fp) = strip_parens(expr)
+        && fp.path.segments.as_slice() == ["input"]
+        && (fp.fields.len() == 1 || fp.fields.len() == 2)
+    {
+        Some((fp.fields[0].clone(), fp.fields.get(1).cloned()))
+    } else {
+        None
+    }
+}
+
+fn compile_counter_rhs(m_idx: usize, c_idx: usize, op: CmpOp, rhs: &Expr) -> SigmaPred {
+    if let Some(val_i128) = eval_const_int(rhs)
+        && let Ok(val) = i8::try_from(val_i128)
+    {
+        return SigmaPred::CounterCmp {
+            machine_idx: m_idx,
+            counter_idx: c_idx,
+            op,
+            value: val,
+        };
+    }
+    if let Some((param, field)) = extract_input_param_ref(rhs) {
+        return SigmaPred::CounterParamCmp {
+            machine_idx: m_idx,
+            counter_idx: c_idx,
+            op,
+            param,
+            field,
+        };
+    }
+    SigmaPred::Unsupported("counter_range_cap")
+}
+
 fn extract_input_bool_fact_sides(left: &Expr, right: &Expr) -> Option<SigmaPred> {
     let extract_fact = |path_side: &Expr, lit_side: &Expr| -> Option<SigmaPred> {
         if matches!(unwrap_const_lit(lit_side), Some(Literal::Bool(true)))
@@ -275,17 +309,12 @@ impl Builder<'_> {
         if let Some((m_idx, c_idx)) =
             self.resolve_counter_ref(ns, owner_comp, default_machine, left)
         {
-            if let Some(val_i128) = eval_const_int(right)
-                && let Ok(val) = i8::try_from(val_i128)
-            {
-                return SigmaPred::CounterCmp {
-                    machine_idx: m_idx,
-                    counter_idx: c_idx,
-                    op: cmp,
-                    value: val,
-                };
-            }
-            return SigmaPred::Unsupported("counter_range_cap");
+            return compile_counter_rhs(m_idx, c_idx, cmp, right);
+        }
+        if let Some((m_idx, c_idx)) =
+            self.resolve_counter_ref(ns, owner_comp, default_machine, right)
+        {
+            return compile_counter_rhs(m_idx, c_idx, cmp.flip(), left);
         }
         // Generic data-plane verified guards: `input.<param>.<field> == true`.
         if cmp == CmpOp::Eq

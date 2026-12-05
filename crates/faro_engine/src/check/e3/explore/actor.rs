@@ -7,15 +7,20 @@ use crate::check::e3::{Counterexample, TraceStep};
 
 use super::actor_locks::{LockAcquireResult, release_actor_locks, try_acquire_step_locks};
 use super::actor_outcomes::step_actor_outcomes;
+use super::actor_tx::{ensure_tx_entered, rollback_active_tx};
+use super::actor_tx_iso::{
+    record_tx_reads, release_actor_implicit_row_locks, try_acquire_implicit_row_locks,
+};
 use super::eval_pred::{eval_pred, find_driving_machines};
+use super::invariants::check_terminal_exit;
 use super::scenarios::reconstruct_trace_with_snapshots;
 use super::trace_snapshot::{build_trace_snapshot, port_lock_fqns, summarize_state};
 use super::{
-    ActorPc, ExitKind, ParentLink, State, StepProvenance, SuccEdge, ViolationCollector,
+    ActorPc, BlockedBy, ExitKind, ParentLink, State, StepProvenance, SuccEdge, ViolationCollector,
     fqn_owner_ns,
 };
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn step_actor(
     model: &FlowModel,
     state: &State,
@@ -29,7 +34,7 @@ pub(super) fn step_actor(
     collector: &mut ViolationCollector,
     terminal_exits: &mut usize,
     escalated_exits: &mut usize,
-    blocked_lock: &mut Option<usize>,
+    blocked_lock: &mut Option<BlockedBy>,
     out: &mut Vec<SuccEdge>,
 ) {
     let actor = &state.actors[actor_idx];
@@ -43,10 +48,11 @@ pub(super) fn step_actor(
     };
     let port = &model.ports[step.callee_port];
 
-    let base_state = match try_acquire_step_locks(model, state, flow, step_idx, port, actor_idx) {
+    let mut base_state = match try_acquire_step_locks(model, state, flow, step_idx, port, actor_idx)
+    {
         LockAcquireResult::Acquired(s) => s,
         LockAcquireResult::Blocked(l_idx) => {
-            *blocked_lock = Some(l_idx);
+            *blocked_lock = Some(BlockedBy::ExplicitLock(l_idx));
             return;
         }
         LockAcquireResult::SelfDeadlock(l_idx) => {
@@ -86,11 +92,41 @@ pub(super) fn step_actor(
         }
     };
 
+    // Acquire actor-reentrant implicit per-schema row write-locks BEFORE crash edges (`R5`) so
+    // two mutually row-lock-deadlocked actors cannot mask `E_LOCK_ORDER_CYCLE` via crash edges.
+    base_state = match try_acquire_implicit_row_locks(&base_state, actor_idx, port) {
+        Ok(s) => s,
+        Err(schema_idx) => {
+            *blocked_lock = Some(BlockedBy::RowLock(schema_idx));
+            return;
+        }
+    };
+
     if model.crash_between_steps {
-        push_crash_transition(model, &base_state, actor_idx, flow, step, out);
+        push_crash_transition(
+            model,
+            &base_state,
+            actor_idx,
+            flow,
+            step,
+            node_idx,
+            trace_nodes,
+            max_trace,
+            target_inv_fqn,
+            states_explored,
+            collector,
+            out,
+        );
+        if collector.should_stop(states_explored) {
+            return;
+        }
     } else {
         exercised_sites.insert(format!("flow:{}.crash_model", model.flow_fqn));
     }
+
+    ensure_tx_entered(model, &mut base_state, actor_idx, flow, step);
+    let driving_machines = find_driving_machines(model, step.callee_port);
+    record_tx_reads(model, &mut base_state, actor_idx, port, &driving_machines);
 
     // `R8`: evaluate state/mixed + `SigmaPred::InputBoolFact` conjuncts of `port.requires`
     // at every callsite, emitting `E_REQUIRES_VIOLATED` on normal runs while staying non-blocking
@@ -114,7 +150,6 @@ pub(super) fn step_actor(
     }
 
     let inst = usize::from(actor.slot_idx.unwrap_or(0));
-    let driving_machines = find_driving_machines(model, step.callee_port);
     step_actor_outcomes(
         model,
         &base_state,
@@ -136,17 +171,28 @@ pub(super) fn step_actor(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_crash_transition(
     model: &FlowModel,
     base_state: &State,
     actor_idx: usize,
     flow: &CompiledFlow,
     step: &CompiledStep,
+    node_idx: usize,
+    trace_nodes: &[Option<ParentLink>],
+    max_trace: usize,
+    target_inv_fqn: Option<&str>,
+    states_explored: usize,
+    collector: &mut ViolationCollector,
     out: &mut Vec<SuccEdge>,
 ) {
     let actor_u8 = u8::try_from(actor_idx).unwrap_or(0);
     let mut crashed = base_state.clone();
+    let rolled_back_tx = crashed.actors[actor_idx].active_tx.is_some();
+    rollback_active_tx(&mut crashed, actor_idx);
+    crashed.actors[actor_idx].tx_attempt = 1;
     release_actor_locks(&mut crashed.locks, actor_u8);
+    release_actor_implicit_row_locks(&mut crashed, actor_idx);
     crashed.actors[actor_idx].pc = ActorPc::Done(ExitKind::Crashed);
     crashed.actors[actor_idx].had_callee_env = false;
     crashed.actors[actor_idx].retry_callee_env = false;
@@ -164,6 +210,27 @@ fn push_crash_transition(
             ss.slot_inflight &= !(1u8 << slot);
         }
     }
+    let action = if rolled_back_tx {
+        "actor crashed mid-transaction (rolled back)"
+    } else {
+        "actor crashed before step"
+    };
+    check_terminal_exit(
+        model,
+        &crashed,
+        actor_idx,
+        &ExitKind::Crashed,
+        action,
+        flow,
+        &step.name,
+        &[],
+        node_idx,
+        trace_nodes,
+        max_trace,
+        target_inv_fqn,
+        states_explored,
+        collector,
+    );
     let flow_idx = usize::from(base_state.actors[actor_idx].flow_idx);
     let summary = summarize_state(model, &crashed);
     out.push(SuccEdge::adversarial(
@@ -173,7 +240,7 @@ fn push_crash_transition(
             owner_ns: fqn_owner_ns(&flow.fqn),
             flow: flow.name.clone(),
             step: step.name.clone(),
-            action: "actor crashed before step".to_owned(),
+            action: action.to_owned(),
             state_summary: summary,
             snapshot: None,
         },

@@ -446,14 +446,17 @@ fn must_fail_row7_what_if_scoped_blocks_and_pattern_owned() {
         "wrap_tx patch errors: {:?}",
         v_tx.patch_errors
     );
+    assert_eq!(
+        v_tx.verdict, "VIOLATED",
+        "expected snapshot transaction without 'SerializationConflict' catch to fail E0, got verdict={}, findings={:?}",
+        v_tx.verdict, v_tx.findings
+    );
     assert!(
-        v_tx.verdict.contains("UNKNOWN")
-            || v_tx
-                .findings
-                .iter()
-                .any(|f| f.message.contains("m3_tx_semantics_pending")),
-        "expected UNKNOWN(m3_tx_semantics_pending) on transaction block, got verdict={}, findings={:?}",
-        v_tx.verdict,
+        v_tx.findings
+            .iter()
+            .any(|f| f.code == "E_UNHANDLED_PORT_OUTCOME"
+                && f.message.contains("'SerializationConflict'")),
+        "expected E_UNHANDLED_PORT_OUTCOME for 'SerializationConflict', got {:?}",
         v_tx.findings
     );
 
@@ -923,8 +926,8 @@ fn propose_approve_reject_packets_and_render_studio_bridge() {
         .expect_err("double approve must fail");
     assert_eq!(dup_err.code, "E_PROPOSAL_NOT_PENDING");
 
-    // Refresh session after disk approval and stage P-0002 with a transaction block (`UNKNOWN`),
-    // then reject P-0002 cleanly.
+    // Refresh session after disk approval and stage P-0002 with `max_actors: 3` (`UNKNOWN(actor_cap)`),
+    // then verify approval gating (`E_PROPOSAL_UNKNOWN`) and reject P-0002 cleanly.
     assert!(session.refresh_from_disk().expect("refresh after approve"));
     let base2 = session.base_digest()[..12].to_owned();
     let prop2 = run_propose(
@@ -932,11 +935,8 @@ fn propose_approve_reject_packets_and_render_studio_bridge() {
         &ProposeRequest {
             base: base2,
             default_ns: Some("App::Orders".to_owned()),
-            ops: vec![
-                "add transaction App::Orders::pay_order.tx_wrap(orders_db) { s3_receipt }"
-                    .to_owned(),
-            ],
-            title: "Wrap receipt in tx".to_owned(),
+            ops: vec!["set App::Orders::pay_order.max_actors = 3".to_owned()],
+            title: "Exceed actor bound".to_owned(),
             rationale: "Test UNKNOWN approval gating + rejection".to_owned(),
             ..ProposeRequest::default()
         },
@@ -950,8 +950,8 @@ fn propose_approve_reject_packets_and_render_studio_bridge() {
     assert_eq!(unk_err.code, "E_PROPOSAL_UNKNOWN");
 
     // Reject P-0002.
-    let rej = reject_proposal(&cat_dir, "P-0002", Some("Waiting for M3 tx semantics"))
-        .expect("reject P-0002");
+    let rej =
+        reject_proposal(&cat_dir, "P-0002", Some("Exceeds E3 actor bound")).expect("reject P-0002");
     assert_eq!(rej.status, ProposalStatus::Rejected);
 
     // Exercise Studio Bridge `extract_catalog_document` + `render_catalog` (all lenses, HTML + Mermaid).

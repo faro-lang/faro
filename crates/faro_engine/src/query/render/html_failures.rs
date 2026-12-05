@@ -72,8 +72,11 @@ fn explain_counterexample(flow_short: &str, cex: &CexView) -> String {
         "E_OBLIGATION_LEAK" => format!(
             "Flow `{flow_short}` exited while a linear obligation remained active without discharge."
         ),
-        "E_DEADLOCK" => format!(
+        "E_DEADLOCK" | "E_LOCK_ORDER_CYCLE" => format!(
             "Concurrent actors in `{flow_short}` reached a deadlock waiting on mutually held locks."
+        ),
+        "E_PORT_NON_TOTAL" => format!(
+            "Flow `{flow_short}` invoked a `writes` port in a reachable state with no enabled `ok` or `logic_err` outcome."
         ),
         _ => format!(
             "Flow `{flow_short}` reached a state violating `{}`.",

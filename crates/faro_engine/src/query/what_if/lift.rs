@@ -1,5 +1,5 @@
 //! Relaxation lifting (`assume.lift`) over `v0.2` AST nodes (restoring pessimistic defaults
-//! for `commit_outcome`, `crash_model`, `timer` `unless_relaxed_by`, `relaxed_by`, and macros).
+//! for `commit_outcome`, `isolation`, `crash_model`, `timer` `unless_relaxed_by`, `relaxed_by`, and macros).
 
 use std::collections::BTreeSet;
 
@@ -45,7 +45,7 @@ pub fn lift_assumptions_resolved(
     lift_inner(catalog, resolved, targets, false)
 }
 
-/// Lifts only runtime `E3` opt-out hooks (`commit_outcome`, `crash_model`, `unless_relaxed_by`)
+/// Lifts only runtime `E3` opt-out hooks (`commit_outcome`, `isolation`, `crash_model`, `unless_relaxed_by`)
 /// for the `defaults_bundle` stress check.
 #[must_use]
 pub fn lift_runtime_e3_opt_outs_resolved(
@@ -75,10 +75,13 @@ fn lift_inner(
                             key: AttrKey::Word(k),
                             value,
                         } = attr
-                            && k == "commit_outcome"
                             && call_uses_lifted_assumption(resolved, ns, value, targets)
                         {
-                            *value = simple_word_attr("unknown_on_err");
+                            if k == "commit_outcome" {
+                                *value = simple_word_attr("unknown_on_err");
+                            } else if k == "isolation" {
+                                *value = simple_word_attr("read_committed");
+                            }
                         }
                     }
                 }
