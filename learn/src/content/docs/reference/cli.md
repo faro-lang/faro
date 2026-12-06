@@ -1,6 +1,6 @@
 ---
 title: CLI Command Reference
-description: Complete reference for every faro command, flags, output formats, and exit codes.
+description: Complete reference for all 15 operational faro commands, flags, output formats, and exit codes in v0.2.0.
 ---
 
 All commands are exposed by the single native `faro` binary (`crates/faro_cli`).
@@ -9,20 +9,23 @@ All commands are exposed by the single native `faro` binary (`crates/faro_cli`).
 
 | Command | Usage | Purpose |
 | :--- | :--- | :--- |
-| **`parse`** | `faro parse <path>...` | Parse `.faro` files or directories and report syntax errors (`E_PARSE`, `E_LEX_*`). |
+| **`parse`** | `faro parse <path>...` | Parse `.faro` files or directories and report syntax errors (`E_PARSE`, `E_LEX_*`, `E_UNATTACHED_DOC_COMMENT`). |
 | **`fmt`** | `faro fmt [--check] <path>...` | Canonically format `.faro` files deterministically (`--check` exits non-zero if any file would change). |
 | **`check`** | `faro check [catalog_dir]` | Run library expansion + static engines (`E0` + `E1` + `E2a`). |
 | **`prove`** | `faro prove [--vacuity] [--assumption-sensitivity] [--format line\|json] [dir]` | Run full `E0`–`E3` + `z3` (`E2b`) verification with counterexamples. |
 | **`expand`** | `faro expand [catalog_dir] [ns]` | Print library-expanded Core Kernel `.faro` for the whole catalog or one namespace. |
 | **`slice`** | `faro slice [dir] --target <fqn> [--radius 0..2] [--max-tokens N] [--format line\|json]` | Extract a token-budgeted architectural slice (supports `@boundary`). |
-| **`what-if`** | `faro what-if [dir] [--default-ns <ns>] [--vacuity] [--op "<op-line>"...] [--format line\|json]` | Run stateless in-memory speculative verification over op-lines (or full empty-ops catalog audit when no ops are supplied). |
+| **`what-if`** | `faro what-if [dir] [--default-ns <ns>] [--vacuity] [--op "<op-line>"...] [--format line\|json]` | Run stateless in-memory speculative verification over `v0.2` op-lines (or full empty-ops catalog audit when no ops are supplied). |
 | **`propose`** | `faro propose [dir] --base <digest> --title "<t>" --op "<op>"...` | Create a governed pending proposal under `.faro/proposals/` with CAS `base_digest`. |
 | **`proposal`** | `faro proposal <list\|show\|render\|approve\|reject> [args]` | Manage pending proposals (`approve [--force]`, `reject [--reason "..."]`, `render --format html\|mermaid`). |
-| **`packet`** | `faro packet [dir] --target <fqn> --kind <kind> [--max-tokens N] [--format line\|json]` | Export `blueprint` (recommended, read-only), `checklist` (read-only), `work_package`, `scenarios`, or `ddl`. |
+| **`packet`** | `faro packet [dir] --target <fqn> --kind <kind> [--max-tokens N] [--format line\|json]` | Export `blueprint` (recommended, read-only), `checklist` (read-only), `work_package`, `scenarios`, or native PostgreSQL `ddl`. |
 | **`render`** | `faro render [dir] [--target <fqn>] [--format html\|mermaid] [--out <file>]` | Render offline self-contained HTML (with inline failure explanations) or Mermaid markdown. |
-| **`guide`** | `faro guide [topic] [--max-tokens N] [--format line\|json]` | Print the version-locked `.faro` syntax, semantics, `std::*`, op-line, MCP, or reverse-engineering guide. |
+| **`guide`** | `faro guide [topic] [--max-tokens N] [--format line\|json]` | Print the version-locked `.faro 0.2` syntax, semantics, `std::*`, op-line, MCP, or reverse-engineering guide. |
 | **`mcp`** | `faro mcp [dir] [--root <dir>]... [--max-sessions N]` | Start the multi-root stdio JSON-RPC 2.0 MCP server (`faro_guide`, `faro_catalogs`, `faro_slice`, `faro_what_if`, `faro_propose`, `faro_packet`); works without `faro.toml` on startup. |
+| **`lsp`** | `faro lsp` | Start the stdio LSP 3.17 language server (`E0`–`E2a` live diagnostics, semantic tokens, hover, completion, go-to-definition, document symbols, `faro fmt`), consumed by the JetBrains Rider plugin (`editors/jetbrains/`). |
 | **`bench`** | `faro bench [dir] [--iters N] [--format line\|json]` | Run deterministic warm latency benchmarks across `prove`, `what-if`, and `slice`. |
+
+*(Also supports `faro version` / `--version` / `-V` and `faro help` / `--help` / `-h`.)*
 
 ## Exit Codes
 

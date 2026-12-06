@@ -102,7 +102,7 @@
       "task_id": "AB-05_csharp_webhook_settle",
       "language": "C#",
       "catalog": "examples/webhook-showcase",
-      "target_flow": "App::Payments::Settlement::handle_settlement_flow",
+      "target_flow": "App::Payments::Settlement::handle_settlement",
       "ports_file": "Ports.cs",
       "submission_file": "Solution.cs",
       "smoke_file": "SmokeTests.cs",

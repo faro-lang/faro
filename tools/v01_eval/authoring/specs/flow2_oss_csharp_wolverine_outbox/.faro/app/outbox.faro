@@ -1,220 +1,284 @@
-faro 0.1
+faro 0.2
+
+/// Wolverine MySqlQueueSender durable outbox-to-queue envelope transfers.
 namespace App::Outbox
-description "Faithful model of Wolverine MySqlQueueSender durable outbox-to-queue envelope transfers."
 
-use std::patterns::{tx_rw}
-use std::props::{no_active_obligations}
+use std::patterns::tx_rw
+use std::props::no_active_obligations
 
-internal datastore mysql_db: relational(
-  isolation: snapshot(assumes: A_mysql_isolation),
-  commit_outcome: known_rollback(assumes: A_mysql_rollback_known)
-) {
-  description "MySQL database holding outgoing, queue, and scheduled tables with per-statement autocommit."
+relaxations {
+  mysql_isolation:
+    "InnoDB provides snapshot isolation per statement or transaction."
+  mysql_rollback_known:
+    "Failed SQL statements and rolled-back transactions report rollback cleanly."
+  fairness:
+    "Weak scheduler fairness across concurrent senders and consumers."
 }
 
-assumptions {
-  internal A_mysql_isolation:
-    "MySQL InnoDB provides snapshot isolation per statement or explicit transaction."
-  internal A_mysql_rollback_known:
-    "A failed single SQL statement or rolled-back transaction reports rollback cleanly."
-  internal A_fairness:
-    "Weak scheduler fairness across concurrent outbox senders and queue consumers."
+pub type EnvelopeId = Text(1..64, bytes)
+
+/// MySQL outgoing, queue, and scheduled tables with per-statement autocommit.
+[
+  isolation: snapshot(relaxed_by: mysql_isolation),
+  commit_outcome: known_rollback(relaxed_by: mysql_rollback_known),
+]
+datastore mysql_db: relational {
+  /// Durable residency of an envelope across outgoing, queue, and scheduled tables.
+  [writable_by_components: [mysql_store]]
+  schema envelopes {
+    [pk] envelope_id: EnvelopeId
+    location: Enum['InOutgoing', 'BothOutgoingAndQueue', 'InQueue', 'BothOutgoingAndScheduled', 'InScheduled', 'Consumed', 'ConsumedWithStaleOutgoing', 'DuplicateDelivered']
+  }
 }
 
-internal schema envelopes @ mysql_db (owner: mysql_store, partition: envelope_id) {
-  description "Joint durable residency of an envelope across outgoing, queue, and scheduled tables."
-  envelope_id: Text(1..64, bytes) @pk
-  location: Enum['InOutgoing', 'BothOutgoingAndQueue', 'InQueue', 'BothOutgoingAndScheduled', 'InScheduled', 'Consumed', 'ConsumedWithStaleOutgoing', 'DuplicateDelivered']
+obligation PendingOutgoingDelete
+
+pub invariant no_dual_queue_residency {
+  mysql_store.EnvelopeLocation.state != 'BothOutgoingAndQueue'
 }
 
-internal lock envelope_row_lock(partition: envelope_id, reentrant: false, rank: 1) {
-  description "Per-statement InnoDB row lock on envelope_id; not held across separate autocommit statements."
+pub invariant no_dual_scheduled_residency {
+  mysql_store.EnvelopeLocation.state != 'BothOutgoingAndScheduled'
 }
 
-internal obligation PendingOutgoingDelete(
-  scope: actor_local,
-  cleanup_via: mysql_store.deleteOutgoing
-)
+pub invariant at_most_once_transfer {
+  mysql_store.EnvelopeLocation.state != 'DuplicateDelivered'
+}
 
-pub invariant no_dual_queue_residency by [queue_sender, mysql_store] always:
-  EnvelopeLocation.state != 'BothOutgoingAndQueue'
-
-pub invariant no_dual_scheduled_residency by [queue_sender, mysql_store] always:
-  EnvelopeLocation.state != 'BothOutgoingAndScheduled'
-
-pub invariant at_most_once_transfer by [queue_sender, outbox_recovery, mysql_store] always:
-  EnvelopeLocation.state != 'DuplicateDelivered'
-
-internal invariant no_leaked_outgoing_delete by [queue_sender] on terminal_exit =
+[check: on_flow_exit]
+invariant no_leaked_outgoing_delete {
   no_active_obligations([PendingOutgoingDelete])
-
-internal component mysql_store modifies [envelopes] {
-  description "Owns durable outgoing, queue, and scheduled table statements in MySQL."
-
-  internal machine EnvelopeLocation(
-    partition: envelope_id,
-    stored_in: envelopes.location,
-    absent: 'InOutgoing',
-    initial: 'InOutgoing'
-  ) {
-    t_ins_q: 'InOutgoing' -> 'BothOutgoingAndQueue' via insertIntoQueue
-    t_reins_q: 'ConsumedWithStaleOutgoing' -> 'DuplicateDelivered' via insertIntoQueue
-    t_ins_sched: 'InOutgoing' -> 'BothOutgoingAndScheduled' via insertIntoScheduled
-    t_reins_sched: 'ConsumedWithStaleOutgoing' -> 'DuplicateDelivered' via insertIntoScheduled
-    t_del_q: 'BothOutgoingAndQueue' -> 'InQueue' via deleteOutgoing
-    t_del_sched: 'BothOutgoingAndScheduled' -> 'InScheduled' via deleteOutgoing
-    t_del_stale: 'ConsumedWithStaleOutgoing' -> 'Consumed' via deleteOutgoing
-    t_del_dup: 'DuplicateDelivered' -> 'DuplicateDelivered' via deleteOutgoing
-    t_atomic_q: 'InOutgoing' -> 'InQueue' via moveOrWriteToQueue
-    t_consume_clean: ['InQueue', 'InScheduled'] -> 'Consumed' via consumeFromQueue
-    t_consume_dual: ['BothOutgoingAndQueue', 'BothOutgoingAndScheduled'] -> 'ConsumedWithStaleOutgoing' via consumeFromQueue
-  }
-
-  @tx_rw(envelopes, lock: envelope_row_lock, env: 'DbUnavailable')
-  internal port insertIntoQueue(envelope_id: Text(1..64, bytes)) -> Unit
-    fails ['InsertRejected']
-  {
-    creates_on_ok: [PendingOutgoingDelete]
-  }
-
-  @tx_rw(envelopes, lock: envelope_row_lock, env: 'DbUnavailable')
-  internal port insertIntoScheduled(envelope_id: Text(1..64, bytes)) -> Unit
-    fails ['InsertRejected']
-  {
-    creates_on_ok: [PendingOutgoingDelete]
-  }
-
-  @tx_rw(envelopes, lock: envelope_row_lock, env: 'DbUnavailable')
-  internal port deleteOutgoing(envelope_id: Text(1..64, bytes)) -> Unit
-    idempotent(key: [envelope_id])
-  {
-    discharges_if_active_on_ok: [PendingOutgoingDelete]
-  }
-
-  @tx_rw(envelopes, lock: envelope_row_lock, env: 'DbUnavailable')
-  internal port moveOrWriteToQueue(envelope_id: Text(1..64, bytes)) -> Unit
-    fails ['DuplicateEntry']
-
-  @tx_rw(envelopes, lock: envelope_row_lock, env: 'DbUnavailable')
-  internal port consumeFromQueue(envelope_id: Text(1..64, bytes)) -> Unit
-    fails ['QueueEmpty']
 }
 
-pub component queue_sender deps [mysql_store] {
-  description "MySqlQueueSender operations transferring outboxed envelopes to queue or scheduled tables."
+/// Durable outgoing, queue, and scheduled SQL operations in MySQL.
+component mysql_store {
+  [per: mysql_db.envelopes.envelope_id, stored_in: mysql_db.envelopes.location, absent: 'InOutgoing']
+  machine EnvelopeLocation {
+    t_ins_q: 'InOutgoing' -> 'BothOutgoingAndQueue' on insert_into_queue
+    t_reins_q: 'ConsumedWithStaleOutgoing' -> 'DuplicateDelivered' on insert_into_queue
+    t_ins_q_rej: ['BothOutgoingAndQueue', 'InQueue', 'BothOutgoingAndScheduled', 'InScheduled', 'Consumed', 'DuplicateDelivered'] -> self on insert_into_queue.logic_err('InsertRejected')
+    t_ins_sched: 'InOutgoing' -> 'BothOutgoingAndScheduled' on insert_into_scheduled
+    t_reins_sched: 'ConsumedWithStaleOutgoing' -> 'DuplicateDelivered' on insert_into_scheduled
+    t_ins_sched_rej: ['BothOutgoingAndQueue', 'InQueue', 'BothOutgoingAndScheduled', 'InScheduled', 'Consumed', 'DuplicateDelivered'] -> self on insert_into_scheduled.logic_err('InsertRejected')
+    t_del_q: 'BothOutgoingAndQueue' -> 'InQueue' on delete_outgoing
+    t_del_sched: 'BothOutgoingAndScheduled' -> 'InScheduled' on delete_outgoing
+    t_del_stale: 'ConsumedWithStaleOutgoing' -> 'Consumed' on delete_outgoing
+    t_del_noop: ['InOutgoing', 'InQueue', 'InScheduled', 'Consumed', 'DuplicateDelivered'] -> self on delete_outgoing
+    t_atomic_q: 'InOutgoing' -> 'InQueue' on move_or_write_to_queue
+    t_atomic_dup: ['BothOutgoingAndQueue', 'InQueue', 'BothOutgoingAndScheduled', 'InScheduled', 'Consumed', 'ConsumedWithStaleOutgoing', 'DuplicateDelivered'] -> self on move_or_write_to_queue.logic_err('DuplicateEntry')
+    t_consume_clean: ['InQueue', 'InScheduled'] -> 'Consumed' on consume_from_queue
+    t_consume_dual: ['BothOutgoingAndQueue', 'BothOutgoingAndScheduled'] -> 'ConsumedWithStaleOutgoing' on consume_from_queue
+    t_consume_empty: ['InOutgoing', 'Consumed', 'ConsumedWithStaleOutgoing', 'DuplicateDelivered'] -> self on consume_from_queue.logic_err('QueueEmpty')
+  }
 
-  pub port moveFromOutgoingToQueue(envelope_id: Text(1..64, bytes)) -> Unit
-    fails ['InsertRejected']
-    env ['DbUnavailable']
-    atomic none
+  @tx_rw(mysql_db.envelopes, env_err: 'DbUnavailable')
+  port insert_into_queue(envelope_id: EnvelopeId) {
+    returns {
+      ok: void
+        creates [PendingOutgoingDelete],
+      logic_err: ['InsertRejected'],
+    }
+  }
 
-  pub port moveFromOutgoingToScheduled(envelope_id: Text(1..64, bytes)) -> Unit
-    fails ['InsertRejected']
-    env ['DbUnavailable']
-    atomic none
+  @tx_rw(mysql_db.envelopes, env_err: 'DbUnavailable')
+  port insert_into_scheduled(envelope_id: EnvelopeId) {
+    returns {
+      ok: void
+        creates [PendingOutgoingDelete],
+      logic_err: ['InsertRejected'],
+    }
+  }
 
-  pub port moveOrWriteToQueue(envelope_id: Text(1..64, bytes)) -> Unit
-    fails ['DuplicateEntry']
-    env ['DbUnavailable']
-    atomic none
+  @tx_rw(mysql_db.envelopes, env_err: 'DbUnavailable')
+  [idempotent: [envelope_id]]
+  port delete_outgoing(envelope_id: EnvelopeId) {
+    returns {
+      ok: void
+        discharges_if_active [PendingOutgoingDelete],
+    }
+  }
+
+  @tx_rw(mysql_db.envelopes, env_err: 'DbUnavailable')
+  port move_or_write_to_queue(envelope_id: EnvelopeId) {
+    returns {
+      ok: void,
+      logic_err: ['DuplicateEntry'],
+    }
+  }
+
+  @tx_rw(mysql_db.envelopes, env_err: 'DbUnavailable')
+  port consume_from_queue(envelope_id: EnvelopeId) {
+    returns {
+      ok: void,
+      logic_err: ['QueueEmpty'],
+    }
+  }
 }
 
-pub component outbox_recovery deps [mysql_store] {
-  description "Queue consumption followed by outbox recovery retry against the same durable tables."
+/// MySqlQueueSender operations transferring outboxed envelopes.
+[deps: [mysql_store]]
+pub component queue_sender {
+  pub port move_from_outgoing_to_queue(envelope_id: EnvelopeId) {
+    returns {
+      ok: void,
+      logic_err: ['InsertRejected'],
+      env_err: ['DbUnavailable'],
+    }
+  }
 
-  pub port consumeAndRecoverQueue(envelope_id: Text(1..64, bytes)) -> Unit
-    fails ['QueueEmpty', 'InsertRejected']
-    env ['DbUnavailable']
-    atomic none
+  pub port move_from_outgoing_to_scheduled(envelope_id: EnvelopeId) {
+    returns {
+      ok: void,
+      logic_err: ['InsertRejected'],
+      env_err: ['DbUnavailable'],
+    }
+  }
 
-  pub port consumeAndRecoverScheduled(envelope_id: Text(1..64, bytes)) -> Unit
-    fails ['QueueEmpty', 'InsertRejected']
-    env ['DbUnavailable']
-    atomic none
+  pub port move_or_write_to_queue(envelope_id: EnvelopeId) {
+    returns {
+      ok: void,
+      logic_err: ['DuplicateEntry'],
+      env_err: ['DbUnavailable'],
+    }
+  }
 }
 
-flow move_to_queue_flow: exemplary for queue_sender.moveFromOutgoingToQueue {
-  description "MoveFromOutgoingToQueueAsync runs INSERT into queue then DELETE from outgoing without BeginTransactionAsync; Duplicate entry aborts before DELETE."
-  concurrency(
-    partition_key: envelope_id,
+/// Queue consumption followed by outbox recovery retry.
+[deps: [mysql_store]]
+pub component outbox_recovery {
+  pub port consume_and_recover_queue(envelope_id: EnvelopeId) {
+    returns {
+      ok: void,
+      logic_err: ['QueueEmpty', 'InsertRejected'],
+      env_err: ['DbUnavailable'],
+    }
+  }
+
+  pub port consume_and_recover_scheduled(envelope_id: EnvelopeId) {
+    returns {
+      ok: void,
+      logic_err: ['QueueEmpty', 'InsertRejected'],
+      env_err: ['DbUnavailable'],
+    }
+  }
+}
+
+/// Non-transactional INSERT into queue then DELETE from outgoing.
+[enforces: [no_dual_queue_residency, at_most_once_transfer, no_leaked_outgoing_delete]]
+flow move_to_queue_flow for queue_sender.move_from_outgoing_to_queue {
+  concurrency {
+    per: input.envelope_id,
     conflicts: [move_to_queue_flow, queue_consume_and_recover_flow],
-    max_actors: 2,
-    crash_model: crash_between_steps,
-    liveness: fair(assumes: A_fairness),
-    assumes: *
-  )
-  enforces [no_dual_queue_residency, at_most_once_transfer, no_leaked_outgoing_delete]
+    liveness: fair(relaxed_by: fairness),
+  }
+
   steps {
-    s1: _ = mysql_store.insertIntoQueue(envelope_id: req.envelope_id) ?fail['InsertRejected'] ?env['DbUnavailable']
-    s2: _ = mysql_store.deleteOutgoing(envelope_id: req.envelope_id) -> ok() ?env['DbUnavailable']
+    s1: mysql_store.insert_into_queue(envelope_id: input.envelope_id)
+      catch {
+        'InsertRejected' | 'DbUnavailable' => rethrow
+      }
+
+    s2: mysql_store.delete_outgoing(envelope_id: input.envelope_id)
+      catch {
+        'DbUnavailable' => rethrow
+      }
+      return ok()
   }
 }
 
-flow move_to_scheduled_flow: exemplary for queue_sender.moveFromOutgoingToScheduled {
-  description "MoveFromOutgoingToScheduledAsync runs INSERT into scheduled then DELETE from outgoing without BeginTransactionAsync."
-  concurrency(
-    partition_key: envelope_id,
+/// Non-transactional INSERT into scheduled then DELETE from outgoing.
+[enforces: [no_dual_scheduled_residency, at_most_once_transfer, no_leaked_outgoing_delete]]
+flow move_to_scheduled_flow for queue_sender.move_from_outgoing_to_scheduled {
+  concurrency {
+    per: input.envelope_id,
     conflicts: [move_to_scheduled_flow, scheduled_consume_and_recover_flow],
-    max_actors: 2,
-    crash_model: crash_between_steps,
-    liveness: fair(assumes: A_fairness),
-    assumes: *
-  )
-  enforces [no_dual_scheduled_residency, at_most_once_transfer, no_leaked_outgoing_delete]
+    liveness: fair(relaxed_by: fairness),
+  }
+
   steps {
-    s1: _ = mysql_store.insertIntoScheduled(envelope_id: req.envelope_id) ?fail['InsertRejected'] ?env['DbUnavailable']
-    s2: _ = mysql_store.deleteOutgoing(envelope_id: req.envelope_id) -> ok() ?env['DbUnavailable']
+    s1: mysql_store.insert_into_scheduled(envelope_id: input.envelope_id)
+      catch {
+        'InsertRejected' | 'DbUnavailable' => rethrow
+      }
+
+    s2: mysql_store.delete_outgoing(envelope_id: input.envelope_id)
+      catch {
+        'DbUnavailable' => rethrow
+      }
+      return ok()
   }
 }
 
-flow move_or_write_to_queue_flow: exemplary for queue_sender.moveOrWriteToQueue {
-  description "MoveOrWriteToQueueAsync wraps its SQL command in BeginTransactionAsync and CommitAsync."
-  concurrency(
-    partition_key: envelope_id,
+/// Transactional BeginTransactionAsync + CommitAsync queue move.
+[enforces: [no_dual_queue_residency, at_most_once_transfer]]
+flow move_or_write_to_queue_flow for queue_sender.move_or_write_to_queue {
+  concurrency {
+    per: input.envelope_id,
     conflicts: [move_or_write_to_queue_flow, queue_consume_and_recover_flow],
-    max_actors: 2,
-    crash_model: crash_between_steps,
-    liveness: fair(assumes: A_fairness),
-    assumes: *
-  )
-  enforces [no_dual_queue_residency, at_most_once_transfer]
+    liveness: fair(relaxed_by: fairness),
+  }
+
   steps {
-    s1: _ = mysql_store.moveOrWriteToQueue(envelope_id: req.envelope_id) -> ok() ?fail['DuplicateEntry'] ?env['DbUnavailable']
+    s1: mysql_store.move_or_write_to_queue(envelope_id: input.envelope_id)
+      catch {
+        'DuplicateEntry' | 'DbUnavailable' => rethrow
+      }
+      return ok()
   }
 }
 
-flow queue_consume_and_recover_flow: exemplary for outbox_recovery.consumeAndRecoverQueue {
-  description "Queue consumer dequeues envelope, then outbox recovery retries MoveFromOutgoingToQueueAsync."
-  concurrency(
-    partition_key: envelope_id,
+/// Queue consumer dequeue followed by outbox recovery retry.
+[enforces: [at_most_once_transfer]]
+flow queue_consume_and_recover_flow for outbox_recovery.consume_and_recover_queue {
+  concurrency {
+    per: input.envelope_id,
     conflicts: [move_to_queue_flow, move_or_write_to_queue_flow],
-    max_actors: 2,
-    crash_model: crash_between_steps,
-    liveness: fair(assumes: A_fairness),
-    assumes: *
-  )
-  enforces [at_most_once_transfer]
+    liveness: fair(relaxed_by: fairness),
+  }
+
   steps {
-    s1: _ = mysql_store.consumeFromQueue(envelope_id: req.envelope_id) ?fail['QueueEmpty'] ?env['DbUnavailable']
-    s2: _ = mysql_store.insertIntoQueue(envelope_id: req.envelope_id) ?fail['InsertRejected'] ?env['DbUnavailable']
-    s3: _ = mysql_store.deleteOutgoing(envelope_id: req.envelope_id) -> ok() ?env['DbUnavailable']
+    s1: mysql_store.consume_from_queue(envelope_id: input.envelope_id)
+      catch {
+        'QueueEmpty' | 'DbUnavailable' => rethrow
+      }
+
+    s2: mysql_store.insert_into_queue(envelope_id: input.envelope_id)
+      catch {
+        'InsertRejected' | 'DbUnavailable' => rethrow
+      }
+
+    s3: mysql_store.delete_outgoing(envelope_id: input.envelope_id)
+      catch {
+        'DbUnavailable' => rethrow
+      }
+      return ok()
   }
 }
 
-flow scheduled_consume_and_recover_flow: exemplary for outbox_recovery.consumeAndRecoverScheduled {
-  description "Scheduled queue consumer dequeues envelope, then outbox recovery retries MoveFromOutgoingToScheduledAsync."
-  concurrency(
-    partition_key: envelope_id,
+/// Scheduled consumer dequeue followed by outbox recovery retry.
+[enforces: [at_most_once_transfer]]
+flow scheduled_consume_and_recover_flow for outbox_recovery.consume_and_recover_scheduled {
+  concurrency {
+    per: input.envelope_id,
     conflicts: [move_to_scheduled_flow],
-    max_actors: 2,
-    crash_model: crash_between_steps,
-    liveness: fair(assumes: A_fairness),
-    assumes: *
-  )
-  enforces [at_most_once_transfer]
+    liveness: fair(relaxed_by: fairness),
+  }
+
   steps {
-    s1: _ = mysql_store.consumeFromQueue(envelope_id: req.envelope_id) ?fail['QueueEmpty'] ?env['DbUnavailable']
-    s2: _ = mysql_store.insertIntoScheduled(envelope_id: req.envelope_id) ?fail['InsertRejected'] ?env['DbUnavailable']
-    s3: _ = mysql_store.deleteOutgoing(envelope_id: req.envelope_id) -> ok() ?env['DbUnavailable']
+    s1: mysql_store.consume_from_queue(envelope_id: input.envelope_id)
+      catch {
+        'QueueEmpty' | 'DbUnavailable' => rethrow
+      }
+
+    s2: mysql_store.insert_into_scheduled(envelope_id: input.envelope_id)
+      catch {
+        'InsertRejected' | 'DbUnavailable' => rethrow
+      }
+
+    s3: mysql_store.delete_outgoing(envelope_id: input.envelope_id)
+      catch {
+        'DbUnavailable' => rethrow
+      }
+      return ok()
   }
 }

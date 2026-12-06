@@ -191,7 +191,7 @@ pub fn run_bench_cmd<Out: Write, Err: Write>(
     });
 
     let parallel_req = WhatIfRequest {
-        default_ns: targets.default_ns.clone(),
+        default_ns: None,
         variants: targets.parallel_variants.clone(),
         depth: WhatIfDepth::Prove,
         ..WhatIfRequest::default()

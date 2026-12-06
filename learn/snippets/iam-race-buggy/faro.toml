@@ -1,0 +1,7 @@
+[catalog]
+name = "iam-race-buggy"
+faro = "0.2"
+root = ".faro"
+
+[libs]
+std = "0.2"

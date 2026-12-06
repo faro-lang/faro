@@ -111,7 +111,7 @@ Every slice and milestone must satisfy the repository quality gates from [`AGENT
 
 **Done when:** `docs/lang/prototypes/settlement.faro` and all `03-faro-v0.2-syntax-spec.md` snippets parse, match `format(settlement.faro) == settlement.faro` and `format(format(x)) == format(x)`, and pass `make ci` (`fmt-check`, `clippy`, `≥ 90%` workspace coverage) with every non-test file `≤ 1,000` LOC.
 
-*Status: ⬜ **Not started** ([`milestones/m1.md`](milestones/m1.md)).*
+*Status: ✅ **Done** ([`milestones/m1.md`](milestones/m1.md)).*
 
 ---
 
@@ -137,7 +137,7 @@ Every slice and milestone must satisfy the repository quality gates from [`AGENT
 
 **Done when:** Zero `v0.1` parser/engine code remains in `faro-lang`, `examples/{webhook-showcase, acme-platform, faro-self}` verify cleanly with zero `W_VACUOUS_INVARIANT`, and `make ci` passes (`fmt-check`, `clippy`, `≥ 90%` coverage, all non-test files `≤ 1,000` LOC).
 
-*Status: ⬜ **Ready to implement** ([`milestones/m2.md`](milestones/m2.md), plan **GO** in [`docs/plans/m2-engine-v02.plan.md`](../plans/m2-engine-v02.plan.md)).*
+*Status: ✅ **Done** ([`milestones/m2.md`](milestones/m2.md)).*
 
 ---
 
@@ -164,11 +164,7 @@ Every slice and milestone must satisfy the repository quality gates from [`AGENT
 
 **Done when:** Dedicated `E3` regression tests prove that (a) unguarded read-then-write under `read_committed` is flagged `VIOLATED`, (b) guarded `UPDATE ... WHERE stamp == expected` + transactional outbox inside multi-step `transaction(iam_db)` proves `VERIFIED` with `crash_between_steps` enabled while omitting the transactional outbox fails `E_OBLIGATION_LEAK` on post-commit crash, and `make ci` passes (`≥ 90%` coverage, `< 200 ms` warm, `≤ 1,000` LOC).
 
-*Status: ⬜ **Not started**.*
-
----
-
-### M4 — `iam-showcase` Catalog, Reference Parser, `verify-gates` & `faro-studio` `v0.2` Sync · M
+*Status: ✅ **Done** ([`milestones/m3.md`](milestones/m3.md)).*
 
 **Goal:** Add `examples/iam-showcase`, restore `make verify-gates` + Linux determinism gates in `faro-lang`, and synchronize `../faro-studio` (`faro_studio_core`, `faro_studio_server`, integration tests, `ui/`, and Trial 1 specs) onto `v0.2`.
 
@@ -184,7 +180,7 @@ Every slice and milestone must satisfy the repository quality gates from [`AGENT
 
 **Done when:** `make verify-gates` (including 4-catalog vacuity + live `z3` + `faro fmt --check` + `faro_strict_parse.py`), `make verify-determinism` (macOS vs. Linux SHA-256 parity), and `make -C ../faro-studio ci-all` all pass with zero warnings.
 
-*Status: ⬜ **Not started**.*
+*Status: ✅ **Done** ([`milestones/m4.md`](milestones/m4.md)).*
 
 ---
 
@@ -204,7 +200,7 @@ Every slice and milestone must satisfy the repository quality gates from [`AGENT
 
 **Done when:** `make ci`, `make verify-gates`, `make verify-eval`, `make docs`, `make jetbrains-plugin`, and `make -C ../faro-studio ci-all` all pass cleanly on `v0.2.0`.
 
-*Status: ⬜ **Not started**.*
+*Status: ✅ **Done** ([`milestones/m5.md`](milestones/m5.md), `v0.2.0` ready to commit & merge to `main`).*
 
 ---
 

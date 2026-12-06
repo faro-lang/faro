@@ -2,7 +2,7 @@
 
 **Faro** (`faro-lang/faro`) is a language-agnostic architecture, schema, contract, and flow specification language + deterministic formal verifier built for **human–agent software engineering** across Rust, C#, Go, TypeScript, Python, and Java.
 
-> **Status:** `v0.1.1` Public Alpha — Pure Rust compiler, `E0`–`E3` + `z3` formal verifier, CLI, stdio MCP server (`faro mcp`), compact implementation blueprints, offline HTML/Mermaid renderer, and Astro Starlight Learn portal.
+> **Status:** `v0.2.0` — Pure Rust `.faro 0.2` compiler, Deep `E3` SQL & concurrency verifier (`E0`–`E3` + `z3`), CLI, multi-root stdio MCP server (`faro mcp`), stdio LSP server (`faro lsp`) + JetBrains Rider plugin, compact blueprints, offline HTML/Mermaid renderer, and Astro Starlight Learn portal.
 > **Documentation Portal:** **[https://faro-lang.github.io/faro/](https://faro-lang.github.io/faro/)** *(auto-deployed from `learn/` via GitHub Pages)*
 
 ---
@@ -14,16 +14,16 @@ Coding agents are fast at writing code — and fast at shipping subtle distribut
 Faro catches those bugs **in milliseconds before executable code is written**:
 
 1. **Model architecture, contracts, state machines, locks, obligations, and flows in `.faro`** — never Turing-complete algorithms (complex logic stays in your target language as contracted black-box `port`s).
-2. **Prove every interleaving deterministically (`E0`–`E3` + optional `z3`):** Catch range/nullability errors, circular dependencies, lock deadlocks, locks across external I/O, obligation leaks, and concurrent races in `< 100 ms` with minimal counterexample traces.
-3. **Hand coding agents a 20–37 line Compact Blueprint (`faro packet --kind blueprint` / `faro mcp`):** In controlled Rust + C# A/B trials (`make verify-eval`), compact blueprints cut escaped bugs from **`24/120` → `0/120` (`-100%`)** across both `gemini-neon` and `gemini-flash` at **`1.40×`** total trajectory tokens (~1.3k prompt tokens).
+2. **Prove every interleaving deterministically (`E0`–`E3` + optional `z3`):** Catch range/nullability errors, circular dependencies, PostgreSQL `read_committed` lost updates, post-commit crash leaks, lock deadlocks, locks across external I/O, obligation leaks, and concurrent races in milliseconds with minimal counterexample traces.
+3. **Hand coding agents a Compact Blueprint (`faro packet --kind blueprint` / `faro mcp`):** In controlled Rust + C# A/B trials (`make verify-eval`), compact blueprints cut escaped bugs from **`24/120` → `0/120` (`-100%`)** across both `gemini-neon` and `gemini-flash` at **`1.40×`** total trajectory tokens.
 
-| Measured Benchmark (`make verify-eval`, offline & deterministic) | Result |
+| Measured Benchmark (`make verify-gates` / `make verify-eval` / `make bench`) | Result |
 | :--- | :--- |
 | **Rust + C# A/B Bug Prevention (Exp 2D — Compact Blueprint)** | **`24/120 → 0/120` escaped bugs (`-100.0%`)** |
 | **Total Token Cost vs. No-Faro Control (Exp 2D)** | **`1.40×`** (`4,557` vs `3,255` tok; `avg_turns = 1.00`, smaller output than Control) |
-| **Blind Historical OSS Bug Recall (Trial 1)** | **`3/3` flows** (including `JasperFx/wolverine#5439` & `juspay/hyperswitch#14931`) |
-| **Warm Formal Proof Latency (`acme-platform`)** | **`p95 = 98.5 ms`** (`faro slice = 2.7 ms`) |
-| **Live `z3` Vacuity Gate** | **`29/29` vacuity kills** across all 3 shipped example catalogs |
+| **Blind Historical OSS Bug Recall (Trial 1, live `v0.2` + `z3`)** | **`3/3` flows** (`0.67×` Wolverine, `0.60×` Hyperswitch; `JasperFx/wolverine#5439` & `juspay/hyperswitch#14931`) |
+| **Warm Formal Proof Latency (all 4 catalogs)** | **`iam-showcase` `1.89 ms`**, **`webhook-showcase` `5.59 ms`**, **`faro-self` `≤ 13.08 ms`**, **`acme-platform` `≤ 124.96 ms`** (`p50`) |
+| **Live `z3` Vacuity & Cross-OS Determinism** | **`22/22` vacuity kills** across all 4 shipped catalogs (`0` warnings); **`15/15` macOS↔Linux SHA-256 parity** |
 
 ---
 
@@ -49,20 +49,21 @@ Run `faro prove` on the intentionally buggy coupon-redemption tutorial spec:
 Faro immediately prints the minimal 2-actor counterexample:
 
 ```text
-app/coupons.faro:67:1: error[E_INVARIANT_VIOLATED]: App::Coupons::redeem_coupon_flow: always invariant `App::Coupons::at_most_one_redemption` violated
+app/coupons.faro:62:1: error[E_INVARIANT_VIOLATED]: App::Coupons::redeem_coupon_flow: always invariant `App::Coupons::at_most_one_redemption` violated
   cex [E_INVARIANT_VIOLATED]: always invariant `App::Coupons::at_most_one_redemption` violated
-    1. [actor 0] redeem_coupon_flow.s1_mark: coupon_store.markRedeemed -> ok | CouponLifecycle='Redeemed'(redemptions=1)
-    2. [actor 1] redeem_coupon_flow.s1_mark: coupon_store.markRedeemed -> ok | CouponLifecycle='Redeemed'(redemptions=2)
+    1. [actor 0] redeem_coupon_flow.s1_mark: coupon_store.mark_redeemed -> ok | CouponLifecycle='Redeemed'(redemptions=1)
+    2. [actor 1] redeem_coupon_flow.s1_mark: coupon_store.mark_redeemed -> ok | CouponLifecycle='Redeemed'(redemptions=2)
 ```
 
-Now prove the fixed spec (and the full multi-service `acme-platform` catalog):
+Now prove the fixed spec, the PostgreSQL `read_committed` IAM showcase, and the full multi-service `acme-platform` catalog:
 
 ```bash
 ./target/release/faro prove --vacuity learn/snippets/first-spec
+./target/release/faro prove --vacuity examples/iam-showcase
 ./target/release/faro prove --vacuity --assumption-sensitivity examples/acme-platform
 ```
 
-### 3. Export an Agent-Ready Compact Blueprint (~600–1,600 tokens)
+### 3. Export an Agent-Ready Compact Blueprint (~340–900 tokens)
 ```bash
 ./target/release/faro packet examples/acme-platform \
   --target App::Commerce::Checkout::checkout_flow \
@@ -156,8 +157,8 @@ make docs-serve
 ```
 
 Or explore the technical specifications directly:
-- [docs/lang/01-faro-language-spec.md](./docs/lang/01-faro-language-spec.md) — `.faro` v0.1 language specification & EBNF grammar
-- [docs/lang/02-multi-domain-validation.md](./docs/lang/02-multi-domain-validation.md) — 3-domain `.faro` validation & Core Kernel closure
+- [docs/lang/03-faro-v0.2-syntax-spec.md](./docs/lang/03-faro-v0.2-syntax-spec.md) — **Active `.faro 0.2` language specification**, EBNF grammar, defaults, `what-if` op-lines & Deep `E3` SQL semantics
+- [docs/lang/01-faro-language-spec.md](./docs/lang/01-faro-language-spec.md) — Archived `.faro` v0.1 decidability-boundary & core design baseline
 - [docs/phase1/04-v0.1-evaluation.md](./docs/phase1/04-v0.1-evaluation.md) — Full empirical evaluation report (Trial 1 + Experiments 2A–2D)
 - [docs/phase1/05-agent-mcp-contract.md](./docs/phase1/05-agent-mcp-contract.md) — Agent MCP contract
 
@@ -170,9 +171,9 @@ This repository uses a clean **two-tier license split** (see [`LICENSE`](./LICEN
 | Path | License | Contents |
 | :--- | :---: | :--- |
 | **`crates/faro_syntax/`** | **MIT** ([`LICENSE-MIT`](./LICENSE-MIT)) | Pure Rust `.faro` lexer, parser, AST, diagnostics, and lossless canonical formatter — free for VS Code/Zed/JetBrains extensions, linters, and third-party tooling. |
-| **`docs/`**, **`examples/`**, **`learn/`**, **`tools/`** | **MIT** ([`LICENSE-MIT`](./LICENSE-MIT)) | `.faro` language spec, verified catalogs (`webhook-showcase`, `acme-platform`, `faro-self`), Astro Learn portal, reference EBNF parser, and offline evaluation suite. |
-| **`crates/faro_engine/`** | **BSL 1.1** ([`LICENSE-BSL`](./LICENSE-BSL)) | Resolver, `std::*` expanders, `E0`–`E3` + `z3` prover, vacuity, `slice`, `what_if`, `propose`, `packet`/`blueprint`, and HTML/Mermaid renderer. |
-| **`crates/faro_cli/`** | **BSL 1.1** ([`LICENSE-BSL`](./LICENSE-BSL)) | Native `faro` CLI binary and stdio `faro mcp` server. |
+| **`docs/`**, **`editors/`**, **`examples/`**, **`learn/`**, **`tools/`** | **MIT** ([`LICENSE-MIT`](./LICENSE-MIT)) | `.faro 0.2` spec, canonical TextMate grammar & JetBrains Rider plugin (`editors/`), 4 verified catalogs (`webhook-showcase`, `iam-showcase`, `acme-platform`, `faro-self`), Astro Learn portal, reference EBNF parser, and offline evaluation suite. |
+| **`crates/faro_engine/`** | **BSL 1.1** ([`LICENSE-BSL`](./LICENSE-BSL)) | Resolver, `std::*` expanders, `E0`–`E3` + `z3` prover, Deep SQL semantics, vacuity, LSP engine, `slice`, `what_if`, `propose`, `packet`/`blueprint`, and HTML/Mermaid renderer. |
+| **`crates/faro_cli/`** | **BSL 1.1** ([`LICENSE-BSL`](./LICENSE-BSL)) | Native `faro` CLI binary, stdio `faro mcp` server, and stdio `faro lsp` language server. |
 
 **BSL 1.1 Summary:** Free for individuals, academics, open-source projects, and internal company software engineering use. Prohibits embedding, offering, or hosting as a competing commercial verification product, visual architecture workbench, or hosted verification service without a commercial license. Automatically converts to **Apache-2.0 on 2030-11-30**.
 
@@ -197,9 +198,12 @@ Your issues directly shape the roadmap and future releases of Faro.
 make help          # List all targets
 make build         # Build debug binaries into ./target/debug
 make build-release # Build optimized binaries into ./target/release
-make ci            # Run rustfmt --check, clippy (-D warnings), and >=90% line coverage
-make verify-gates  # Run make ci + .faro fmt-check + strict EBNF parse + 29/29 live z3 vacuity
-make verify-eval   # Offline deterministic replay of Trial 1 + Trial 2A/2B/2C/2D
-make docs          # Verify learn/snippets/ with faro and build Astro Learn site
-make docs-serve    # Serve Astro Learn site locally at http://localhost:9098
+make ci                 # Run rustfmt --check, clippy (-D warnings), and >=90% line coverage
+make verify-gates       # Run make ci + .faro fmt-check + strict EBNF parse + 22/22 4-catalog live z3 vacuity
+make verify-determinism # Verify byte-identical SHA-256 outputs across macOS and Linux Docker
+make verify-eval        # Offline deterministic replay of Trial 1 (v0.2) + Trial 2A/2B/2C/2D
+make bench              # Run 4-catalog warm latency benchmarks
+make docs               # Verify learn/snippets/ with faro (--vacuity) and build Astro Learn site
+make docs-serve         # Serve Astro Learn site locally at http://localhost:9098
+make jetbrains-plugin   # Build and test the JetBrains Rider plugin (v0.2.0)
 ```

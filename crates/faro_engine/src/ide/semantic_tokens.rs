@@ -54,7 +54,6 @@ const CONTEXTUAL_KEYWORDS: &[&str] = &[
     "discharges",
     "discharges_if_active",
     "transforms",
-    "to",
     "counter",
     "uncertain",
     "timer",
@@ -66,8 +65,6 @@ const CONTEXTUAL_KEYWORDS: &[&str] = &[
     "parent",
     "in",
     "always",
-    "quiescence",
-    "terminal_exit",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

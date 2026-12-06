@@ -44,7 +44,7 @@ export default defineConfig({
           items: [
             { label: 'What is Faro?', slug: 'overview' },
             { label: 'How Faro Works', slug: 'overview/architecture' },
-            { label: "v0.1.1 Results & Roadmap", slug: 'overview/whats-new' },
+            { label: "v0.2.0 Highlights & Roadmap", slug: 'overview/whats-new' },
           ],
         },
         {
@@ -62,8 +62,9 @@ export default defineConfig({
             { label: 'Types, ranges & schemas', slug: 'language/types-and-schemas' },
             { label: 'Components, ports & contracts', slug: 'language/components-and-ports' },
             { label: 'Flows, retries & compensation', slug: 'language/flows-and-compensation' },
+            { label: 'Transactions, SQL isolation & stamps', slug: 'language/transactions-and-sql' },
             { label: 'Machines, locks, obligations & invariants', slug: 'language/state-locks-obligations' },
-            { label: 'Assumptions & standard libraries', slug: 'language/assumptions-and-libraries' },
+            { label: 'Relaxations & standard libraries', slug: 'language/assumptions-and-libraries' },
           ],
         },
         {

@@ -1,6 +1,7 @@
 package dev.farolang.jetbrains
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
@@ -35,6 +36,20 @@ class FaroTextMateBundleTest {
         val grammarText = Files.readString(syncedGrammar)
         assertTrue("must support triple-quoted strings", grammarText.contains("\\\"\\\"\\\""))
         assertTrue("must support nested block comments", grammarText.contains("#block-comment"))
-        assertTrue("must highlight ~> operator", grammarText.contains("~>"))
+        assertTrue("must highlight /// doc comments", grammarText.contains("comment.line.documentation.faro"))
+        assertTrue(
+            "must match //// banners before /// doc comments",
+            grammarText.indexOf("////.*$") < grammarText.indexOf("///.*$"),
+        )
+        for (kw in listOf("relaxations", "struct", "transaction", "extern", "catch", "rethrow", "goto", "Uuid", "Fk", "void")) {
+            assertTrue("must highlight v0.2 token `$kw`", grammarText.contains(kw))
+        }
+        for (retired in listOf("~>", "?fail", "?env", "creates_on_ok", "hold_locks", "webhook!", "message!", "Unit", "Timestamp", "Record")) {
+            assertFalse("must not contain retired v0.1 token `$retired`", grammarText.contains(retired))
+        }
+        assertTrue(
+            "attribute-name lookahead must exclude :: namespace paths",
+            grammarText.contains("(?=\\\\s*:(?!:))"),
+        )
     }
 }

@@ -4,9 +4,9 @@ Official MIT-licensed JetBrains IDE plugin for the [`.faro`](https://faro-lang.g
 
 ## Features
 
-- **Instant Syntax Highlighting (TextMate):** Bundled from [`editors/grammars/faro.tmLanguage.json`](../grammars/faro.tmLanguage.json) with comment toggling (`//`, `/* */`) and bracket matching.
+- **Instant Syntax Highlighting (TextMate):** Bundled from [`editors/grammars/faro.tmLanguage.json`](../grammars/faro.tmLanguage.json) with `///` Markdown doc comments, comment toggling (`//`, `/* */`), and bracket matching.
 - **Semantic Highlighting & Live Intelligence (`faro lsp`):**
-  - Context-aware, visibility-enforced autocompletion (`::`, `.`, `@`, `#`, `'`)
+  - Context-aware, visibility-enforced autocompletion (`::`, `.`, `@`, `[`, `'`)
   - Live `E0`–`E2a` static diagnostics (`source: faro (E0-E2a)`)
   - Quick Documentation hover (`.faro` signatures, visibility, descriptions, macro parameters)
   - Go-to-Definition (`Ctrl`/`Cmd`+Click) across namespaces, ports, columns, and `std::*` macros

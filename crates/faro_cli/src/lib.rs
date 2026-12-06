@@ -991,6 +991,15 @@ mod tests {
         assert!(parsed.get("per_flow_opted_out").is_some());
         assert!(parsed.get("per_flow_defaults_on_early_exit").is_some());
         assert!(parsed.get("per_flow_defaults_on_exhaustive").is_some());
+        let par_states = parsed
+            .get("what_if_prove_3var_states")
+            .and_then(json::JsonValue::as_array)
+            .expect("what_if_prove_3var_states array");
+        assert_eq!(par_states.len(), 3, "expected 3 parallel bench variants");
+        assert!(
+            par_states.iter().all(|v| v.as_i64().is_some_and(|n| n > 0)),
+            "all 3 parallel variants on multi-namespace faro-self must execute E3 BFS: {par_states:?}"
+        );
 
         // Minimal synthetic 0-assumption catalog
         let dir = std::env::temp_dir().join(format!("faro_bench_min_{}", std::process::id()));

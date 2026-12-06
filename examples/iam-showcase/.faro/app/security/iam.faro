@@ -6,6 +6,7 @@ namespace App::Security::Iam
 
 use std::props::{bounded_counter, no_active_obligations}
 
+// #region IamDatastore
 /// Uses default relational settings: `isolation: read_committed`, `commit_outcome: unknown_on_err`.
 datastore iam_db: relational {
   [writable_by_components: [user_accounts]]
@@ -31,6 +32,7 @@ datastore iam_db: relational {
   }
 }
 
+// #endregion
 /// Flow-scoped obligation created by password rotation and discharged atomically
 /// into the durable `mail_outbox` table inside `transaction(iam_db)`.
 obligation NotifyPasswordChangeObligation
@@ -52,6 +54,7 @@ invariant no_leaked_notification {
   no_active_obligations([NotifyPasswordChangeObligation])
 }
 
+// #region IamVersionStamp
 /// User credential records and optimistic-concurrency `security_stamp` lifecycle.
 component user_accounts {
   [per: iam_db.users.user_id, stored_in: iam_db.users.status, absent: 'Active']
@@ -97,6 +100,7 @@ component user_accounts {
   }
 }
 
+// #endregion
 /// Pure CPU-bound password hasher executed outside the DB transaction.
 component password_hasher {
   [effects: [pure]]
@@ -209,6 +213,7 @@ pub component mail_outbox_worker {
   }
 }
 
+// #region IamTransactionFlow
 /// Rotates credentials, revokes sessions, and enqueues the durable mail outbox atomically
 /// while keeping Argon2 hashing outside the transaction and surviving post-commit crashes.
 [enforces: [rotation_atomically_revokes_and_queues, at_most_one_rotation_per_stamp, no_leaked_notification]]
@@ -249,6 +254,7 @@ flow rotate_password_flow for iam_service.rotate_password {
   }
 }
 
+// #endregion
 /// Drains queued mail outbox rows via external SMTP outside any DB transaction.
 [enforces: [rotation_atomically_revokes_and_queues]]
 flow drain_mail_outbox_flow for mail_outbox_worker.drain_notice {
