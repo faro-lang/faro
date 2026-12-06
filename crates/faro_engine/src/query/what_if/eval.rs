@@ -1,28 +1,30 @@
-//! Speculative variant evaluation, verification execution, finding diffing, and comparison.
+//! Speculative variant evaluation, verification execution, finding diffing, and comparison
+//! for `.faro` v0.2 (pre-split with `eval_sanitize.rs` to stay `<= 800` LOC).
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use faro_syntax::diag::{Diagnostic, Severity, SourceMap};
+
 use crate::catalog::Catalog;
-use crate::check::e0_resolve::{self, ResolvedCatalog, collect_flow_steps};
+use crate::check::e0_resolve::{self, ResolvedCatalog};
 use crate::check::e2_interval::E2Report;
-use crate::check::e2_smt::SmtReport;
-use crate::check::e3::{ProofOptions, VerdictStatus};
-use crate::diag::{Diagnostic, Severity, SourceMap};
+use crate::check::e2_smt::{SmtReport, SmtResult};
+use crate::check::e3::{ProofOptions, ProofReport, VerdictStatus};
 use crate::expand::{ExpandedCatalog, OriginSpan};
+use crate::query::OutputFormat;
 use crate::query::patch::{PatchError, apply_ops};
 use crate::query::sensitivity::{
     AssumptionSensitivityStatus, WiredAssumptionSite, collect_wired_assumption_sites,
     run_assumption_sensitivity, sanitize_message_for_viewer,
 };
-use crate::query::{OutputFormat, is_visible_to};
-use crate::syntax::ast::{
-    CompMemberKind, FlowBody, MachineKind, MachineMember, TopEntryKind, TransitionKind, ViaKind,
-    Visibility,
-};
 
 use super::assumptions::filter_lifted_unwired_warnings;
 use super::core_extract::populate_finding_cores;
-use super::lift::{add_assumptions, lift_assumptions};
+use super::eval_sanitize::{
+    collect_viewer_visible_cex_steps, compute_variant_asm_delta, sanitize_cex_line_for_viewer,
+};
+use super::lift::lift_assumptions;
+use super::lift_add::add_assumptions;
 use super::render::{diag_key, extract_cycle_set};
 use super::repairs::synthesize_variant_repairs;
 use super::{
@@ -58,7 +60,7 @@ pub(super) fn evaluate_variant_core(
     let mut parsed_ops = Vec::new();
     let mut parse_errors = Vec::new();
     for (idx, line) in all_op_strs.iter().enumerate() {
-        let parsed = crate::parse_opline(line);
+        let parsed = faro_syntax::syntax::opline::parse_line(line);
         if let Some(op) = parsed.value
             && parsed.diagnostics.is_empty()
         {
@@ -173,6 +175,7 @@ pub(super) fn evaluate_variant_core(
         req.default_ns.as_deref(),
         &parsed_ops,
     );
+
     if let Some(v_ns) = req.default_ns.as_deref() {
         let rel_to_ns: BTreeMap<&str, &str> = raw_catalog
             .files
@@ -186,8 +189,7 @@ pub(super) fn evaluate_variant_core(
                 cyc_ns.insert(format!("{}: {}", d.code, d.message), ns);
             }
         }
-        let cex_filter =
-            collect_viewer_visible_cex_steps(&verification.expanded.catalog, &exp_resolved, v_ns);
+        let cex_filter = collect_viewer_visible_cex_steps(&verification.expanded.catalog, v_ns);
         for f in &mut findings {
             let diag_ns = rel_to_ns.get(f.location.as_str()).copied();
             let step_ns_list = verification.cex_step_ns.get(&f.message);
@@ -285,268 +287,6 @@ pub(super) fn evaluate_variant_core(
         asm_rank,
         asm_sensitivity,
     }
-}
-
-struct ViewerCexFilter {
-    visible_foreign_steps: BTreeSet<(String, String)>,
-    hidden_foreign_steps: BTreeSet<(String, String)>,
-    visible_source_ns: BTreeSet<String>,
-    hidden_source_ns: BTreeSet<String>,
-    visible_auto_env: BTreeSet<(String, String, String)>,
-    hidden_auto_env: BTreeSet<(String, String, String)>,
-}
-
-fn is_auto_env_via_visible(
-    via: &crate::syntax::ast::Ref,
-    ns: &str,
-    comp: &crate::syntax::ast::ComponentDecl,
-    comp_vis: &Visibility,
-    exp_resolved: &ResolvedCatalog,
-    v_ns: &str,
-) -> bool {
-    if ns == v_ns {
-        return true;
-    }
-    if !super::core_vis::path_alias_visible_to(&via.field_path.path, ns, exp_resolved, v_ns) {
-        return false;
-    }
-    if let Some(ps) = exp_resolved.resolve_port(ns, via) {
-        return is_visible_to(&ps.vis, &ps.ns, v_ns);
-    }
-    if let Some((tns, tname)) = exp_resolved.resolve_item(ns, &via.field_path.path) {
-        return crate::query::sensitivity::is_fqn_visible_to(
-            exp_resolved,
-            &format!("{tns}::{tname}"),
-            Some(v_ns),
-        );
-    }
-    if via.field_path.path.segments.len() == 1
-        && via.field_path.fields.is_empty()
-        && via.tag.is_none()
-    {
-        let bare = &via.field_path.path.segments[0];
-        return !comp.members.iter().any(|pm| {
-            if let CompMemberKind::Port(p) = &pm.kind
-                && &p.name == bare
-            {
-                let pv = pm.vis.clone().unwrap_or(Visibility::Internal);
-                let peff = crate::query::narrower_vis(comp_vis, &pv, ns);
-                !is_visible_to(&peff, ns, v_ns)
-            } else {
-                false
-            }
-        });
-    }
-    false
-}
-
-fn collect_viewer_visible_cex_steps(
-    expanded: &Catalog,
-    exp_resolved: &ResolvedCatalog,
-    v_ns: &str,
-) -> ViewerCexFilter {
-    let mut visible_foreign_steps = BTreeSet::new();
-    let mut hidden_foreign_steps = BTreeSet::new();
-    let mut visible_source_ns = BTreeSet::new();
-    let mut hidden_source_ns = BTreeSet::new();
-    let mut visible_auto_env = BTreeSet::new();
-    let mut hidden_auto_env = BTreeSet::new();
-    for (ns, cf) in &expanded.files {
-        for entry in &cf.file.entries {
-            let entry_vis = entry.vis.clone().unwrap_or(Visibility::Internal);
-            match &entry.kind {
-                TopEntryKind::Flow(_) if ns == v_ns => {}
-                TopEntryKind::Flow(fl) if is_visible_to(&entry_vis, ns, v_ns) => match &fl.body {
-                    FlowBody::Explicit(items) => {
-                        for it in items {
-                            if it.is_compensate {
-                                hidden_foreign_steps.insert((ns.clone(), it.step.name.clone()));
-                            } else {
-                                visible_foreign_steps.insert((ns.clone(), it.step.name.clone()));
-                            }
-                        }
-                    }
-                    FlowBody::Sectioned { steps, compensate } => {
-                        for s in steps {
-                            visible_foreign_steps.insert((ns.clone(), s.name.clone()));
-                        }
-                        if let Some(crate::syntax::ast::CompensateSection::Steps(cs)) = compensate {
-                            for s in cs {
-                                hidden_foreign_steps.insert((ns.clone(), s.name.clone()));
-                            }
-                        }
-                    }
-                },
-                TopEntryKind::Flow(fl) => {
-                    for step in collect_flow_steps(fl) {
-                        hidden_foreign_steps.insert((ns.clone(), step.name.clone()));
-                    }
-                }
-                TopEntryKind::Source(_) if ns != v_ns => {
-                    if is_visible_to(&entry_vis, ns, v_ns) {
-                        visible_source_ns.insert(ns.clone());
-                    } else {
-                        hidden_source_ns.insert(ns.clone());
-                    }
-                }
-                TopEntryKind::Component(comp) => {
-                    for member in &comp.members {
-                        let m_vis = member.vis.clone().unwrap_or(Visibility::Internal);
-                        let eff_vis = crate::query::narrower_vis(&entry_vis, &m_vis, ns);
-                        if let CompMemberKind::Machine(mc) = &member.kind
-                            && let MachineKind::Inline { members, .. } = &mc.kind
-                        {
-                            let machine_visible = ns == v_ns || is_visible_to(&eff_vis, ns, v_ns);
-                            for mm in members {
-                                if let MachineMember::Transition(tr) = mm
-                                    && let TransitionKind::Normal {
-                                        via_kind: ViaKind::AutoEnv,
-                                        via,
-                                        ..
-                                    } = &tr.kind
-                                {
-                                    let via_name = via.field_path.path.segments.join("::");
-                                    let via_visible = is_auto_env_via_visible(
-                                        via,
-                                        ns,
-                                        comp,
-                                        &entry_vis,
-                                        exp_resolved,
-                                        v_ns,
-                                    );
-                                    let key = (ns.clone(), via_name, mc.name.clone());
-                                    if machine_visible && via_visible {
-                                        visible_auto_env.insert(key);
-                                    } else {
-                                        hidden_auto_env.insert(key);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    ViewerCexFilter {
-        visible_foreign_steps,
-        hidden_foreign_steps,
-        visible_source_ns,
-        hidden_source_ns,
-        visible_auto_env,
-        hidden_auto_env,
-    }
-}
-
-fn sanitize_cex_line_for_viewer(
-    line: &str,
-    step_ns: Option<&str>,
-    exp_resolved: &ResolvedCatalog,
-    filter: &ViewerCexFilter,
-    v_ns: &str,
-) -> String {
-    let mut parts = line.splitn(3, ' ');
-    let Some(actor_tok) = parts.next() else {
-        return sanitize_message_for_viewer(line, exp_resolved, step_ns, Some(v_ns));
-    };
-    let Some(step_tok) = parts.next() else {
-        return sanitize_message_for_viewer(line, exp_resolved, step_ns, Some(v_ns));
-    };
-    let Some(action_rest) = parts.next() else {
-        return sanitize_message_for_viewer(line, exp_resolved, step_ns, Some(v_ns));
-    };
-    if action_rest.starts_with("auto_env ") {
-        let Some(sns) = step_ns else {
-            return format!("{actor_tok} <inaccessible> auto_env <inaccessible>");
-        };
-        let mc_name = action_rest
-            .split_once(": ")
-            .and_then(|(_, rhs)| rhs.split_whitespace().next());
-        let vis_ok = mc_name.is_some_and(|mc| {
-            let key = (sns.to_owned(), step_tok.to_owned(), mc.to_owned());
-            filter.visible_auto_env.contains(&key) && !filter.hidden_auto_env.contains(&key)
-        });
-        return if !vis_ok {
-            format!("{actor_tok} <inaccessible> auto_env <inaccessible>")
-        } else if sns == v_ns {
-            format!("{actor_tok} {step_tok} {action_rest}")
-        } else {
-            format!(
-                "{actor_tok} {step_tok} auto_env `{step_tok}`: {} '<inaccessible>' -> '<inaccessible>'",
-                mc_name.unwrap_or("<inaccessible>")
-            )
-        };
-    }
-    let safe_step = match step_ns {
-        Some(sns) if sns == v_ns => step_tok,
-        Some(sns) => {
-            let key = (sns.to_owned(), step_tok.to_owned());
-            let is_visible_step = matches!(step_tok, "crash" | "deadlock")
-                || (matches!(
-                    step_tok,
-                    "dispatch" | "redeliver_timeout" | "duplicate_deliver"
-                ) && filter.visible_source_ns.contains(sns)
-                    && !filter.hidden_source_ns.contains(sns))
-                || (filter.visible_foreign_steps.contains(&key)
-                    && !filter.hidden_foreign_steps.contains(&key));
-            if is_visible_step {
-                step_tok
-            } else {
-                "<inaccessible>"
-            }
-        }
-        None => "<inaccessible>",
-    };
-    let mut safe_action =
-        sanitize_message_for_viewer(action_rest, exp_resolved, step_ns, Some(v_ns));
-    for arrow in ["<inaccessible> -> fail ", "<inaccessible> -> env "] {
-        if let Some(tail) = safe_action.strip_prefix(arrow) {
-            let suffix = tail.find(['[', ' ']).map_or("", |pos| &tail[pos..]);
-            safe_action = format!("{arrow}<inaccessible>{suffix}");
-            break;
-        }
-    }
-    format!("{actor_tok} {safe_step} {safe_action}")
-}
-
-fn compute_variant_asm_delta(
-    var_sites: &BTreeMap<String, Vec<WiredAssumptionSite>>,
-    base_sites: &BTreeMap<String, Vec<WiredAssumptionSite>>,
-    default_ns: Option<&str>,
-) -> (usize, Vec<String>) {
-    let asm_count = var_sites.values().filter(|s| !s.is_empty()).count();
-    let base_pairs: BTreeSet<(&str, &str)> = base_sites
-        .iter()
-        .flat_map(|(asm, sites)| {
-            sites
-                .iter()
-                .map(move |s| (asm.as_str(), s.site_id.as_str()))
-        })
-        .collect();
-    let ns_prefix = default_ns.map(|ns| format!("{ns}::"));
-
-    let mut new_bindings = BTreeSet::new();
-    for (asm_fqn, sites) in var_sites {
-        for site in sites {
-            if !base_pairs.contains(&(asm_fqn.as_str(), site.site_id.as_str())) {
-                let short_asm = ns_prefix
-                    .as_deref()
-                    .and_then(|p| asm_fqn.strip_prefix(p))
-                    .unwrap_or(asm_fqn.as_str());
-                let raw_target = site
-                    .site_id
-                    .split_once(':')
-                    .map_or(site.site_id.as_str(), |(_, r)| r);
-                let short_site = ns_prefix
-                    .as_deref()
-                    .and_then(|p| raw_target.strip_prefix(p))
-                    .unwrap_or(raw_target);
-                new_bindings.insert(format!("{short_asm}@{short_site}"));
-            }
-        }
-    }
-    (asm_count, new_bindings.into_iter().collect())
 }
 
 fn patch_error_core(pe: &PatchError) -> Vec<String> {
@@ -650,22 +390,36 @@ pub(super) fn internal_panic_outcome(name: &str, digest: &str) -> VariantOutcome
     }
 }
 
-/// Aggregated compiler, type/SMT, and bounded `E3` proof artifacts for a single catalog state.
+/// Aggregated compiler, type/SMT, and bounded `E3` proof artifacts for a single `v0.2` catalog state.
 pub struct VerificationOutput {
-    pub(crate) expanded: ExpandedCatalog,
-    pub(crate) e2: Option<E2Report>,
-    pub(crate) smt: Option<SmtReport>,
-    pub(crate) e3: Option<crate::check::e3::ProofReport>,
-    pub(crate) diagnostics: Vec<(String, Diagnostic)>,
-    pub(crate) verdict: String,
-    pub(crate) states_explored: usize,
-    pub(crate) escalated_exits: usize,
-    pub(crate) terminal_exits: usize,
-    pub(crate) esc_share: f64,
-    pub(crate) cex_map: BTreeMap<String, Vec<String>>,
-    pub(crate) cex_step_ns: BTreeMap<String, Vec<String>>,
-    pub(crate) flow_verdicts: BTreeMap<String, VerdictStatus>,
-    pub(crate) flow_exercised_sites: BTreeMap<String, BTreeSet<String>>,
+    /// Expanded catalog and macro origin provenance.
+    pub expanded: ExpandedCatalog,
+    /// `E2a` static interval/type report.
+    pub e2: Option<E2Report>,
+    /// `E2b` SMT realizability report.
+    pub smt: Option<SmtReport>,
+    /// `E3` bounded concurrency proof report.
+    pub e3: Option<ProofReport>,
+    /// All collected diagnostics.
+    pub diagnostics: Vec<(String, Diagnostic)>,
+    /// Aggregated verdict label (`BOUNDED_OK(k=2,p=1)`, `IMPACT_OK`, `VIOLATED`, `UNKNOWN(...)`).
+    pub verdict: String,
+    /// Total explored `E3` states.
+    pub states_explored: usize,
+    /// Total escalated terminal exits.
+    pub escalated_exits: usize,
+    /// Total terminal exits.
+    pub terminal_exits: usize,
+    /// Fraction of escalated terminal exits.
+    pub esc_share: f64,
+    /// Counterexample witness step traces keyed by diagnostic message.
+    pub cex_map: BTreeMap<String, Vec<String>>,
+    /// Owner namespace per counterexample step.
+    pub cex_step_ns: BTreeMap<String, Vec<String>>,
+    /// Per-flow `E3` verdicts.
+    pub flow_verdicts: BTreeMap<String, VerdictStatus>,
+    /// Per-flow exercised runtime opt-out sites.
+    pub flow_exercised_sites: BTreeMap<String, BTreeSet<String>>,
 }
 
 pub(super) fn extract_unknown_reason_tag(msg: &str) -> &str {
@@ -685,6 +439,7 @@ pub(super) fn extract_unknown_reason_tag(msg: &str) -> &str {
 }
 
 /// Runs `check_catalog` (`Impact`) or full `E0`–`E3` verification (`Prove`) on `catalog`.
+#[must_use]
 pub fn run_verification(
     catalog: &Catalog,
     depth: WhatIfDepth,
@@ -694,6 +449,7 @@ pub fn run_verification(
 }
 
 /// Runs `check_catalog` (`Impact`) or full `E0`–`E3` verification (`Prove`) with optional vacuity.
+#[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn run_verification_with_vacuity(
     catalog: &Catalog,
@@ -787,7 +543,7 @@ pub fn run_verification_with_vacuity(
                 }
             }
             for q in &rep.smt.queries {
-                if let crate::check::e2_smt::SmtResult::Unknown(reason) = &q.result
+                if let SmtResult::Unknown(reason) = &q.result
                     && reason != "no_solver"
                 {
                     let tag = if reason.starts_with("unexpected_solver_output:") {
@@ -838,6 +594,7 @@ pub fn run_verification_with_vacuity(
 }
 
 /// Converts raw diagnostics and counterexample traces into deterministic `WhatIfFinding` items.
+#[must_use]
 pub fn build_findings(
     diags: &[(String, Diagnostic)],
     base_keys: &BTreeMap<String, usize>,
@@ -847,6 +604,9 @@ pub fn build_findings(
     build_findings_with_maps(diags, base_keys, cex_map, include_preexisting, None)
 }
 
+/// Like [`build_findings`], attaching line/column coordinates for parse/lex diagnostics when
+/// source maps are provided.
+#[must_use]
 pub fn build_findings_with_maps(
     diags: &[(String, Diagnostic)],
     base_keys: &BTreeMap<String, usize>,

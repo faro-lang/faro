@@ -160,5 +160,5 @@ Exports verified implementation blueprints, checklists, scenarios, work packages
 ```
 
 :::tip[Recommended agent call]
-Call `faro_packet` with `{"target": "<FlowFQN>", "format": "blueprint", "render": "line", "max_tokens": 2500}` for the lowest token overhead (~600–1,600 tokens) and complete flow/retry/lock/obligation fidelity.
+Call `faro_packet` with `{"target": "<FlowFQN>", "format": "blueprint", "render": "line", "max_tokens": 2500}` for the lowest token overhead (~340–900 tokens in `v0.2`) and complete flow/transaction/retry/lock/obligation fidelity.
 :::

@@ -1,11 +1,134 @@
-//! MCP `faro_what_if` op-line parser (`docs/lang/01-faro-language-spec.md` §2.4).
+//! Single-line MCP `faro_what_if` op-line parser for `.faro` v0.2
+//! (`docs/lang/03-faro-v0.2-syntax-spec.md` §6, `m1.md` R6).
 
 use crate::diag::{Diagnostic, Span};
 use crate::syntax::ParseResult;
-use crate::syntax::ast::{OpInlineBody, OpKind, OpLine, OpValue, SetOp};
-use crate::syntax::lexer;
+use crate::syntax::ast::{
+    AttrItem, AttrVal, BaseType, Expr, FieldPath, InvariantBody, Literal, MacroAttr, MacroBodyItem,
+    OutcomeSpec, Param, Path, PatternCall, PortBody, TransitionRule, TypeExpr, TypeRhs, Visibility,
+};
+use crate::syntax::ast_flow::{CatchArm, StepDecl, StepTransfer};
+use crate::syntax::lexer::{lex, unescape_str_lit};
 use crate::syntax::parser::{PResult, Parser};
 use crate::syntax::token::{Token, TokenKind};
+
+/// Parsed MCP `faro_what_if` op-line (`add`, `set`, `del`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpLine {
+    Add {
+        macro_attrs: Vec<MacroAttr>,
+        bracket_attrs: Vec<AttrItem>,
+        vis: Option<Visibility>,
+        kind: OpKind,
+        target: FieldPath,
+        like: Option<FieldPath>,
+        body: Option<Box<OpInlineBody>>,
+    },
+    AddMacro {
+        macro_attrs: Vec<MacroAttr>,
+        bracket_attrs: Vec<AttrItem>,
+        vis: Option<Visibility>,
+        path: Vec<String>,
+        target: FieldPath,
+        args: Vec<AttrItem>,
+        body: Option<Vec<MacroBodyItem>>,
+    },
+    Set {
+        target: FieldPath,
+        field: String,
+        op: SetOp,
+        value: OpValue,
+    },
+    Del {
+        target: FieldPath,
+    },
+}
+
+/// Target declaration or member kind for an `add` op-line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpKind {
+    Datastore,
+    Relaxation,
+    Schema,
+    Column,
+    Struct,
+    Field,
+    Type,
+    ExternFn,
+    Lock,
+    Obligation,
+    Source,
+    Invariant,
+    Component,
+    Machine,
+    Counter,
+    Transition,
+    Port,
+    Flow,
+    Step,
+    Transaction,
+    LockScope,
+}
+
+/// Assignment / delta operator in a `set` op-line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetOp {
+    Assign,
+    AddAssign,
+    SubAssign,
+}
+
+/// Optional inline definition payload on an `add` op-line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpInlineBody {
+    DatastoreKind(String),
+    Relaxation(String),
+    Column {
+        ty: TypeExpr,
+        default: Option<Literal>,
+    },
+    Field(TypeExpr),
+    Type(TypeRhs),
+    ExternFn {
+        params: Vec<Param>,
+        ret: TypeExpr,
+    },
+    Invariant(InvariantBody),
+    MachinePattern(PatternCall),
+    Counter {
+        ty: TypeExpr,
+        init: String,
+    },
+    Transition(Box<TransitionRule>),
+    Port {
+        params: Vec<Param>,
+        body: Option<Box<PortBody>>,
+    },
+    FlowFor(FieldPath),
+    Step(Box<StepDecl>),
+    ScopedWrap {
+        resource: FieldPath,
+        step_ids: Vec<String>,
+    },
+}
+
+/// Typed right-hand side value for a `set` op-line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpValue {
+    RawText(String),
+    Param(Param),
+    Word(String),
+    Type(TypeExpr),
+    OutcomeSpecs(Vec<OutcomeSpec>),
+    OutcomeSpec(OutcomeSpec),
+    Paths(Vec<Path>),
+    Transforms { from: Vec<Path>, to: Path },
+    CatchArms(Vec<CatchArm>),
+    StepTransfer(StepTransfer),
+    Attrs(Vec<AttrItem>),
+    Expr(Expr),
+    AttrVal(AttrVal),
+}
 
 /// Parses a single MCP `faro_what_if` op-line (`add`, `set`, `del`).
 #[must_use]
@@ -20,7 +143,7 @@ pub fn parse_line(line: &str) -> ParseResult<OpLine> {
             )],
         };
     }
-    let lexed = lexer::lex(line);
+    let lexed = lex(line);
     let mut parser = Parser::new(lexed.tokens, Vec::new());
     match parse_opline_inner(&mut parser, line) {
         Ok((op, raw_desc_cutoff)) => {
@@ -54,23 +177,10 @@ pub fn parse_line(line: &str) -> ParseResult<OpLine> {
     }
 }
 
-fn parse_untagged_ref(p: &mut Parser) -> PResult<crate::syntax::ast::Ref> {
-    let start = p.peek(0).span;
-    let r = p.parse_ref()?;
-    if r.tag.is_some() {
-        return Err(Diagnostic::error(
-            "E_PARSE",
-            start,
-            "unexpected `#` outcome tag in op-line target",
-        ));
-    }
-    Ok(r)
-}
-
 fn parse_opline_inner(p: &mut Parser, raw_line: &str) -> PResult<(OpLine, Option<usize>)> {
     if p.at_ctx("del") {
         p.bump();
-        let target = parse_untagged_ref(p)?;
+        let target = p.parse_field_path()?;
         p.expect_eof()?;
         return Ok((OpLine::Del { target }, None));
     }
@@ -85,63 +195,97 @@ fn parse_opline_inner(p: &mut Parser, raw_line: &str) -> PResult<(OpLine, Option
 
 fn parse_add_op(p: &mut Parser) -> PResult<OpLine> {
     p.bump(); // `add`
-    let maybe_kind = op_kind_from_token(p.peek(0));
-    if let Some(kind) = maybe_kind
-        && !matches!(p.peek(1).kind, TokenKind::ColonColon | TokenKind::Bang)
-    {
-        p.bump();
-        let target = parse_untagged_ref(p)?;
-        let like = if p.at_ctx("like") {
-            p.bump();
-            Some(parse_untagged_ref(p)?)
+    let mut comments = Vec::new();
+    let mut macro_attrs = Vec::new();
+    while p.at(TokenKind::AtIdent) && !p.is_macro_decl_ahead() {
+        macro_attrs.push(p.parse_macro_attr()?);
+    }
+    let bracket_attrs = p.parse_opt_bracket_attrs(&mut comments)?;
+    let vis = p.parse_opt_vis(&mut comments)?;
+
+    if p.at(TokenKind::AtIdent) {
+        let (path, _) = p.parse_at_path()?;
+        let target = p.parse_field_path()?;
+        p.expect(TokenKind::LParen, "`(`")?;
+        let args = if p.at(TokenKind::RParen) {
+            Vec::new()
         } else {
-            None
+            p.parse_attr_list()?
         };
-        let body = if p.at(TokenKind::Eof) {
-            None
+        p.expect(TokenKind::RParen, "`)`")?;
+        let body = if p.eat(TokenKind::LBrace) {
+            let mut items = Vec::new();
+            while !p.at(TokenKind::RBrace) && !p.at(TokenKind::Eof) {
+                items.push(p.parse_macro_body_item()?);
+            }
+            p.expect(TokenKind::RBrace, "`}`")?;
+            Some(items)
         } else {
-            Some(Box::new(parse_inline_body(p, kind)?))
+            None
         };
         p.expect_eof()?;
-        return Ok(OpLine::Add {
-            kind,
+        return Ok(OpLine::AddMacro {
+            macro_attrs,
+            bracket_attrs,
+            vis,
+            path,
             target,
-            like,
+            args,
             body,
         });
     }
 
-    let path = p.parse_path()?;
-    p.expect(TokenKind::Bang, "`!`")?;
-    let target = parse_untagged_ref(p)?;
-    p.expect(TokenKind::LParen, "`(`")?;
-    let attrs = if p.at(TokenKind::RParen) {
-        Vec::new()
-    } else {
-        p.parse_attr_list()?
-    };
-    p.expect(TokenKind::RParen, "`)`")?;
-    let body = if p.eat(TokenKind::LBrace) {
-        let mut items = Vec::new();
-        while !p.at(TokenKind::RBrace) && !p.at(TokenKind::Eof) {
-            items.push(p.parse_macro_body_item()?);
-        }
-        p.expect(TokenKind::RBrace, "`}`")?;
-        Some(items)
+    let kind = parse_op_kind(p)?;
+    let target = p.parse_field_path()?;
+    let like = if p.at_ctx("like") {
+        p.bump();
+        Some(p.parse_field_path()?)
     } else {
         None
     };
+    let body = if p.at(TokenKind::Eof) {
+        None
+    } else {
+        Some(Box::new(parse_inline_body(p, kind, &target)?))
+    };
     p.expect_eof()?;
-    Ok(OpLine::AddMacro {
-        path,
+    Ok(OpLine::Add {
+        macro_attrs,
+        bracket_attrs,
+        vis,
+        kind,
         target,
-        attrs,
+        like,
         body,
     })
 }
 
-fn parse_inline_body(p: &mut Parser, kind: OpKind) -> PResult<OpInlineBody> {
+fn parse_op_kind(p: &mut Parser) -> PResult<OpKind> {
+    if p.at(TokenKind::KwExtern) && p.peek(1).kind == TokenKind::Ident && p.peek(1).text == "fn" {
+        p.bump();
+        p.bump();
+        return Ok(OpKind::ExternFn);
+    }
+    let Some(kind) = op_kind_from_token(p.peek(0)) else {
+        return Err(p.error_here(format!(
+            "expected declaration kind after `add`, found `{}`",
+            p.current_label()
+        )));
+    };
+    p.bump();
+    Ok(kind)
+}
+
+fn parse_inline_body(p: &mut Parser, kind: OpKind, target: &FieldPath) -> PResult<OpInlineBody> {
     match kind {
+        OpKind::Datastore => {
+            p.expect(TokenKind::Colon, "`:`")?;
+            Ok(OpInlineBody::DatastoreKind(p.expect_ident()?))
+        }
+        OpKind::Relaxation => {
+            p.expect(TokenKind::Colon, "`:`")?;
+            Ok(OpInlineBody::Relaxation(unescape_str_lit(&p.expect_str()?)))
+        }
         OpKind::Column => {
             p.eat(TokenKind::Colon);
             let ty = p.parse_type_expr()?;
@@ -150,18 +294,17 @@ fn parse_inline_body(p: &mut Parser, kind: OpKind) -> PResult<OpInlineBody> {
             } else {
                 None
             };
-            let attrs = p.parse_col_attrs()?;
-            Ok(OpInlineBody::Column { ty, default, attrs })
+            Ok(OpInlineBody::Column { ty, default })
         }
-        OpKind::Assumption => {
+        OpKind::Field => {
             p.expect(TokenKind::Colon, "`:`")?;
-            Ok(OpInlineBody::Assumption(p.expect_str()?))
+            Ok(OpInlineBody::Field(p.parse_type_expr()?))
         }
         OpKind::Type => {
             p.expect(TokenKind::Eq, "`=`")?;
             Ok(OpInlineBody::Type(p.parse_type_rhs()?))
         }
-        OpKind::SpecFn => {
+        OpKind::ExternFn => {
             p.expect(TokenKind::LParen, "`(`")?;
             let params = if p.at(TokenKind::RParen) {
                 Vec::new()
@@ -171,17 +314,15 @@ fn parse_inline_body(p: &mut Parser, kind: OpKind) -> PResult<OpInlineBody> {
             p.expect(TokenKind::RParen, "`)`")?;
             p.expect(TokenKind::Arrow, "`->`")?;
             let ret = p.parse_type_expr()?;
-            Ok(OpInlineBody::SpecFn { params, ret })
-        }
-        OpKind::Datastore | OpKind::Lock | OpKind::Obligation | OpKind::Source => {
-            p.expect(TokenKind::LParen, "`(`")?;
-            let attrs = p.parse_attr_list()?;
-            p.expect(TokenKind::RParen, "`)`")?;
-            Ok(OpInlineBody::Attrs(attrs))
+            Ok(OpInlineBody::ExternFn { params, ret })
         }
         OpKind::Invariant => {
-            let (by, scope, _desc, body) = p.parse_invariant_rest(false)?;
-            Ok(OpInlineBody::Invariant { by, scope, body })
+            let (_, body, _, _) = p.parse_invariant_body_block()?;
+            Ok(OpInlineBody::Invariant(body))
+        }
+        OpKind::Machine => {
+            p.expect(TokenKind::Eq, "`=`")?;
+            Ok(OpInlineBody::MachinePattern(p.parse_pattern_call()?))
         }
         OpKind::Counter => {
             p.expect(TokenKind::Colon, "`:`")?;
@@ -190,21 +331,83 @@ fn parse_inline_body(p: &mut Parser, kind: OpKind) -> PResult<OpInlineBody> {
             let init = p.parse_signed_int()?;
             Ok(OpInlineBody::Counter { ty, init })
         }
-        OpKind::Transition => Ok(OpInlineBody::Transition(p.parse_transition_rule()?)),
-        OpKind::Port => Ok(OpInlineBody::Port(p.parse_port_tail()?)),
-        OpKind::Step => Ok(OpInlineBody::Step(p.parse_step_tail()?)),
-        OpKind::Schema | OpKind::Component | OpKind::Machine | OpKind::Flow => {
-            Err(p.error_here("inline body is not valid for this `add` kind"))
+        OpKind::Transition => {
+            let start = p.peek(0).span.start;
+            let rule = p.parse_transition_rule_with_prefix(Vec::new(), None, Vec::new(), start)?;
+            Ok(OpInlineBody::Transition(Box::new(rule)))
         }
+        OpKind::Port => parse_port_inline_body(p),
+        OpKind::Flow => {
+            p.expect(TokenKind::KwFor, "`for`")?;
+            Ok(OpInlineBody::FlowFor(p.parse_field_path()?))
+        }
+        OpKind::Step => parse_step_inline_body(p, target),
+        OpKind::Transaction | OpKind::LockScope => parse_scoped_wrap_body(p),
+        OpKind::Schema
+        | OpKind::Struct
+        | OpKind::Lock
+        | OpKind::Obligation
+        | OpKind::Source
+        | OpKind::Component => Err(p.error_here("inline body is not valid for this `add` kind")),
     }
+}
+
+fn parse_port_inline_body(p: &mut Parser) -> PResult<OpInlineBody> {
+    p.expect(TokenKind::LParen, "`(`")?;
+    let params = if p.at(TokenKind::RParen) {
+        Vec::new()
+    } else {
+        p.parse_param_list()?
+    };
+    p.expect(TokenKind::RParen, "`)`")?;
+    let body = if p.at(TokenKind::LBrace) {
+        Some(Box::new(p.parse_port_body()?))
+    } else {
+        None
+    };
+    Ok(OpInlineBody::Port { params, body })
+}
+
+fn parse_step_inline_body(p: &mut Parser, target: &FieldPath) -> PResult<OpInlineBody> {
+    let start = p.peek(0).span.start;
+    p.expect(TokenKind::Colon, "`:`")?;
+    let step_name = target
+        .fields
+        .last()
+        .cloned()
+        .unwrap_or_else(|| target.path.segments.last().cloned().unwrap_or_default());
+    let step = p.parse_step_after_colon(Vec::new(), None, step_name, start)?;
+    Ok(OpInlineBody::Step(Box::new(step)))
+}
+
+fn parse_scoped_wrap_body(p: &mut Parser) -> PResult<OpInlineBody> {
+    p.expect(TokenKind::LParen, "`(`")?;
+    let resource = p.parse_field_path()?;
+    p.expect(TokenKind::RParen, "`)`")?;
+    p.expect(TokenKind::LBrace, "`{`")?;
+    let step_ids = p.parse_ident_list()?;
+    p.expect(TokenKind::RBrace, "`}`")?;
+    Ok(OpInlineBody::ScopedWrap { resource, step_ids })
 }
 
 fn parse_set_op(p: &mut Parser, raw_line: &str) -> PResult<(OpLine, Option<usize>)> {
     p.bump(); // `set`
-    let mut target = parse_untagged_ref(p)?;
-    let Some(field) = target.field_path.fields.pop() else {
+    let mut target = p.parse_field_path()?;
+    let Some(last_field) = target.fields.pop() else {
         return Err(p.error_here("`set` target must end with `.<field>`"));
     };
+    // Combine compound `ok.<sub_field>` (`ok.when`, `ok.creates`, `ok.discharges`, etc.) onto `field`.
+    let field = if target.fields.last().map(String::as_str) == Some("ok")
+        && matches!(
+            last_field.as_str(),
+            "when" | "creates" | "discharges" | "discharges_if_active" | "transforms"
+        ) {
+        target.fields.pop();
+        format!("ok.{last_field}")
+    } else {
+        last_field
+    };
+
     let op_tok = p.peek(0).clone();
     let op = match op_tok.kind {
         TokenKind::Eq => SetOp::Assign,
@@ -214,16 +417,8 @@ fn parse_set_op(p: &mut Parser, raw_line: &str) -> PResult<(OpLine, Option<usize
     };
     p.bump();
 
-    let is_in_map = target.field_path.fields.len() == 2 && target.field_path.fields[1] == "in_map";
-
-    if field == "description" && !is_in_map {
-        if op != SetOp::Assign {
-            return Err(Diagnostic::error(
-                "E_PARSE",
-                op_tok.span,
-                "`description` only supports `=`",
-            ));
-        }
+    if field == "description" {
+        require_assign(&field, op, op_tok.span)?;
         let rest = raw_line[op_tok.span.end..].trim().to_owned();
         return Ok((
             OpLine::Set {
@@ -236,39 +431,8 @@ fn parse_set_op(p: &mut Parser, raw_line: &str) -> PResult<(OpLine, Option<usize
         ));
     }
 
-    let allow_type_fallback = target.field_path.fields.is_empty();
-    let value = if is_in_map {
-        require_assign(&field, op, op_tok.span)?;
-        let v = OpValue::Expr(p.parse_expr()?);
-        p.expect_eof()?;
-        v
-    } else if op == SetOp::Assign && field != "out" && allow_type_fallback {
-        let saved_pos = p.pos;
-        let saved_diags = p.diagnostics.len();
-        match parse_dispatched_op_value(p, &field, op, op_tok.span, true)
-            .and_then(|v| p.expect_eof().map(|()| v))
-        {
-            Ok(v) => v,
-            Err(orig_err) => {
-                p.pos = saved_pos;
-                p.diagnostics.truncate(saved_diags);
-                if let Ok(ty) = p
-                    .parse_type_expr()
-                    .and_then(|ty| p.expect_eof().map(|()| ty))
-                {
-                    OpValue::Type(ty)
-                } else {
-                    p.pos = saved_pos;
-                    p.diagnostics.truncate(saved_diags);
-                    return Err(orig_err);
-                }
-            }
-        }
-    } else {
-        let v = parse_dispatched_op_value(p, &field, op, op_tok.span, allow_type_fallback)?;
-        p.expect_eof()?;
-        v
-    };
+    let value = parse_set_value(p, &field, op, op_tok.span)?;
+    p.expect_eof()?;
     Ok((
         OpLine::Set {
             target,
@@ -280,41 +444,53 @@ fn parse_set_op(p: &mut Parser, raw_line: &str) -> PResult<(OpLine, Option<usize
     ))
 }
 
-#[allow(clippy::too_many_lines)]
-fn parse_dispatched_op_value(
-    p: &mut Parser,
-    field: &str,
-    op: SetOp,
-    op_span: Span,
-    allow_type_fallback: bool,
-) -> PResult<OpValue> {
-    if op == SetOp::Assign && field != "out" && allow_type_fallback {
-        let saved_pos = p.pos;
-        let saved_diags = p.diagnostics.len();
-        if let Ok(ty) = p.parse_type_expr()
-            && p.at(TokenKind::Eof)
-            && !is_ambiguous_attr_type(&ty)
-        {
-            return Ok(OpValue::Type(ty));
-        }
-        p.pos = saved_pos;
-        p.diagnostics.truncate(saved_diags);
-    }
+fn parse_set_value(p: &mut Parser, field: &str, op: SetOp, op_span: Span) -> PResult<OpValue> {
     match field {
-        "in" => match op {
+        "params" | "in" => match op {
             SetOp::AddAssign => Ok(OpValue::Param(p.parse_param()?)),
             SetOp::SubAssign => Ok(OpValue::Word(p.expect_word()?)),
             SetOp::Assign => Err(Diagnostic::error(
                 "E_PARSE",
                 op_span,
-                "`.in` only supports `+=` or `-=`",
+                format!("`.{field}` only supports `+=` or `-=`"),
             )),
         },
-        "out" => {
+        "ok" => {
             require_assign(field, op, op_span)?;
             Ok(OpValue::Type(p.parse_type_expr()?))
         }
-        "fails" => match op {
+        "ok.when" | "requires" | "ensures" => {
+            require_assign(field, op, op_span)?;
+            Ok(OpValue::Expr(p.parse_expr()?))
+        }
+        "ok.creates" | "ok.discharges" | "ok.discharges_if_active" => {
+            let paths = if p.eat(TokenKind::LBracket) {
+                let list = if p.at(TokenKind::RBracket) {
+                    Vec::new()
+                } else {
+                    p.parse_path_list()?
+                };
+                p.expect(TokenKind::RBracket, "`]`")?;
+                list
+            } else {
+                p.parse_path_list()?
+            };
+            Ok(OpValue::Paths(paths))
+        }
+        "ok.transforms" => {
+            require_assign(field, op, op_span)?;
+            p.expect(TokenKind::LBracket, "`[`")?;
+            let from = if p.at(TokenKind::RBracket) {
+                Vec::new()
+            } else {
+                p.parse_path_list()?
+            };
+            p.expect(TokenKind::RBracket, "`]`")?;
+            p.expect(TokenKind::FatArrow, "`=>`")?;
+            let to = p.parse_path()?;
+            Ok(OpValue::Transforms { from, to })
+        }
+        "logic_err" | "env_err" => match op {
             SetOp::Assign => {
                 p.expect(TokenKind::LBracket, "`[`")?;
                 let specs = if p.at(TokenKind::RBracket) {
@@ -329,86 +505,65 @@ fn parse_dispatched_op_value(
                 Ok(OpValue::OutcomeSpec(p.parse_outcome_spec()?))
             }
         },
-        "env" => match op {
-            SetOp::Assign => {
-                p.expect(TokenKind::LBracket, "`[`")?;
-                let tags = if p.at(TokenKind::RBracket) {
-                    Vec::new()
-                } else {
-                    p.parse_tag_list()?
-                };
-                p.expect(TokenKind::RBracket, "`]`")?;
-                Ok(OpValue::Tags(tags))
-            }
-            SetOp::AddAssign | SetOp::SubAssign => Ok(OpValue::Tag(p.expect_tag()?)),
-        },
-        "effects" => Ok(OpValue::Effects(p.parse_effect_list()?)),
-        "atomic" => {
+        "catch" => Ok(OpValue::CatchArms(p.parse_catch_block()?.arms)),
+        "retry" => {
             require_assign(field, op, op_span)?;
-            Ok(OpValue::Atomic(p.parse_atomic_spec()?))
-        }
-        "requires" | "ok_when" | "ensures_ok" => {
-            require_assign(field, op, op_span)?;
-            Ok(OpValue::Expr(p.parse_expr()?))
-        }
-        "creates_on_ok"
-        | "discharges_on_ok"
-        | "discharges_if_active_on_ok"
-        | "assumes"
-        | "enforces" => {
-            if p.at(TokenKind::Star) {
-                Ok(OpValue::Wildcard(p.parse_wildcard_set()?))
-            } else if p.eat(TokenKind::LBracket) {
-                let paths = if p.at(TokenKind::RBracket) {
-                    Vec::new()
-                } else {
-                    p.parse_path_list()?
-                };
-                p.expect(TokenKind::RBracket, "`]`")?;
-                Ok(OpValue::Paths(paths))
+            if p.eat(TokenKind::LParen) {
+                let attrs = p.parse_attr_list()?;
+                p.expect(TokenKind::RParen, "`)`")?;
+                Ok(OpValue::Attrs(attrs))
             } else {
-                Ok(OpValue::Paths(p.parse_path_list()?))
+                Ok(OpValue::Attrs(p.parse_attr_list()?))
             }
-        }
-        "creates_on_fail" | "creates_on_env" | "discharges_on_fail" => {
-            Ok(OpValue::VariantObls(p.parse_variant_obl_block()?))
-        }
-        "invokes" => {
-            require_assign(field, op, op_span)?;
-            Ok(OpValue::Ref(parse_untagged_ref(p)?))
         }
         "next" => {
             require_assign(field, op, op_span)?;
-            Ok(OpValue::StepTarget(p.parse_step_target()?))
+            Ok(OpValue::StepTransfer(p.parse_step_transfer()?))
         }
-        "retry" => {
-            require_assign(field, op, op_span)?;
-            Ok(OpValue::Attrs(p.parse_attr_list()?))
-        }
-        "on_fail" | "on_env" => Ok(OpValue::OutcomeArms(p.parse_outcome_arm_block()?)),
-        "hold_locks" => Ok(OpValue::LockSpans(p.parse_lock_spans()?)),
-        "max_actors" | "instances" => {
-            require_assign(field, op, op_span)?;
-            Ok(OpValue::Int(p.expect_int()?))
-        }
-        "initial" | "absent" => {
-            require_assign(field, op, op_span)?;
-            Ok(OpValue::Tag(p.expect_tag()?))
-        }
-        _ => Ok(OpValue::AttrVal(p.parse_attr_val()?)),
+        _ => parse_generic_set_value(p, op),
     }
 }
 
-fn is_ambiguous_attr_type(ty: &crate::syntax::ast::TypeExpr) -> bool {
+fn parse_generic_set_value(p: &mut Parser, op: SetOp) -> PResult<OpValue> {
+    if op == SetOp::Assign {
+        let saved_pos = p.pos;
+        let saved_diags = p.diagnostics.len();
+        if let Ok(ty) = p.parse_type_expr()
+            && p.at(TokenKind::Eof)
+            && !is_ambiguous_attr_type(&ty)
+        {
+            return Ok(OpValue::Type(ty));
+        }
+        p.pos = saved_pos;
+        p.diagnostics.truncate(saved_diags);
+    }
+
+    let saved_pos = p.pos;
+    let saved_diags = p.diagnostics.len();
+    match p.parse_attr_val().and_then(|v| p.expect_eof().map(|()| v)) {
+        Ok(val) => Ok(OpValue::AttrVal(val)),
+        Err(orig_err) => {
+            if op == SetOp::Assign {
+                p.pos = saved_pos;
+                p.diagnostics.truncate(saved_diags);
+                if let Ok(ty) = p.parse_type_expr().and_then(|t| p.expect_eof().map(|()| t)) {
+                    return Ok(OpValue::Type(ty));
+                }
+            }
+            p.pos = saved_pos;
+            p.diagnostics.truncate(saved_diags);
+            Err(orig_err)
+        }
+    }
+}
+
+fn is_ambiguous_attr_type(ty: &TypeExpr) -> bool {
     if ty.optional {
         return false;
     }
     match &ty.base {
-        crate::syntax::ast::BaseType::Named {
-            projection: None | Some(crate::syntax::ast::NamedTypeProj::Member(_)),
-            ..
-        } => true,
-        crate::syntax::ast::BaseType::Record(fields) => {
+        BaseType::Named(_) => true,
+        BaseType::Record { fields, .. } => {
             fields.is_empty() || fields.iter().all(|f| is_ambiguous_attr_type(&f.ty))
         }
         _ => false,
@@ -430,8 +585,8 @@ fn require_assign(field: &str, op: SetOp, span: Span) -> PResult<()> {
 fn op_kind_from_token(tok: &Token) -> Option<OpKind> {
     match tok.kind {
         TokenKind::KwDatastore => Some(OpKind::Datastore),
-        TokenKind::KwAssumption => Some(OpKind::Assumption),
         TokenKind::KwSchema => Some(OpKind::Schema),
+        TokenKind::KwStruct => Some(OpKind::Struct),
         TokenKind::KwType => Some(OpKind::Type),
         TokenKind::KwLock => Some(OpKind::Lock),
         TokenKind::KwObligation => Some(OpKind::Obligation),
@@ -441,12 +596,16 @@ fn op_kind_from_token(tok: &Token) -> Option<OpKind> {
         TokenKind::KwMachine => Some(OpKind::Machine),
         TokenKind::KwPort => Some(OpKind::Port),
         TokenKind::KwFlow => Some(OpKind::Flow),
+        TokenKind::KwTransaction => Some(OpKind::Transaction),
         TokenKind::Ident => match tok.text.as_str() {
+            "relaxation" => Some(OpKind::Relaxation),
             "column" => Some(OpKind::Column),
-            "spec_fn" => Some(OpKind::SpecFn),
+            "field" => Some(OpKind::Field),
+            "extern_fn" => Some(OpKind::ExternFn),
             "counter" => Some(OpKind::Counter),
             "transition" => Some(OpKind::Transition),
             "step" => Some(OpKind::Step),
+            "lock_scope" => Some(OpKind::LockScope),
             _ => None,
         },
         _ => None,

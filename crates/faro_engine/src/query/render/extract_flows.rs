@@ -1,589 +1,95 @@
-//! L3 extractor for flows, `hold_locks` external-IO hazards, linear obligation lifelines,
-//! and ghost `-Removed` flows/steps for proposal diffs.
+//! L3 Flow extractor for `.faro` v0.2 `faro_render` and the Faro Studio bridge
+//! (`FlowView.block_groups: Vec<FlowBlockGroup>` replacing `hold_locks`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use faro_syntax::fmt::{
+    render_attr_item, render_attr_val, render_expr, render_field_path, render_path,
+    render_terminal_transfer,
+};
+use faro_syntax::syntax::ast::{AttrItem, AttrVal, CompMemberKind, Expr, OblMod, TopEntryKind};
+use faro_syntax::syntax::ast_flow::{
+    CatchAction, CompensateSection, FlowStepItem, StepTransfer, TerminalTransfer,
+};
+
 use crate::catalog::Catalog;
-use crate::check::e0_resolve::{ResolvedCatalog, collect_flow_steps, collect_span_steps};
-use crate::check::e3::VerdictStatus;
-use crate::diag::Diagnostic;
-use crate::fmt::{render_attr_items, render_expr, render_path, render_ref};
-use crate::syntax::ast::{
-    CompMemberKind, Effect, FlowBody, FlowDecl, FlowMode, PortClause, SimpleTarget, StepDecl,
-    StepOutcomeClause, StepTarget, TopEntryKind,
-};
+use crate::check::e0_resolve::ResolvedCatalog;
+use crate::check::e0_resolve::flows_cfg::{collect_flat_flow, first_step_in_items};
+use crate::check::e3::{ProofReport, VerdictStatus};
+use crate::expand::patterns::find_named;
 
-use super::extract::{
-    ScopeFilter, diag_targets_flow, path_item_visible, render_attrs_for_viewer,
-    sanitize_code_expr_for_viewer_ext,
-};
-use super::extract_lifelines::{
-    StepOblEffects, collect_port_obligations_for_step, compute_leaked_obligations_for_flow,
-};
-use super::extract_topology::{find_attr_ref_raw, find_attr_text};
+use super::extract_lifelines::extract_flow_lifelines;
+use super::extract_scope::RenderScope;
 use super::model::{
-    DiffStatus, FlowEdgeKind, FlowEdgeView, FlowStepView, FlowView, LifelineOp, LockSpanView,
-    ObligationLifelineView,
+    DiffStatus, FlowBlockGroup, FlowBlockKind, FlowEdgeKind, FlowEdgeView, FlowStepView, FlowView,
 };
 
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+#[allow(clippy::too_many_lines)]
 pub(super) fn extract_flows(
     expanded: &Catalog,
-    diag_catalog: &Catalog,
-    before_expanded: Option<&Catalog>,
     resolved: &ResolvedCatalog,
-    diagnostics: &[(String, Diagnostic)],
-    rel_to_ns: &BTreeMap<String, String>,
-    e3: Option<&crate::check::e3::ProofReport>,
-    e3_short_circuited: bool,
-    scope: &ScopeFilter,
+    e3: Option<&ProofReport>,
+    scope: &RenderScope,
     diff_map: &BTreeMap<String, DiffStatus>,
+    prove: bool,
 ) -> Vec<FlowView> {
-    // Collect obligation metadata (`cleanup_via`, `scope: partition`, `terminal_allowed_on_err`) across the catalog.
-    let mut obl_cleanup: BTreeMap<String, Option<String>> = BTreeMap::new();
-    let mut obl_partition_scope: BTreeSet<String> = BTreeSet::new();
-    let mut obl_terminal_allowed_on_err: BTreeSet<String> = BTreeSet::new();
-    let mut lock_meta: BTreeMap<String, (Option<String>, bool)> = BTreeMap::new();
-    // Map `port_fqn -> PortDecl` for obligation and external effect inspection.
-    let mut port_decls: BTreeMap<String, (&str, &crate::syntax::ast::PortDecl)> = BTreeMap::new();
+    let mut out = Vec::new();
+    let ok_obls = collect_port_ok_obligations(expanded);
 
     for (ns, cf) in &expanded.files {
-        for entry in &cf.file.entries {
-            match &entry.kind {
-                TopEntryKind::Obligation(o) => {
-                    let fqn = format!("{ns}::{}", o.name);
-                    let eff_v = scope.effective_viewer_for(ns, Some(&fqn));
-                    let cleanup = find_attr_text(&o.attrs, "cleanup_via").filter(|_| {
-                        find_attr_ref_raw(&o.attrs, "cleanup_via")
-                            .and_then(|r| resolved.resolve_port(ns, r))
-                            .is_some_and(|p| {
-                                scope.is_vis_allowed_for(
-                                    &p.vis,
-                                    &p.ns,
-                                    Some(&format!("{}::{}.{}", p.ns, p.comp, p.name)),
-                                    eff_v,
-                                )
-                            })
-                    });
-                    if find_attr_text(&o.attrs, "scope").as_deref() == Some("partition") {
-                        obl_partition_scope.insert(fqn.clone());
-                    }
-                    if find_attr_text(&o.attrs, "terminal_allowed_on_err").as_deref()
-                        == Some("true")
-                    {
-                        obl_terminal_allowed_on_err.insert(fqn.clone());
-                    }
-                    obl_cleanup.insert(fqn, cleanup);
-                }
-                TopEntryKind::Lock(l) => {
-                    let fqn = format!("{ns}::{}", l.name);
-                    let rank = find_attr_text(&l.attrs, "rank");
-                    let reentrant =
-                        find_attr_text(&l.attrs, "reentrant").as_deref() == Some("true");
-                    lock_meta.insert(fqn, (rank, reentrant));
-                }
-                TopEntryKind::Component(c) => {
-                    for mem in &c.members {
-                        if let CompMemberKind::Port(p) = &mem.kind {
-                            port_decls.insert(format!("{ns}::{}.{}", c.name, p.name), (ns, p));
-                        }
-                    }
-                }
-                _ => {}
-            }
+        if !scope.includes_ns(ns) {
+            continue;
         }
-    }
-
-    // Identify leaked obligation counterexamples and diagnostic hints per flow.
-    let mut leak_cexs_by_flow: BTreeMap<String, Vec<&crate::check::e3::Counterexample>> =
-        BTreeMap::new();
-    if let Some(rep) = e3 {
-        for (flow_fqn, fv) in &rep.flow_verdicts {
-            for cex in &fv.counterexamples {
-                if cex.code == "E_OBLIGATION_LEAK" {
-                    leak_cexs_by_flow
-                        .entry(flow_fqn.clone())
-                        .or_default()
-                        .push(cex);
-                }
-            }
-        }
-    }
-    let mut leak_diags_by_flow: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (_, d) in diagnostics {
-        if d.code == "E_OBLIGATION_LEAK"
-            && let Some(rep) = e3
-        {
-            for flow_fqn in rep.flow_verdicts.keys() {
-                if d.message.starts_with(&format!("{flow_fqn}: ")) {
-                    leak_diags_by_flow
-                        .entry(flow_fqn.clone())
-                        .or_default()
-                        .push(d.message.clone());
-                }
-            }
-        }
-    }
-
-    // Index `before_expanded` flows so surviving flows can ghost `-Removed` steps and deleted
-    // flows can render as ghost `-Removed` flow cards.
-    let mut before_flows: BTreeMap<String, (&str, &FlowDecl)> = BTreeMap::new();
-    if let Some(before_cat) = before_expanded {
-        for (ns, cf) in &before_cat.files {
-            for entry in &cf.file.entries {
-                if let TopEntryKind::Flow(fl) = &entry.kind {
-                    before_flows.insert(format!("{ns}::{}", fl.name), (ns, fl));
-                }
-            }
-        }
-    }
-
-    let mut flows = Vec::new();
-    let mut seen_flows = BTreeSet::new();
-    for (ns, cf) in &expanded.files {
         for entry in &cf.file.entries {
             let TopEntryKind::Flow(flow) = &entry.kind else {
                 continue;
             };
-            let fqn = format!("{ns}::{}", flow.name);
-            if !scope.includes_node(&fqn) {
+            let flow_fqn = format!("{ns}::{}", flow.name);
+            if !scope.includes_node(&flow_fqn, ns) {
                 continue;
             }
-            let eff_viewer = scope.effective_viewer_for(ns, Some(&fqn));
-            let port_vis_ok = |p: &crate::check::e0_resolve::PortSummary| {
-                let pfqn = format!("{}::{}.{}", p.ns, p.comp, p.name);
-                let cfqn = format!("{}::{}", p.ns, p.comp);
-                let comp_ok = resolved
-                    .item_visibility(&p.ns, &p.comp)
-                    .is_none_or(|cv| scope.is_vis_allowed_for(cv, &p.ns, Some(&cfqn), eff_viewer));
-                comp_ok && scope.is_vis_allowed_for(&p.vis, &p.ns, Some(&pfqn), eff_viewer)
-            };
+            let flow_viewer = scope.effective_viewer_for(ns, Some(&flow_fqn));
+            if !scope.is_item_visible_to(resolved, ns, &flow.name, flow_viewer) {
+                continue;
+            }
             let resolved_entry = resolved.resolve_port(ns, &flow.target);
-            let entry_port_visible = resolved_entry.is_none_or(port_vis_ok);
-            let entry_port = if entry_port_visible {
-                render_ref(&flow.target)
-            } else {
+            let entry_redacted =
+                resolved_entry.is_some_and(|p| !scope.is_port_visible_to(resolved, p, flow_viewer));
+            let entry_port = if entry_redacted {
                 "<internal>".to_owned()
+            } else {
+                render_field_path(&flow.target)
             };
-            let entry_component_fqn = resolved_entry
-                .filter(|_| entry_port_visible)
-                .map(|p| format!("{}::{}", p.ns, p.comp));
+            let entry_component_fqn = if entry_redacted {
+                None
+            } else {
+                resolved_entry.map(|p| format!("{}::{}", p.ns, p.comp))
+            };
 
-            let ordered_steps = collect_flow_steps_with_role(flow);
-            let flow_cross_viewer = eff_viewer.is_some_and(|v| v != ns);
-            let bound_vars: BTreeSet<&str> = ordered_steps
-                .iter()
-                .filter_map(|(s, _)| {
-                    let bind = s.tail.bind.as_deref()?;
-                    if flow_cross_viewer {
-                        return Some(bind);
-                    }
-                    let step_callee_vis = resolved
-                        .resolve_port(ns, &s.tail.callee)
-                        .is_none_or(port_vis_ok);
-                    (!step_callee_vis).then_some(bind)
-                })
-                .collect();
-            let step_index: BTreeMap<&str, usize> = ordered_steps
-                .iter()
-                .enumerate()
-                .map(|(idx, (s, _))| (s.name.as_str(), idx))
-                .collect();
-
-            let mut step_views = Vec::with_capacity(ordered_steps.len());
-            let mut edges = Vec::new();
-            let mut external_steps: BTreeSet<String> = BTreeSet::new();
-            let mut lifeline_events: BTreeMap<String, BTreeMap<String, Vec<LifelineOp>>> =
-                BTreeMap::new();
-            let mut step_obl_effects: BTreeMap<String, StepOblEffects> = BTreeMap::new();
-
-            for (idx, (st, is_comp)) in ordered_steps.iter().enumerate() {
-                let step_key = format!("{fqn}.{}", st.name);
-                let svg_step_id = format!("{ns}::{}::{}", flow.name, st.name);
-                let resolved_callee = resolved.resolve_port(ns, &st.tail.callee);
-                let raw_callee_fqn =
-                    resolved_callee.map(|p| format!("{}::{}.{}", p.ns, p.comp, p.name));
-                let callee_viewer = resolved_callee
-                    .and_then(|p| scope.effective_viewer_for(&p.ns, raw_callee_fqn.as_deref()))
-                    .or(eff_viewer);
-                let callee_visible = resolved_callee.is_none_or(port_vis_ok);
-                let callee_text = if callee_visible {
-                    render_ref(&st.tail.callee)
-                } else {
-                    "<internal>".to_owned()
-                };
-                let callee_fqn = raw_callee_fqn.filter(|_| callee_visible);
-                let callee_component_fqn = resolved_callee
-                    .filter(|_| callee_visible)
-                    .map(|p| format!("{}::{}", p.ns, p.comp));
-
-                let mut is_external = resolved_callee.is_some_and(|p| p.has_external);
-                let mut locks_acquired = Vec::new();
-                let mut obligations_ops = Vec::new();
-
-                if let Some(ref cfqn) = callee_fqn
-                    && let Some((p_ns, p_decl)) = port_decls.get(cfqn)
-                {
-                    for cl in &p_decl.tail.clauses {
-                        match cl {
-                            PortClause::Effects(fx) => {
-                                for e in fx {
-                                    match e {
-                                        Effect::External(_) => is_external = true,
-                                        Effect::Acquires(l)
-                                            if path_item_visible(
-                                                resolved,
-                                                p_ns,
-                                                l,
-                                                callee_viewer,
-                                                scope,
-                                            ) =>
-                                        {
-                                            locks_acquired.push(render_path(l));
-                                        }
-                                        _ => {}
-                                    }
-                                }
-                            }
-                            PortClause::Atomic(crate::syntax::ast::AtomicSpec::Lock(l))
-                                if path_item_visible(resolved, p_ns, l, callee_viewer, scope) =>
-                            {
-                                locks_acquired.push(render_path(l));
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let Some(body) = &p_decl.tail.body {
-                        let mut eff = StepOblEffects::default();
-                        collect_port_obligations_for_step(
-                            body,
-                            p_ns,
-                            resolved,
-                            callee_viewer,
-                            scope,
-                            &st.name,
-                            &mut obligations_ops,
-                            &mut lifeline_events,
-                            &mut eff,
-                        );
-                        step_obl_effects.insert(st.name.clone(), eff);
-                    }
-                }
-                if is_external {
-                    external_steps.insert(st.name.clone());
-                }
-
-                let retry_max = st
-                    .tail
-                    .retry
-                    .as_ref()
-                    .and_then(|attrs| find_attr_text(attrs, "max_attempts"));
-
-                let step_diff = diff_map
-                    .get(&step_key)
-                    .copied()
-                    .unwrap_or(DiffStatus::Unchanged);
-                step_views.push(FlowStepView {
-                    step_id: svg_step_id,
-                    name: st.name.clone(),
-                    callee: callee_text,
-                    callee_component_fqn,
-                    is_compensate: *is_comp,
-                    is_external,
-                    retry_max,
-                    locks_acquired,
-                    obligations_ops,
-                    diff: step_diff,
-                });
-
-                // Outgoing normal edge (`next` or implicit fallthrough for non-compensate steps).
-                let redact_req = !entry_port_visible;
-                let redact_tags = !entry_port_visible || !callee_visible;
-                match &st.tail.next {
-                    Some(StepTarget::Simple(tgt)) => {
-                        let (to_id, is_term) = format_simple_target(
-                            tgt,
-                            resolved,
-                            ns,
-                            eff_viewer,
-                            scope,
-                            redact_req,
-                            &bound_vars,
-                            redact_tags,
-                        );
-                        let kind = match tgt {
-                            SimpleTarget::Err(_) => FlowEdgeKind::Fail,
-                            SimpleTarget::Env(_) => FlowEdgeKind::Env,
-                            SimpleTarget::Step(_) | SimpleTarget::Ok(_) => FlowEdgeKind::Ok,
-                        };
-                        edges.push(FlowEdgeView {
-                            from: st.name.clone(),
-                            to: to_id,
-                            to_is_terminal: is_term,
-                            kind,
-                            label: "ok".to_owned(),
-                            diff: step_diff,
-                        });
-                    }
-                    Some(StepTarget::Conditional { arms, else_target }) => {
-                        for (cond, tgt) in arms {
-                            let (to_id, is_term) = format_simple_target(
-                                tgt,
-                                resolved,
-                                ns,
-                                eff_viewer,
-                                scope,
-                                redact_req,
-                                &bound_vars,
-                                redact_tags,
-                            );
-                            let raw_cond = render_expr(cond);
-                            let cond_text = sanitize_code_expr_for_viewer_ext(
-                                &raw_cond,
-                                resolved,
-                                ns,
-                                eff_viewer,
-                                scope,
-                                redact_req,
-                                false,
-                                &bound_vars,
-                            );
-                            edges.push(FlowEdgeView {
-                                from: st.name.clone(),
-                                to: to_id,
-                                to_is_terminal: is_term,
-                                kind: FlowEdgeKind::Conditional,
-                                label: format!("when {cond_text}"),
-                                diff: step_diff,
-                            });
-                        }
-                        let (to_id, is_term) = format_simple_target(
-                            else_target,
-                            resolved,
-                            ns,
-                            eff_viewer,
-                            scope,
-                            redact_req,
-                            &bound_vars,
-                            redact_tags,
-                        );
-                        edges.push(FlowEdgeView {
-                            from: st.name.clone(),
-                            to: to_id,
-                            to_is_terminal: is_term,
-                            kind: FlowEdgeKind::Ok,
-                            label: "else".to_owned(),
-                            diff: step_diff,
-                        });
-                    }
-                    None => {
-                        if let Some((next_st, next_is_comp)) = ordered_steps.get(idx + 1)
-                            && *is_comp == *next_is_comp
-                        {
-                            edges.push(FlowEdgeView {
-                                from: st.name.clone(),
-                                to: next_st.name.clone(),
-                                to_is_terminal: false,
-                                kind: FlowEdgeKind::Ok,
-                                label: "ok".to_owned(),
-                                diff: step_diff,
-                            });
-                        }
-                    }
-                }
-
-                // Outcome clauses (`?fail`, `?env`, `on_fail`, `on_env`).
-                let propagate_tag_visible = callee_visible && entry_port_visible;
-                for oc in &st.tail.outcomes {
-                    match oc {
-                        StepOutcomeClause::PropagateFail(tags) => {
-                            for tag in tags {
-                                let shown = if propagate_tag_visible {
-                                    tag.as_str()
-                                } else {
-                                    "<internal>"
-                                };
-                                edges.push(FlowEdgeView {
-                                    from: st.name.clone(),
-                                    to: format!("err('{shown}')"),
-                                    to_is_terminal: true,
-                                    kind: FlowEdgeKind::Fail,
-                                    label: format!("fail '{shown}'"),
-                                    diff: step_diff,
-                                });
-                            }
-                        }
-                        StepOutcomeClause::PropagateEnv(tags) => {
-                            for tag in tags {
-                                let shown = if propagate_tag_visible {
-                                    tag.as_str()
-                                } else {
-                                    "<internal>"
-                                };
-                                edges.push(FlowEdgeView {
-                                    from: st.name.clone(),
-                                    to: format!("env('{shown}')"),
-                                    to_is_terminal: true,
-                                    kind: FlowEdgeKind::Env,
-                                    label: format!("env '{shown}'"),
-                                    diff: step_diff,
-                                });
-                            }
-                        }
-                        StepOutcomeClause::OnFail(arms) => {
-                            for arm in arms {
-                                let shown = if callee_visible {
-                                    arm.tag.as_str()
-                                } else {
-                                    "<internal>"
-                                };
-                                let (to_id, is_term) = format_simple_target(
-                                    &arm.target,
-                                    resolved,
-                                    ns,
-                                    eff_viewer,
-                                    scope,
-                                    redact_req,
-                                    &bound_vars,
-                                    redact_tags,
-                                );
-                                edges.push(FlowEdgeView {
-                                    from: st.name.clone(),
-                                    to: to_id,
-                                    to_is_terminal: is_term,
-                                    kind: FlowEdgeKind::Fail,
-                                    label: format!("fail '{shown}'"),
-                                    diff: step_diff,
-                                });
-                            }
-                        }
-                        StepOutcomeClause::OnEnv(arms) => {
-                            for arm in arms {
-                                let shown = if callee_visible {
-                                    arm.tag.as_str()
-                                } else {
-                                    "<internal>"
-                                };
-                                let (to_id, is_term) = format_simple_target(
-                                    &arm.target,
-                                    resolved,
-                                    ns,
-                                    eff_viewer,
-                                    scope,
-                                    redact_req,
-                                    &bound_vars,
-                                    redact_tags,
-                                );
-                                edges.push(FlowEdgeView {
-                                    from: st.name.clone(),
-                                    to: to_id,
-                                    to_is_terminal: is_term,
-                                    kind: FlowEdgeKind::Env,
-                                    label: format!("env '{shown}'"),
-                                    diff: step_diff,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Compute `hold_locks` spans + static lock-across-external-IO hazard detection.
-            let raw_steps: Vec<&StepDecl> = collect_flow_steps(flow);
-            let step_map: BTreeMap<&str, &StepDecl> =
-                raw_steps.iter().map(|s| (s.name.as_str(), *s)).collect();
-            let mut hold_locks = Vec::new();
-            for span in &flow.hold_locks {
-                if !path_item_visible(resolved, ns, &span.lock, eff_viewer, scope) {
-                    continue;
-                }
-                let lock_fqn = resolved.resolve_item(ns, &span.lock).map_or_else(
-                    || render_path(&span.lock),
-                    |(lns, ln)| format!("{lns}::{ln}"),
-                );
-                let (rank, reentrant) = lock_meta.get(&lock_fqn).cloned().unwrap_or((None, false));
-                let mut covered_steps: Vec<String> =
-                    collect_span_steps(flow, &step_map, &span.from_step, &span.to_step)
-                        .unwrap_or_default();
-                covered_steps
-                    .sort_by_key(|s| step_index.get(s.as_str()).copied().unwrap_or(usize::MAX));
-                let spans_external_io = covered_steps.iter().any(|s| external_steps.contains(s));
-                hold_locks.push(LockSpanView {
-                    lock_label: render_path(&span.lock),
-                    rank,
-                    reentrant,
-                    from_step: span.from_step.clone(),
-                    to_step: span.to_step.clone(),
-                    covered_steps,
-                    spans_external_io,
-                });
-            }
-
-            // Build obligation lifelines with exact leak replay from E3 counterexamples & diagnostics.
-            let flow_leak_cexs = leak_cexs_by_flow.get(&fqn).map_or(&[][..], Vec::as_slice);
-            let flow_leak_diags = leak_diags_by_flow.get(&fqn).map_or(&[][..], Vec::as_slice);
-            let leaked_steps = compute_leaked_obligations_for_flow(
-                ns,
-                &flow.name,
-                &lifeline_events,
-                &step_obl_effects,
-                &obl_partition_scope,
-                &obl_terminal_allowed_on_err,
-                flow_leak_cexs,
-                flow_leak_diags,
-            );
-            let mut obligation_lifelines = Vec::new();
-            for (obl_fqn, mut events) in lifeline_events {
-                let short_name = obl_fqn
-                    .rsplit_once("::")
-                    .map_or(obl_fqn.as_str(), |(_, n)| n);
-                let leaked = leaked_steps.contains_key(&obl_fqn);
-                if let Some(leak_step_opt) = leaked_steps.get(&obl_fqn) {
-                    let target_step = leak_step_opt
-                        .as_deref()
-                        .filter(|s| step_index.contains_key(*s))
-                        .map(str::to_owned)
-                        .or_else(|| ordered_steps.last().map(|(s, _)| s.name.clone()));
-                    if let Some(step_name) = target_step {
-                        events.entry(step_name).or_default().push(LifelineOp::Leak);
-                    }
-                }
-                obligation_lifelines.push(ObligationLifelineView {
-                    label: short_name.to_owned(),
-                    cleanup_via: obl_cleanup.get(&obl_fqn).cloned().flatten(),
-                    obligation_fqn: obl_fqn,
-                    events,
-                    leaked,
-                });
-            }
-
-            let has_static_err = diagnostics.iter().any(|(rel, d)| {
-                diag_targets_flow(rel, d, rel_to_ns, diag_catalog, ns, &flow.name, &fqn)
+            let enforces = find_named(&entry.bracket_attrs, "enforces")
+                .map(|v| collect_visible_paths(resolved, scope, ns, v, flow_viewer))
+                .unwrap_or_default();
+            let concurrency = flow.concurrency.as_ref().and_then(|c| {
+                build_concurrency_summary(&c.attrs, resolved, scope, ns, flow_viewer)
             });
+
             let (verdict, states_explored, escalated_exits, terminal_exits) =
-                e3.and_then(|rep| rep.flow_verdicts.get(&fqn)).map_or_else(
+                e3.and_then(|p| p.flow_verdicts.get(&flow_fqn)).map_or_else(
                     || {
-                        let v = if has_static_err {
-                            "STATIC_VIOLATED".to_owned()
-                        } else if e3_short_circuited {
-                            "UNKNOWN(e3_skipped_catalog_errors)".to_owned()
+                        if prove {
+                            ("UNKNOWN(not_explored)".to_owned(), None, 0, 0)
                         } else {
-                            "STATIC_ONLY".to_owned()
-                        };
-                        (v, None, 0, 0)
+                            ("STATIC_CHECK_ONLY".to_owned(), None, 0, 0)
+                        }
                     },
                     |fv| {
-                        let v = if has_static_err {
-                            "VIOLATED".to_owned()
-                        } else {
-                            match &fv.status {
-                                VerdictStatus::Proved => "PROVED".to_owned(),
-                                VerdictStatus::Violated => "VIOLATED".to_owned(),
-                                VerdictStatus::Unknown(r) => format!("UNKNOWN({r})"),
-                            }
+                        let v_str = match &fv.status {
+                            VerdictStatus::Proved => "PROVED".to_owned(),
+                            VerdictStatus::Violated => "VIOLATED".to_owned(),
+                            VerdictStatus::Unknown(r) => format!("UNKNOWN({r})"),
                         };
                         (
-                            v,
+                            v_str,
                             Some(fv.states_explored),
                             fv.escalated_exits,
                             fv.terminal_exits,
@@ -591,177 +97,597 @@ pub(super) fn extract_flows(
                     },
                 );
 
-            // Append ghost `-Removed` steps from `before_expanded` for surviving flows.
-            if let Some((_, bfl)) = before_flows.get(&fqn) {
-                for (bst, b_is_comp) in collect_flow_steps_with_role(bfl) {
-                    if !step_index.contains_key(bst.name.as_str()) {
-                        let step_key = format!("{fqn}.{}", bst.name);
-                        if diff_map.get(&step_key) == Some(&DiffStatus::Removed) {
-                            step_views.push(FlowStepView {
-                                step_id: format!("{ns}::{}::{}", flow.name, bst.name),
-                                name: bst.name.clone(),
-                                callee: render_ref(&bst.tail.callee),
-                                callee_component_fqn: None,
-                                is_compensate: b_is_comp,
-                                is_external: false,
-                                retry_max: bst
-                                    .tail
-                                    .retry
-                                    .as_ref()
-                                    .and_then(|attrs| find_attr_text(attrs, "max_attempts")),
-                                locks_acquired: Vec::new(),
-                                obligations_ops: Vec::new(),
-                                diff: DiffStatus::Removed,
-                            });
-                        }
-                    }
-                }
+            let mut steps = Vec::new();
+            let mut edges = Vec::new();
+            let mut block_groups = Vec::new();
+            let mut block_seq = 0usize;
+            let mut redacted_steps = BTreeSet::new();
+            let flat = collect_flat_flow(flow);
+
+            if let Some(sb) = &flow.steps {
+                walk_flow_items(
+                    ns,
+                    &flow_fqn,
+                    flow_viewer,
+                    &sb.items,
+                    false,
+                    resolved,
+                    scope,
+                    &ok_obls,
+                    diff_map,
+                    &mut steps,
+                    &mut block_groups,
+                    &mut block_seq,
+                    &mut redacted_steps,
+                );
+                collect_flow_edges(
+                    ns,
+                    &flow_fqn,
+                    &sb.items,
+                    None,
+                    &[],
+                    true,
+                    &flat.label_to_entry_step,
+                    resolved,
+                    &redacted_steps,
+                    diff_map,
+                    &mut edges,
+                );
+            }
+            if let Some(CompensateSection::Steps(cb)) = &flow.compensate {
+                walk_flow_items(
+                    ns,
+                    &flow_fqn,
+                    flow_viewer,
+                    &cb.items,
+                    true,
+                    resolved,
+                    scope,
+                    &ok_obls,
+                    diff_map,
+                    &mut steps,
+                    &mut block_groups,
+                    &mut block_seq,
+                    &mut redacted_steps,
+                );
+                collect_flow_edges(
+                    ns,
+                    &flow_fqn,
+                    &cb.items,
+                    None,
+                    &[],
+                    false,
+                    &flat.label_to_entry_step,
+                    resolved,
+                    &redacted_steps,
+                    diff_map,
+                    &mut edges,
+                );
             }
 
-            seen_flows.insert(fqn.clone());
-            flows.push(FlowView {
-                fqn: fqn.clone(),
-                mode: match flow.mode {
-                    FlowMode::Exemplary => "exemplary".to_owned(),
-                    FlowMode::Normative => "normative".to_owned(),
-                },
+            let obligation_lifelines = extract_flow_lifelines(
+                expanded,
+                resolved,
+                scope,
+                ns,
+                &flow_fqn,
+                flow,
+                e3.and_then(|p| p.flow_verdicts.get(&flow_fqn)),
+            );
+
+            out.push(FlowView {
+                fqn: flow_fqn.clone(),
                 entry_port,
                 entry_component_fqn,
-                description: flow.description.clone(),
-                concurrency: flow
-                    .concurrency
-                    .as_deref()
-                    .map(|attrs| render_attrs_for_viewer(attrs, ns, resolved, eff_viewer, scope))
-                    .filter(|s| !s.is_empty()),
-                enforces: flow
-                    .enforces
-                    .as_ref()
-                    .map(|ps| {
-                        ps.iter()
-                            .filter(|p| path_item_visible(resolved, ns, p, eff_viewer, scope))
-                            .map(render_path)
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+                description: entry.description.clone(),
+                concurrency,
+                enforces,
                 verdict,
                 states_explored,
                 escalated_exits,
                 terminal_exits,
-                steps: step_views,
-                edges,
-                hold_locks,
-                obligation_lifelines,
-                diff: diff_map.get(&fqn).copied().unwrap_or(DiffStatus::Unchanged),
-            });
-        }
-    }
-
-    // Add ghost `-Removed` flows from `before_expanded`.
-    for (fqn, (bns, bfl)) in before_flows {
-        if !seen_flows.contains(&fqn) && diff_map.get(&fqn) == Some(&DiffStatus::Removed) {
-            let steps: Vec<FlowStepView> = collect_flow_steps_with_role(bfl)
-                .into_iter()
-                .map(|(st, is_comp)| FlowStepView {
-                    step_id: format!("{bns}::{}::{}", bfl.name, st.name),
-                    name: st.name.clone(),
-                    callee: render_ref(&st.tail.callee),
-                    callee_component_fqn: None,
-                    is_compensate: is_comp,
-                    is_external: false,
-                    retry_max: st
-                        .tail
-                        .retry
-                        .as_ref()
-                        .and_then(|attrs| find_attr_text(attrs, "max_attempts")),
-                    locks_acquired: Vec::new(),
-                    obligations_ops: Vec::new(),
-                    diff: DiffStatus::Removed,
-                })
-                .collect();
-            flows.push(FlowView {
-                fqn,
-                mode: match bfl.mode {
-                    FlowMode::Exemplary => "exemplary".to_owned(),
-                    FlowMode::Normative => "normative".to_owned(),
-                },
-                entry_port: render_ref(&bfl.target),
-                entry_component_fqn: None,
-                description: bfl.description.clone(),
-                concurrency: bfl.concurrency.as_deref().map(render_attr_items),
-                enforces: bfl
-                    .enforces
-                    .as_ref()
-                    .map(|ps| ps.iter().map(render_path).collect())
-                    .unwrap_or_default(),
-                verdict: "REMOVED".to_owned(),
-                states_explored: None,
-                escalated_exits: 0,
-                terminal_exits: 0,
                 steps,
-                edges: Vec::new(),
-                hold_locks: Vec::new(),
-                obligation_lifelines: Vec::new(),
-                diff: DiffStatus::Removed,
+                edges,
+                block_groups,
+                obligation_lifelines,
+                diff: diff_map.get(&flow_fqn).copied().unwrap_or_default(),
             });
         }
     }
 
-    flows.sort_by(|a, b| a.fqn.cmp(&b.fqn));
-    flows
+    out
 }
 
-fn collect_flow_steps_with_role(flow: &crate::syntax::ast::FlowDecl) -> Vec<(&StepDecl, bool)> {
-    match &flow.body {
-        FlowBody::Explicit(items) => items
-            .iter()
-            .map(|it| (&it.step, it.is_compensate))
-            .collect(),
-        FlowBody::Sectioned { steps, compensate } => {
-            let mut out: Vec<(&StepDecl, bool)> = steps.iter().map(|s| (s, false)).collect();
-            if let Some(crate::syntax::ast::CompensateSection::Steps(cs)) = compensate {
-                out.extend(cs.iter().map(|s| (s, true)));
+fn collect_port_ok_obligations(
+    expanded: &Catalog,
+) -> BTreeMap<(String, String, String), Vec<(char, faro_syntax::syntax::ast::Path)>> {
+    let mut map = BTreeMap::new();
+    for (ns, cf) in &expanded.files {
+        for entry in &cf.file.entries {
+            let TopEntryKind::Component(comp) = &entry.kind else {
+                continue;
+            };
+            for member in &comp.members {
+                let CompMemberKind::Port(port) = &member.kind else {
+                    continue;
+                };
+                let mut ops = Vec::new();
+                if let Some(ok) = port
+                    .body
+                    .as_ref()
+                    .and_then(|b| b.returns.as_ref())
+                    .and_then(|r| r.ok.as_ref())
+                {
+                    for m in &ok.obl_mods {
+                        match m {
+                            OblMod::Creates(paths) => {
+                                for p in paths {
+                                    ops.push(('+', p.clone()));
+                                }
+                            }
+                            OblMod::Discharges(paths) | OblMod::DischargesIfActive(paths) => {
+                                for p in paths {
+                                    ops.push(('-', p.clone()));
+                                }
+                            }
+                            OblMod::Transforms { from, to } => {
+                                for p in from {
+                                    ops.push(('-', p.clone()));
+                                }
+                                ops.push(('+', to.clone()));
+                            }
+                        }
+                    }
+                }
+                if !ops.is_empty() {
+                    map.insert((ns.clone(), comp.name.clone(), port.name.clone()), ops);
+                }
             }
-            out
         }
+    }
+    map
+}
+
+type StepOblOpsMap =
+    BTreeMap<(String, String, String), Vec<(char, faro_syntax::syntax::ast::Path)>>;
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn walk_flow_items(
+    ns: &str,
+    flow_fqn: &str,
+    flow_viewer: Option<&str>,
+    items: &[FlowStepItem],
+    is_compensate: bool,
+    resolved: &ResolvedCatalog,
+    scope: &RenderScope,
+    ok_obls: &StepOblOpsMap,
+    diff_map: &BTreeMap<String, DiffStatus>,
+    steps: &mut Vec<FlowStepView>,
+    block_groups: &mut Vec<FlowBlockGroup>,
+    block_seq: &mut usize,
+    redacted_steps: &mut BTreeSet<String>,
+) -> (Vec<String>, bool) {
+    let mut collected_ids = Vec::new();
+    let mut any_external = false;
+
+    for it in items {
+        match it {
+            FlowStepItem::Step(s) => {
+                let step_id = format!("{flow_fqn}.{}", s.name);
+                let resolved_port = resolved.resolve_port(ns, &s.callee);
+                let redacted = resolved_port
+                    .is_some_and(|p| !scope.is_port_visible_to(resolved, p, flow_viewer));
+                if redacted {
+                    redacted_steps.insert(step_id.clone());
+                }
+                let callee_str = if redacted {
+                    "<internal>".to_owned()
+                } else {
+                    render_field_path(&s.callee)
+                };
+                let callee_component_fqn = if redacted {
+                    None
+                } else {
+                    resolved_port.map(|p| format!("{}::{}", p.ns, p.comp))
+                };
+                let is_external = resolved_port.is_some_and(|p| !p.external.is_empty());
+                if is_external {
+                    any_external = true;
+                }
+                let retry_max = s.retry.as_ref().map(|r| {
+                    r.iter()
+                        .map(render_attr_item)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                });
+                let obligations_ops = if redacted {
+                    Vec::new()
+                } else {
+                    resolved_port
+                        .and_then(|p| {
+                            ok_obls
+                                .get(&(p.ns.clone(), p.comp.clone(), p.name.clone()))
+                                .map(|ops| {
+                                    ops.iter()
+                                        .filter(|(_, path)| {
+                                            flow_viewer.is_none()
+                                                || resolved.resolve_item(&p.ns, path).is_some_and(
+                                                    |(ons, oname)| {
+                                                        scope.is_item_visible_to(
+                                                            resolved,
+                                                            &ons,
+                                                            &oname,
+                                                            flow_viewer,
+                                                        )
+                                                    },
+                                                )
+                                        })
+                                        .map(|(sign, path)| format!("{sign}{}", render_path(path)))
+                                        .collect::<Vec<_>>()
+                                })
+                        })
+                        .unwrap_or_default()
+                };
+                steps.push(FlowStepView {
+                    step_id: step_id.clone(),
+                    name: s.name.clone(),
+                    callee: callee_str,
+                    callee_component_fqn,
+                    is_compensate,
+                    is_external,
+                    retry_max,
+                    obligations_ops,
+                    diff: diff_map.get(&step_id).copied().unwrap_or_default(),
+                });
+                collected_ids.push(step_id);
+            }
+            FlowStepItem::Transaction(b) | FlowStepItem::Lock(b) => {
+                let is_tx = matches!(it, FlowStepItem::Transaction(_));
+                let kind = if is_tx {
+                    FlowBlockKind::Transaction
+                } else {
+                    FlowBlockKind::Lock
+                };
+                *block_seq += 1;
+                let id = b
+                    .label
+                    .clone()
+                    .unwrap_or_else(|| format!("{}_{}", kind.as_str(), *block_seq));
+                let target_fqn = if b.target.fields.is_empty() {
+                    resolved.resolve_item(ns, &b.target.path).map_or_else(
+                        || {
+                            if flow_viewer.is_some() {
+                                "<internal>".to_owned()
+                            } else {
+                                render_field_path(&b.target)
+                            }
+                        },
+                        |(tns, tn)| {
+                            if scope.is_item_visible_to(resolved, &tns, &tn, flow_viewer) {
+                                format!("{tns}::{tn}")
+                            } else {
+                                "<internal>".to_owned()
+                            }
+                        },
+                    )
+                } else if flow_viewer.is_some() {
+                    "<internal>".to_owned()
+                } else {
+                    render_field_path(&b.target)
+                };
+                let (inner_ids, inner_ext) = walk_flow_items(
+                    ns,
+                    flow_fqn,
+                    flow_viewer,
+                    &b.items,
+                    is_compensate,
+                    resolved,
+                    scope,
+                    ok_obls,
+                    diff_map,
+                    steps,
+                    block_groups,
+                    block_seq,
+                    redacted_steps,
+                );
+                if inner_ext {
+                    any_external = true;
+                }
+                collected_ids.extend(inner_ids.iter().cloned());
+                block_groups.push(FlowBlockGroup {
+                    id,
+                    kind,
+                    target_fqn,
+                    step_ids: inner_ids,
+                    spans_external_io: inner_ext,
+                });
+            }
+        }
+    }
+
+    (collected_ids, any_external)
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn collect_flow_edges<'a>(
+    ns: &str,
+    flow_fqn: &str,
+    items: &'a [FlowStepItem],
+    next_after: Option<&'a str>,
+    enclosing_catches: &[&'a faro_syntax::syntax::ast_flow::CatchBlock],
+    allow_fallthrough: bool,
+    label_map: &BTreeMap<&'a str, &'a str>,
+    resolved: &ResolvedCatalog,
+    redacted_steps: &BTreeSet<String>,
+    diff_map: &BTreeMap<String, DiffStatus>,
+    edges: &mut Vec<FlowEdgeView>,
+) {
+    for (idx, item) in items.iter().enumerate() {
+        let next_step = if allow_fallthrough {
+            items
+                .get(idx + 1..)
+                .and_then(first_step_in_items)
+                .or(next_after)
+        } else {
+            None
+        };
+        match item {
+            FlowStepItem::Step(s) => {
+                let from_id = format!("{flow_fqn}.{}", s.name);
+                let diff = diff_map.get(&from_id).copied().unwrap_or_default();
+                let is_redacted = redacted_steps.contains(&from_id);
+                let env_tags: BTreeSet<String> = resolved
+                    .resolve_port(ns, &s.callee)
+                    .map(|p| p.env_err.clone())
+                    .unwrap_or_default();
+
+                if let Some(catch) = &s.catch {
+                    emit_catch_edges(
+                        &from_id,
+                        flow_fqn,
+                        catch,
+                        &env_tags,
+                        is_redacted,
+                        label_map,
+                        diff,
+                        edges,
+                    );
+                }
+                for catch in enclosing_catches {
+                    emit_catch_edges(
+                        &from_id,
+                        flow_fqn,
+                        catch,
+                        &env_tags,
+                        is_redacted,
+                        label_map,
+                        diff,
+                        edges,
+                    );
+                }
+
+                if let Some(tr) = &s.transfer {
+                    emit_step_transfer_edges(&from_id, flow_fqn, tr, label_map, diff, edges);
+                } else if let Some(next_name) = next_step {
+                    edges.push(FlowEdgeView {
+                        from: from_id,
+                        to: format!("{flow_fqn}.{next_name}"),
+                        to_is_terminal: false,
+                        kind: FlowEdgeKind::Ok,
+                        label: "ok".to_owned(),
+                        diff,
+                    });
+                }
+            }
+            FlowStepItem::Transaction(b) | FlowStepItem::Lock(b) => {
+                let mut next_catches = enclosing_catches.to_vec();
+                if let Some(catch) = &b.catch {
+                    next_catches.push(catch);
+                }
+                let block_fallthrough = if b.transfer.is_some() {
+                    None
+                } else {
+                    next_step
+                };
+                collect_flow_edges(
+                    ns,
+                    flow_fqn,
+                    &b.items,
+                    block_fallthrough,
+                    &next_catches,
+                    allow_fallthrough,
+                    label_map,
+                    resolved,
+                    redacted_steps,
+                    diff_map,
+                    edges,
+                );
+                if let Some(tr) = &b.transfer
+                    && let Some(last) = last_fallthrough_step_name(&b.items)
+                {
+                    let from_id = format!("{flow_fqn}.{last}");
+                    let diff = diff_map.get(&from_id).copied().unwrap_or_default();
+                    emit_step_transfer_edges(&from_id, flow_fqn, tr, label_map, diff, edges);
+                }
+            }
+        }
+    }
+}
+
+fn last_fallthrough_step_name(items: &[FlowStepItem]) -> Option<&str> {
+    let last = items.last()?;
+    match last {
+        FlowStepItem::Step(s) if s.transfer.is_none() => Some(s.name.as_str()),
+        FlowStepItem::Transaction(b) | FlowStepItem::Lock(b) if b.transfer.is_none() => {
+            last_fallthrough_step_name(&b.items)
+        }
+        _ => None,
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn format_simple_target(
-    tgt: &SimpleTarget,
-    resolved: &ResolvedCatalog,
-    ns: &str,
-    viewer_ns: Option<&str>,
-    scope: &ScopeFilter,
-    redact_req: bool,
-    bound_vars: &BTreeSet<&str>,
-    redact_tags: bool,
-) -> (String, bool) {
-    match tgt {
-        SimpleTarget::Step(s) => (s.clone(), false),
-        SimpleTarget::Ok(Some(e)) => {
-            let raw = render_expr(e);
-            let txt = sanitize_code_expr_for_viewer_ext(
-                &raw, resolved, ns, viewer_ns, scope, redact_req, false, bound_vars,
-            );
-            (format!("ok({txt})"), true)
+fn emit_catch_edges(
+    from_id: &str,
+    flow_fqn: &str,
+    catch: &faro_syntax::syntax::ast_flow::CatchBlock,
+    env_tags: &BTreeSet<String>,
+    is_redacted: bool,
+    label_map: &BTreeMap<&str, &str>,
+    diff: DiffStatus,
+    edges: &mut Vec<FlowEdgeView>,
+) {
+    for arm in &catch.arms {
+        let is_env = arm.tags.iter().any(|t| env_tags.contains(t));
+        let kind = if is_env {
+            FlowEdgeKind::Env
+        } else {
+            FlowEdgeKind::Fail
+        };
+        let label = if is_redacted {
+            "<internal_err>".to_owned()
+        } else {
+            arm.tags.join(" | ")
+        };
+        let (to, to_is_terminal) = match &arm.action {
+            CatchAction::Rethrow => ("rethrow".to_owned(), true),
+            CatchAction::Transfer(t) => transfer_target(flow_fqn, t, label_map),
+        };
+        edges.push(FlowEdgeView {
+            from: from_id.to_owned(),
+            to,
+            to_is_terminal,
+            kind,
+            label,
+            diff,
+        });
+    }
+}
+
+fn emit_step_transfer_edges(
+    from_id: &str,
+    flow_fqn: &str,
+    tr: &StepTransfer,
+    label_map: &BTreeMap<&str, &str>,
+    diff: DiffStatus,
+    edges: &mut Vec<FlowEdgeView>,
+) {
+    match tr {
+        StepTransfer::Terminal(t) => {
+            let (to, to_is_terminal) = transfer_target(flow_fqn, t, label_map);
+            edges.push(FlowEdgeView {
+                from: from_id.to_owned(),
+                to,
+                to_is_terminal,
+                kind: FlowEdgeKind::Ok,
+                label: "ok".to_owned(),
+                diff,
+            });
         }
-        SimpleTarget::Ok(None) => ("ok()".to_owned(), true),
-        SimpleTarget::Err(t) => {
-            let shown = if redact_tags {
-                "<internal>"
-            } else {
-                t.as_str()
-            };
-            (format!("err('{shown}')"), true)
-        }
-        SimpleTarget::Env(t) => {
-            let shown = if redact_tags {
-                "<internal>"
-            } else {
-                t.as_str()
-            };
-            (format!("env('{shown}')"), true)
+        StepTransfer::IfElse {
+            branches,
+            else_branch,
+        } => {
+            for (cond, t) in branches {
+                let (to, term) = transfer_target(flow_fqn, t, label_map);
+                edges.push(FlowEdgeView {
+                    from: from_id.to_owned(),
+                    to,
+                    to_is_terminal: term,
+                    kind: FlowEdgeKind::Conditional,
+                    label: render_expr(cond),
+                    diff,
+                });
+            }
+            let (to, term) = transfer_target(flow_fqn, else_branch, label_map);
+            edges.push(FlowEdgeView {
+                from: from_id.to_owned(),
+                to,
+                to_is_terminal: term,
+                kind: FlowEdgeKind::Conditional,
+                label: "else".to_owned(),
+                diff,
+            });
         }
     }
+}
+
+fn transfer_target(
+    flow_fqn: &str,
+    t: &TerminalTransfer,
+    label_map: &BTreeMap<&str, &str>,
+) -> (String, bool) {
+    match t {
+        TerminalTransfer::Goto(dst) => {
+            let resolved_step = label_map.get(dst.as_str()).copied().unwrap_or(dst.as_str());
+            (format!("{flow_fqn}.{resolved_step}"), false)
+        }
+        other => (render_terminal_transfer(other), true),
+    }
+}
+
+fn collect_visible_paths(
+    resolved: &ResolvedCatalog,
+    scope: &RenderScope,
+    ns: &str,
+    val: &AttrVal,
+    viewer: Option<&str>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    match val {
+        AttrVal::List { items, .. } => {
+            for it in items {
+                out.extend(collect_visible_paths(resolved, scope, ns, it, viewer));
+            }
+        }
+        AttrVal::Expr(Expr::FieldPath(fp)) if fp.fields.is_empty() => {
+            if let Some((ins, iname)) = resolved.resolve_item(ns, &fp.path) {
+                if scope.is_item_visible_to(resolved, &ins, &iname, viewer) {
+                    out.push(format!("{ins}::{iname}"));
+                } else {
+                    out.push("<internal>".to_owned());
+                }
+            } else if viewer.is_none() {
+                out.push(render_field_path(fp));
+            }
+        }
+        other if viewer.is_none() => out.push(render_attr_val(other)),
+        _ => {}
+    }
+    out
+}
+
+fn build_concurrency_summary(
+    attrs: &[AttrItem],
+    resolved: &ResolvedCatalog,
+    scope: &RenderScope,
+    ns: &str,
+    viewer: Option<&str>,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    for key in [
+        "per",
+        "conflicts",
+        "max_actors",
+        "crash_model",
+        "liveness",
+        "concurrency",
+    ] {
+        if let Some(v) = find_named(attrs, key) {
+            let rendered = if key == "conflicts" && viewer.is_some() {
+                let items = collect_visible_paths(resolved, scope, ns, v, viewer);
+                format!("[{}]", items.join(", "))
+            } else if key == "crash_model" && viewer.is_some() {
+                super::extract_sanitize::sanitize_text(
+                    &render_attr_val(v),
+                    resolved,
+                    Some(ns),
+                    viewer,
+                )
+            } else {
+                render_attr_val(v)
+            };
+            parts.push(format!("{key}: {rendered}"));
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
 }

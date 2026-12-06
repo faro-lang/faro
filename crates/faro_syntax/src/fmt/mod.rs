@@ -1,33 +1,26 @@
-//! Canonical, deterministic, idempotent formatter for `.faro` v0.1 (`docs/lang/01-faro-language-spec.md` §2.3).
+//! Canonical, deterministic, lossless, idempotent formatter for `.faro` v0.2
+//! (`docs/lang/03-faro-v0.2-syntax-spec.md`, `m1.md` Slice 3).
+
+mod decls;
+mod flows;
 
 use std::fmt::Write as _;
 
 use crate::syntax::ast::{
-    AssumesSpec, AssumptionEntry, AttrItem, ColAttr, CompMember, CompMemberKind, CompensateSection,
-    ComponentDecl, DatastoreDecl, File, FlowBody, FlowDecl, FlowMode, InvariantBody, InvariantDecl,
-    MachineDecl, MachineKind, MachineMember, MacroBodyItem, MacroCall, NamedAttrDecl, PortBodyItem,
-    PortClause, PortDecl, SchemaDecl, SchemaMember, SpecFnDecl, StepDecl, TableKeyKind, TopEntry,
-    TopEntryKind, TypeDecl, TypeRhs,
+    AttrItem, AttrKey, AttrVal, BaseType, BinaryOp, CounterOp, ErrChannel, Expr, FieldPath, File,
+    ImportSpec, ImportTail, InstantUnit, Literal, MacroAttr, OblMod, Param, Path, PatternCall,
+    RangeSpec, TextUnit, TopEntry, TopEntryKind, TransitionRhs, TransitionRule, TransitionTarget,
+    TransitionTrigger, TypeExpr, UnaryOp, Visibility,
 };
+use crate::syntax::ast_flow::{CallArg, TerminalTransfer};
 use crate::syntax::token::Comment;
 
-mod render;
+pub(super) const MAX_WIDTH: usize = 100;
+/// Single-line cap for short `[...]` prefix attribute lists (up to 3 items).
+const BRACKET_INLINE_MAX_WIDTH: usize = 112;
+const BRACKET_INLINE_MAX_ITEMS: usize = 3;
 
-use render::{
-    port_clause_rank, render_attr_item, render_attr_val, render_call_arg, render_import_spec,
-    render_inv_scope, render_literal, render_lock_span, render_param, render_paths,
-    render_pattern_call, render_step_outcome, render_step_target, render_variant_obls,
-    render_wildcard,
-};
-pub use render::{
-    render_attr, render_attr_items, render_expr, render_field_path,
-    render_inv_scope as render_inv_scope_summary, render_params, render_path, render_port_clause,
-    render_ref, render_transition, render_type_expr, render_vis_prefix,
-};
-
-const MAX_WIDTH: usize = 100;
-
-/// Formats a parsed [`File`] into canonical `.faro` source text.
+/// Formats a parsed `.faro` v0.2 [`File`] into canonical `.faro` source text.
 #[must_use]
 pub fn format_file(file: &File) -> String {
     let mut f = Formatter::new();
@@ -35,9 +28,9 @@ pub fn format_file(file: &File) -> String {
     f.finish()
 }
 
-struct Formatter {
-    out: String,
-    indent: usize,
+pub(super) struct Formatter {
+    pub(super) out: String,
+    pub(super) indent: usize,
 }
 
 impl Formatter {
@@ -58,44 +51,110 @@ impl Formatter {
         self.out
     }
 
-    fn write_indent(&mut self) {
+    pub(super) fn write_indent(&mut self) {
         for _ in 0..self.indent {
             self.out.push_str("  ");
         }
     }
 
-    fn line(&mut self, text: &str) {
+    pub(super) fn line(&mut self, text: &str) {
         self.write_indent();
         self.out.push_str(text);
         self.out.push('\n');
     }
 
-    fn blank(&mut self) {
+    pub(super) fn blank(&mut self) {
         if !self.out.is_empty() && !self.out.ends_with("\n\n") {
             self.out.push('\n');
         }
     }
 
-    fn emit_comments(&mut self, comments: &[Comment]) {
+    pub(super) fn emit_comments(&mut self, comments: &[Comment]) {
         for comment in comments {
-            for raw_line in comment.text.lines() {
-                self.line(raw_line.trim_end());
+            if comment.is_block {
+                for (idx, raw_line) in comment.text.lines().enumerate() {
+                    let trimmed = raw_line.trim_end();
+                    if idx == 0 {
+                        self.line(trimmed);
+                    } else if trimmed.is_empty() {
+                        self.out.push('\n');
+                    } else {
+                        self.out.push_str(trimmed);
+                        self.out.push('\n');
+                    }
+                }
+            } else {
+                for raw_line in comment.text.lines() {
+                    self.line(raw_line.trim_end());
+                }
             }
         }
     }
 
+    pub(super) fn emit_doc(&mut self, description: Option<&str>) {
+        if let Some(desc) = description {
+            for raw_line in desc.split('\n') {
+                if raw_line.is_empty() {
+                    self.line("///");
+                } else {
+                    self.line(&format!("/// {raw_line}"));
+                }
+            }
+        }
+    }
+
+    pub(super) fn emit_macro_attrs(&mut self, attrs: &[MacroAttr]) {
+        for attr in attrs {
+            let inline = render_macro_attr(attr);
+            if self.indent * 2 + inline.len() <= MAX_WIDTH {
+                self.line(&inline);
+            } else if let Some(args) = &attr.args {
+                self.line(&format!("@{}(", attr.path.join("::")));
+                self.indent += 1;
+                for arg in args {
+                    self.line(&format!("{},", render_attr_item(arg)));
+                }
+                self.indent -= 1;
+                self.line(")");
+            } else {
+                self.line(&inline);
+            }
+        }
+    }
+
+    pub(super) fn emit_bracket_attrs(&mut self, attrs: &[AttrItem]) {
+        if attrs.is_empty() {
+            return;
+        }
+        let inline = format!("[{}]", render_attr_items(attrs));
+        if attrs.len() <= BRACKET_INLINE_MAX_ITEMS
+            && self.indent * 2 + inline.len() <= BRACKET_INLINE_MAX_WIDTH
+        {
+            self.line(&inline);
+        } else {
+            self.line("[");
+            self.indent += 1;
+            for item in attrs {
+                self.line(&format!("{},", render_attr_item(item)));
+            }
+            self.indent -= 1;
+            self.line("]");
+        }
+    }
+
     fn emit_file(&mut self, file: &File) {
+        self.emit_comments(&file.header_comments);
         if let Some(version) = &file.version {
             self.line(&format!("faro {version}"));
+            self.blank();
         }
+        self.emit_comments(&file.namespace_comments);
+        self.emit_doc(file.description.as_deref());
         self.line(&format!("namespace {}", render_path(&file.namespace)));
-        if let Some(desc) = &file.description {
-            self.line(&format!("description {desc}"));
-        }
 
         let mut prev_is_header = false;
         for (idx, entry) in file.entries.iter().enumerate() {
-            let is_header = matches!(entry.kind, TopEntryKind::Use(_) | TopEntryKind::Import(_));
+            let is_header = matches!(entry.kind, TopEntryKind::Import(_) | TopEntryKind::Use(_));
             if idx == 0 || !is_header || !prev_is_header {
                 self.blank();
             }
@@ -111,620 +170,458 @@ impl Formatter {
 
     fn emit_top_entry(&mut self, entry: &TopEntry) {
         self.emit_comments(&entry.comments);
-        for attr in &entry.attrs {
-            self.line(&render_attr(attr));
-        }
+        self.emit_doc(entry.description.as_deref());
+        self.emit_macro_attrs(&entry.macro_attrs);
+        self.emit_bracket_attrs(&entry.bracket_attrs);
         let vis = render_vis_prefix(entry.vis.as_ref());
         match &entry.kind {
-            TopEntryKind::Use(spec) => {
-                self.line(&format!("use {}", render_import_spec(spec)));
-            }
             TopEntryKind::Import(spec) => {
                 self.line(&format!("{vis}import {}", render_import_spec(spec)));
             }
-            TopEntryKind::Assumptions(items) => {
-                self.emit_assumptions_block(items);
+            TopEntryKind::Use(spec) => {
+                self.line(&format!("use {}", render_import_spec(spec)));
             }
+            TopEntryKind::Relaxations(rel) => self.emit_relaxations(rel),
             TopEntryKind::Datastore(ds) => self.emit_datastore(&vis, ds),
-            TopEntryKind::Assumption(a) => {
-                self.line(&format!("{vis}assumption {}: {}", a.name, a.text));
-            }
-            TopEntryKind::Schema(schema) => self.emit_schema(&vis, schema),
+            TopEntryKind::Struct(st) => self.emit_struct(&vis, st),
             TopEntryKind::Type(ty) => self.emit_type(&vis, ty),
-            TopEntryKind::SpecFn(sf) => self.emit_spec_fn(&vis, sf),
-            TopEntryKind::Lock(decl) => self.emit_named_attr(&vis, "lock", decl),
-            TopEntryKind::Obligation(decl) => self.emit_named_attr(&vis, "obligation", decl),
-            TopEntryKind::Source(decl) => self.emit_named_attr(&vis, "source", decl),
+            TopEntryKind::ExternFn(ef) => self.emit_extern_fn(&vis, ef),
+            TopEntryKind::Lock(decl) => self.line(&format!("{vis}lock {}", decl.name)),
+            TopEntryKind::Obligation(decl) => {
+                self.line(&format!("{vis}obligation {}", decl.name));
+            }
+            TopEntryKind::Source(decl) => self.line(&format!("{vis}source {}", decl.name)),
             TopEntryKind::Invariant(inv) => self.emit_invariant(&vis, inv),
+            TopEntryKind::Machine(m) => self.emit_machine(&vis, m),
             TopEntryKind::Component(comp) => self.emit_component(&vis, comp),
             TopEntryKind::Flow(flow) => self.emit_flow(&vis, flow),
-            TopEntryKind::Macro(mac) => self.emit_macro(&vis, mac),
+            TopEntryKind::Macro(mac) => self.emit_macro_decl(&vis, mac),
         }
     }
+}
 
-    fn emit_assumptions_block(&mut self, items: &[AssumptionEntry]) {
-        self.line("assumptions {");
-        self.indent += 1;
-        for item in items {
-            let vis = render_vis_prefix(item.vis.as_ref());
-            let single = format!("{vis}{}: {}", item.name, item.text);
-            if self.indent * 2 + single.len() <= MAX_WIDTH {
-                self.line(&single);
+/// Renders a canonical visibility prefix, stripping redundant `internal`.
+#[must_use]
+pub fn render_vis_prefix(vis: Option<&Visibility>) -> String {
+    match vis {
+        None | Some(Visibility::Internal) => String::new(),
+        Some(Visibility::Pub) => "pub ".to_owned(),
+        Some(Visibility::PubParent) => "pub(parent) ".to_owned(),
+        Some(Visibility::PubIn(path)) => format!("pub(in {}) ", render_path(path)),
+    }
+}
+
+/// Renders a `::`-separated [`Path`].
+#[must_use]
+pub fn render_path(path: &Path) -> String {
+    path.segments.join("::")
+}
+
+/// Renders a comma-separated list of [`Path`]s.
+#[must_use]
+pub fn render_paths(paths: &[Path]) -> String {
+    paths.iter().map(render_path).collect::<Vec<_>>().join(", ")
+}
+
+/// Renders a [`FieldPath`] (`Path` followed by `.field` projections).
+#[must_use]
+pub fn render_field_path(fp: &FieldPath) -> String {
+    let mut out = render_path(&fp.path);
+    for field in &fp.fields {
+        out.push('.');
+        out.push_str(field);
+    }
+    out
+}
+
+/// Renders an `import` / `use` specification.
+#[must_use]
+pub fn render_import_spec(spec: &ImportSpec) -> String {
+    let base = render_path(&spec.path);
+    match &spec.tail {
+        ImportTail::Plain => base,
+        ImportTail::Alias(alias) => format!("{base} as {alias}"),
+        ImportTail::Group(items) => {
+            let rendered: Vec<String> = items
+                .iter()
+                .map(|it| {
+                    it.alias
+                        .as_ref()
+                        .map_or_else(|| it.name.clone(), |a| format!("{} as {a}", it.name))
+                })
+                .collect();
+            format!("{base}::{{{}}}", rendered.join(", "))
+        }
+    }
+}
+
+/// Renders a canonical [`TypeExpr`], normalizing `Option<T>` to `T?`.
+#[must_use]
+pub fn render_type_expr(ty: &TypeExpr) -> String {
+    if let BaseType::Option(inner) = &ty.base {
+        let mut unwrapped = inner.as_ref();
+        while let BaseType::Option(next) = &unwrapped.base {
+            unwrapped = next.as_ref();
+        }
+        return format!("{}?", render_base_type(&unwrapped.base));
+    }
+    let base = render_base_type(&ty.base);
+    if ty.optional {
+        format!("{base}?")
+    } else {
+        base
+    }
+}
+
+fn render_base_type(base: &BaseType) -> String {
+    match base {
+        BaseType::Void => "void".to_owned(),
+        BaseType::Bool => "Bool".to_owned(),
+        BaseType::Uuid => "Uuid".to_owned(),
+        BaseType::Int(None) => "Int".to_owned(),
+        BaseType::Int(Some(r)) => format!("Int({})", render_range(r)),
+        BaseType::Decimal {
+            precision,
+            scale,
+            rounding,
+        } => format!("Decimal({precision}, {scale}, rounding: {rounding})"),
+        BaseType::Text { range, unit } => {
+            let u = match unit {
+                TextUnit::Bytes => "bytes",
+                TextUnit::Codepoints => "codepoints",
+            };
+            format!("Text({}, {u})", render_range(range))
+        }
+        BaseType::Bytes(r) => format!("Bytes({})", render_range(r)),
+        BaseType::Instant(unit) => match unit {
+            InstantUnit::Ms => "Instant(ms)".to_owned(),
+            InstantUnit::Us => "Instant(us)".to_owned(),
+        },
+        BaseType::Enum(tags) => format!("Enum[{}]", tags.join(", ")),
+        BaseType::Id(fp) => format!("Id<{}>", render_field_path(fp)),
+        BaseType::Row(fp) => format!("Row<{}>", render_field_path(fp)),
+        BaseType::Pick { schema, fields } => {
+            format!(
+                "Pick<{}, [{}]>",
+                render_field_path(schema),
+                fields.join(", ")
+            )
+        }
+        BaseType::Fk { schema, column } => {
+            format!("Fk<{}({column})>", render_field_path(schema))
+        }
+        BaseType::List { elem, range } => {
+            let mut s = format!("List<{}>", render_type_expr(elem));
+            if let Some(r) = range {
+                let _ = write!(s, "({})", render_range(r));
+            }
+            s
+        }
+        BaseType::Map { key, value, range } => {
+            let mut s = format!(
+                "Map<{}, {}>",
+                render_type_expr(key),
+                render_type_expr(value)
+            );
+            if let Some(r) = range {
+                let _ = write!(s, "({})", render_range(r));
+            }
+            s
+        }
+        BaseType::Option(inner) => format!("{}?", render_type_expr(inner)),
+        BaseType::Record { fields, .. } => {
+            if fields.is_empty() {
+                "{}".to_owned()
             } else {
-                self.line(&format!("{vis}{}:", item.name));
-                self.indent += 1;
-                self.line(&item.text);
-                self.indent -= 1;
+                let rendered: Vec<String> = fields
+                    .iter()
+                    .map(|f| format!("{}: {}", f.name, render_type_expr(&f.ty)))
+                    .collect();
+                format!("{{ {} }}", rendered.join(", "))
             }
         }
-        self.indent -= 1;
-        self.line("}");
+        BaseType::Named(fp) => render_field_path(fp),
     }
+}
 
-    fn emit_datastore(&mut self, vis: &str, ds: &DatastoreDecl) {
-        let head = format!("{vis}datastore {}: {}", ds.name, ds.kind);
-        self.emit_attr_call_with_desc(&head, &ds.attrs, ds.description.as_deref());
+/// Renders a [`RangeSpec`].
+#[must_use]
+pub fn render_range(range: &RangeSpec) -> String {
+    let lo = range.lo.as_deref().unwrap_or("");
+    let hi = range.hi.as_deref().unwrap_or("");
+    format!("{lo}..{hi}")
+}
+
+/// Renders a [`Literal`].
+#[must_use]
+pub fn render_literal(lit: &Literal) -> String {
+    match lit {
+        Literal::Int(s) | Literal::Dec(s) | Literal::Str(s) | Literal::Tag(s) => s.clone(),
+        Literal::Bool(true) => "true".to_owned(),
+        Literal::Bool(false) => "false".to_owned(),
+        Literal::None => "None".to_owned(),
     }
+}
 
-    fn emit_named_attr(&mut self, vis: &str, keyword: &str, decl: &NamedAttrDecl) {
-        let head = format!("{vis}{keyword} {}", decl.name);
-        self.emit_attr_call_with_desc(&head, &decl.attrs, decl.description.as_deref());
-    }
+/// Renders a single [`Param`].
+#[must_use]
+pub fn render_param(param: &Param) -> String {
+    param.ty.as_ref().map_or_else(
+        || param.name.clone(),
+        |ty| format!("{}: {}", param.name, render_type_expr(ty)),
+    )
+}
 
-    fn emit_attr_call_with_desc(&mut self, head: &str, attrs: &[AttrItem], desc: Option<&str>) {
-        let inline_args = render_attr_items(attrs);
-        let inline = format!("{head}({inline_args})");
-        let desc_suffix = desc.map_or_else(String::new, |d| format!(" {{ description {d} }}"));
-        if self.indent * 2 + inline.len() + desc_suffix.len() <= MAX_WIDTH {
-            self.line(&format!("{inline}{desc_suffix}"));
-            return;
+/// Renders a comma-separated parameter list.
+#[must_use]
+pub fn render_params(params: &[Param]) -> String {
+    params
+        .iter()
+        .map(render_param)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Renders a generic decorator [`MacroAttr`].
+#[must_use]
+pub fn render_macro_attr(attr: &MacroAttr) -> String {
+    let name = attr.path.join("::");
+    attr.args.as_ref().map_or_else(
+        || format!("@{name}"),
+        |args| format!("@{name}({})", render_attr_items(args)),
+    )
+}
+
+/// Renders a [`PatternCall`].
+#[must_use]
+pub fn render_pattern_call(pat: &PatternCall) -> String {
+    format!(
+        "{}({})",
+        render_path(&pat.path),
+        render_attr_items(&pat.args)
+    )
+}
+
+/// Renders a comma-separated list of [`AttrItem`]s.
+#[must_use]
+pub fn render_attr_items(items: &[AttrItem]) -> String {
+    items
+        .iter()
+        .map(render_attr_item)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Renders a single [`AttrItem`].
+#[must_use]
+pub fn render_attr_item(item: &AttrItem) -> String {
+    match item {
+        AttrItem::Positional(v) => render_attr_val(v),
+        AttrItem::Named { key, value } => {
+            let k = match key {
+                AttrKey::Word(w) => w.clone(),
+                AttrKey::FieldPath(fp) => render_field_path(fp),
+            };
+            format!("{k}: {}", render_attr_val(value))
         }
-        if self.indent * 2 + inline.len() <= MAX_WIDTH {
-            if let Some(d) = desc {
-                self.line(&format!("{inline} {{"));
-                self.indent += 1;
-                self.line(&format!("description {d}"));
-                self.indent -= 1;
-                self.line("}");
+    }
+}
+
+/// Renders an [`AttrVal`].
+#[must_use]
+pub fn render_attr_val(val: &AttrVal) -> String {
+    match val {
+        AttrVal::List { items, fat_arrow } => {
+            let inner: Vec<String> = items.iter().map(render_attr_val).collect();
+            let mut s = format!("[{}]", inner.join(", "));
+            if let Some(target) = fat_arrow {
+                let _ = write!(s, " => {}", render_path(target));
+            }
+            s
+        }
+        AttrVal::Spread(fp) => format!("...{}", render_field_path(fp)),
+        AttrVal::Wildcard => "*".to_owned(),
+        AttrVal::Record(fields) => {
+            if fields.is_empty() {
+                "{}".to_owned()
             } else {
-                self.line(&inline);
-            }
-            return;
-        }
-        self.line(&format!("{head}("));
-        self.indent += 1;
-        for (i, item) in attrs.iter().enumerate() {
-            let comma = if i + 1 < attrs.len() { "," } else { "" };
-            self.line(&format!("{}{comma}", render_attr_item(item)));
-        }
-        self.indent -= 1;
-        if let Some(d) = desc {
-            self.line(") {");
-            self.indent += 1;
-            self.line(&format!("description {d}"));
-            self.indent -= 1;
-            self.line("}");
-        } else {
-            self.line(")");
-        }
-    }
-
-    fn emit_schema(&mut self, vis: &str, schema: &SchemaDecl) {
-        let mut head = format!("{vis}schema {}", schema.name);
-        if let Some(ds) = &schema.datastore {
-            let _ = write!(head, " @ {}", render_path(ds));
-        }
-        if !schema.attrs.is_empty() {
-            let _ = write!(head, " ({})", render_attr_items(&schema.attrs));
-        }
-        self.line(&format!("{head} {{"));
-        self.indent += 1;
-        if let Some(desc) = &schema.description {
-            self.line(&format!("description {desc}"));
-        }
-        for member in &schema.members {
-            match member {
-                SchemaMember::TableKey { kind, columns } => {
-                    let tag = match kind {
-                        TableKeyKind::Pk => "@pk",
-                        TableKeyKind::Uk => "@uk",
-                    };
-                    self.line(&format!("{tag}({})", columns.join(", ")));
-                }
-                SchemaMember::Column(col) => {
-                    let mut line = format!("{}: {}", col.name, render_type_expr(&col.ty));
-                    if let Some(default) = &col.default {
-                        let _ = write!(line, " = {}", render_literal(default));
-                    }
-                    for attr in &col.attrs {
-                        match attr {
-                            ColAttr::Pk => line.push_str(" @pk"),
-                            ColAttr::Uk => line.push_str(" @uk"),
-                            ColAttr::Fk { target, deferrable } => {
-                                let suffix = if *deferrable { ", deferrable" } else { "" };
-                                let _ = write!(line, " @fk({}{suffix})", render_field_path(target));
-                            }
-                        }
-                    }
-                    self.line(&line);
-                }
+                let rendered: Vec<String> = fields
+                    .iter()
+                    .map(|(k, v)| format!("{k}: {}", render_attr_val(v)))
+                    .collect();
+                format!("{{ {} }}", rendered.join(", "))
             }
         }
-        self.indent -= 1;
-        self.line("}");
+        AttrVal::Range(r) => render_range(r),
+        AttrVal::Expr(e) => render_expr(e),
     }
+}
 
-    fn emit_type(&mut self, vis: &str, ty: &TypeDecl) {
-        let rhs = match &ty.rhs {
-            TypeRhs::Opaque => "opaque".to_owned(),
-            TypeRhs::Distinct(inner) => format!("distinct {}", render_type_expr(inner)),
-            TypeRhs::Alias(inner) => render_type_expr(inner),
-        };
-        let base = format!("{vis}type {} = {rhs}", ty.name);
-        if let Some(desc) = &ty.description {
-            let one = format!("{base} {{ description {desc} }}");
-            if self.indent * 2 + one.len() <= MAX_WIDTH {
-                self.line(&one);
+/// Renders a [`FaroExpr`](Expr).
+#[must_use]
+pub fn render_expr(expr: &Expr) -> String {
+    match expr {
+        Expr::Literal(lit) => render_literal(lit),
+        Expr::Some(inner) => format!("Some({})", render_expr(inner)),
+        Expr::Obligation { any_active, target } => {
+            let kind = if *any_active { "any_active" } else { "active" };
+            format!("obligation.{kind}({})", render_path(target))
+        }
+        Expr::Record(fields) => {
+            if fields.is_empty() {
+                "{}".to_owned()
             } else {
-                self.line(&format!("{base} {{"));
-                self.indent += 1;
-                self.line(&format!("description {desc}"));
-                self.indent -= 1;
-                self.line("}");
+                let rendered: Vec<String> = fields
+                    .iter()
+                    .map(|(k, v)| format!("{k}: {}", render_expr(v)))
+                    .collect();
+                format!("{{ {} }}", rendered.join(", "))
             }
-        } else {
-            self.line(&base);
+        }
+        Expr::FieldPath(fp) => render_field_path(fp),
+        Expr::Call { callee, args } => {
+            format!("{}({})", render_field_path(callee), render_attr_items(args))
+        }
+        Expr::Paren(inner) => format!("({})", render_expr(inner)),
+        Expr::Unary { op, expr } => {
+            let sym = match op {
+                UnaryOp::Not => "!",
+                UnaryOp::Neg => "-",
+            };
+            format!("{sym}{}", render_expr(expr))
+        }
+        Expr::Binary { op, left, right } => {
+            let sym = match op {
+                BinaryOp::Implies => "implies",
+                BinaryOp::Or => "||",
+                BinaryOp::And => "&&",
+                BinaryOp::Eq => "==",
+                BinaryOp::Ne => "!=",
+                BinaryOp::Lt => "<",
+                BinaryOp::Le => "<=",
+                BinaryOp::Gt => ">",
+                BinaryOp::Ge => ">=",
+                BinaryOp::Add => "+",
+                BinaryOp::Sub => "-",
+                BinaryOp::Mul => "*",
+            };
+            format!("{} {sym} {}", render_expr(left), render_expr(right))
+        }
+        Expr::InList { expr, items } => {
+            let list: Vec<String> = items.iter().map(render_literal).collect();
+            format!("{} in [{}]", render_expr(expr), list.join(", "))
+        }
+        Expr::InRange { expr, range } => {
+            format!("{} in {}", render_expr(expr), render_range(range))
         }
     }
+}
 
-    fn emit_spec_fn(&mut self, vis: &str, sf: &SpecFnDecl) {
-        let params = render_params(&sf.params);
-        let base = format!(
-            "{vis}spec fn {}({params}) -> {}",
-            sf.name,
-            render_type_expr(&sf.ret)
-        );
-        if let Some(desc) = &sf.description {
-            let one = format!("{base} {{ description {desc} }}");
-            if self.indent * 2 + one.len() <= MAX_WIDTH {
-                self.line(&one);
-            } else {
-                self.line(&format!("{base} {{"));
-                self.indent += 1;
-                self.line(&format!("description {desc}"));
-                self.indent -= 1;
-                self.line("}");
-            }
-        } else {
-            self.line(&base);
+/// Renders an inline [`OblMod`] clause.
+#[must_use]
+pub fn render_obl_mod(obl: &OblMod) -> String {
+    match obl {
+        OblMod::Creates(paths) => format!("creates [{}]", render_paths(paths)),
+        OblMod::Discharges(paths) => format!("discharges [{}]", render_paths(paths)),
+        OblMod::DischargesIfActive(paths) => {
+            format!("discharges_if_active [{}]", render_paths(paths))
+        }
+        OblMod::Transforms { from, to } => {
+            format!("transforms [{}] => {}", render_paths(from), render_path(to))
         }
     }
+}
 
-    fn emit_invariant(&mut self, vis: &str, inv: &InvariantDecl) {
-        let head = format!(
-            "{vis}invariant {} by [{}] {}",
-            inv.name,
-            render_paths(&inv.by),
-            render_inv_scope(&inv.scope)
-        );
-        if let Some(desc) = &inv.description {
-            self.line(&format!("{head} {{"));
-            self.indent += 1;
-            self.line(&format!("description {desc}"));
-            match &inv.body {
-                InvariantBody::Expr(expr) => {
-                    self.line(&format!("assert: {}", render_expr(expr)));
-                }
-                InvariantBody::Pattern(pat) => {
-                    self.line(&format!("= {}", render_pattern_call(pat)));
-                }
-            }
-            self.indent -= 1;
-            self.line("}");
-            return;
-        }
-        match &inv.body {
-            InvariantBody::Expr(expr) => {
-                let expr_str = render_expr(expr);
-                let one = format!("{head}: {expr_str}");
-                if self.indent * 2 + one.len() <= MAX_WIDTH {
-                    self.line(&one);
-                } else {
-                    self.line(&format!("{head}:"));
-                    self.indent += 1;
-                    self.line(&expr_str);
-                    self.indent -= 1;
-                }
-            }
-            InvariantBody::Pattern(pat) => {
-                let pat_str = render_pattern_call(pat);
-                let one = format!("{head} = {pat_str}");
-                if self.indent * 2 + one.len() <= MAX_WIDTH {
-                    self.line(&one);
-                } else {
-                    self.line(&format!("{head} ="));
-                    self.indent += 1;
-                    self.line(&pat_str);
-                    self.indent -= 1;
-                }
-            }
-        }
+/// Renders a single [`TransitionRule`] (excluding its leading comments, doc, and prefix attrs).
+#[must_use]
+pub fn render_transition(rule: &TransitionRule) -> String {
+    let mut out = String::new();
+    if let Some(name) = &rule.name {
+        let _ = write!(out, "{name}: ");
     }
-
-    fn emit_component(&mut self, vis: &str, comp: &ComponentDecl) {
-        let mut head = format!("{vis}component {}", comp.name);
-        if !comp.deps.is_empty() {
-            let _ = write!(head, " deps [{}]", render_paths(&comp.deps));
-        }
-        if !comp.async_deps.is_empty() {
-            let _ = write!(head, " async_deps [{}]", render_paths(&comp.async_deps));
-        }
-        if !comp.modifies.is_empty() {
-            let _ = write!(head, " modifies [{}]", render_paths(&comp.modifies));
-        }
-        self.line(&format!("{head} {{"));
-        self.indent += 1;
-        if let Some(desc) = &comp.description {
-            self.line(&format!("description {desc}"));
-        }
-        for (idx, member) in comp.members.iter().enumerate() {
-            if idx > 0 || comp.description.is_some() {
-                self.blank();
-            }
-            self.emit_comp_member(member);
-        }
-        self.indent -= 1;
-        self.line("}");
+    if rule.from.len() == 1 {
+        out.push_str(&rule.from[0]);
+    } else {
+        let _ = write!(out, "[{}]", rule.from.join(", "));
     }
-
-    fn emit_comp_member(&mut self, member: &CompMember) {
-        self.emit_comments(&member.comments);
-        for attr in &member.attrs {
-            self.line(&render_attr(attr));
-        }
-        let vis = render_vis_prefix(member.vis.as_ref());
-        match &member.kind {
-            CompMemberKind::Machine(m) => self.emit_machine(&vis, m),
-            CompMemberKind::Port(p) => self.emit_port(&vis, p),
-            CompMemberKind::Macro(mac) => self.emit_macro(&vis, mac),
-        }
-    }
-
-    fn emit_machine(&mut self, vis: &str, machine: &MachineDecl) {
-        match &machine.kind {
-            MachineKind::Pattern(pat) => {
-                let single = format!(
-                    "{vis}machine {} = {}",
-                    machine.name,
-                    render_pattern_call(pat)
-                );
-                if self.indent * 2 + single.len() <= MAX_WIDTH {
-                    self.line(&single);
-                } else {
-                    self.line(&format!(
-                        "{vis}machine {} = {}(",
-                        machine.name,
-                        render_path(&pat.path)
-                    ));
-                    self.indent += 1;
-                    for (i, arg) in pat.args.iter().enumerate() {
-                        let comma = if i + 1 < pat.args.len() { "," } else { "" };
-                        self.line(&format!("{}{comma}", render_attr_item(arg)));
-                    }
-                    self.indent -= 1;
-                    self.line(")");
-                }
+    out.push_str(" -> ");
+    match &rule.rhs {
+        TransitionRhs::Normal {
+            to,
+            trigger,
+            guard,
+            updates,
+        } => {
+            match to {
+                TransitionTarget::Tag(t) => out.push_str(t),
+                TransitionTarget::SelfState => out.push_str("self"),
             }
-            MachineKind::Inline { attrs, members } => {
-                let inline_attrs = render_attr_items(attrs);
-                let head = format!("{vis}machine {}({inline_attrs}) {{", machine.name);
-                if self.indent * 2 + head.len() <= MAX_WIDTH {
-                    self.line(&head);
-                } else {
-                    self.line(&format!("{vis}machine {}(", machine.name));
-                    self.indent += 1;
-                    for (i, attr) in attrs.iter().enumerate() {
-                        let comma = if i + 1 < attrs.len() { "," } else { "" };
-                        self.line(&format!("{}{comma}", render_attr_item(attr)));
-                    }
-                    self.indent -= 1;
-                    self.line(") {");
+            out.push_str(" on ");
+            match trigger {
+                TransitionTrigger::Timer(ev) => {
+                    let _ = write!(out, "timer({ev})");
                 }
-                self.indent += 1;
-                for member in members {
-                    match member {
-                        MachineMember::Description(d) => self.line(&format!("description {d}")),
-                        MachineMember::GhostCounter { name, ty, init } => {
-                            self.line(&format!(
-                                "ghost counter {name}: {} = {init}",
-                                render_type_expr(ty)
-                            ));
-                        }
-                        MachineMember::Attr(attr) => self.line(&render_attr(attr)),
-                        MachineMember::Transition(tr) => self.line(&render_transition(tr)),
-                    }
-                }
-                self.indent -= 1;
-                self.line("}");
-            }
-        }
-    }
-
-    fn emit_port(&mut self, vis: &str, port: &PortDecl) {
-        let comp = if port.compensation {
-            "compensation "
-        } else {
-            ""
-        };
-        let params_inline = render_params(&port.tail.params);
-        let ret = port
-            .tail
-            .ret
-            .as_ref()
-            .map_or_else(String::new, |t| format!(" -> {}", render_type_expr(t)));
-        let sig_inline = format!("{vis}{comp}port {}({params_inline}){ret}", port.name);
-
-        let mut ordered_clauses: Vec<&PortClause> = port.tail.clauses.iter().collect();
-        ordered_clauses.sort_by_key(|c| port_clause_rank(c));
-
-        let has_body = port.tail.body.is_some();
-        if ordered_clauses.is_empty() && self.indent * 2 + sig_inline.len() + 2 <= MAX_WIDTH {
-            if let Some(body) = &port.tail.body {
-                self.line(&format!("{sig_inline} {{"));
-                self.emit_port_body_items(body);
-                self.line("}");
-            } else {
-                self.line(&sig_inline);
-            }
-            return;
-        }
-
-        if self.indent * 2 + sig_inline.len() <= MAX_WIDTH {
-            self.line(&sig_inline);
-        } else {
-            self.line(&format!("{vis}{comp}port {}(", port.name));
-            self.indent += 1;
-            for (i, param) in port.tail.params.iter().enumerate() {
-                let comma = if i + 1 < port.tail.params.len() {
-                    ","
-                } else {
-                    ""
-                };
-                self.line(&format!("{}{comma}", render_param(param)));
-            }
-            self.indent -= 1;
-            self.line(&format!("){ret}"));
-        }
-
-        self.indent += 1;
-        for clause in ordered_clauses {
-            self.line(&render_port_clause(clause));
-        }
-        self.indent -= 1;
-
-        if has_body && let Some(body) = &port.tail.body {
-            self.line("{");
-            self.emit_port_body_items(body);
-            self.line("}");
-        }
-    }
-
-    fn emit_port_body_items(&mut self, items: &[PortBodyItem]) {
-        self.indent += 1;
-        for item in items {
-            match item {
-                PortBodyItem::Description(d) => self.line(&format!("description {d}")),
-                PortBodyItem::Requires(e) => self.line(&format!("requires: {}", render_expr(e))),
-                PortBodyItem::OkWhen(e) => self.line(&format!("ok_when: {}", render_expr(e))),
-                PortBodyItem::EnsuresOk(e) => {
-                    self.line(&format!("ensures_ok: {}", render_expr(e)));
-                }
-                PortBodyItem::Assumes(spec) => {
-                    let rhs = match spec {
-                        AssumesSpec::List(paths) => format!("[{}]", render_paths(paths)),
-                        AssumesSpec::Wildcard(ws) => render_wildcard(ws),
-                    };
-                    self.line(&format!("assumes: {rhs}"));
-                }
-                PortBodyItem::CreatesOnOk(paths) => {
-                    self.line(&format!("creates_on_ok: [{}]", render_paths(paths)));
-                }
-                PortBodyItem::CreatesOnFail(arms) => {
-                    self.line(&format!(
-                        "creates_on_fail: {{ {} }}",
-                        render_variant_obls(arms)
-                    ));
-                }
-                PortBodyItem::CreatesOnEnv(arms) => {
-                    self.line(&format!(
-                        "creates_on_env: {{ {} }}",
-                        render_variant_obls(arms)
-                    ));
-                }
-                PortBodyItem::DischargesOnOk(paths) => {
-                    self.line(&format!("discharges_on_ok: [{}]", render_paths(paths)));
-                }
-                PortBodyItem::DischargesOnFail(arms) => {
-                    self.line(&format!(
-                        "discharges_on_fail: {{ {} }}",
-                        render_variant_obls(arms)
-                    ));
-                }
-                PortBodyItem::DischargesIfActiveOnOk(paths) => {
-                    self.line(&format!(
-                        "discharges_if_active_on_ok: [{}]",
-                        render_paths(paths)
-                    ));
-                }
-                PortBodyItem::TransformsOnOk { from, to } => {
-                    self.line(&format!(
-                        "transforms_on_ok: [{}] => {}",
-                        render_paths(from),
-                        render_path(to)
-                    ));
-                }
-            }
-        }
-        self.indent -= 1;
-    }
-
-    fn emit_flow(&mut self, vis: &str, flow: &FlowDecl) {
-        let mode = match flow.mode {
-            FlowMode::Exemplary => "exemplary",
-            FlowMode::Normative => "normative",
-        };
-        let mut head = format!(
-            "{vis}flow {}: {mode} for {}",
-            flow.name,
-            render_ref(&flow.target)
-        );
-        if !flow.attrs.is_empty() {
-            let _ = write!(head, " ({})", render_attr_items(&flow.attrs));
-        }
-        self.line(&format!("{head} {{"));
-        self.indent += 1;
-        if let Some(desc) = &flow.description {
-            self.line(&format!("description {desc}"));
-        }
-        if let Some(conc) = &flow.concurrency {
-            let one = format!("concurrency({})", render_attr_items(conc));
-            if self.indent * 2 + one.len() <= MAX_WIDTH {
-                self.line(&one);
-            } else {
-                self.line("concurrency(");
-                self.indent += 1;
-                for (i, item) in conc.iter().enumerate() {
-                    let comma = if i + 1 < conc.len() { "," } else { "" };
-                    self.line(&format!("{}{comma}", render_attr_item(item)));
-                }
-                self.indent -= 1;
-                self.line(")");
-            }
-        }
-        if !flow.hold_locks.is_empty() {
-            let spans: Vec<String> = flow.hold_locks.iter().map(render_lock_span).collect();
-            self.line(&format!("hold_locks {}", spans.join(", ")));
-        }
-        if let Some(enforces) = &flow.enforces {
-            self.line(&format!("enforces [{}]", render_paths(enforces)));
-        }
-
-        match &flow.body {
-            FlowBody::Explicit(items) => {
-                for item in items {
-                    let kw = if item.is_compensate {
-                        "compensate"
-                    } else {
-                        "step"
-                    };
-                    self.emit_step(Some(kw), &item.step);
-                }
-            }
-            FlowBody::Sectioned { steps, compensate } => {
-                self.line("steps {");
-                self.indent += 1;
-                for step in steps {
-                    self.emit_step(None, step);
-                }
-                self.indent -= 1;
-                self.line("}");
-                if let Some(comp) = compensate {
-                    match comp {
-                        CompensateSection::Pattern(pat) => {
-                            self.line(&format!("compensate = {}", render_pattern_call(pat)));
-                        }
-                        CompensateSection::Steps(comp_steps) => {
-                            self.line("compensate {");
-                            self.indent += 1;
-                            for step in comp_steps {
-                                self.emit_step(None, step);
-                            }
-                            self.indent -= 1;
-                            self.line("}");
-                        }
+                TransitionTrigger::Port { port, err } => {
+                    out.push_str(&render_field_path(port));
+                    if let Some((ch, tag)) = err {
+                        let ch_name = match ch {
+                            ErrChannel::LogicErr => "logic_err",
+                            ErrChannel::EnvErr => "env_err",
+                        };
+                        let _ = write!(out, ".{ch_name}({tag})");
                     }
                 }
             }
-        }
-        self.indent -= 1;
-        self.line("}");
-    }
-
-    fn emit_step(&mut self, prefix: Option<&str>, step: &StepDecl) {
-        self.emit_comments(&step.comments);
-        let head_prefix = prefix.map_or_else(String::new, |kw| format!("{kw} "));
-        let bind = step
-            .tail
-            .bind
-            .as_ref()
-            .map_or_else(String::new, |b| format!("{b} = "));
-        let args = step
-            .tail
-            .args
-            .iter()
-            .map(render_call_arg)
-            .collect::<Vec<_>>()
-            .join(", ");
-        let mut line = format!(
-            "{head_prefix}{}: {bind}{}({args})",
-            step.name,
-            render_ref(&step.tail.callee)
-        );
-        if let Some(retry) = &step.tail.retry {
-            let _ = write!(line, " retry({})", render_attr_items(retry));
-        }
-        if let Some(next) = &step.tail.next {
-            let _ = write!(line, " -> {}", render_step_target(next));
-        }
-        for outcome in &step.tail.outcomes {
-            let _ = write!(line, " {}", render_step_outcome(outcome));
-        }
-        self.line(&line);
-    }
-
-    fn emit_macro(&mut self, vis: &str, mac: &MacroCall) {
-        let head = format!("{vis}{}! {}", render_path(&mac.path), mac.name);
-        let inline_args = render_attr_items(&mac.attrs);
-        let open = format!("{head}({inline_args})");
-        if self.indent * 2 + open.len() + 2 <= MAX_WIDTH {
-            if let Some(body) = &mac.body {
-                self.line(&format!("{open} {{"));
-                self.emit_macro_body(body);
-                self.line("}");
-            } else {
-                self.line(&open);
+            if let Some(g) = guard {
+                let _ = write!(out, " when {}", render_expr(g));
             }
-            return;
-        }
-        self.line(&format!("{head}("));
-        self.indent += 1;
-        for (i, attr) in mac.attrs.iter().enumerate() {
-            let comma = if i + 1 < mac.attrs.len() { "," } else { "" };
-            self.line(&format!("{}{comma}", render_attr_item(attr)));
-        }
-        self.indent -= 1;
-        if let Some(body) = &mac.body {
-            self.line(") {");
-            self.emit_macro_body(body);
-            self.line("}");
-        } else {
-            self.line(")");
-        }
-    }
-
-    fn emit_macro_body(&mut self, items: &[MacroBodyItem]) {
-        self.indent += 1;
-        for item in items {
-            match item {
-                MacroBodyItem::Description(d) => self.line(&format!("description {d}")),
-                MacroBodyItem::Field { name, ty } => {
-                    self.line(&format!("{name}: {}", render_type_expr(ty)));
-                }
-                MacroBodyItem::Assign { name, val } => {
-                    self.line(&format!("{name} = {}", render_attr_val(val)));
-                }
+            if !updates.is_empty() {
+                let parts: Vec<String> = updates
+                    .iter()
+                    .map(|u| {
+                        let sym = match u.op {
+                            CounterOp::AddAssign => "+=",
+                            CounterOp::SubAssign => "-=",
+                        };
+                        format!("{} {sym} {}", u.counter, u.amount)
+                    })
+                    .collect();
+                let _ = write!(out, " {{ {} }}", parts.join(", "));
             }
         }
-        self.indent -= 1;
+        TransitionRhs::Uncertain {
+            outcomes,
+            port,
+            env_tag,
+        } => {
+            let _ = write!(
+                out,
+                "uncertain[{}] on {}.env_err({env_tag})",
+                outcomes.join(", "),
+                render_field_path(port)
+            );
+        }
+    }
+    out
+}
+
+/// Renders a single [`CallArg`].
+#[must_use]
+pub fn render_call_arg(arg: &CallArg) -> String {
+    arg.name.as_ref().map_or_else(
+        || render_expr(&arg.value),
+        |n| format!("{n}: {}", render_expr(&arg.value)),
+    )
+}
+
+/// Renders a [`TerminalTransfer`].
+#[must_use]
+pub fn render_terminal_transfer(transfer: &TerminalTransfer) -> String {
+    match transfer {
+        TerminalTransfer::Goto(step) => format!("goto {step}"),
+        TerminalTransfer::ReturnOk(None) => "return ok()".to_owned(),
+        TerminalTransfer::ReturnOk(Some(e)) => format!("return ok({})", render_expr(e)),
+        TerminalTransfer::ReturnLogicErr(tag) => format!("return logic_err({tag})"),
+        TerminalTransfer::ReturnEnvErr(tag) => format!("return env_err({tag})"),
     }
 }

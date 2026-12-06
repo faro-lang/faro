@@ -1,15 +1,14 @@
-//! Recursive-descent LL(2) parser with multi-error recovery for `.faro` v0.1.
+//! Left-factored LL(2) recursive-descent parser with multi-error recovery for `.faro` v0.2
+//! (`docs/lang/03-faro-v0.2-syntax-spec.md` §5).
 
 mod decls;
 mod flows;
-mod ports;
+mod ports_machines;
+mod schemas_types;
 
 use crate::diag::{Diagnostic, Span};
 use crate::syntax::ParseResult;
-use crate::syntax::ast::{
-    FieldPath, File, ImportGroupItem, ImportSpec, ImportTail, Path, Ref, TopEntry, TopEntryKind,
-    Visibility,
-};
+use crate::syntax::ast::{AttrItem, FieldPath, File, Path, TopEntry, Visibility};
 use crate::syntax::token::{Comment, Token, TokenKind};
 
 pub(crate) type PResult<T> = Result<T, Diagnostic>;
@@ -38,7 +37,17 @@ pub(crate) struct Parser {
 }
 
 impl Parser {
-    pub(crate) const fn new(tokens: Vec<Token>, diagnostics: Vec<Diagnostic>) -> Self {
+    pub(crate) fn new(mut tokens: Vec<Token>, diagnostics: Vec<Diagnostic>) -> Self {
+        if tokens.last().is_none_or(|t| t.kind != TokenKind::Eof) {
+            let end = tokens.last().map_or(0, |t| t.span.end);
+            tokens.push(Token {
+                kind: TokenKind::Eof,
+                span: Span::new(end, end),
+                text: String::new(),
+                at_bol: true,
+                leading_comments: Vec::new(),
+            });
+        }
         Self {
             tokens,
             pos: 0,
@@ -64,11 +73,6 @@ impl Parser {
         tok.kind == TokenKind::Ident && tok.text == word
     }
 
-    pub(crate) fn at_ctx_offset(&self, offset: usize, word: &str) -> bool {
-        let tok = self.peek(offset);
-        tok.kind == TokenKind::Ident && tok.text == word
-    }
-
     pub(crate) fn bump(&mut self) -> Token {
         let tok = self.peek(0).clone();
         if self.pos + 1 < self.tokens.len() {
@@ -83,6 +87,85 @@ impl Parser {
         } else {
             Vec::new()
         }
+    }
+
+    /// Consumes consecutive `DocComment` tokens and merges `leading_comments` across all consumed
+    /// doc tokens plus the following token (`R2`), returning `(comments, description, start_byte)`.
+    pub(crate) fn take_doc_and_comments(&mut self) -> (Vec<Comment>, Option<String>, usize) {
+        let mut comments = Vec::new();
+        let mut doc_lines = Vec::new();
+        let start = self.peek(0).span.start;
+
+        while self.at(TokenKind::DocComment) {
+            comments.extend(self.take_comments());
+            let tok = self.bump();
+            doc_lines.push(tok.text);
+        }
+        comments.extend(self.take_comments());
+
+        let description = if doc_lines.is_empty() {
+            None
+        } else {
+            Some(doc_lines.join("\n"))
+        };
+        (comments, description, start)
+    }
+
+    /// Checks whether consecutive `DocComment` tokens sit immediately before one of `stop_kinds`
+    /// (e.g. `}` or `EOF`). If so, consumes them, emits `E_UNATTACHED_DOC_COMMENT`, preserves any
+    /// interleaved non-doc comments on the stop token, and returns `true`.
+    pub(crate) fn check_trailing_doc_before(&mut self, stop_kinds: &[TokenKind]) -> bool {
+        if !self.at(TokenKind::DocComment) {
+            return false;
+        }
+        let mut look = 0usize;
+        while self.at_offset(look, TokenKind::DocComment) {
+            look += 1;
+        }
+        if !stop_kinds.contains(&self.peek(look).kind) {
+            return false;
+        }
+
+        let start = self.peek(0).span.start;
+        let mut end = self.peek(0).span.end;
+        let mut preserved = Vec::new();
+        while self.at(TokenKind::DocComment) {
+            preserved.extend(self.take_comments());
+            let tok = self.bump();
+            end = tok.span.end;
+        }
+        if !preserved.is_empty() && self.pos < self.tokens.len() {
+            let mut next = std::mem::take(&mut self.tokens[self.pos].leading_comments);
+            preserved.append(&mut next);
+            self.tokens[self.pos].leading_comments = preserved;
+        }
+        self.diagnostics.push(Diagnostic::error(
+            "E_UNATTACHED_DOC_COMMENT",
+            Span::new(start, end),
+            "doc comment `///` is not attached to any declaration",
+        ));
+        true
+    }
+
+    /// Emits `E_UNATTACHED_DOC_COMMENT` if any `///` comments precede a non-doc-attachable token.
+    pub(crate) fn reject_doc_comments_here(&mut self) -> Vec<Comment> {
+        let mut preserved = Vec::new();
+        if !self.at(TokenKind::DocComment) {
+            return preserved;
+        }
+        let start = self.peek(0).span.start;
+        let mut end = self.peek(0).span.end;
+        while self.at(TokenKind::DocComment) {
+            preserved.extend(self.take_comments());
+            let tok = self.bump();
+            end = tok.span.end;
+        }
+        self.diagnostics.push(Diagnostic::error(
+            "E_UNATTACHED_DOC_COMMENT",
+            Span::new(start, end),
+            "doc comment `///` is not attached to any declaration",
+        ));
+        preserved
     }
 
     pub(crate) fn eat(&mut self, kind: TokenKind) -> bool {
@@ -168,7 +251,7 @@ impl Parser {
         Diagnostic::error("E_PARSE", self.peek(0).span, message)
     }
 
-    fn current_label(&self) -> &str {
+    pub(crate) fn current_label(&self) -> &str {
         let tok = self.peek(0);
         if tok.kind == TokenKind::Eof {
             "<EOF>"
@@ -177,141 +260,7 @@ impl Parser {
         }
     }
 
-    fn skip_to_recovery<F>(&mut self, start_pos: usize, is_sync: F)
-    where
-        F: Fn(&[Token], usize) -> bool,
-    {
-        let mut idx = (start_pos + 1).min(self.tokens.len().saturating_sub(1));
-        let mut depth = 0usize;
-        while idx < self.tokens.len() {
-            let tok = &self.tokens[idx];
-            match tok.kind {
-                TokenKind::Eof => break,
-                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => depth += 1,
-                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => {
-                    if depth == 0 {
-                        break;
-                    }
-                    depth -= 1;
-                }
-                _ if depth == 0 && tok.at_bol && is_sync(&self.tokens, idx) => break,
-                _ => {}
-            }
-            idx += 1;
-        }
-        self.pos = idx;
-    }
-
-    fn parse_recovered_list<T, P, S, U>(
-        &mut self,
-        mut parse_item: P,
-        is_sync: S,
-        is_end: U,
-    ) -> Vec<T>
-    where
-        P: FnMut(&mut Self) -> PResult<T>,
-        S: Fn(&[Token], usize) -> bool,
-        U: Fn(&Self) -> bool,
-    {
-        let mut items = Vec::new();
-        while !self.at(TokenKind::Eof) && !is_end(self) {
-            let start = self.pos;
-            match parse_item(self) {
-                Ok(item) => items.push(item),
-                Err(diag) => {
-                    self.diagnostics.push(diag);
-                    self.skip_to_recovery(start, &is_sync);
-                }
-            }
-            if self.pos == start && !self.at(TokenKind::Eof) {
-                self.pos += 1;
-            }
-        }
-        items
-    }
-
-    fn parse_file(&mut self) -> PResult<File> {
-        let start = self.peek(0).span.start;
-        let version = if self.at_ctx("faro") {
-            self.bump();
-            let mut ver = self.expect(TokenKind::DecLit, "version number")?.text;
-            if self.eat(TokenKind::Dot) {
-                let patch = self.expect_int()?;
-                ver.push('.');
-                ver.push_str(&patch);
-            }
-            Some(ver)
-        } else {
-            None
-        };
-
-        self.expect(TokenKind::KwNamespace, "`namespace`")?;
-        let namespace = self.parse_path()?;
-        let description = self.parse_opt_description()?;
-        let entries = self.parse_recovered_list(Self::parse_top_entry, is_top_entry_sync, |p| {
-            p.at(TokenKind::Eof)
-        });
-        let trailing_comments = self.take_comments();
-        let end = self.peek(0).span.end;
-        Ok(File {
-            version,
-            namespace,
-            description,
-            entries,
-            trailing_comments,
-            span: Span::new(start, end),
-        })
-    }
-
-    fn parse_top_entry(&mut self) -> PResult<TopEntry> {
-        let comments = self.take_comments();
-        let start = self.peek(0).span.start;
-
-        if self.at(TokenKind::KwUse) {
-            let spec = self.parse_use_decl()?;
-            let end = self.prev_end(start);
-            return Ok(TopEntry {
-                comments,
-                attrs: Vec::new(),
-                vis: None,
-                kind: TopEntryKind::Use(spec),
-                span: Span::new(start, end),
-            });
-        }
-        if self.at(TokenKind::KwAssumptions) {
-            let entries = self.parse_assumptions_block()?;
-            let end = self.prev_end(start);
-            return Ok(TopEntry {
-                comments,
-                attrs: Vec::new(),
-                vis: None,
-                kind: TopEntryKind::Assumptions(entries),
-                span: Span::new(start, end),
-            });
-        }
-
-        let mut attrs = Vec::new();
-        while self.at(TokenKind::AtIdent) {
-            attrs.push(self.parse_attr()?);
-        }
-        let vis = self.parse_opt_vis()?;
-
-        let kind = if self.at(TokenKind::KwImport) {
-            TopEntryKind::Import(self.parse_import_tail()?)
-        } else {
-            self.parse_item_tail()?
-        };
-        let end = self.prev_end(start);
-        Ok(TopEntry {
-            comments,
-            attrs,
-            vis,
-            kind,
-            span: Span::new(start, end),
-        })
-    }
-
-    fn prev_end(&self, fallback: usize) -> usize {
+    pub(crate) fn prev_end(&self, fallback: usize) -> usize {
         if self.pos > 0 {
             self.tokens[self.pos - 1].span.end
         } else {
@@ -319,71 +268,50 @@ impl Parser {
         }
     }
 
-    pub(crate) fn parse_opt_description(&mut self) -> PResult<Option<String>> {
-        if self.at_ctx("description") && self.at_offset(1, TokenKind::StrLit) {
-            self.bump();
-            Ok(Some(self.expect_str()?))
-        } else {
-            Ok(None)
+    /// Scans ahead past `@Path` (`AT_IDENT ("::" Word)*`) and returns `true` iff the immediately
+    /// following token is `TokenKind::Ident` (generator `MacroDecl`), distinguishing it from
+    /// decorator `MacroAttr` (`R4(a)`).
+    pub(crate) fn is_macro_decl_ahead(&self) -> bool {
+        if !self.at(TokenKind::AtIdent) {
+            return false;
         }
-    }
-
-    fn parse_opt_desc_block(&mut self) -> PResult<Option<String>> {
-        if self.eat(TokenKind::LBrace) {
-            self.expect_ctx("description")?;
-            let text = self.expect_str()?;
-            self.expect(TokenKind::RBrace, "`}`")?;
-            Ok(Some(text))
-        } else {
-            Ok(None)
+        let mut look = 1usize;
+        while self.at_offset(look, TokenKind::ColonColon) && self.peek(look + 1).kind.is_word() {
+            look += 2;
         }
+        self.at_offset(look, TokenKind::Ident)
     }
 
-    fn parse_use_decl(&mut self) -> PResult<ImportSpec> {
-        self.expect(TokenKind::KwUse, "`use`")?;
-        self.parse_import_spec_after_kw()
-    }
-
-    fn parse_import_tail(&mut self) -> PResult<ImportSpec> {
-        self.expect(TokenKind::KwImport, "`import`")?;
-        self.parse_import_spec_after_kw()
-    }
-
-    fn parse_import_spec_after_kw(&mut self) -> PResult<ImportSpec> {
-        let path = self.parse_path()?;
-        let tail = if self.at_ctx("as") {
-            self.bump();
-            ImportTail::Alias(self.expect_ident()?)
-        } else if self.at(TokenKind::ColonColon) && self.at_offset(1, TokenKind::LBrace) {
-            self.bump();
-            self.bump();
-            let mut items = Vec::new();
-            while !self.at(TokenKind::RBrace) && !self.at(TokenKind::Eof) {
-                let name = self.expect_ident()?;
-                let alias = if self.at_ctx("as") {
-                    self.bump();
-                    Some(self.expect_ident()?)
-                } else {
-                    None
-                };
-                items.push(ImportGroupItem { name, alias });
-                if !self.eat(TokenKind::Comma) {
-                    break;
-                }
-            }
-            self.expect(TokenKind::RBrace, "`}`")?;
-            ImportTail::Group(items)
+    pub(crate) fn parse_opt_bracket_attrs(
+        &mut self,
+        comments: &mut Vec<Comment>,
+    ) -> PResult<Vec<AttrItem>> {
+        if !self.at(TokenKind::LBracket) {
+            return Ok(Vec::new());
+        }
+        comments.extend(self.take_comments());
+        self.bump(); // `[`
+        let attrs = if self.at(TokenKind::RBracket) {
+            Vec::new()
         } else {
-            ImportTail::Plain
+            self.parse_attr_list()?
         };
-        Ok(ImportSpec { path, tail })
+        self.expect(TokenKind::RBracket, "`]`")?;
+        Ok(attrs)
     }
 
-    fn parse_opt_vis(&mut self) -> PResult<Option<Visibility>> {
-        if self.eat(TokenKind::KwInternal) {
+    pub(crate) fn parse_opt_vis(
+        &mut self,
+        comments: &mut Vec<Comment>,
+    ) -> PResult<Option<Visibility>> {
+        if self.at(TokenKind::KwInternal) {
+            comments.extend(self.take_comments());
+            self.bump();
             return Ok(Some(Visibility::Internal));
         }
-        if self.eat(TokenKind::KwPub) {
+        if self.at(TokenKind::KwPub) {
+            comments.extend(self.take_comments());
+            self.bump();
             if self.eat(TokenKind::LParen) {
                 let vis = if self.at_ctx("parent") {
                     self.bump();
@@ -420,128 +348,242 @@ impl Parser {
         Ok(FieldPath { path, fields })
     }
 
-    pub(crate) fn parse_ref(&mut self) -> PResult<Ref> {
-        let field_path = self.parse_field_path()?;
-        let tag = if self.eat(TokenKind::Hash) {
-            Some(self.expect_tag()?)
+    fn skip_to_recovery<F>(&mut self, start_pos: usize, is_sync: F)
+    where
+        F: Fn(&[Token], usize) -> bool,
+    {
+        let mut idx = (start_pos + 1).min(self.tokens.len().saturating_sub(1));
+        let mut depth = 0usize;
+        while idx < self.tokens.len() {
+            let tok = &self.tokens[idx];
+            match tok.kind {
+                TokenKind::Eof => break,
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => depth += 1,
+                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => {
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                }
+                _ if depth == 0 && tok.at_bol && is_sync(&self.tokens, idx) => break,
+                _ => {}
+            }
+            idx += 1;
+        }
+        self.pos = idx;
+    }
+
+    pub(crate) fn parse_recovered_list<T, P, S, U>(
+        &mut self,
+        stop_kinds: &[TokenKind],
+        mut parse_item: P,
+        is_sync: S,
+        is_end: U,
+    ) -> Vec<T>
+    where
+        P: FnMut(&mut Self) -> PResult<T>,
+        S: Fn(&[Token], usize) -> bool,
+        U: Fn(&Self) -> bool,
+    {
+        let mut items = Vec::new();
+        while !self.at(TokenKind::Eof) && !is_end(self) {
+            if self.check_trailing_doc_before(stop_kinds) {
+                break;
+            }
+            let start = self.pos;
+            match parse_item(self) {
+                Ok(item) => items.push(item),
+                Err(diag) => {
+                    self.diagnostics.push(diag);
+                    self.skip_to_recovery(start, &is_sync);
+                }
+            }
+            if self.pos == start && !self.at(TokenKind::Eof) {
+                self.pos += 1;
+            }
+        }
+        items
+    }
+
+    fn parse_file(&mut self) -> PResult<File> {
+        let start = self.peek(0).span.start;
+        let mut header_comments = Vec::new();
+        let version = if self.at_ctx("faro") {
+            header_comments.extend(self.take_comments());
+            self.bump();
+            let mut ver = self.expect(TokenKind::DecLit, "version number")?.text;
+            if self.eat(TokenKind::Dot) {
+                let patch = self.expect_int()?;
+                ver.push('.');
+                ver.push_str(&patch);
+            }
+            Some(ver)
+        } else if self.at(TokenKind::DocComment) && self.doc_followed_by_faro() {
+            header_comments.extend(self.reject_doc_comments_here());
+            header_comments.extend(self.take_comments());
+            self.bump(); // `faro`
+            let mut ver = self.expect(TokenKind::DecLit, "version number")?.text;
+            if self.eat(TokenKind::Dot) {
+                let patch = self.expect_int()?;
+                ver.push('.');
+                ver.push_str(&patch);
+            }
+            Some(ver)
         } else {
             None
         };
-        Ok(Ref { field_path, tag })
+
+        let (namespace_comments, description, _) = self.take_doc_and_comments();
+        self.expect(TokenKind::KwNamespace, "`namespace`")?;
+        let namespace = self.parse_path()?;
+
+        let entries = self.parse_recovered_list(
+            &[TokenKind::Eof],
+            Self::parse_top_entry,
+            is_top_entry_sync,
+            |p| p.at(TokenKind::Eof),
+        );
+        let trailing_comments = self.take_comments();
+        let end = self.peek(0).span.end;
+        Ok(File {
+            header_comments,
+            version,
+            namespace_comments,
+            description,
+            namespace,
+            entries,
+            trailing_comments,
+            span: Span::new(start, end),
+        })
     }
 
-    fn parse_item_tail(&mut self) -> PResult<TopEntryKind> {
-        match self.peek(0).kind {
-            TokenKind::KwDatastore => Ok(TopEntryKind::Datastore(self.parse_datastore_tail()?)),
-            TokenKind::KwAssumption => Ok(TopEntryKind::Assumption(self.parse_assumption_tail()?)),
-            TokenKind::KwSchema => Ok(TopEntryKind::Schema(self.parse_schema_tail()?)),
-            TokenKind::KwType => Ok(TopEntryKind::Type(self.parse_type_tail()?)),
-            TokenKind::KwSpec => Ok(TopEntryKind::SpecFn(self.parse_spec_fn_tail()?)),
-            TokenKind::KwLock => Ok(TopEntryKind::Lock(self.parse_named_attr_tail()?)),
-            TokenKind::KwObligation => Ok(TopEntryKind::Obligation(self.parse_named_attr_tail()?)),
-            TokenKind::KwSource => Ok(TopEntryKind::Source(self.parse_named_attr_tail()?)),
-            TokenKind::KwInvariant => Ok(TopEntryKind::Invariant(self.parse_invariant_tail()?)),
-            TokenKind::KwComponent => Ok(TopEntryKind::Component(self.parse_component_tail()?)),
-            TokenKind::KwFlow => Ok(TopEntryKind::Flow(self.parse_flow_tail()?)),
-            TokenKind::Ident => Ok(TopEntryKind::Macro(self.parse_macro_tail()?)),
-            _ => Err(self.error_here(format!(
-                "expected top-level item, found `{}`",
-                self.current_label()
-            ))),
+    fn doc_followed_by_faro(&self) -> bool {
+        let mut look = 0usize;
+        while self.at_offset(look, TokenKind::DocComment) {
+            look += 1;
         }
+        let tok = self.peek(look);
+        tok.kind == TokenKind::Ident && tok.text == "faro"
+    }
+
+    fn parse_top_entry(&mut self) -> PResult<TopEntry> {
+        let (mut comments, description, start) = self.take_doc_and_comments();
+
+        let mut macro_attrs = Vec::new();
+        while self.at(TokenKind::AtIdent) && !self.is_macro_decl_ahead() {
+            comments.extend(self.take_comments());
+            macro_attrs.push(self.parse_macro_attr()?);
+        }
+
+        let bracket_attrs = self.parse_opt_bracket_attrs(&mut comments)?;
+        let vis_start = self.peek(0).span.start;
+        let vis = self.parse_opt_vis(&mut comments)?;
+        let vis_end = self.prev_end(vis_start);
+        comments.extend(self.take_comments());
+
+        let kind = self.parse_top_entry_tail()?;
+        if vis.is_some()
+            && matches!(
+                kind,
+                crate::syntax::ast::TopEntryKind::Use(_)
+                    | crate::syntax::ast::TopEntryKind::Relaxations(_)
+            )
+        {
+            self.diagnostics.push(Diagnostic::error(
+                "E_PARSE",
+                Span::new(vis_start, vis_end),
+                "visibility modifier is not valid on `use` or `relaxations`",
+            ));
+        }
+        let end = self.prev_end(start);
+        Ok(TopEntry {
+            comments,
+            description,
+            macro_attrs,
+            bracket_attrs,
+            vis,
+            kind,
+            span: Span::new(start, end),
+        })
     }
 }
 
 pub(super) fn is_top_entry_sync(toks: &[Token], i: usize) -> bool {
-    let tok = &toks[i];
     matches!(
-        tok.kind,
-        TokenKind::KwDatastore
-            | TokenKind::KwAssumptions
-            | TokenKind::KwAssumption
-            | TokenKind::KwSchema
-            | TokenKind::KwType
-            | TokenKind::KwSpec
-            | TokenKind::KwLock
-            | TokenKind::KwObligation
-            | TokenKind::KwInvariant
-            | TokenKind::KwComponent
-            | TokenKind::KwFlow
-            | TokenKind::KwSource
+        toks[i].kind,
+        TokenKind::DocComment
+            | TokenKind::AtIdent
+            | TokenKind::LBracket
             | TokenKind::KwPub
             | TokenKind::KwInternal
-            | TokenKind::KwUse
             | TokenKind::KwImport
-            | TokenKind::AtIdent
-    ) || (tok.kind == TokenKind::Ident
-        && toks
-            .get(i + 1)
-            .is_some_and(|n| matches!(n.kind, TokenKind::ColonColon | TokenKind::Bang)))
+            | TokenKind::KwUse
+            | TokenKind::KwRelaxations
+            | TokenKind::KwDatastore
+            | TokenKind::KwStruct
+            | TokenKind::KwType
+            | TokenKind::KwExtern
+            | TokenKind::KwLock
+            | TokenKind::KwObligation
+            | TokenKind::KwSource
+            | TokenKind::KwInvariant
+            | TokenKind::KwMachine
+            | TokenKind::KwComponent
+            | TokenKind::KwFlow
+    )
 }
 
 pub(super) fn is_comp_member_sync(toks: &[Token], i: usize) -> bool {
-    let tok = &toks[i];
     matches!(
-        tok.kind,
-        TokenKind::AtIdent
+        toks[i].kind,
+        TokenKind::DocComment
+            | TokenKind::AtIdent
+            | TokenKind::LBracket
             | TokenKind::KwPub
             | TokenKind::KwInternal
             | TokenKind::KwMachine
             | TokenKind::KwPort
-    ) || (tok.kind == TokenKind::Ident && tok.text == "compensation")
-        || (tok.kind == TokenKind::Ident
-            && toks
-                .get(i + 1)
-                .is_some_and(|n| matches!(n.kind, TokenKind::ColonColon | TokenKind::Bang)))
+    )
 }
 
-pub(super) fn is_port_body_sync(toks: &[Token], i: usize) -> bool {
-    let tok = &toks[i];
-    tok.kind == TokenKind::Ident
-        && matches!(
-            tok.text.as_str(),
-            "description"
-                | "requires"
-                | "ok_when"
-                | "ensures_ok"
-                | "assumes"
-                | "creates_on_ok"
-                | "creates_on_fail"
-                | "creates_on_env"
-                | "discharges_on_ok"
-                | "discharges_on_fail"
-                | "discharges_if_active_on_ok"
-                | "transforms_on_ok"
-        )
-}
-
-pub(super) fn is_machine_member_sync(toks: &[Token], i: usize) -> bool {
-    let tok = &toks[i];
+pub(super) fn is_schema_decl_sync(toks: &[Token], i: usize) -> bool {
     matches!(
-        tok.kind,
-        TokenKind::TagLit | TokenKind::AtIdent | TokenKind::LBracket
-    ) || (tok.kind == TokenKind::Ident && matches!(tok.text.as_str(), "description" | "ghost"))
-        || (tok.kind == TokenKind::Ident
-            && toks.get(i + 1).is_some_and(|n| n.kind == TokenKind::Colon))
+        toks[i].kind,
+        TokenKind::DocComment
+            | TokenKind::LBracket
+            | TokenKind::KwPub
+            | TokenKind::KwInternal
+            | TokenKind::KwSchema
+    )
 }
 
 pub(super) fn is_schema_member_sync(toks: &[Token], i: usize) -> bool {
-    toks[i].kind == TokenKind::AtIdent
-        || (toks[i].kind.is_word()
-            && toks
-                .get(i + 1)
-                .is_some_and(|n| matches!(n.kind, TokenKind::Colon | TokenKind::Eq)))
+    matches!(toks[i].kind, TokenKind::DocComment | TokenKind::LBracket)
+        || (toks[i].kind == TokenKind::Ident
+            && matches!(toks[i].text.as_str(), "pk" | "unique" | "fk")
+            && toks.get(i + 1).is_some_and(|n| n.kind == TokenKind::LParen))
+        || (toks[i].kind.is_word() && toks.get(i + 1).is_some_and(|n| n.kind == TokenKind::Colon))
 }
 
-pub(super) fn is_step_sync(toks: &[Token], i: usize) -> bool {
-    let tok = &toks[i];
-    tok.kind == TokenKind::Ident
-        && (matches!(tok.text.as_str(), "step" | "compensate")
-            || toks.get(i + 1).is_some_and(|n| n.kind == TokenKind::Colon))
+pub(super) fn is_machine_member_sync(toks: &[Token], i: usize) -> bool {
+    matches!(
+        toks[i].kind,
+        TokenKind::DocComment | TokenKind::LBracket | TokenKind::TagLit
+    ) || (toks[i].kind == TokenKind::Ident
+        && (toks[i].text == "counter"
+            || toks.get(i + 1).is_some_and(|n| n.kind == TokenKind::Colon)))
+}
+
+pub(super) fn is_flow_step_sync(toks: &[Token], i: usize) -> bool {
+    matches!(
+        toks[i].kind,
+        TokenKind::DocComment | TokenKind::KwTransaction | TokenKind::KwLock
+    ) || (toks[i].kind == TokenKind::Ident
+        && toks.get(i + 1).is_some_and(|n| n.kind == TokenKind::Colon))
 }
 
 pub(super) fn is_macro_body_sync(toks: &[Token], i: usize) -> bool {
-    (toks[i].kind == TokenKind::Ident && toks[i].text == "description")
+    toks[i].kind == TokenKind::DocComment
         || (toks[i].kind.is_word()
             && toks
                 .get(i + 1)

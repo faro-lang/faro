@@ -1,10 +1,7 @@
 [catalog]
 name = "payment-saga"
-faro = "0.1"
+faro = "0.2"
 root = ".faro"
 
 [libs]
-std = "0.1"
-
-[layout]
-style = "hierarchical"
+std = "0.2"

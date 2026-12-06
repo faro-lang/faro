@@ -1,45 +1,48 @@
-faro 0.1
+faro 0.2
+
+/// Deterministic multi-file catalog loader, SHA-256 semantic digest, and library expander.
 namespace Faro::Catalog
-description "Deterministic multi-file catalog loader, SHA-256 semantic digest, and library expander."
 
-import Faro::Syntax as Syntax
+import Faro::Syntax
 
-assumptions {
-  pub A_fs_read_consistent:
+relaxations {
+  pub fs_read_consistent:
     "Catalog files on disk do not mutate mid-load during a single CLI or MCP command invocation."
-  pub A_builtin_libs_pure:
+  pub builtin_libs_pure:
     "Built-in std::props, std::patterns, std::bus, and std::http expanders are pure, total, and M1-validated."
 }
 
-pub type SemanticDigest = distinct Text(64..64, bytes) {
-  description "Lowercase FIPS 180-4 SHA-256 hex digest over canonical ASTs with descriptions, assumptions prose, and comments stripped."
+/// Lowercase FIPS 180-4 SHA-256 hex digest over canonical ASTs.
+pub type SemanticDigest = distinct Text(64..64, bytes)
+
+/// Immutable, BTreeMap-ordered multi-file catalog snapshot ready for E0..E3 verification.
+pub struct CatalogHandle {
+  namespace_count: Int(1..1024)
+  digest: SemanticDigest
+  expanded: Bool
 }
 
-pub type CatalogHandle = { namespace_count: Int(1..1024), digest: SemanticDigest, expanded: Bool } {
-  description "Immutable, BTreeMap-ordered multi-file catalog snapshot ready for E0..E3 verification."
-}
-
-pub component catalog_loader deps [Syntax::parser] {
-  description "Discovers faro.toml, parses every .faro file deterministically, hashes semantics, and expands libs."
-
-  pub port loadCatalog(root_path: Text(1..4096, bytes)) -> CatalogHandle
-    fails ['ManifestMissing', 'NamespacePathMismatch', 'DuplicateNamespace', 'SyntaxError']
-    env ['FsReadFailed']
-    effects [external(workspace_fs)]
-    atomic none
-  {
-    description "Walks workspace root deterministically, parses all .faro files, and computes SHA-256 semantic digest."
-    assumes: [A_fs_read_consistent]
-    ensures_ok: out.namespace_count >= 1
+/// Discovers faro.toml, parses every .faro file deterministically, hashes semantics, and expands libs.
+[deps: [Syntax::parser]]
+pub component catalog_loader {
+  /// Walks workspace root deterministically, parses all .faro files, and computes SHA-256 semantic digest.
+  [external: [workspace_fs], relaxed_by: [fs_read_consistent]]
+  pub port loadCatalog(root_path: Text(1..4096, bytes)) {
+    returns {
+      ok: CatalogHandle,
+      logic_err: ['ManifestMissing', 'NamespacePathMismatch', 'DuplicateNamespace', 'SyntaxError'],
+      env_err: ['FsReadFailed'],
+    }
+    ensures: result.namespace_count >= 1
   }
 
-  pub port expandLibraries(catalog: CatalogHandle) -> CatalogHandle
-    fails ['HiddenLibAssumption', 'UnknownMacro', 'UnknownPattern', 'MalformedPatternArgs']
-    effects [pure]
-    atomic none
-  {
-    description "Expands std::props, std::patterns, std::bus::message!, and std::http::webhook! into closed Core Kernel with OriginSpan + M1 check."
-    assumes: [A_builtin_libs_pure]
-    ensures_ok: out.expanded == true && out.namespace_count >= 1
+  /// Expands std::props, std::patterns, std::bus::message, and std::http::webhook into closed Core Kernel.
+  [relaxed_by: [builtin_libs_pure]]
+  pub port expandLibraries(catalog: CatalogHandle) {
+    returns {
+      ok: CatalogHandle,
+      logic_err: ['HiddenLibAssumption', 'UnknownMacro', 'UnknownPattern', 'MalformedPatternArgs'],
+    }
+    ensures: result.expanded == true && result.namespace_count >= 1
   }
 }

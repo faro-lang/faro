@@ -1,7 +1,7 @@
 {
   "name": "faro-learn",
   "type": "module",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "scripts": {
     "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev --port 9098 --host 127.0.0.1",

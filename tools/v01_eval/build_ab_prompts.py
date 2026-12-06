@@ -218,10 +218,10 @@ def build_treatment_prompt(
         return (
             control_prompt
             + "\n## Verified Faro Blueprint (Auto-Generated from Formal Specification)\n\n"
-            + "Use the formally verified compact blueprint below (flow steps, `retry([Env],max_attempts=N)` "
-            + "where `max_attempts` is total attempts including initial call, `hold_locks`, `on_fail`/`on_env` "
-            + "compensation routes, lock ranks, linear obligations, invariants, port contracts, and load-bearing "
-            + "assumptions) as your implementation checklist.\n\n"
+            + "Use the formally verified compact blueprint below (flow steps, `retry[on: [...], max_attempts: N]` "
+            + "where `max_attempts` is total attempts including initial call, scoped `transaction(...)` / `lock(...)` "
+            + "blocks, `catch` compensation routes, lock ranks, linear obligations, invariants, port contracts, and "
+            + "load-bearing relaxations) as your implementation checklist.\n\n"
             + "```faro-blueprint\n"
             + f"{blueprint['blueprint_line']}\n"
             + f"{blueprint['load_bearing_line']}\n"

@@ -1,44 +1,52 @@
-//! `E0` multi-file resolver, visibility/encapsulation enforcer, and port/flow hygiene checker.
+//! `E0` multi-file `.faro` v0.2 resolver, Go-style qualification enforcer, visibility checker,
+//! and port/flow/relaxation hygiene validator.
 
-mod assumptions;
-mod collect;
-mod flows;
-mod ports;
-mod visibility;
-mod visibility_comp;
-mod visibility_helpers;
+pub mod collect;
+pub mod flows;
+pub mod flows_cfg;
+pub mod ports;
+pub mod relaxations;
+pub mod visibility;
+pub mod visibility_comp;
+pub mod visibility_helpers;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::catalog::Catalog;
-use crate::diag::{Diagnostic, Span};
-use crate::syntax::ast::{Effect, Path, Ref, Visibility};
+use faro_syntax::diag::{Diagnostic, Span};
+use faro_syntax::syntax::ast::{AttrItem, FieldPath, Path, TypeExpr, Visibility};
 
-use assumptions::check_wired_assumptions;
-use collect::{collect_declarations, resolve_imports, resolve_schema_datastores};
+use crate::catalog::Catalog;
+
+use collect::{collect_declarations, resolve_imports, resolve_use_namespaces};
 use flows::check_flows;
-pub(crate) use flows::{build_flow_step_adj, collect_flow_steps, collect_span_steps};
 use ports::check_ports_and_signatures;
+use relaxations::check_wired_relaxations;
 use visibility::check_cross_ns_visibility;
 use visibility_helpers::is_visible;
 
 /// Resolved symbol metadata inside a namespace's flat symbol table.
 #[derive(Debug, Clone)]
 pub struct SymbolEntry {
+    /// Declaration kind.
     pub kind: SymbolKind,
+    /// Declared visibility of this binding.
     pub vis: Visibility,
+    /// Canonical defining namespace.
     pub def_ns: String,
+    /// Canonical defining name.
     pub def_name: String,
+    /// Exact declaration span.
     pub span: Span,
 }
 
+/// Top-level symbol classification in `v0.2` `E0`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SymbolKind {
     Datastore,
-    Assumption,
-    Schema,
+    Relaxation,
+    Struct,
     Type,
-    SpecFn,
+    ExternFn,
     Lock,
     Obligation,
     Source,
@@ -49,51 +57,156 @@ pub enum SymbolKind {
     NamespaceAlias,
 }
 
-/// Resolved port summary used by `E0` and `E1`.
+/// Single foreign-key edge extracted from either `Fk<db.t(col)>` or composite `fk(...) -> db.t(...)`.
 #[derive(Debug, Clone)]
-pub struct PortSummary {
-    pub ns: String,
-    pub comp: String,
-    pub name: String,
-    pub vis: Visibility,
-    pub fails: BTreeSet<String>,
-    pub env: BTreeSet<String>,
-    pub has_explicit_env: bool,
-    pub has_external: bool,
-    pub effects: Vec<Effect>,
-    /// Locks acquired via `atomic lock(...)`.
-    pub atomic_locks: Vec<Path>,
-    pub has_assumes: bool,
+pub struct SchemaFkSummary {
+    /// Local referencing column names.
+    pub columns: Vec<String>,
+    /// Target `db.schema` field path.
+    pub target_schema: FieldPath,
+    /// Referenced column names on `target_schema`.
+    pub target_columns: Vec<String>,
+    /// `true` when decorated with `[deferrable]`.
+    pub deferrable: bool,
+    /// `true` when nullable (`Fk<...>?`).
+    pub optional: bool,
+    /// Exact member span.
     pub span: Span,
 }
 
-/// Output of `E0` resolution across all namespaces in a catalog.
+/// Resolved nested schema metadata (`datastore.schema`).
+#[derive(Debug, Clone)]
+pub struct SchemaSummary {
+    /// Declaring namespace.
+    pub ns: String,
+    /// Enclosing datastore local name.
+    pub datastore: String,
+    /// Enclosing datastore canonical FQN (`ns::db`).
+    pub datastore_fqn: String,
+    /// Local schema name.
+    pub name: String,
+    /// Effective visibility (`narrower_vis(datastore.vis, schema.vis)`).
+    pub effective_vis: Visibility,
+    /// Explicit `[writable_by_components: [...]]` allowlist (`None` = any component in `ns`).
+    pub writable_by_components: Option<Vec<Path>>,
+    /// Declared columns in deterministic name order.
+    pub columns: BTreeMap<String, TypeExpr>,
+    /// Primary key column names (single `[pk]` or composite `pk(...)`).
+    pub pk_cols: Vec<String>,
+    /// Unique column sets (`[unique]` and composite `unique(...)`).
+    pub unique_sets: Vec<Vec<String>>,
+    /// Foreign-key constraints (column `Fk<...>` and composite `fk(...)`).
+    pub fks: Vec<SchemaFkSummary>,
+    /// Exact schema declaration span.
+    pub span: Span,
+}
+
+/// Parsed `[atomic: ...]` mode on a `v0.2` port.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum PortAtomic {
+    /// Default `atomic: none`.
+    #[default]
+    None,
+    /// `atomic: db_txn(db)`
+    DbTxn(Path),
+    /// `atomic: lock(l)`
+    Lock(Path),
+    /// `atomic: single_writer(db.schema)`
+    SingleWriter(FieldPath),
+}
+
+/// Resolved port summary consumed by `E0`, `E1`, `E2`, and `E3`.
+#[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct PortSummary {
+    /// Declaring namespace.
+    pub ns: String,
+    /// Owning component name.
+    pub comp: String,
+    /// Port name.
+    pub name: String,
+    /// Effective visibility (`narrower_vis(comp.vis, port.vis)`).
+    pub vis: Visibility,
+    /// Declared `logic_err` tags.
+    pub logic_err: BTreeSet<String>,
+    /// Declared `env_err` tags.
+    pub env_err: BTreeSet<String>,
+    /// `true` when `returns { env_err: [...] }` was explicitly written (even if empty).
+    pub has_explicit_env_err: bool,
+    /// `[reads: [...]]` targets.
+    pub reads: Vec<FieldPath>,
+    /// `[writes: [...]]` targets.
+    pub writes: Vec<FieldPath>,
+    /// `[external: [...]]` targets.
+    pub external: Vec<Path>,
+    /// `[acquires: [...]]` lock paths.
+    pub acquires: Vec<Path>,
+    /// `[releases: [...]]` lock paths.
+    pub releases: Vec<Path>,
+    /// `[atomic: ...]` mode.
+    pub atomic: PortAtomic,
+    /// `[idempotent_by: [...]]` key names.
+    pub idempotent_by: Vec<String>,
+    /// Raw `[relaxed_by: [...]]` items for relaxation resolution & flow inheritance.
+    pub relaxed_by_raw: Vec<AttrItem>,
+    /// `[pure]` flag.
+    pub is_pure: bool,
+    /// `[nondet]` flag.
+    pub is_nondet: bool,
+    /// `[compensation]` flag.
+    pub is_compensation: bool,
+    /// `true` when `ok` return type is `void` (including void shorthand without body).
+    pub is_void_ok: bool,
+    /// Parameter types in deterministic order for `per: input.<param>` validation.
+    pub param_types: BTreeMap<String, TypeExpr>,
+    /// Exact port declaration span.
+    pub span: Span,
+}
+
+/// Resolved state-machine metadata (component-owned `comp.Machine` or top-level `Machine`).
+#[derive(Debug, Clone)]
+pub struct MachineSummary {
+    /// Declaring namespace.
+    pub ns: String,
+    /// Owning component name (`None` for top-level shared machines).
+    pub owner_comp: Option<String>,
+    /// Machine name.
+    pub name: String,
+    /// Effective visibility.
+    pub effective_vis: Visibility,
+    /// Exact machine declaration span.
+    pub span: Span,
+}
+
+/// Output of `v0.2` `E0` resolution across all namespaces in a catalog.
 #[derive(Debug, Clone)]
 pub struct ResolvedCatalog {
     /// `namespace -> local_name -> SymbolEntry`
     pub symbols: BTreeMap<String, BTreeMap<String, SymbolEntry>>,
     /// `namespace -> alias -> target_namespace`
     pub ns_aliases: BTreeMap<String, BTreeMap<String, String>>,
+    /// `namespace -> "db.schema" -> SchemaSummary`
+    pub schemas: BTreeMap<String, BTreeMap<String, SchemaSummary>>,
     /// `namespace -> component -> port -> PortSummary`
     pub ports: BTreeMap<String, BTreeMap<String, BTreeMap<String, PortSummary>>>,
-    /// `namespace -> machine_name -> (owning_component, effective_vis)`
-    pub machines: BTreeMap<String, BTreeMap<String, (String, Visibility)>>,
-    /// `namespace -> lock_name -> rank`
+    /// `namespace -> ("comp.Machine" | "Machine") -> MachineSummary`
+    pub machines: BTreeMap<String, BTreeMap<String, MachineSummary>>,
+    /// `namespace -> lock_name -> rank` (defaults to `1` per `03` §4)
     pub lock_ranks: BTreeMap<String, BTreeMap<String, i64>>,
-    /// `namespace -> schema_name -> datastore_name`
-    pub schema_datastores: BTreeMap<String, BTreeMap<String, String>>,
+    /// All `E0` diagnostics in deterministic order.
     pub diagnostics: Vec<(String, Diagnostic)>,
 }
 
+/// Internal lookup result distinguishing missing symbols from inaccessible re-exports.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum ItemLookup {
+pub enum ItemLookup {
     Found(String, String),
     InaccessibleReexport,
     NotFound,
 }
 
 impl ResolvedCatalog {
-    /// Resolves a `Path` written in `from_ns` to `(target_ns, item_name)` if found.
+    /// Resolves a `Path` written in `from_ns` to `(target_ns, item_name)` if found and accessible.
     #[must_use]
     pub fn resolve_item(&self, from_ns: &str, path: &Path) -> Option<(String, String)> {
         match self.lookup_item(from_ns, path) {
@@ -102,19 +215,70 @@ impl ResolvedCatalog {
         }
     }
 
-    /// Returns the declared visibility of an item (symbol or component-owned machine).
+    /// Returns the declared visibility of a top-level item.
     #[must_use]
     pub fn item_visibility(&self, def_ns: &str, def_name: &str) -> Option<&Visibility> {
         self.symbols
             .get(def_ns)
             .and_then(|t| t.get(def_name))
             .map(|s| &s.vis)
-            .or_else(|| {
-                self.machines
-                    .get(def_ns)
-                    .and_then(|m| m.get(def_name))
-                    .map(|(_, vis)| vis)
-            })
+    }
+
+    /// Resolves a `Path` written in `from_ns` under Go-style qualification rules (`03` §3.2).
+    #[must_use]
+    pub fn lookup_item(&self, from_ns: &str, path: &Path) -> ItemLookup {
+        if path.segments.is_empty() {
+            return ItemLookup::NotFound;
+        }
+        if path.segments.len() == 1 {
+            let name = &path.segments[0];
+            if let Some(sym) = self.symbols.get(from_ns).and_then(|t| t.get(name))
+                && sym.kind != SymbolKind::NamespaceAlias
+            {
+                return ItemLookup::Found(sym.def_ns.clone(), sym.def_name.clone());
+            }
+            return ItemLookup::NotFound;
+        }
+
+        let mut visited = BTreeSet::new();
+        let mut hops = Vec::new();
+
+        // 1. Longest matching catalog namespace prefix first.
+        for split in (1..path.segments.len()).rev() {
+            let cand_ns = path.segments[..split].join("::");
+            if self.symbols.contains_key(&cand_ns) {
+                let item = path.segments[split..].join("::");
+                visited.clear();
+                hops.clear();
+                if let Some(res) =
+                    self.lookup_in_ns(from_ns, &cand_ns, &item, &mut hops, &mut visited)
+                {
+                    return res;
+                }
+            }
+        }
+
+        // 2. Local `::`-qualified macro-synthesized symbols (e.g. `Webhook::Payload`).
+        let joined = path.segments.join("::");
+        visited.clear();
+        hops.clear();
+        if let Some(res) = self.lookup_in_ns(from_ns, from_ns, &joined, &mut hops, &mut visited) {
+            return res;
+        }
+
+        // 3. Imported namespace aliases (e.g. `Webhooks::PspSettlementWebhook::Payload`).
+        let head = &path.segments[0];
+        let rest = &path.segments[1..];
+        if let Some(target_ns) = self.ns_aliases.get(from_ns).and_then(|m| m.get(head)) {
+            let item = rest.join("::");
+            visited.clear();
+            hops.clear();
+            if let Some(res) = self.lookup_in_ns(from_ns, target_ns, &item, &mut hops, &mut visited)
+            {
+                return res;
+            }
+        }
+        ItemLookup::NotFound
     }
 
     #[allow(clippy::too_many_lines)]
@@ -133,7 +297,7 @@ impl ResolvedCatalog {
             if hops.is_empty() && cur_ns == from_ns {
                 return true;
             }
-            vis != &Visibility::Internal
+            !matches!(vis, Visibility::Internal)
                 && is_visible(vis, cur_ns, from_ns)
                 && hops
                     .iter()
@@ -143,6 +307,7 @@ impl ResolvedCatalog {
             hops.iter()
                 .all(|h| h == cur_ns || is_visible(vis, cur_ns, h))
         };
+
         if let Some(sym) = self.symbols.get(target_ns).and_then(|t| t.get(item))
             && sym.kind != SymbolKind::NamespaceAlias
         {
@@ -154,25 +319,13 @@ impl ResolvedCatalog {
                         .item_visibility(&sym.def_ns, &sym.def_name)
                         .is_some_and(|dv| local_visible_to_hops(dv, &sym.def_ns, hops))
             };
-            if ok {
-                return Some(ItemLookup::Found(sym.def_ns.clone(), sym.def_name.clone()));
-            }
-            return Some(ItemLookup::InaccessibleReexport);
+            return Some(if ok {
+                ItemLookup::Found(sym.def_ns.clone(), sym.def_name.clone())
+            } else {
+                ItemLookup::InaccessibleReexport
+            });
         }
-        if self
-            .machines
-            .get(target_ns)
-            .is_some_and(|m| m.contains_key(item))
-        {
-            if !hops.is_empty()
-                && !self
-                    .item_visibility(target_ns, item)
-                    .is_some_and(|dv| local_visible_to_hops(dv, target_ns, hops))
-            {
-                return Some(ItemLookup::InaccessibleReexport);
-            }
-            return Some(ItemLookup::Found(target_ns.to_owned(), item.to_owned()));
-        }
+
         if let Some((head, tail)) = item.split_once("::")
             && let Some(sym) = self.symbols.get(target_ns).and_then(|t| t.get(head))
         {
@@ -207,141 +360,74 @@ impl ResolvedCatalog {
                         && is_visible(&child_sym.vis, &sym.def_ns, target_ns)
                         && local_visible_to_hops(&child_sym.vis, &sym.def_ns, hops)
                 };
-                if ok {
-                    return Some(ItemLookup::Found(
-                        child_sym.def_ns.clone(),
-                        child_sym.def_name.clone(),
-                    ));
-                }
-                return Some(ItemLookup::InaccessibleReexport);
-            }
-            if self
-                .machines
-                .get(&sym.def_ns)
-                .is_some_and(|m| m.contains_key(&child_name))
-            {
-                let child_vis_ok =
-                    self.item_visibility(&sym.def_ns, &child_name)
-                        .is_some_and(|dv| {
-                            (sym.def_ns == target_ns || is_visible(dv, &sym.def_ns, target_ns))
-                                && local_visible_to_hops(dv, &sym.def_ns, hops)
-                        });
-                let ok = if sym.def_ns == target_ns {
-                    child_vis_ok
+                return Some(if ok {
+                    ItemLookup::Found(child_sym.def_ns.clone(), child_sym.def_name.clone())
                 } else {
-                    hop_binding_visible(&sym.vis, target_ns, hops) && child_vis_ok
-                };
-                if ok {
-                    return Some(ItemLookup::Found(sym.def_ns.clone(), child_name));
-                }
-                return Some(ItemLookup::InaccessibleReexport);
+                    ItemLookup::InaccessibleReexport
+                });
             }
         }
         None
     }
 
-    #[allow(clippy::too_many_lines)]
-    fn lookup_item(&self, from_ns: &str, path: &Path) -> ItemLookup {
-        if path.segments.is_empty() {
-            return ItemLookup::NotFound;
+    /// Resolves a nested schema reference `db.schema` or `Alias::db.schema` written in `from_ns`.
+    #[must_use]
+    pub fn resolve_schema(&self, from_ns: &str, fp: &FieldPath) -> Option<&SchemaSummary> {
+        if fp.fields.len() != 1 {
+            return None;
         }
-        if path.segments.len() == 1 {
-            let name = &path.segments[0];
-            if let Some(sym) = self.symbols.get(from_ns).and_then(|t| t.get(name))
-                && sym.kind != SymbolKind::NamespaceAlias
-            {
-                return ItemLookup::Found(sym.def_ns.clone(), sym.def_name.clone());
-            }
-            if self
-                .machines
-                .get(from_ns)
-                .is_some_and(|m| m.contains_key(name))
-            {
-                return ItemLookup::Found(from_ns.to_owned(), name.clone());
-            }
-            return ItemLookup::NotFound;
-        }
-
-        let mut visited = BTreeSet::new();
-        let mut hops = Vec::new();
-
-        // 1. Try longest matching catalog namespace prefix FIRST (so an alias like
-        //    `import Other::App` cannot shadow full catalog FQNs such as `App::Parent::A_pub`
-        //    or `App::Pipeline::Events::RawTelemetry::NoSilentDrop`). Only stop when `cand_ns`
-        //    actually binds `item`, continuing past parent/root `mod.faro` namespaces.
-        for split in (1..path.segments.len()).rev() {
-            let cand_ns = path.segments[..split].join("::");
-            if self.symbols.contains_key(&cand_ns) {
-                let item = path.segments[split..].join("::");
-                visited.clear();
-                hops.clear();
-                if let Some(res) =
-                    self.lookup_in_ns(from_ns, &cand_ns, &item, &mut hops, &mut visited)
-                {
-                    return res;
-                }
-            }
-        }
-
-        // 2. Check local `::`-qualified macro-synthesized symbols (and group-imported macro
-        //    children) in `from_ns` (e.g. `RawTelemetry::Payload`, `RawTelemetry::NoSilentDrop`).
-        let joined = path.segments.join("::");
-        visited.clear();
-        hops.clear();
-        if let Some(res) = self.lookup_in_ns(from_ns, from_ns, &joined, &mut hops, &mut visited) {
-            return res;
-        }
-
-        // 3. Fall back to imported namespace aliases in `from_ns` (e.g. `Auth::oauth_service`,
-        //    `Facade::Topic::Payload`, or component-owned machines like `Tokens::TokenFamilyLifecycle`).
-        let head = &path.segments[0];
-        let rest = &path.segments[1..];
-        if let Some(target_ns) = self.ns_aliases.get(from_ns).and_then(|m| m.get(head)) {
-            let item = rest.join("::");
-            visited.clear();
-            hops.clear();
-            if let Some(res) = self.lookup_in_ns(from_ns, target_ns, &item, &mut hops, &mut visited)
-            {
-                return res;
-            }
-        }
-        ItemLookup::NotFound
+        let (target_ns, ds_name) = self.resolve_item(from_ns, &fp.path)?;
+        let key = format!("{ds_name}.{}", fp.fields[0]);
+        self.schemas.get(&target_ns).and_then(|m| m.get(&key))
     }
 
     /// Resolves a port reference `comp.port` or `Alias::comp.port` written in `from_ns`.
     #[must_use]
-    pub fn resolve_port(&self, from_ns: &str, reference: &Ref) -> Option<&PortSummary> {
-        if reference.field_path.fields.len() != 1 {
+    pub fn resolve_port(&self, from_ns: &str, fp: &FieldPath) -> Option<&PortSummary> {
+        if fp.fields.len() != 1 {
             return None;
         }
-        let port_name = &reference.field_path.fields[0];
-        let comp_path = &reference.field_path.path;
-        let (target_ns, comp_name) = self.resolve_item(from_ns, comp_path)?;
+        let (target_ns, comp_name) = self.resolve_item(from_ns, &fp.path)?;
         self.ports
             .get(&target_ns)
             .and_then(|cs| cs.get(&comp_name))
-            .and_then(|ps| ps.get(port_name))
+            .and_then(|ps| ps.get(&fp.fields[0]))
+    }
+
+    /// Resolves either a top-level shared `Machine` (`fp.fields.is_empty()`) or a component-owned
+    /// `comp.Machine` (`fp.fields.len() == 1`) written in `from_ns`.
+    #[must_use]
+    pub fn resolve_machine(&self, from_ns: &str, fp: &FieldPath) -> Option<&MachineSummary> {
+        if fp.fields.is_empty() {
+            let (target_ns, name) = self.resolve_item(from_ns, &fp.path)?;
+            self.machines.get(&target_ns).and_then(|m| m.get(&name))
+        } else if fp.fields.len() == 1 {
+            let (target_ns, comp_name) = self.resolve_item(from_ns, &fp.path)?;
+            let key = format!("{comp_name}.{}", fp.fields[0]);
+            self.machines.get(&target_ns).and_then(|m| m.get(&key))
+        } else {
+            None
+        }
     }
 }
 
-/// Runs all `E0` checks over an expanded [`Catalog`].
+/// Runs all `v0.2` `E0` checks deterministically over an expanded [`Catalog`].
 #[must_use]
 pub fn resolve_catalog(catalog: &Catalog) -> ResolvedCatalog {
     let mut resolved = ResolvedCatalog {
         symbols: BTreeMap::new(),
         ns_aliases: BTreeMap::new(),
+        schemas: BTreeMap::new(),
         ports: BTreeMap::new(),
         machines: BTreeMap::new(),
         lock_ranks: BTreeMap::new(),
-        schema_datastores: BTreeMap::new(),
         diagnostics: Vec::new(),
     };
 
-    // Pass 1: collect all local declarations, ports, locks, and schema datastores.
+    // Pass 1: collect all local declarations, nested schemas, ports, machines, and locks.
     collect_declarations(catalog, &mut resolved);
 
-    // Pass 2: bounded silent fixpoint for multi-hop `pub import` facades in arbitrary
-    // alphabetical namespace order, followed by one final diagnostic pass.
+    // Pass 2: bounded fixpoint for multi-hop `pub import` facades, then diagnostic pass + `use`.
     let max_iters = catalog.files.len().max(1);
     for _ in 0..max_iters {
         let before_syms: usize = resolved.symbols.values().map(BTreeMap::len).sum();
@@ -354,14 +440,13 @@ pub fn resolve_catalog(catalog: &Catalog) -> ResolvedCatalog {
         }
     }
     resolve_imports(catalog, &mut resolved, true);
-    resolve_schema_datastores(catalog, &mut resolved);
+    resolve_use_namespaces(catalog, &mut resolved);
 
-    // Pass 3: check public contract surfaces, port hygiene, flow routing, cross-namespace
-    // encapsulation, lock-across-IO, and assumptions.
+    // Pass 3: port/schema/signature hygiene, flow validation, cross-ns visibility, relaxations.
     check_ports_and_signatures(catalog, &mut resolved);
     check_flows(catalog, &mut resolved);
     check_cross_ns_visibility(catalog, &mut resolved);
-    check_wired_assumptions(catalog, &mut resolved);
+    check_wired_relaxations(catalog, &mut resolved);
 
     resolved
 }

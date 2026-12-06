@@ -1,20 +1,20 @@
-//! Quiescence checks, successor generation, and event-source/auto-env transitions for `E3`.
+//! Quiescence checks, successor generation, source dispatch, and autonomous timer transitions for `v0.2` `E3`.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::check::e3::model::{
-    CompiledInvTrigger, CompiledTransitionKind, CounterDef, FlowModel, SourceDef,
-};
+use crate::check::e3::model::{CompiledTransitionKind, FlowModel, SourceDef};
 use crate::check::e3::{Counterexample, TraceStep};
 
 use super::actor::step_actor;
-use super::invariants::{
-    build_trace_snapshot, check_quiescence, eval_pred, find_normal_transition, port_lock_fqns,
-    summarize_state,
-};
+use super::eval_pred::{eval_pred, find_normal_transition};
+use super::invariants::check_quiescence;
 use super::scenarios::reconstruct_trace_with_snapshots;
+use super::sources_redeliver::{
+    append_source_redelivery, build_source_counter_overflow_cex, check_source_dispatch_requires,
+};
+use super::trace_snapshot::{build_trace_snapshot, summarize_state};
 use super::{
-    ActorPc, ActorState, ParentLink, SourceState, State, StepProvenance, SuccEdge,
+    ActorPc, ActorState, BlockedBy, ParentLink, SourceState, State, StepProvenance, SuccEdge,
     ViolationCollector, fqn_owner_ns, new_actor,
 };
 
@@ -82,8 +82,6 @@ pub(super) fn dispatch_port_ok_when_holds(
 }
 
 pub(super) fn dispatch_guard_allows(model: &FlowModel, state: &State, src: &SourceDef) -> bool {
-    // Evaluate `dispatch_port.ok_when` and `t_dispatch`'s `when` guard in `src.ready_state`
-    // because `redeliver_timeout` models a re-dispatch while slot 0 currently sits in `active_state`.
     let ready_view = if state.machine_states[src.slot_machine_idx][0] == src.ready_state {
         None
     } else {
@@ -163,7 +161,6 @@ pub(super) fn can_source_dispatch_mandatory(
     if active_actors >= model.max_actors {
         return false;
     }
-    // Can dispatch a ready slot?
     let can_spawn_ready = source_ready_budget_ok(model, src, ss)
         && (ss.slot_inflight & 1) == 0
         && state.machine_states[src.slot_machine_idx][0] == src.ready_state
@@ -171,6 +168,7 @@ pub(super) fn can_source_dispatch_mandatory(
         && find_normal_transition(
             model,
             state,
+            None,
             src.slot_machine_idx,
             0,
             src.dispatch_port_idx,
@@ -181,7 +179,6 @@ pub(super) fn can_source_dispatch_mandatory(
         return true;
     }
 
-    // Can a recurring source redeliver an unacked active slot after consumer exited without discharging?
     if src.recurring
         && (ss.slot_inflight & 1) == 0
         && (ss.slot_pending & 1) != 0
@@ -275,7 +272,6 @@ pub(super) fn generate_successors(
 ) -> Vec<SuccEdge> {
     let mut out = Vec::new();
 
-    // 1. Source dispatch / duplicate / recurring broker redelivery.
     if let (Some(src), Some(ss)) = (&model.source, &state.source) {
         append_source_transitions(
             model,
@@ -295,10 +291,8 @@ pub(super) fn generate_successors(
         }
     }
 
-    // 2. Autonomous `auto_env` machine transitions (e.g. TTL expiry when not inhibited).
-    append_auto_env_transitions(model, state, touched_machines, exercised_sites, &mut out);
+    append_timer_transitions(model, state, touched_machines, exercised_sites, &mut out);
 
-    // 3. Advance each active actor in canonical order.
     let mut active_count = 0usize;
     let mut blocked_count = 0usize;
     let mut waiting_on: BTreeMap<usize, String> = BTreeMap::new();
@@ -327,16 +321,23 @@ pub(super) fn generate_successors(
         if collector.should_stop(states_explored) {
             return out;
         }
-        if let Some(l_idx) = blocked_lock {
+        if let Some(blocked) = blocked_lock {
             blocked_count += 1;
-            if let Some(lock_def) = model.locks.get(l_idx) {
-                waiting_on.insert(actor_idx, lock_def.fqn.clone());
+            match blocked {
+                BlockedBy::ExplicitLock(l_idx) => {
+                    if let Some(lock_def) = model.locks.get(l_idx) {
+                        waiting_on.insert(actor_idx, lock_def.fqn.clone());
+                    }
+                }
+                BlockedBy::RowLock(s_idx) => {
+                    if let Some(schema_ref) = model.schemas.get(s_idx) {
+                        waiting_on.insert(actor_idx, format!("row_lock:{}", schema_ref.fqn));
+                    }
+                }
             }
         }
     }
 
-    // 4. Mutual lock deadlock: ≥2 active actors, no source/auto_env progress, and every active
-    //    actor is blocked acquiring a lock held by another active actor.
     if target_inv_fqn.is_none()
         && out.is_empty()
         && active_count >= 2
@@ -370,7 +371,7 @@ pub(super) fn generate_successors(
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-pub(super) fn append_source_transitions(
+fn append_source_transitions(
     model: &FlowModel,
     state: &State,
     src: &SourceDef,
@@ -393,7 +394,6 @@ pub(super) fn append_source_transitions(
     }
     let target_flow = u8::try_from(src.target_flow_idx).unwrap_or(0);
 
-    // Normal dispatch from `src.ready_state` -> `src.active_state`.
     if source_ready_budget_ok(model, src, ss)
         && (ss.slot_inflight & 1) == 0
         && state.machine_states[src.slot_machine_idx][0] == src.ready_state
@@ -401,13 +401,14 @@ pub(super) fn append_source_transitions(
         && let Some((to_st, deltas)) = find_normal_transition(
             model,
             state,
+            None,
             src.slot_machine_idx,
             0,
             src.dispatch_port_idx,
             None,
         )
     {
-        check_source_dispatch_on_invoke(
+        check_source_dispatch_requires(
             model,
             state,
             src,
@@ -462,12 +463,13 @@ pub(super) fn append_source_transitions(
             {
                 next.partition_obligations |= 1u64 << obl_idx;
             }
-            // Keep actor list bounded by replacing a finished actor slot if possible.
-            let actor_id = spawn_actor_into(&mut next.actors, target_flow, Some(0));
+            let actor_id = spawn_actor_into(model, &mut next.actors, target_flow, Some(0));
             if let Some(nss) = &mut next.source {
                 nss.events_spawned = nss.events_spawned.saturating_add(1);
                 nss.redeliveries_used = 0;
-                nss.slot_inflight |= 1;
+                if !model.flows[usize::from(target_flow)].steps.is_empty() {
+                    nss.slot_inflight |= 1;
+                }
                 nss.slot_pending |= 1;
                 nss.last_wave_callee_env = false;
                 nss.wave_had_crash = false;
@@ -505,307 +507,23 @@ pub(super) fn append_source_transitions(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn check_source_dispatch_on_invoke(
-    model: &FlowModel,
-    state: &State,
-    src: &SourceDef,
-    step_name: &str,
-    node_idx: usize,
-    trace_nodes: &[Option<ParentLink>],
-    max_trace: usize,
-    target_inv_fqn: Option<&str>,
-    states_explored: usize,
-    collector: &mut ViolationCollector,
-) {
-    let port = &model.ports[src.dispatch_port_idx];
-    for inv in &model.invariants {
-        if inv.trigger != CompiledInvTrigger::OnInvoke(src.dispatch_port_idx) {
-            continue;
-        }
-        if let Some(want) = target_inv_fqn
-            && inv.fqn != want
-        {
-            continue;
-        }
-        let key = format!("inv:{}", inv.fqn);
-        if collector.has_key(&key) {
-            continue;
-        }
-        if !eval_pred(&inv.pred, model, state, None) {
-            let (mut steps, dropped) =
-                reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
-            steps.push(TraceStep {
-                actor: 0,
-                owner_ns: fqn_owner_ns(&src.fqn),
-                flow: src.name.clone(),
-                step: step_name.to_owned(),
-                action: format!("invoke {}.{} violated `{}`", port.comp, port.name, inv.name),
-                state_summary: summarize_state(model, state),
-                snapshot: Some(build_trace_snapshot(
-                    model,
-                    state,
-                    port_lock_fqns(model, port),
-                    BTreeMap::new(),
-                )),
-            });
-            collector.record_bfs(
-                key,
-                Some(&inv.fqn),
-                Counterexample {
-                    code: "E_INVARIANT_VIOLATED",
-                    message: format!(
-                        "invariant `{}` violated on invoke `{}.{}`",
-                        inv.fqn, port.comp, port.name
-                    ),
-                    steps,
-                    truncated: dropped > 0,
-                    dropped_prefix_steps: dropped,
-                },
-                states_explored,
-            );
-            if collector.should_stop(states_explored) {
-                return;
-            }
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-pub(super) fn append_source_redelivery(
-    model: &FlowModel,
-    state: &State,
-    src: &SourceDef,
-    ss: &SourceState,
-    target_flow: u8,
-    node_idx: usize,
-    trace_nodes: &[Option<ParentLink>],
-    max_trace: usize,
-    target_inv_fqn: Option<&str>,
-    states_explored: usize,
-    collector: &mut ViolationCollector,
-    out: &mut Vec<SuccEdge>,
-) {
-    let m = &model.machines[src.slot_machine_idx];
-    // Recurring visibility-timeout redelivery of an unacked active slot when no actor is active on it.
-    if src.recurring
-        && (ss.slot_inflight & 1) == 0
-        && (ss.slot_pending & 1) != 0
-        && state.machine_states[src.slot_machine_idx][0] == src.active_state
-    {
-        let max_redeliveries = source_max_redeliveries(model, src);
-        let last_was_transient_env = ss.last_wave_callee_env && !ss.wave_had_crash;
-        let guard_allows = dispatch_guard_allows(model, state, src);
-        let can_bump = guard_allows && ss.redeliveries_used < max_redeliveries;
-        let can_env_redeliver = last_was_transient_env
-            && (guard_allows || dispatch_guard_allows_for_transient_env(model, state, src));
-        let allow_redeliver = can_bump || can_env_redeliver;
-        let (bump_counter, attempts, next_redeliveries_used) = src.attempt_counter_idx.map_or_else(
-            || {
-                let next_used = if can_bump {
-                    ss.redeliveries_used.saturating_add(1)
-                } else {
-                    ss.redeliveries_used
-                };
-                (false, 0, next_used)
-            },
-            |c_idx| {
-                let att = state.machine_counters[src.slot_machine_idx][0]
-                    .get(c_idx)
-                    .copied()
-                    .unwrap_or(0);
-                let in_bounds = m.counters.get(c_idx).is_some_and(|c| {
-                    let next_i16 = i16::from(att) + 1;
-                    next_i16 >= i16::from(c.lo) && next_i16 <= i16::from(c.hi)
-                });
-                let next_used = if can_bump {
-                    if in_bounds {
-                        ss.redeliveries_used.saturating_add(1)
-                    } else {
-                        max_redeliveries
-                    }
-                } else {
-                    ss.redeliveries_used
-                };
-                (can_bump, att, next_used)
-            },
-        );
-        if allow_redeliver {
-            let eval_state =
-                source_redelivery_eval_state(model, state, src, !guard_allows && can_env_redeliver);
-            check_source_dispatch_on_invoke(
-                model,
-                &eval_state,
-                src,
-                "redeliver_timeout",
-                node_idx,
-                trace_nodes,
-                max_trace,
-                target_inv_fqn,
-                states_explored,
-                collector,
-            );
-            if collector.should_stop(states_explored) {
-                return;
-            }
-            let mut next = state.clone();
-            let mut overflowed = false;
-            if bump_counter
-                && let Some(c_idx) = src.attempt_counter_idx
-                && let Some(cdef) = m.counters.get(c_idx)
-            {
-                let updated_i16 = i16::from(attempts) + 1;
-                let out_of_bounds =
-                    updated_i16 < i16::from(cdef.lo) || updated_i16 > i16::from(cdef.hi);
-                if let Some(slot_counter) =
-                    next.machine_counters[src.slot_machine_idx][0].get_mut(c_idx)
-                {
-                    *slot_counter = i8::try_from(updated_i16).unwrap_or(if updated_i16 < 0 {
-                        i8::MIN
-                    } else {
-                        i8::MAX
-                    });
-                }
-                if target_inv_fqn.is_none() && out_of_bounds {
-                    let key = format!("counter:{}.{}:redelivery", m.fqn, cdef.name);
-                    if !collector.has_key(&key) {
-                        let cex = build_source_counter_overflow_cex(
-                            model,
-                            &next,
-                            src,
-                            (m.name.as_str(), cdef, updated_i16),
-                            ("redeliver_timeout", "redelivery"),
-                            (node_idx, trace_nodes, max_trace),
-                        );
-                        collector.record_bfs(key, None, cex, states_explored);
-                    }
-                    overflowed = true;
-                }
-            }
-            if collector.should_stop(states_explored) {
-                return;
-            }
-            if !overflowed {
-                let actor_id = spawn_actor_into(&mut next.actors, target_flow, Some(0));
-                if let Some(nss) = &mut next.source {
-                    nss.redeliveries_used = next_redeliveries_used;
-                    nss.slot_inflight |= 1;
-                    nss.last_wave_callee_env = false;
-                    nss.wave_had_crash = false;
-                }
-                let summary = summarize_state(model, &next);
-                out.push(SuccEdge::normal(
-                    next,
-                    TraceStep {
-                        actor: actor_id,
-                        owner_ns: fqn_owner_ns(&src.fqn),
-                        flow: src.name.clone(),
-                        step: "redeliver_timeout".to_owned(),
-                        action: format!("source `{}` redelivered unacked slot 0", src.name),
-                        state_summary: summary,
-                        snapshot: None,
-                    },
-                    StepProvenance::Source,
-                ));
-            }
-        }
-    }
-
-    append_source_duplicate(model, state, src, ss, target_flow, out);
-}
-
-pub(super) fn build_source_counter_overflow_cex(
-    model: &FlowModel,
-    next: &State,
-    src: &SourceDef,
-    counter: (&str, &CounterDef, i16),
-    phase: (&str, &str),
-    trace: (usize, &[Option<ParentLink>], usize),
-) -> Counterexample {
-    let (machine_name, cdef, updated_i16) = counter;
-    let (step_name, phase_label) = phase;
-    let (node_idx, trace_nodes, max_trace) = trace;
-    let (mut steps, dropped) =
-        reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
-    steps.push(TraceStep {
-        actor: 0,
-        owner_ns: fqn_owner_ns(&src.fqn),
-        flow: src.name.clone(),
-        step: step_name.to_owned(),
-        action: format!(
-            "counter `{machine_name}.{}` overflowed to {updated_i16} (bounds {}..{}) on source {phase_label}",
-            cdef.name, cdef.lo, cdef.hi
-        ),
-        state_summary: summarize_state(model, next),
-        snapshot: Some(build_trace_snapshot(model, next, Vec::new(), BTreeMap::new())),
-    });
-    Counterexample {
-        code: "E_COUNTER_OVERFLOW",
-        message: format!(
-            "ghost counter `{machine_name}.{}` overflowed to {updated_i16} outside declared range {}..{} during source `{}` {phase_label}",
-            cdef.name, cdef.lo, cdef.hi, src.name
-        ),
-        steps,
-        truncated: dropped > 0,
-        dropped_prefix_steps: dropped,
-    }
-}
-
-pub(super) fn append_source_duplicate(
-    model: &FlowModel,
-    state: &State,
-    src: &SourceDef,
-    ss: &SourceState,
-    target_flow: u8,
-    out: &mut Vec<SuccEdge>,
-) {
-    // At-least-once duplicate delivery while slot is active.
-    if ss.duplicates_used < src.max_duplicates
-        && state.machine_states[src.slot_machine_idx][0] == src.active_state
-    {
-        let mut next = state.clone();
-        let actor_id = spawn_actor_into(&mut next.actors, target_flow, Some(0));
-        if let Some(nss) = &mut next.source {
-            if (ss.slot_inflight & 1) == 0 {
-                nss.last_wave_callee_env = false;
-                nss.wave_had_crash = false;
-            }
-            nss.duplicates_used = nss.duplicates_used.saturating_add(1);
-            nss.slot_inflight |= 1;
-        }
-        let summary = summarize_state(model, &next);
-        out.push(SuccEdge::adversarial(
-            next,
-            TraceStep {
-                actor: actor_id,
-                owner_ns: fqn_owner_ns(&src.fqn),
-                flow: src.name.clone(),
-                step: "duplicate_deliver".to_owned(),
-                action: format!("source `{}` delivered duplicate of slot 0", src.name),
-                state_summary: summary,
-                snapshot: None,
-            },
-            StepProvenance::Source,
-        ));
-    }
-}
-
 pub(super) fn spawn_actor_into(
+    model: &FlowModel,
     actors: &mut Vec<ActorState>,
     flow_idx: u8,
     slot_idx: Option<u8>,
 ) -> usize {
     if let Some(pos) = actors.iter().position(|a| matches!(a.pc, ActorPc::Done(_))) {
-        actors[pos] = new_actor(flow_idx, slot_idx);
+        actors[pos] = new_actor(model, flow_idx, slot_idx);
         pos
     } else {
         let id = actors.len();
-        actors.push(new_actor(flow_idx, slot_idx));
+        actors.push(new_actor(model, flow_idx, slot_idx));
         id
     }
 }
 
-pub(super) fn append_auto_env_transitions(
+fn append_timer_transitions(
     model: &FlowModel,
     state: &State,
     touched_machines: &[bool],
@@ -814,17 +532,17 @@ pub(super) fn append_auto_env_transitions(
 ) {
     for (m_idx, m) in model.machines.iter().enumerate() {
         for tr in &m.transitions {
-            let CompiledTransitionKind::AutoEnv {
+            let CompiledTransitionKind::Timer {
                 to,
                 name,
-                inhibited_under,
+                unless_relaxed_by,
             } = &tr.kind
             else {
                 continue;
             };
-            let active_inhibs = inhibited_under
+            let active_inhibs = unless_relaxed_by
                 .iter()
-                .filter(|a| model.active_assumes.contains(*a))
+                .filter(|r| model.active_relaxations.contains(*r))
                 .count();
             if active_inhibs > 0 {
                 if active_inhibs == 1
@@ -852,7 +570,7 @@ pub(super) fn append_auto_env_transitions(
                             flow: "env".to_owned(),
                             step: name.clone(),
                             action: format!(
-                                "auto_env `{name}`: {} {} -> {}",
+                                "timer `{name}`: {} {} -> {}",
                                 m.name,
                                 m.states[usize::from(cur)],
                                 m.states[usize::from(*to)]
@@ -860,7 +578,7 @@ pub(super) fn append_auto_env_transitions(
                             state_summary: summary,
                             snapshot: None,
                         },
-                        StepProvenance::AutoEnv { machine_idx: m_idx },
+                        StepProvenance::Timer { machine_idx: m_idx },
                     ));
                 }
             }

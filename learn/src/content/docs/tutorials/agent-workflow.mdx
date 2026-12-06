@@ -1,17 +1,17 @@
 ---
 title: Use Faro with Coding Agents
-description: Learn the 4-step human-and-agent loop using slice, what-if, propose/approve, and compact blueprint packets via CLI or MCP.
+description: Learn the 4-step human-and-agent loop using slice, what-if, propose/approve, and compact blueprint packets via CLI or the 6-tool MCP server.
 ---
 
 import { Steps } from '@astrojs/starlight/components';
 
-Faro was designed from day one for **coding agents** (via `faro mcp` or CLI) collaborating with **human reviewers**. Instead of letting an agent grep 20 source files and guess lock spans or retry limits, Faro gives it a fast, stateless feasibility loop.
+Faro was designed from day one for **coding agents** (via `faro mcp` or CLI) collaborating with **human reviewers**. Instead of letting an agent grep 20 source files and guess lock spans, transaction scopes, or retry limits, Faro gives it a fast, stateless feasibility loop.
 
 ## The 4-Step Agent Loop
 
 <Steps>
 
-1. **Orient with `faro slice` (2–3 ms, token-budgeted)**
+1. **Orient with `faro slice` (1–3 ms, token-budgeted)**
 
    Ask for just the relevant namespace or component — or use `@boundary` to see only the public exported surface without internal implementation details:
 
@@ -30,19 +30,19 @@ Faro was designed from day one for **coding agents** (via `faro mcp` or CLI) col
 
 2. **Test design ideas cheaply with stateless `faro what-if`**
 
-   Before modifying a single source file, test whether a design change is safe using op-lines. For example, what happens if someone holds the `order_row` DB lock across the external PSP refund call in `refund_flow`?
+   Before modifying a single source file, test whether a design change is safe using `v0.2` op-lines. For example, what happens if someone wraps the external PSP refund call inside a scoped `lock(order_row)` block in `refund_flow`?
 
    ```bash
    ./target/debug/faro what-if examples/acme-platform \
      --default-ns App::Commerce::Checkout \
-     --op "set refund_flow.hold_locks += order_row from r2_begin_refund to r5_complete_refund"
+     --op "add lock_scope refund_flow.lk_bad(order_row) { r2_begin_refund, r3_refund_payment, r4_release_stock, r5_complete_refund }"
    ```
 
    Faro tests the mutation purely in memory (zero disk edits!) and immediately flags `E_LOCK_HELD_ACROSS_EXTERNAL_IO` — preventing a production connection-pool exhaustion outage in milliseconds.
 
 3. **Propose spec changes with compare-and-swap (`faro propose` + `proposal`)**
 
-   When a spec edit *is* needed, the agent files a governed proposal tied to the catalog's `base_digest`:
+   When a spec edit *is* needed, the agent files a governed proposal tied to the catalog's `base_digest` (using `v0.2` containment dot-paths like `commerce_db.orders.audit_note`):
 
    ```bash
    # Agent files proposal (writes under .faro/proposals/, never touches approved .faro files)
@@ -50,7 +50,7 @@ Faro was designed from day one for **coding agents** (via `faro mcp` or CLI) col
      --base <7-char-digest> \
      --default-ns App::Commerce::Checkout \
      --title "Add audit note column" \
-     --op "add column orders.audit_note Text(1..128, bytes)"
+     --op "add column commerce_db.orders.audit_note: Text(1..128, bytes)"
 
    # Human reviews, renders diff HTML, and approves (or rejects)
    ./target/debug/faro proposal list /path/to/catalog
@@ -73,19 +73,21 @@ Faro was designed from day one for **coding agents** (via `faro mcp` or CLI) col
      --max-tokens 2500
    ```
 
-   In our Rust + C# A/B evaluation (`Experiment 2D`), giving coding agents this compact blueprint (~600–1,600 tokens) reduced escaped production bugs from **24/120 to 0/120 (`-100%`)** at only **`1.40×`** total trajectory tokens.
+   In our Rust + C# A/B evaluation (`Experiment 2D`), giving coding agents this compact blueprint reduced escaped production bugs from **24/120 to 0/120 (`-100%`)** at only **`1.40×`** total trajectory tokens.
 
 </Steps>
 
 ## Running via MCP (`faro mcp`)
 
-Every step above is available directly to MCP-capable IDEs and agents via `faro mcp <catalog_dir>` (stdio JSON-RPC 2.0):
+Every step above — plus self-contained onboarding and multi-repo discovery — is available directly to MCP-capable IDEs and agents via `faro mcp` (stdio JSON-RPC 2.0):
 
 | MCP Tool | Purpose |
 | :--- | :--- |
+| `faro_guide` | Version-locked, token-budgeted `.faro 0.2` syntax, op-line, and reverse-engineering guide |
+| `faro_catalogs` | Discover open workspace roots and `faro.toml` catalogs across multiple repositories |
 | `faro_slice` | Token-budgeted architectural slice (`line` or `json`, supports `@boundary`) |
-| `faro_what_if` | Stateless speculative op-line verification and variant comparison |
+| `faro_what_if` | Stateless speculative op-line verification, variant comparison, and empty-ops audit mode |
 | `faro_propose` | File a governed pending proposal with CAS `base_digest` verification |
-| `faro_packet` | Export `blueprint`, `work_package`, `scenarios`, `ddl`, or `line` implementation checklists |
+| `faro_packet` | Export `blueprint`, `work_package`, `scenarios`, `ddl`, or `checklist` implementation packets |
 
 See [MCP Server Setup](/faro/fundamentals/mcp-integration/) and [MCP Tool Schema Reference](/faro/reference/mcp-tools/) for full configuration details.

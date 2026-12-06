@@ -6,16 +6,18 @@
     { "include": "#comments" },
     { "include": "#strings" },
     { "include": "#tags" },
-    { "include": "#annotations" },
     { "include": "#macros" },
     { "include": "#keywords" },
     { "include": "#types" },
+    { "include": "#functions" },
     { "include": "#numbers" },
     { "include": "#operators" }
   ],
   "repository": {
     "comments": {
       "patterns": [
+        { "name": "comment.line.double-slash.faro", "match": "////.*$" },
+        { "name": "comment.line.documentation.faro", "match": "///.*$" },
         { "name": "comment.line.double-slash.faro", "match": "//.*$" },
         { "include": "#block-comment" }
       ]
@@ -33,10 +35,7 @@
         {
           "name": "string.quoted.triple.faro",
           "begin": "\"\"\"",
-          "end": "\"\"\"",
-          "patterns": [
-            { "name": "constant.character.escape.faro", "match": "\\\\." }
-          ]
+          "end": "\"\"\""
         },
         {
           "name": "string.quoted.double.faro",
@@ -52,15 +51,7 @@
       "patterns": [
         {
           "name": "constant.other.symbol.faro",
-          "match": "'[A-Za-z0-9_.-]+'"
-        }
-      ]
-    },
-    "annotations": {
-      "patterns": [
-        {
-          "name": "entity.name.function.decorator.faro",
-          "match": "@[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)*"
+          "match": "'[A-Za-z_][A-Za-z0-9_-]*'"
         }
       ]
     },
@@ -68,7 +59,7 @@
       "patterns": [
         {
           "name": "entity.name.function.macro.faro",
-          "match": "\\b[A-Za-z_][A-Za-z0-9_]*!"
+          "match": "@[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)*"
         }
       ]
     },
@@ -76,11 +67,27 @@
       "patterns": [
         {
           "name": "storage.modifier.faro",
-          "match": "\\b(pub|internal)\\b"
+          "match": "(?<!\\.)\\b(pub|internal)\\b(?!\\s*:)"
+        },
+        {
+          "name": "constant.language.faro",
+          "match": "(?<!\\.)\\b(true|false|Some|None)\\b(?!\\s*:)"
+        },
+        {
+          "name": "keyword.other.clause.faro",
+          "match": "(?<!\\.)\\b(requires|ensures|ok|logic_err|env_err)\\b(?=\\s*:(?!:))"
         },
         {
           "name": "keyword.control.faro",
-          "match": "\\b(faro|namespace|import|use|as|parent|description|assumptions|assumption|assumes|datastore|schema|type|distinct|opaque|lock|obligation|invariant|component|machine|port|compensation|source|flow|steps|compensate|concurrency|enforces|hold_locks|requires|ensures|ensures_ok|ok_when|fails|env|effects|atomic|idempotent|retry|on_fail|on_env|when|else|in|implies|and|or|not|ghost|counter|via|delta|from|to|by|always|on|invoke|quiescence|terminal_exit|exemplary|for|deps|async_deps|modifies|spec|fn|inhibited_under|creates_on_ok|creates_on_fail|creates_on_env|discharges_on_ok|discharges_on_fail|discharges_if_active_on_ok|transforms_on_ok|ok|err|none|true|false|Some|None)\\b"
+          "match": "(?<!\\.)\\b(faro|namespace|import|use|as|parent|relaxations|datastore|schema|struct|type|distinct|opaque|extern|fn|lock|obligation|invariant|component|machine|counter|port|returns|flow|source|steps|compensate|concurrency|transaction|let|catch|rethrow|return|goto|if|else|when|on|for|in|implies|macro|creates|discharges|discharges_if_active|transforms|retry|uncertain|timer|self|local|global|pk|unique|fk|deferrable|auto_increment|bytes|codepoints|ms|us|rounding|active|any_active)\\b(?!\\s*:)"
+        },
+        {
+          "name": "variable.language.faro",
+          "match": "(?<!\\.)\\b(input|result)\\b(?!\\s*:)"
+        },
+        {
+          "name": "entity.other.attribute-name.faro",
+          "match": "(?<!:)\\b([A-Za-z_][A-Za-z0-9_]*)\\b(?=\\s*:(?!:))"
         }
       ]
     },
@@ -88,7 +95,15 @@
       "patterns": [
         {
           "name": "support.type.faro",
-          "match": "\\b(Int|Text|Bool|Unit|Enum|Id|Option|List|Map|Timestamp|Instant|Bytes|Decimal|Record|Row|Pick|relational|kv|db_txn|single_writer|external|pure|nondet|reads|writes|acquires|releases|actor_local|partition|snapshot|serializable|strong|known_rollback|unordered|ordered|partition_fifo|at_least_once|at_most_once|fair|reentrant|unknown_on_err|crash_between_steps)\\b"
+          "match": "(?<!\\.)\\b(void|Bool|Uuid|Int|Decimal|Text|Bytes|Instant|Enum|Id|Row|Pick|Fk|List|Map|Option|relational|kv|db_txn|single_writer|external|pure|nondet|read_committed|repeatable_read|snapshot|serializable|eventual|strong|known_rollback|unknown_on_err|unordered|ordered|partition_fifo|at_least_once|at_most_once|fair|unfair|crash_between_steps|always|on_quiescence|on_flow_exit|async|hmac_sha256|ed25519)\\b(?!\\s*:)"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "support.function.faro",
+          "match": "(?<!\\.)\\b(div_floor|div_trunc|mod_euclid|min|max|unwrap_or|is_some|is_none|len_bytes|len_codepoints|len)\\b(?=\\s*\\()"
         }
       ]
     },
@@ -96,7 +111,7 @@
       "patterns": [
         {
           "name": "constant.numeric.faro",
-          "match": "\\b[0-9][0-9_]*(\\.[0-9_]+)?\\b"
+          "match": "\\b[0-9][0-9_]*(\\.[0-9]+)?\\b"
         }
       ]
     },
@@ -104,7 +119,7 @@
       "patterns": [
         {
           "name": "keyword.operator.faro",
-          "match": "(~>|->|=>|::|\\.\\.\\.|\\.\\.|\\+=|-=|\\?fail|\\?env|==|!=|<=|>=|&&|\\|\\||[+\\-*/=!<>?#])"
+          "match": "(->|=>|::|\\.\\.\\.|\\.\\.|\\+=|-=|==|!=|<=|>=|&&|\\|\\||\\||[+\\-*=!<>?])"
         }
       ]
     }

@@ -1,82 +1,88 @@
 ---
 title: Flows, Retries & Compensation
-description: Model concurrent execution flows, hold_locks spans, bounded retries, on_fail/on_env compensation routing, and conditional when branching.
+description: Model concurrent execution flows, scoped lock/transaction blocks, let bindings, bounded retries, catch routing, and if/else compensation in .faro 0.2.
 ---
 
-A **`flow`** is the executable blueprint that `E3` model-checks under bounded concurrency and that `faro packet --kind blueprint` projects for coding agents.
+A **`flow`** is the executable behavioral blueprint that `E3` model-checks under bounded concurrency and that `faro packet --kind blueprint` projects for coding agents.
 
 [!code-faro[saga.faro — Complete Saga Flow](../../../../snippets/payment-saga/.faro/app/orders/saga.faro#SagaFlow)]
 
-## Flow Header & `concurrency(...)`
+## Flow Header & `concurrency { ... }`
 
 ```faro
-flow place_order_flow: exemplary for saga_api.placeOrder {
-  concurrency(
-    partition_key: order_id,
+[enforces: [no_double_charge, no_leaked_obligations]]
+flow place_order_flow for saga_api.place_order {
+  concurrency {
+    per: input.order_id,
     conflicts: [place_order_flow],
     max_actors: 2,
-    crash_model: none(assumes: A_actor_no_crash),
-    liveness: fair(assumes: A_fairness),
-    assumes: *
-  )
-  enforces [no_double_charge, no_leaked_obligations]
+    crash_model: none(relaxed_by: actor_no_crash),
+    liveness: fair(relaxed_by: fairness),
+  }
   ...
 }
 ```
 
-| Clause | Purpose |
-| :--- | :--- |
-| **`exemplary for comp.port`** | Binds the flow as the behavioral witness for a public port (`req.*` accesses that port's input fields). |
-| **`partition_key`** | Entity key shared by concurrent actors (e.g., `order_id`, `family_id`, `event_id`). |
-| **`conflicts: [...]`** | Other flows that may interleave concurrently on the same partition (e.g., `[checkout_flow, refund_flow]`). |
-| **`max_actors`** | Bounded number of concurrent actors explored by E3 (typically `2`). |
-| **`crash_model` / `liveness`** | Explicit fault/fairness model wired to `A_*` assumptions. |
-| **`enforces [...]`** | List of invariants that must hold across all reachable interleavings. |
+| Clause | Default When Omitted | Purpose |
+| :--- | :--- | :--- |
+| **`for comp.port`** | *(required)* | Binds the flow to a port (`input.*` accesses that port's parameters). |
+| **`per:`** | *(required)* | Compiler-checked concurrency key path (`input.order_id`, `db.s.col`, or `global`). |
+| **`conflicts: [...]`** | `[<self>]` | Other flows that may interleave concurrently on the same `per:` key. |
+| **`max_actors:`** | `2` | Bounded concurrent actors explored by `E3`. |
+| **`crash_model:`** | `crash_between_steps` | Fault model; opt out explicitly with `none(relaxed_by: ...)`. |
+| **`liveness:`** | `unfair` | Scheduler fairness; opt in explicitly with `fair(relaxed_by: ...)`. |
+| **`relaxed_by:`** | `[...local, ...<port>.relaxed_by]` | Active relaxation set for this flow (use `without_relaxations: [...]` to exclude specific local ones). |
+| **`[enforces: [...]]`** | *(prefix attribute)* | Invariants that must hold across all reachable interleavings. |
 
-## Explicit Lock Spans (`hold_locks`)
+## Scoped `transaction(db)` & `lock(l)` Blocks
 
-When an operation must hold a database lock across multiple steps (for example, verify-then-commit during OAuth refresh-token rotation), declare `hold_locks`:
-
-```faro
-hold_locks [
-  Tokens::family_row_lock from s2_verify_slot to s3_commit_rotation
-]
-```
-
-E3 automatically checks:
-- **Lock rank ordering** (no AB-BA deadlocks across concurrent flows).
-- **No lock held across external I/O** (`E_LOCK_HELD_ACROSS_EXTERNAL`).
-- **Release before compensation** if an error jumps out of the span.
-
-## Steps, Retries & Routing
-
-Each line inside `steps { ... }` or `compensate { ... }` follows a compact, unambiguous grammar:
+In `.faro 0.2`, multi-step database transactions and explicit lock spans are lexical scoped blocks directly inside `steps { ... }` or `compensate { ... }`:
 
 ```faro
-step_name: bind_var = comp.port(arg: expr, ...)
-  retry(env: ['GatewayTimeout'], max_attempts: 2)
-  -> next_target
-  ?fail['ErrA', 'ErrB']
-  ?env['EnvX']
-  on_fail { 'CardDeclined' => c2_release }
-  on_env  { 'GatewayTimeout' => c1_refund }
+tx_commit_rotation: transaction(iam_db) {
+  s3_update_pwd: user_accounts.update_password_guarded(
+    user_id: input.user_id,
+    new_hash: new_hash,
+    expected_stamp: seen_stamp,
+  )
+  s4_revoke_sessions: session_store.revoke_user_sessions(user_id: input.user_id)
+  s5_enqueue_outbox: mail_outbox_store.enqueue_notice(user_id: input.user_id)
+}
+  retry(on: ['DbUnavailable'], max_attempts: 2)
+  catch {
+    'StaleSecurityStamp' | 'DbUnavailable' => rethrow
+  }
+  return ok()
 ```
 
-- **Binding (`bind_var =` or `_ =`):** Captures the port's `ok` return value for downstream steps.
-- **`retry(env: [...], max_attempts: N)`:** Retries on listed `env` faults up to **`N` total attempts** (initial call + `N - 1` retries). If attempt `N` still fails, the step follows `on_env` or `?env`.
-- **Propagation (`?fail[...]` / `?env[...]`):** Immediately returns the matching variant from the enclosing flow (checking `on terminal_exit` invariants and obligations!).
-- **Routing (`on_fail { ... }` / `on_env { ... }`):** Jumps to a named compensation step or returns `err('Tag')` / `env('Tag')`.
-- **Success continuation (`-> ...`):** Defaults to the next step in `steps { ... }`, or explicitly specifies `-> ok(val)`, `-> err('Tag')`, `-> env('Tag')`, `-> step_name`, or a conditional `when`:
-  ```faro
-  -> when c1_refund.outcome == 'GatewayTimeout' => c3_escalate | else => err('OrderAborted')
-  ```
+- Unhandled inner errors inside `transaction(db)` or `lock(l)` automatically abort the block (rolling back uncommitted writes or releasing the lock) and bubble to the block's `retry(...)` / `catch { ... }`.
+- See [Transactions, SQL Isolation & Version Stamps](/faro/language/transactions-and-sql/) for full rollback, implicit row write-lock, and isolation semantics.
 
-## Event & Webhook Sources (`pub source`)
+## Steps, `let` Bindings, `retry`, `catch` & `if / else`
 
-For recurring event consumers or webhooks (like `webhook-showcase` and `acme-platform`'s telemetry worker), declare a `source` feeding a flow with bounded `max_events`, `max_duplicates`, and `ordering: unordered | ordered`:
+Every step reads top-to-bottom in chronological execution order:
 
-[!code-faro[settlement.faro — Recurring Webhook Source](../../../../../examples/webhook-showcase/.faro/app/payments/settlement.faro)]
+```faro
+s2_charge: let receipt = payment.charge(order_id: input.order_id, amount_cents: input.amount_cents)
+  retry(on: ['GatewayTimeout'], max_attempts: 2)
+  catch {
+    'CardDeclined' => goto c2_release
+    'GatewayTimeout' => goto c1_refund
+  }
+```
+
+- **Explicit output binding (`let x =` / `let _ =`):** Non-`void` port calls must bind or explicitly discard their return value (omitting `let` raises `E_UNBOUND_STEP_OUTPUT`). Void calls omit `let`.
+- **`retry(on: [...], max_attempts: N)`:** Retries listed error tags up to **`N` total attempts** (default `2`: 1 initial call + 1 retry).
+- **`catch { 'Tag1' | 'Tag2' => rethrow | goto <step> | return ... }`:** Handles both `logic_err` and `env_err` tags cleanly; `rethrow` aborts any enclosing transaction/lock and returns that error tag from the flow.
+- **Happy-path transfer:** Falls through to the next step by default, or ends with `return ok(...)`, `return logic_err('Tag')`, `return env_err('Tag')`, `goto <step>`, or a total `if <cond> { ... } else { ... }`.
+
+## Event & Webhook Sources (`source`)
+
+For recurring event consumers or webhooks, declare a bodyless `source` with prefix `[...]` attributes (shown here in the complete, live `examples/webhook-showcase` catalog):
+
+[!code-faro[settlement.faro — Complete v0.2 Webhook Consumer](../../../../../examples/webhook-showcase/.faro/app/payments/settlement.faro)]
 
 ## Next Steps
 
-- Learn how state machines, lock ranks, obligations, and invariants power E3 proofs in [Machines, Locks, Obligations & Invariants](/faro/language/state-locks-obligations/).
+- Learn multi-step SQL transactions and version stamps in [Transactions, SQL Isolation & Version Stamps](/faro/language/transactions-and-sql/).
+- Study state machines, locks, obligations, and invariants in [Machines, Locks, Obligations & Invariants](/faro/language/state-locks-obligations/).

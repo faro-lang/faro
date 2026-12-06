@@ -1,94 +1,141 @@
-//! Multi-file `.faro` catalog discovery (`faro.toml`), file↔namespace validation, and semantic digest.
+//! Multi-file `.faro` v0.2 catalog loader, version gate (`E_UNSUPPORTED_FARO_VERSION`), and
+//! prose/comment-insensitive SHA-256 semantic digest.
 
-mod discover;
-mod overlay;
+pub mod discover_core;
+pub mod manifest;
+pub mod overlay;
+
+pub use discover_core::{CatalogDiscovery, CatalogResolveError, DiscoveredCatalog};
+pub use manifest::{CatalogManifest, sha256_hex};
+pub use overlay::{CachedDiskEntry, normalize_existing_ancestor};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::diag::{Diagnostic, SourceMap, Span};
-use crate::fmt;
-use crate::syntax;
-use crate::syntax::ast::{
-    CompMemberKind, ComponentDecl, File, FlowBody, FlowDecl, MachineKind, MachineMember,
-    MacroBodyItem, PortBodyItem, TopEntryKind,
+use faro_syntax::diag::{Diagnostic, SourceMap, Span};
+use faro_syntax::syntax::ast::{
+    BaseType, CompMemberKind, ComponentDecl, DatastoreDecl, FieldDecl, File, MachineMember,
+    MachineTail, MacroBodyItem, PortBody, ReturnsBlock, SchemaDecl, TopEntryKind, TypeExpr,
+    TypeRhs,
+};
+use faro_syntax::syntax::ast_flow::{
+    CatchBlock, CompensateSection, FlowDecl, FlowStepItem, StepBlock,
+};
+use faro_syntax::{fmt, parse_file};
+
+use crate::LANGUAGE_VERSION;
+use crate::catalog::manifest::{
+    collect_faro_paths, find_catalog_dir, namespace_matches_path, parse_manifest, validate_root_dir,
 };
 
-pub(crate) use discover::inspect_manifest_dir;
-pub use discover::{CatalogDiscovery, CatalogResolveError, DiscoveredCatalog};
-pub use overlay::{CachedDiskEntry, normalize_existing_ancestor};
-
-/// Parsed `faro.toml` catalog manifest.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CatalogManifest {
-    pub name: String,
-    pub faro_version: String,
-    pub root: String,
-    pub libs: BTreeMap<String, String>,
-}
-
-/// A single loaded `.faro` file inside a [`Catalog`].
+/// A single loaded `.faro` v0.2 file inside a [`Catalog`].
 #[derive(Debug, Clone)]
 pub struct CatalogFile {
+    /// Catalog-relative `/`-separated file path.
     pub rel_path: String,
+    /// Original disk or synthetic absolute path.
     pub abs_path: PathBuf,
+    /// Canonical `::`-joined namespace string.
     pub namespace: String,
+    /// Raw UTF-8 source text.
     pub source: String,
+    /// Line/column index over `source`.
     pub source_map: SourceMap,
+    /// Parsed `v0.2` AST.
     pub file: File,
 }
 
-/// A multi-file `.faro` catalog loaded deterministically in lexicographic order.
+/// A multi-file `.faro` v0.2 catalog loaded deterministically in lexicographic order.
 #[derive(Debug, Clone)]
 pub struct Catalog {
+    /// Parsed `faro.toml` manifest.
     pub manifest: CatalogManifest,
-    /// Directory containing `faro.toml` when loaded from disk (`None` for synthetic in-memory catalogs).
+    /// Directory containing `faro.toml` when loaded from disk (`None` for synthetic catalogs).
     pub catalog_dir: Option<PathBuf>,
+    /// Root directory containing `.faro` source files.
     pub root_dir: PathBuf,
+    /// Loaded files keyed deterministically by canonical namespace.
     pub files: BTreeMap<String, CatalogFile>,
+    /// Parse, manifest-version, path-mismatch, and duplicate-namespace diagnostics.
     pub diagnostics: Vec<(String, Diagnostic)>,
-    /// Source maps retained for files carrying load/parse diagnostics (even when not inserted into `files`).
-    pub(crate) diagnostic_source_maps: BTreeMap<String, SourceMap>,
-    /// Source text retained for files carrying load/parse diagnostics (needed for UTF-16 range conversion).
-    pub(crate) diagnostic_sources: BTreeMap<String, String>,
-    /// Absolute file paths retained for files carrying load/parse diagnostics.
-    pub(crate) diagnostic_abs_paths: BTreeMap<String, PathBuf>,
+    /// Source maps retained for files carrying diagnostics (even if AST parse failed).
+    pub diagnostic_source_maps: BTreeMap<String, SourceMap>,
+    /// Source texts retained for files carrying diagnostics.
+    pub diagnostic_sources: BTreeMap<String, String>,
+    /// Absolute paths retained for files carrying diagnostics.
+    pub diagnostic_abs_paths: BTreeMap<String, PathBuf>,
+}
+
+/// Returns `true` when `ver` is a supported `.faro` `0.2` version (`"0.2"` or `"0.2.<patch>"`).
+#[must_use]
+pub fn is_supported_v02_version(ver: &str) -> bool {
+    ver == "0.2"
+        || ver
+            .strip_prefix("0.2.")
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
 impl Catalog {
-    /// Finds the nearest directory at or above `start` containing `faro.toml`, without loading
-    /// or parsing `.faro` files.
+    /// Finds the nearest directory at or above `start` containing `faro.toml`.
     ///
     /// # Errors
     ///
-    /// Returns an error message if `faro.toml` cannot be found in `start` or any parent directory.
+    /// Returns an error message if `faro.toml` cannot be found in `start` or any ancestor.
     pub fn find_dir(start: &Path) -> Result<PathBuf, String> {
         find_catalog_dir(start)
     }
 
-    /// Parses a `faro.toml` manifest string into a [`CatalogManifest`].
+    /// Parses a `faro.toml` manifest string defaulting omitted `faro` to `"0.2"`.
     ///
     /// # Errors
     ///
     /// Returns an error message if the manifest syntax is invalid or missing `[catalog] name`.
     pub fn parse_manifest_str(src: &str) -> Result<CatalogManifest, String> {
-        parse_manifest(src)
+        parse_manifest(src, LANGUAGE_VERSION)
     }
 
-    /// Loads a catalog from a directory containing `faro.toml` (or searching upward).
+    /// Inspects a canonical directory known to contain `faro.toml` using `v0.2` defaults.
+    #[must_use]
+    pub fn inspect_manifest_dir(canon_dir: &Path) -> DiscoveredCatalog {
+        discover_core::inspect_manifest_dir(canon_dir, LANGUAGE_VERSION)
+    }
+
+    /// Discovers all `faro.toml` catalogs under `roots` deterministically.
+    #[must_use]
+    pub fn discover_under(
+        roots: &[PathBuf],
+        max_depth: usize,
+        max_entries: usize,
+    ) -> CatalogDiscovery {
+        discover_core::discover_in_roots(roots, max_depth, max_entries, LANGUAGE_VERSION)
+    }
+
+    /// Resolves `candidate` to its canonical catalog directory within `allowed_roots`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`CatalogResolveError`] with code `E_PATH_NOT_FOUND`, `E_OUTSIDE_ROOTS`, or
+    /// `E_NO_CATALOG`.
+    pub fn resolve_within_roots(
+        candidate: &Path,
+        allowed_roots: &[PathBuf],
+    ) -> Result<PathBuf, CatalogResolveError> {
+        discover_core::resolve_within_roots(candidate, allowed_roots, LANGUAGE_VERSION)
+    }
+
+    /// Loads a `.faro` v0.2 catalog from a directory containing `faro.toml` (or searching upward).
     ///
     /// # Errors
     ///
     /// Returns an error message if `faro.toml` cannot be found, read, or parsed, or if
     /// `manifest.root` does not exist or escapes `catalog_dir`.
-    #[allow(clippy::too_many_lines)]
     pub fn load(start_dir: &Path) -> Result<Self, String> {
         let catalog_dir = find_catalog_dir(start_dir)?;
         let manifest_path = catalog_dir.join("faro.toml");
         let manifest_src = fs::read_to_string(&manifest_path)
             .map_err(|e| format!("failed to read {}: {e}", manifest_path.display()))?;
-        let manifest = parse_manifest(&manifest_src)?;
+        let manifest = parse_manifest(&manifest_src, LANGUAGE_VERSION)?;
         let (root_dir, canon_cat) = validate_root_dir(&catalog_dir, &manifest)?;
 
         let proposals_dir = catalog_dir.join(".faro").join("proposals");
@@ -105,11 +152,25 @@ impl Catalog {
         )?;
         paths.sort();
 
-        let mut files: BTreeMap<String, CatalogFile> = BTreeMap::new();
         let mut diagnostics = Vec::new();
-        let mut diagnostic_source_maps: BTreeMap<String, SourceMap> = BTreeMap::new();
-        let mut diagnostic_sources: BTreeMap<String, String> = BTreeMap::new();
-        let mut diagnostic_abs_paths: BTreeMap<String, PathBuf> = BTreeMap::new();
+        if !is_supported_v02_version(&manifest.faro_version) {
+            diagnostics.push((
+                "faro.toml".to_owned(),
+                Diagnostic::error(
+                    "E_UNSUPPORTED_FARO_VERSION",
+                    Span::new(0, 0),
+                    format!(
+                        "unsupported `[catalog] faro` version `{}` (expected `{LANGUAGE_VERSION}`)",
+                        manifest.faro_version
+                    ),
+                ),
+            ));
+        }
+
+        let mut files = BTreeMap::new();
+        let mut diagnostic_source_maps = BTreeMap::new();
+        let mut diagnostic_sources = BTreeMap::new();
+        let mut diagnostic_abs_paths = BTreeMap::new();
 
         for abs_path in paths {
             let rel = abs_path
@@ -120,71 +181,17 @@ impl Catalog {
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
                 .join("/");
-
             let source = fs::read_to_string(&abs_path)
                 .map_err(|e| format!("failed to read {}: {e}", abs_path.display()))?;
-            let source_map = SourceMap::new(&source);
-            let parsed = syntax::parse_file(&source);
-            let mut had_diag = !parsed.diagnostics.is_empty();
-            for diag in parsed.diagnostics {
-                diagnostics.push((rel_path.clone(), diag));
-            }
-            let Some(file) = parsed.value else {
-                if had_diag {
-                    diagnostic_source_maps.insert(rel_path.clone(), source_map);
-                    diagnostic_sources.insert(rel_path.clone(), source);
-                    diagnostic_abs_paths.insert(rel_path, abs_path);
-                }
-                continue;
-            };
-            let namespace = file.namespace.segments.join("::");
-
-            if !namespace_matches_path(&file.namespace.segments, &rel_path) {
-                had_diag = true;
-                diagnostics.push((
-                    rel_path.clone(),
-                    Diagnostic::error(
-                        "E_NAMESPACE_PATH_MISMATCH",
-                        Span::new(0, 0),
-                        format!("namespace `{namespace}` does not match file path `{rel_path}`"),
-                    ),
-                ));
-            }
-
-            if let Some(existing) = files.get(&namespace) {
-                diagnostic_source_maps.insert(rel_path.clone(), source_map);
-                diagnostic_sources.insert(rel_path.clone(), source);
-                diagnostic_abs_paths.insert(rel_path.clone(), abs_path);
-                diagnostics.push((
-                    rel_path,
-                    Diagnostic::error(
-                        "E_DUPLICATE_NAMESPACE",
-                        Span::new(0, 0),
-                        format!(
-                            "duplicate namespace `{namespace}` (already declared in `{}`)",
-                            existing.rel_path
-                        ),
-                    ),
-                ));
-                continue;
-            }
-
-            if had_diag {
-                diagnostic_source_maps.insert(rel_path.clone(), source_map.clone());
-                diagnostic_sources.insert(rel_path.clone(), source.clone());
-                diagnostic_abs_paths.insert(rel_path.clone(), abs_path.clone());
-            }
-
-            files.insert(
-                namespace.clone(),
-                CatalogFile {
-                    rel_path,
-                    abs_path,
-                    namespace,
-                    source,
-                    source_map,
-                    file,
-                },
+            insert_parsed_file(
+                rel_path,
+                abs_path,
+                source,
+                &mut files,
+                &mut diagnostics,
+                &mut diagnostic_source_maps,
+                &mut diagnostic_sources,
+                &mut diagnostic_abs_paths,
             );
         }
 
@@ -200,79 +207,34 @@ impl Catalog {
         })
     }
 
-    /// Loads an in-memory synthetic catalog (for testing and ephemeral `what_if` dry-runs).
+    /// Loads an in-memory synthetic `.faro` v0.2 catalog (for testing and ephemeral `what-if`).
     #[must_use]
     pub fn from_sources(name: &str, sources: &[(&str, &str)]) -> Self {
-        let mut files: BTreeMap<String, CatalogFile> = BTreeMap::new();
+        let mut files = BTreeMap::new();
         let mut diagnostics = Vec::new();
-        let mut diagnostic_source_maps: BTreeMap<String, SourceMap> = BTreeMap::new();
-        let mut diagnostic_sources: BTreeMap<String, String> = BTreeMap::new();
-        let mut diagnostic_abs_paths: BTreeMap<String, PathBuf> = BTreeMap::new();
+        let mut diagnostic_source_maps = BTreeMap::new();
+        let mut diagnostic_sources = BTreeMap::new();
+        let mut diagnostic_abs_paths = BTreeMap::new();
+
         for &(rel_path, source) in sources {
-            let source_map = SourceMap::new(source);
-            let parsed = syntax::parse_file(source);
-            let mut had_diag = !parsed.diagnostics.is_empty();
-            for diag in parsed.diagnostics {
-                diagnostics.push((rel_path.to_owned(), diag));
-            }
-            let Some(file) = parsed.value else {
-                if had_diag {
-                    diagnostic_source_maps.insert(rel_path.to_owned(), source_map);
-                    diagnostic_sources.insert(rel_path.to_owned(), source.to_owned());
-                    diagnostic_abs_paths.insert(rel_path.to_owned(), PathBuf::from(rel_path));
-                }
-                continue;
-            };
-            let namespace = file.namespace.segments.join("::");
-            if !namespace_matches_path(&file.namespace.segments, rel_path) {
-                had_diag = true;
-                diagnostics.push((
-                    rel_path.to_owned(),
-                    Diagnostic::error(
-                        "E_NAMESPACE_PATH_MISMATCH",
-                        Span::new(0, 0),
-                        format!("namespace `{namespace}` does not match file path `{rel_path}`"),
-                    ),
-                ));
-            }
-            if files.contains_key(&namespace) {
-                diagnostic_source_maps.insert(rel_path.to_owned(), source_map);
-                diagnostic_sources.insert(rel_path.to_owned(), source.to_owned());
-                diagnostic_abs_paths.insert(rel_path.to_owned(), PathBuf::from(rel_path));
-                diagnostics.push((
-                    rel_path.to_owned(),
-                    Diagnostic::error(
-                        "E_DUPLICATE_NAMESPACE",
-                        Span::new(0, 0),
-                        format!("duplicate namespace `{namespace}`"),
-                    ),
-                ));
-                continue;
-            }
-            if had_diag {
-                diagnostic_source_maps.insert(rel_path.to_owned(), source_map.clone());
-                diagnostic_sources.insert(rel_path.to_owned(), source.to_owned());
-                diagnostic_abs_paths.insert(rel_path.to_owned(), PathBuf::from(rel_path));
-            }
-            files.insert(
-                namespace.clone(),
-                CatalogFile {
-                    rel_path: rel_path.to_owned(),
-                    abs_path: PathBuf::from(rel_path),
-                    namespace,
-                    source: source.to_owned(),
-                    source_map,
-                    file,
-                },
+            insert_parsed_file(
+                rel_path.to_owned(),
+                PathBuf::from(rel_path),
+                source.to_owned(),
+                &mut files,
+                &mut diagnostics,
+                &mut diagnostic_source_maps,
+                &mut diagnostic_sources,
+                &mut diagnostic_abs_paths,
             );
         }
 
         Self {
             manifest: CatalogManifest {
                 name: name.to_owned(),
-                faro_version: crate::LANGUAGE_VERSION.to_owned(),
+                faro_version: LANGUAGE_VERSION.to_owned(),
                 root: ".faro".to_owned(),
-                libs: BTreeMap::from([("std".to_owned(), "0.1".to_owned())]),
+                libs: BTreeMap::from([("std".to_owned(), LANGUAGE_VERSION.to_owned())]),
             },
             catalog_dir: None,
             root_dir: PathBuf::from(".faro"),
@@ -284,8 +246,7 @@ impl Catalog {
         }
     }
 
-    /// Resolves a byte offset in `rel_path` to a 1-based `(line, col)` tuple using retained
-    /// parse diagnostic source maps or loaded [`CatalogFile`] source maps.
+    /// Resolves a byte offset in `rel_path` to a 1-based `(line, col)` tuple.
     #[must_use]
     pub fn diagnostic_line_col(
         &self,
@@ -305,7 +266,7 @@ impl Catalog {
             })
     }
 
-    /// Returns `<catalog_dir>/.faro/proposals` when this catalog was loaded from disk.
+    /// Returns `<catalog_dir>/.faro/proposals` when loaded from disk.
     #[must_use]
     pub fn proposals_dir(&self) -> Option<PathBuf> {
         self.catalog_dir
@@ -313,7 +274,7 @@ impl Catalog {
             .map(|dir| dir.join(".faro").join("proposals"))
     }
 
-    /// Returns `<catalog_dir>/.faro/out` when this catalog was loaded from disk.
+    /// Returns `<catalog_dir>/.faro/out` when loaded from disk.
     #[must_use]
     pub fn out_dir(&self) -> Option<PathBuf> {
         self.catalog_dir
@@ -322,7 +283,7 @@ impl Catalog {
     }
 
     /// Computes a deterministic SHA-256 semantic digest over all files in this catalog,
-    /// stripping non-semantic `description` prose and comments (`docs/lang/01` §1.2).
+    /// stripping non-semantic `///` `description`, comments, and `RelaxationEntry.text` prose.
     #[must_use]
     pub fn semantic_digest(&self) -> String {
         let mut canonical = String::new();
@@ -337,7 +298,7 @@ impl Catalog {
     }
 
     /// Computes a deterministic SHA-256 digest over raw `.faro` source texts *including*
-    /// non-semantic descriptions and comments (used for CAS on description-only proposals).
+    /// non-semantic descriptions and comments.
     #[must_use]
     pub fn source_digest(&self) -> String {
         let mut canonical = String::new();
@@ -354,420 +315,441 @@ impl Catalog {
     }
 }
 
-fn validate_root_dir(
-    catalog_dir: &Path,
-    manifest: &CatalogManifest,
-) -> Result<(PathBuf, PathBuf), String> {
-    let root_dir = catalog_dir.join(&manifest.root);
-    if !root_dir.is_dir() {
-        return Err(format!(
-            "catalog root directory does not exist: {}",
-            root_dir.display()
-        ));
+#[allow(clippy::too_many_arguments)]
+fn insert_parsed_file(
+    rel_path: String,
+    abs_path: PathBuf,
+    source: String,
+    files: &mut BTreeMap<String, CatalogFile>,
+    diagnostics: &mut Vec<(String, Diagnostic)>,
+    diagnostic_source_maps: &mut BTreeMap<String, SourceMap>,
+    diagnostic_sources: &mut BTreeMap<String, String>,
+    diagnostic_abs_paths: &mut BTreeMap<String, PathBuf>,
+) {
+    let source_map = SourceMap::new(&source);
+    let parsed = parse_file(&source);
+    let mut had_diag = !parsed.diagnostics.is_empty();
+    for diag in parsed.diagnostics {
+        diagnostics.push((rel_path.clone(), diag));
     }
-    let canon_cat = fs::canonicalize(catalog_dir)
-        .map_err(|e| format!("failed to canonicalize {}: {e}", catalog_dir.display()))?;
-    let canon_root = fs::canonicalize(&root_dir)
-        .map_err(|e| format!("failed to canonicalize {}: {e}", root_dir.display()))?;
-    if !canon_root.starts_with(&canon_cat) {
-        return Err(format!(
-            "catalog root directory `{}` escapes catalog directory `{}`",
-            manifest.root,
-            catalog_dir.display()
-        ));
-    }
-    Ok((root_dir, canon_cat))
-}
-
-fn find_catalog_dir(start: &Path) -> Result<PathBuf, String> {
-    if !start.exists() {
-        return Err(format!("catalog path `{}` does not exist", start.display()));
-    }
-    let abs = if start.is_relative() {
-        std::env::current_dir().map_or_else(|_| start.to_path_buf(), |cwd| cwd.join(start))
-    } else {
-        start.to_path_buf()
+    let Some(file) = parsed.value else {
+        if had_diag {
+            diagnostic_source_maps.insert(rel_path.clone(), source_map);
+            diagnostic_sources.insert(rel_path.clone(), source);
+            diagnostic_abs_paths.insert(rel_path, abs_path);
+        }
+        return;
     };
-    let mut normalized = PathBuf::new();
-    for comp in abs.components() {
-        match comp {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    let mut cur = if normalized.is_file() {
-        normalized.parent().unwrap_or(&normalized).to_path_buf()
-    } else {
-        normalized
-    };
-    loop {
-        if cur.join("faro.toml").is_file() {
-            return Ok(cur);
-        }
-        if !cur.pop() {
-            return Err(format!(
-                "could not find `faro.toml` in `{}` or any parent directory",
-                start.display()
-            ));
-        }
-    }
-}
 
-pub(crate) fn parse_manifest(src: &str) -> Result<CatalogManifest, String> {
-    let mut section = String::new();
-    let mut name = None;
-    let mut faro_version = None;
-    let mut root = None;
-    let mut libs = BTreeMap::new();
-
-    for raw in src.lines() {
-        let line = raw.split('#').next().unwrap_or("").trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') {
-            line[1..line.len() - 1].trim().clone_into(&mut section);
-            continue;
-        }
-        let Some((k, v)) = line.split_once('=') else {
-            return Err(format!("invalid line in faro.toml: `{line}`"));
-        };
-        let key = k.trim();
-        let val = v.trim().trim_matches('"').to_owned();
-        match (section.as_str(), key) {
-            ("catalog", "name") => name = Some(val),
-            ("catalog", "faro") => faro_version = Some(val),
-            ("catalog", "root") => root = Some(val),
-            ("libs", lib_key) => {
-                libs.insert(lib_key.to_owned(), val);
-            }
-            _ => {}
-        }
-    }
-
-    Ok(CatalogManifest {
-        name: name.ok_or_else(|| "faro.toml missing `[catalog] name`".to_owned())?,
-        faro_version: faro_version.unwrap_or_else(|| crate::LANGUAGE_VERSION.to_owned()),
-        root: root.unwrap_or_else(|| ".faro".to_owned()),
-        libs,
-    })
-}
-
-fn collect_faro_paths(
-    dir: &Path,
-    canon_cat: &Path,
-    proposals_dir: &Path,
-    out_dir: &Path,
-    visited: &mut BTreeSet<PathBuf>,
-    out: &mut Vec<PathBuf>,
-) -> Result<(), String> {
-    let canon_dir = fs::canonicalize(dir)
-        .map_err(|e| format!("failed to canonicalize {}: {e}", dir.display()))?;
-    if !canon_dir.starts_with(canon_cat) {
-        return Err(format!(
-            "catalog subdirectory `{}` escapes catalog directory `{}`",
-            dir.display(),
-            canon_cat.display()
+    if let Some(ver) = &file.version
+        && !is_supported_v02_version(ver)
+    {
+        had_diag = true;
+        diagnostics.push((
+            rel_path.clone(),
+            Diagnostic::error(
+                "E_UNSUPPORTED_FARO_VERSION",
+                Span::new(0, 0),
+                format!("unsupported file header `faro {ver}` (expected `{LANGUAGE_VERSION}`)"),
+            ),
         ));
     }
-    if !visited.insert(canon_dir) {
-        return Ok(());
+
+    let namespace = file.namespace.segments.join("::");
+    if !namespace_matches_path(&file.namespace.segments, &rel_path) {
+        had_diag = true;
+        diagnostics.push((
+            rel_path.clone(),
+            Diagnostic::error(
+                "E_NAMESPACE_PATH_MISMATCH",
+                Span::new(0, 0),
+                format!("namespace `{namespace}` does not match file path `{rel_path}`"),
+            ),
+        ));
     }
-    let entries =
-        fs::read_dir(dir).map_err(|e| format!("failed to read {}: {e}", dir.display()))?;
-    let mut children = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("directory entry error: {e}"))?;
-        children.push(entry.path());
+
+    if let Some(existing) = files.get(&namespace) {
+        diagnostic_source_maps.insert(rel_path.clone(), source_map);
+        diagnostic_sources.insert(rel_path.clone(), source);
+        diagnostic_abs_paths.insert(rel_path.clone(), abs_path);
+        diagnostics.push((
+            rel_path,
+            Diagnostic::error(
+                "E_DUPLICATE_NAMESPACE",
+                Span::new(0, 0),
+                format!(
+                    "duplicate namespace `{namespace}` (already declared in `{}`)",
+                    existing.rel_path
+                ),
+            ),
+        ));
+        return;
     }
-    children.sort();
-    for path in children {
-        if path.is_dir() {
-            if path == proposals_dir || path == out_dir {
-                continue;
-            }
-            collect_faro_paths(&path, canon_cat, proposals_dir, out_dir, visited, out)?;
-        } else if path.extension().and_then(|s| s.to_str()) == Some("faro") {
-            let canon_file = fs::canonicalize(&path)
-                .map_err(|e| format!("failed to canonicalize {}: {e}", path.display()))?;
-            if !canon_file.starts_with(canon_cat) {
-                return Err(format!(
-                    "catalog file `{}` escapes catalog directory `{}`",
-                    path.display(),
-                    canon_cat.display()
-                ));
-            }
-            out.push(path);
-        }
+
+    if had_diag {
+        diagnostic_source_maps.insert(rel_path.clone(), source_map.clone());
+        diagnostic_sources.insert(rel_path.clone(), source.clone());
+        diagnostic_abs_paths.insert(rel_path.clone(), abs_path.clone());
     }
-    Ok(())
+
+    files.insert(
+        namespace.clone(),
+        CatalogFile {
+            rel_path,
+            abs_path,
+            namespace,
+            source,
+            source_map,
+            file,
+        },
+    );
 }
 
-/// Verifies `App::Security::OAuth` matches `app/security/oauth.faro` or `app/security/oauth/mod.faro`.
+/// Strips all comments, `///` documentation strings, and `RelaxationEntry.text` prose from `file`
+/// so [`Catalog::semantic_digest`] is strictly invariant under documentation and comment edits.
 #[must_use]
-pub fn namespace_matches_path(segments: &[String], rel_path: &str) -> bool {
-    let lower: Vec<String> = segments.iter().map(|s| s.to_ascii_lowercase()).collect();
-    let leaf = format!("{}.faro", lower.join("/"));
-    let mod_file = format!("{}/mod.faro", lower.join("/"));
-    rel_path == leaf || rel_path == mod_file
+pub fn strip_non_semantic(file: &File) -> File {
+    strip_ast_metadata(file, true)
 }
 
-pub(crate) fn strip_non_semantic(file: &File) -> File {
+/// Normalizes `file` by clearing all code comments and zeroing all [`Span`]s recursively.
+///
+/// When `strip_docs_and_relax_text` is `true`, also strips `///` `description` strings and
+/// `RelaxationEntry.text` prose (semantic-only mode).
+#[must_use]
+pub fn strip_ast_metadata(file: &File, strip_docs_and_relax_text: bool) -> File {
     let mut out = file.clone();
-    out.description = None;
+    out.header_comments.clear();
+    out.namespace_comments.clear();
+    if strip_docs_and_relax_text {
+        out.description = None;
+    }
     out.trailing_comments.clear();
+    out.span = Span::default();
     for entry in &mut out.entries {
         entry.comments.clear();
+        if strip_docs_and_relax_text {
+            entry.description = None;
+        }
+        for ma in &mut entry.macro_attrs {
+            ma.span = Span::default();
+        }
+        entry.span = Span::default();
         match &mut entry.kind {
-            TopEntryKind::Datastore(d) => d.description = None,
-            TopEntryKind::Schema(s) => {
-                s.description = None;
-                for m in &mut s.members {
-                    if let crate::syntax::ast::SchemaMember::Column(col) = m {
-                        col.span = Span::default();
+            TopEntryKind::Relaxations(rel) => {
+                rel.trailing_comments.clear();
+                rel.span = Span::default();
+                for item in &mut rel.entries {
+                    item.comments.clear();
+                    if strip_docs_and_relax_text {
+                        item.description = None;
+                        item.text.clear();
+                    }
+                    item.span = Span::default();
+                }
+            }
+            TopEntryKind::Datastore(ds) => strip_datastore(ds, strip_docs_and_relax_text),
+            TopEntryKind::Struct(st) => {
+                st.trailing_comments.clear();
+                st.span = Span::default();
+                strip_fields(&mut st.fields, strip_docs_and_relax_text);
+            }
+            TopEntryKind::Type(t) => {
+                t.span = Span::default();
+                match &mut t.rhs {
+                    TypeRhs::Opaque => {}
+                    TypeRhs::Distinct(ty) | TypeRhs::Alias(ty) => {
+                        strip_type_expr(ty, strip_docs_and_relax_text);
                     }
                 }
             }
-            TopEntryKind::Type(t) => t.description = None,
-            TopEntryKind::SpecFn(s) => s.description = None,
+            TopEntryKind::ExternFn(ef) => {
+                ef.span = Span::default();
+                for p in &mut ef.params {
+                    p.span = Span::default();
+                    if let Some(ty) = &mut p.ty {
+                        strip_type_expr(ty, strip_docs_and_relax_text);
+                    }
+                }
+                strip_type_expr(&mut ef.ret, strip_docs_and_relax_text);
+            }
             TopEntryKind::Lock(d) | TopEntryKind::Obligation(d) | TopEntryKind::Source(d) => {
-                d.description = None;
+                d.span = Span::default();
             }
-            TopEntryKind::Invariant(i) => i.description = None,
-            TopEntryKind::Component(c) => strip_component(c),
-            TopEntryKind::Flow(f) => strip_flow(f),
-            TopEntryKind::Macro(m) => {
-                if let Some(items) = &mut m.body {
-                    items.retain(|it| !matches!(it, MacroBodyItem::Description(_)));
-                    if items.is_empty() {
-                        m.body = None;
-                    }
+            TopEntryKind::Invariant(inv) => {
+                inv.body_comments.clear();
+                inv.trailing_comments.clear();
+                if let faro_syntax::syntax::ast::InvariantBody::Pattern(pat) = &mut inv.body {
+                    pat.span = Span::default();
                 }
+                inv.span = Span::default();
             }
-            TopEntryKind::Assumptions(items) => {
-                for a in items {
-                    a.text.clear();
-                    a.span = Span::default();
-                }
+            TopEntryKind::Machine(mc) => {
+                strip_machine(&mut mc.tail, &mut mc.span, strip_docs_and_relax_text);
             }
-            TopEntryKind::Assumption(a) => {
-                a.text.clear();
-                a.span = Span::default();
-            }
-            TopEntryKind::Use(_) | TopEntryKind::Import(_) => {}
+            TopEntryKind::Component(comp) => strip_component(comp, strip_docs_and_relax_text),
+            TopEntryKind::Flow(flow) => strip_flow(flow, strip_docs_and_relax_text),
+            TopEntryKind::Macro(mac) => strip_macro(mac, strip_docs_and_relax_text),
+            TopEntryKind::Import(_) | TopEntryKind::Use(_) => {}
         }
     }
     out
 }
 
-fn strip_component(comp: &mut ComponentDecl) {
-    comp.description = None;
-    for m in &mut comp.members {
+fn strip_datastore(ds: &mut DatastoreDecl, strip_docs: bool) {
+    ds.trailing_comments.clear();
+    ds.span = Span::default();
+    for s in &mut ds.schemas {
+        strip_schema(s, strip_docs);
+    }
+}
+
+fn strip_schema(s: &mut SchemaDecl, strip_docs: bool) {
+    s.comments.clear();
+    if strip_docs {
+        s.description = None;
+    }
+    s.trailing_comments.clear();
+    s.span = Span::default();
+    for m in &mut s.members {
         m.comments.clear();
+        if strip_docs {
+            m.description = None;
+        }
         m.span = Span::default();
         match &mut m.kind {
+            faro_syntax::syntax::ast::SchemaMemberKind::Column(col) => {
+                col.span = Span::default();
+                strip_type_expr(&mut col.ty, strip_docs);
+            }
+            faro_syntax::syntax::ast::SchemaMemberKind::Fk(fk) => {
+                fk.span = Span::default();
+            }
+            faro_syntax::syntax::ast::SchemaMemberKind::Pk(_)
+            | faro_syntax::syntax::ast::SchemaMemberKind::Unique(_) => {}
+        }
+    }
+}
+
+fn strip_fields(fields: &mut [FieldDecl], strip_docs: bool) {
+    for f in fields {
+        f.comments.clear();
+        if strip_docs {
+            f.description = None;
+        }
+        f.span = Span::default();
+        strip_type_expr(&mut f.ty, strip_docs);
+    }
+}
+
+fn strip_type_expr(ty: &mut TypeExpr, strip_docs: bool) {
+    match &mut ty.base {
+        BaseType::List { elem, .. } | BaseType::Option(elem) => strip_type_expr(elem, strip_docs),
+        BaseType::Map { key, value, .. } => {
+            strip_type_expr(key, strip_docs);
+            strip_type_expr(value, strip_docs);
+        }
+        BaseType::Record {
+            fields,
+            trailing_comments,
+        } => {
+            trailing_comments.clear();
+            strip_fields(fields, strip_docs);
+        }
+        _ => {}
+    }
+}
+
+fn strip_machine(tail: &mut MachineTail, span: &mut Span, strip_docs: bool) {
+    *span = Span::default();
+    match tail {
+        MachineTail::Inline {
+            members,
+            trailing_comments,
+        } => {
+            trailing_comments.clear();
+            for m in members {
+                match m {
+                    MachineMember::Counter(c) => {
+                        c.comments.clear();
+                        if strip_docs {
+                            c.description = None;
+                        }
+                        c.span = Span::default();
+                        strip_type_expr(&mut c.ty, strip_docs);
+                    }
+                    MachineMember::Transition(tr) => {
+                        tr.comments.clear();
+                        if strip_docs {
+                            tr.description = None;
+                        }
+                        tr.span = Span::default();
+                    }
+                }
+            }
+        }
+        MachineTail::Pattern(pat) => {
+            pat.span = Span::default();
+        }
+    }
+}
+
+fn strip_component(comp: &mut ComponentDecl, strip_docs: bool) {
+    comp.trailing_comments.clear();
+    comp.span = Span::default();
+    for m in &mut comp.members {
+        m.comments.clear();
+        if strip_docs {
+            m.description = None;
+        }
+        for ma in &mut m.macro_attrs {
+            ma.span = Span::default();
+        }
+        m.span = Span::default();
+        match &mut m.kind {
+            CompMemberKind::Machine(mc) => strip_machine(&mut mc.tail, &mut mc.span, strip_docs),
             CompMemberKind::Port(p) => {
-                if let Some(items) = &mut p.tail.body {
-                    items.retain(|it| !matches!(it, PortBodyItem::Description(_)));
-                    if items.is_empty() {
-                        p.tail.body = None;
+                p.span = Span::default();
+                for param in &mut p.params {
+                    param.span = Span::default();
+                    if let Some(ty) = &mut param.ty {
+                        strip_type_expr(ty, strip_docs);
                     }
                 }
-            }
-            CompMemberKind::Machine(mc) => {
-                if let MachineKind::Inline { members, .. } = &mut mc.kind {
-                    members.retain(|it| !matches!(it, MachineMember::Description(_)));
+                if let Some(body) = &mut p.body {
+                    strip_port_body(body, strip_docs);
                 }
             }
-            CompMemberKind::Macro(mac) => {
-                if let Some(items) = &mut mac.body {
-                    items.retain(|it| !matches!(it, MacroBodyItem::Description(_)));
-                    if items.is_empty() {
-                        mac.body = None;
-                    }
-                }
+            CompMemberKind::Macro(mac) => strip_macro(mac, strip_docs),
+        }
+    }
+}
+
+fn strip_port_body(body: &mut PortBody, strip_docs: bool) {
+    body.requires_comments.clear();
+    body.returns_comments.clear();
+    body.ensures_comments.clear();
+    body.trailing_comments.clear();
+    body.span = Span::default();
+    if let Some(ret) = &mut body.returns {
+        strip_returns(ret, strip_docs);
+    }
+}
+
+fn strip_returns(ret: &mut ReturnsBlock, strip_docs: bool) {
+    ret.ok_comments.clear();
+    ret.logic_err_comments.clear();
+    ret.env_err_comments.clear();
+    ret.trailing_comments.clear();
+    ret.span = Span::default();
+    if let Some(ok) = &mut ret.ok {
+        ok.span = Span::default();
+        strip_type_expr(&mut ok.ty, strip_docs);
+    }
+    if let Some(errs) = &mut ret.logic_err {
+        for e in errs {
+            e.span = Span::default();
+        }
+    }
+    if let Some(errs) = &mut ret.env_err {
+        for e in errs {
+            e.span = Span::default();
+        }
+    }
+}
+
+fn strip_macro(mac: &mut faro_syntax::syntax::ast::MacroDecl, strip_docs: bool) {
+    mac.trailing_comments.clear();
+    mac.span = Span::default();
+    if let Some(items) = &mut mac.body {
+        for item in items {
+            strip_macro_body_item(item, strip_docs);
+        }
+    }
+}
+
+fn strip_macro_body_item(item: &mut MacroBodyItem, strip_docs: bool) {
+    item.comments.clear();
+    if strip_docs {
+        item.description = None;
+    }
+    item.span = Span::default();
+    if let faro_syntax::syntax::ast::MacroBodyKind::Field(ty) = &mut item.kind {
+        strip_type_expr(ty, strip_docs);
+    }
+}
+
+fn strip_flow(flow: &mut FlowDecl, strip_docs: bool) {
+    flow.trailing_comments.clear();
+    flow.span = Span::default();
+    if let Some(conc) = &mut flow.concurrency {
+        conc.comments.clear();
+        conc.inner_comments.clear();
+        conc.trailing_comments.clear();
+        conc.span = Span::default();
+    }
+    if let Some(steps) = &mut flow.steps {
+        strip_step_block(steps, strip_docs);
+    }
+    if let Some(comp) = &mut flow.compensate {
+        match comp {
+            CompensateSection::Pattern {
+                comments,
+                call,
+                span,
+            } => {
+                comments.clear();
+                call.span = Span::default();
+                *span = Span::default();
+            }
+            CompensateSection::Steps(block) => strip_step_block(block, strip_docs),
+        }
+    }
+}
+
+fn strip_step_block(block: &mut StepBlock, strip_docs: bool) {
+    block.comments.clear();
+    block.trailing_comments.clear();
+    block.span = Span::default();
+    for item in &mut block.items {
+        strip_flow_step_item(item, strip_docs);
+    }
+}
+
+fn strip_flow_step_item(item: &mut FlowStepItem, strip_docs: bool) {
+    match item {
+        FlowStepItem::Step(s) => {
+            s.comments.clear();
+            if strip_docs {
+                s.description = None;
+            }
+            s.span = Span::default();
+            if let Some(c) = &mut s.catch {
+                strip_catch_block(c);
+            }
+        }
+        FlowStepItem::Transaction(b) | FlowStepItem::Lock(b) => {
+            b.comments.clear();
+            if strip_docs {
+                b.description = None;
+            }
+            b.trailing_comments.clear();
+            b.span = Span::default();
+            for inner in &mut b.items {
+                strip_flow_step_item(inner, strip_docs);
+            }
+            if let Some(c) = &mut b.catch {
+                strip_catch_block(c);
             }
         }
     }
 }
 
-fn strip_flow(flow: &mut FlowDecl) {
-    flow.description = None;
-    match &mut flow.body {
-        FlowBody::Explicit(items) => {
-            for it in items {
-                it.step.comments.clear();
-            }
-        }
-        FlowBody::Sectioned { steps, compensate } => {
-            for s in steps {
-                s.comments.clear();
-            }
-            if let Some(crate::syntax::ast::CompensateSection::Steps(cs)) = compensate {
-                for s in cs {
-                    s.comments.clear();
-                }
-            }
-        }
+fn strip_catch_block(catch: &mut CatchBlock) {
+    catch.trailing_comments.clear();
+    catch.span = Span::default();
+    for arm in &mut catch.arms {
+        arm.comments.clear();
+        arm.span = Span::default();
     }
-}
-
-const SHA256_K: [u32; 64] = [
-    0x428a_2f98,
-    0x7137_4491,
-    0xb5c0_fbcf,
-    0xe9b5_dba5,
-    0x3956_c25b,
-    0x59f1_11f1,
-    0x923f_82a4,
-    0xab1c_5ed5,
-    0xd807_aa98,
-    0x1283_5b01,
-    0x2431_85be,
-    0x550c_7dc3,
-    0x72be_5d74,
-    0x80de_b1fe,
-    0x9bdc_06a7,
-    0xc19b_f174,
-    0xe49b_69c1,
-    0xefbe_4786,
-    0x0fc1_9dc6,
-    0x240c_a1cc,
-    0x2de9_2c6f,
-    0x4a74_84aa,
-    0x5cb0_a9dc,
-    0x76f9_88da,
-    0x983e_5152,
-    0xa831_c66d,
-    0xb003_27c8,
-    0xbf59_7fc7,
-    0xc6e0_0bf3,
-    0xd5a7_9147,
-    0x06ca_6351,
-    0x1429_2967,
-    0x27b7_0a85,
-    0x2e1b_2138,
-    0x4d2c_6dfc,
-    0x5338_0d13,
-    0x650a_7354,
-    0x766a_0abb,
-    0x81c2_c92e,
-    0x9272_2c85,
-    0xa2bf_e8a1,
-    0xa81a_664b,
-    0xc24b_8b70,
-    0xc76c_51a3,
-    0xd192_e819,
-    0xd699_0624,
-    0xf40e_3585,
-    0x106a_a070,
-    0x19a4_c116,
-    0x1e37_6c08,
-    0x2748_774c,
-    0x34b0_bcb5,
-    0x391c_0cb3,
-    0x4ed8_aa4a,
-    0x5b9c_ca4f,
-    0x682e_6ff3,
-    0x748f_82ee,
-    0x78a5_636f,
-    0x84c8_7814,
-    0x8cc7_0208,
-    0x90be_fffa,
-    0xa450_6ceb,
-    0xbef9_a3f7,
-    0xc671_78f2,
-];
-
-/// Pure-Rust FIPS 180-4 SHA-256 returning a lowercase 64-hex string (zero external deps).
-#[must_use]
-pub fn sha256_hex(data: &[u8]) -> String {
-    let mut state: [u32; 8] = [
-        0x6a09_e667,
-        0xbb67_ae85,
-        0x3c6e_f372,
-        0xa54f_f53a,
-        0x510e_527f,
-        0x9b05_688c,
-        0x1f83_d9ab,
-        0x5be0_cd19,
-    ];
-
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    let mut padded = data.to_vec();
-    padded.push(0x80);
-    while (padded.len() % 64) != 56 {
-        padded.push(0);
-    }
-    padded.extend_from_slice(&bit_len.to_be_bytes());
-
-    for chunk in padded.chunks_exact(64) {
-        sha256_compress(&mut state, chunk);
-    }
-
-    let mut hex = String::with_capacity(64);
-    for word in state {
-        use std::fmt::Write as _;
-        let _ = write!(hex, "{word:08x}");
-    }
-    hex
-}
-
-fn sha256_compress(state: &mut [u32; 8], chunk: &[u8]) {
-    let mut sched = [0u32; 64];
-    for (i, word) in chunk.chunks_exact(4).enumerate() {
-        sched[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
-    }
-    for i in 16..64 {
-        let s0 =
-            sched[i - 15].rotate_right(7) ^ sched[i - 15].rotate_right(18) ^ (sched[i - 15] >> 3);
-        let s1 =
-            sched[i - 2].rotate_right(17) ^ sched[i - 2].rotate_right(19) ^ (sched[i - 2] >> 10);
-        sched[i] = sched[i - 16]
-            .wrapping_add(s0)
-            .wrapping_add(sched[i - 7])
-            .wrapping_add(s1);
-    }
-    let [
-        mut va,
-        mut vb,
-        mut vc,
-        mut vd,
-        mut ve,
-        mut vf,
-        mut vg,
-        mut vh,
-    ] = *state;
-    for i in 0..64 {
-        let s1 = ve.rotate_right(6) ^ ve.rotate_right(11) ^ ve.rotate_right(25);
-        let ch = (ve & vf) ^ ((!ve) & vg);
-        let t1 = vh
-            .wrapping_add(s1)
-            .wrapping_add(ch)
-            .wrapping_add(SHA256_K[i])
-            .wrapping_add(sched[i]);
-        let s0 = va.rotate_right(2) ^ va.rotate_right(13) ^ va.rotate_right(22);
-        let maj = (va & vb) ^ (va & vc) ^ (vb & vc);
-        let t2 = s0.wrapping_add(maj);
-
-        vh = vg;
-        vg = vf;
-        vf = ve;
-        ve = vd.wrapping_add(t1);
-        vd = vc;
-        vc = vb;
-        vb = va;
-        va = t1.wrapping_add(t2);
-    }
-    state[0] = state[0].wrapping_add(va);
-    state[1] = state[1].wrapping_add(vb);
-    state[2] = state[2].wrapping_add(vc);
-    state[3] = state[3].wrapping_add(vd);
-    state[4] = state[4].wrapping_add(ve);
-    state[5] = state[5].wrapping_add(vf);
-    state[6] = state[6].wrapping_add(vg);
-    state[7] = state[7].wrapping_add(vh);
 }

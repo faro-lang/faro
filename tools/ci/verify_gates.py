@@ -2,7 +2,7 @@
 """Deterministic CI verification gates for Faro Studio.
 
 Zero external dependencies (Python 3 stdlib only). Supports:
-  --check-examples [--require-z3]   Verify `faro prove --vacuity --format json` across all 3
+  --check-examples [--require-z3]   Verify `faro prove --vacuity --format json` across all 4
                                     canonical example catalogs and (with `--require-z3`) run
                                     a live relational `z3` (`E2b`) unrealizability probe.
   --emit-determinism-manifest PATH  Run canonical CLI commands inside an isolated temp copy
@@ -26,6 +26,7 @@ from pathlib import Path
 EXAMPLES = [
     "examples/acme-platform",
     "examples/faro-self",
+    "examples/iam-showcase",
     "examples/webhook-showcase",
 ]
 
@@ -79,19 +80,20 @@ def run_live_z3_negative_probe(faro_bin: Path) -> None:
         root = Path(td)
         (root / ".faro" / "app").mkdir(parents=True)
         (root / "faro.toml").write_text(
-            '[catalog]\nname = "z3-probe"\nfaro = "0.1"\nroot = ".faro"\n',
+            '[catalog]\nname = "z3-probe"\nfaro = "0.2"\nroot = ".faro"\n',
             encoding="utf-8",
         )
         (root / ".faro" / "app" / "z3probe.faro").write_text(
-            "faro 0.1\n"
-            "namespace App::Z3Probe\n"
-            'description "Coupled LIA parity contract that pure-Rust E2a interval analysis cannot reject."\n'
+            "faro 0.2\n\n"
+            "/// Coupled LIA parity contract that pure-Rust E2a interval analysis cannot reject.\n"
+            "namespace App::Z3Probe\n\n"
             "pub component math {\n"
-            "  pub port parity(x: Int(0..10)) -> { a: Int(0..10), b: Int(0..10) }\n"
-            "    effects [pure]\n"
-            "    atomic none\n"
-            "  {\n"
-            "    ensures_ok: out.a + out.b == in.x && out.a - out.b == 1\n"
+            "  [effects: [pure]]\n"
+            "  pub port parity(x: Int(0..10)) {\n"
+            "    returns {\n"
+            "      ok: { a: Int(0..10), b: Int(0..10) },\n"
+            "    }\n"
+            "    ensures: result.a + result.b == input.x && result.a - result.b == 1\n"
             "  }\n"
             "}\n",
             encoding="utf-8",
@@ -141,6 +143,10 @@ def emit_determinism_manifest(faro_bin: Path, repo_root: Path, out_path: Path) -
             (
                 "prove:faro-self",
                 ["prove", "--vacuity", "--format", "json", str(tmp_root / "examples/faro-self")],
+            ),
+            (
+                "prove:iam-showcase",
+                ["prove", "--vacuity", "--format", "json", str(tmp_root / "examples/iam-showcase")],
             ),
             (
                 "prove:webhook-showcase",
@@ -222,6 +228,19 @@ def emit_determinism_manifest(faro_bin: Path, repo_root: Path, out_path: Path) -
                     "json",
                 ],
             ),
+            (
+                "packet:iam-ddl",
+                [
+                    "packet",
+                    str(tmp_root / "examples/iam-showcase"),
+                    "--target",
+                    "App::Security::Iam",
+                    "--kind",
+                    "ddl",
+                    "--format",
+                    "json",
+                ],
+            ),
         ]
 
         for label, cli_args in commands:
@@ -235,17 +254,23 @@ def emit_determinism_manifest(faro_bin: Path, repo_root: Path, out_path: Path) -
             assert_no_temp_leak(label, proc.stdout, forbidden_tokens)
             entries[f"stdout:{label}"] = sha256_bytes(proc.stdout)
 
-        out_dir = tmp_root / "examples/acme-platform/.faro/out"
-        if not out_dir.is_dir():
-            sys.exit("FAIL: expected .faro/out artifacts were not created")
-        artifact_files = sorted(p for p in out_dir.iterdir() if p.is_file())
-        if len(artifact_files) < 3:
-            sys.exit(f"FAIL: expected >= 3 packet artifacts, found {len(artifact_files)}")
-        for art in artifact_files:
-            data = art.read_bytes()
-            art_label = f"artifact:{art.name}"
-            assert_no_temp_leak(art_label, data, forbidden_tokens)
-            entries[art_label] = sha256_bytes(data)
+        for cat_name, cat_rel, min_files in (
+            ("acme-platform", "examples/acme-platform", 3),
+            ("iam-showcase", "examples/iam-showcase", 1),
+        ):
+            out_dir = tmp_root / cat_rel / ".faro/out"
+            if not out_dir.is_dir():
+                sys.exit(f"FAIL: expected {cat_rel}/.faro/out artifacts were not created")
+            artifact_files = sorted(p for p in out_dir.iterdir() if p.is_file())
+            if len(artifact_files) < min_files:
+                sys.exit(
+                    f"FAIL: expected >= {min_files} packet artifacts in {cat_name}, found {len(artifact_files)}"
+                )
+            for art in artifact_files:
+                data = art.read_bytes()
+                art_label = f"artifact:{cat_name}/{art.name}"
+                assert_no_temp_leak(art_label, data, forbidden_tokens)
+                entries[art_label] = sha256_bytes(data)
 
     lines = [f"{entries[k]}  {k}\n" for k in sorted(entries)]
     out_path.parent.mkdir(parents=True, exist_ok=True)

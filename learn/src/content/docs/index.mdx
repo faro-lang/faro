@@ -4,7 +4,7 @@ description: Verified architecture, schema, contract, and flow specification lan
 template: splash
 hero:
   title: Faro
-  tagline: Illuminate complex distributed architectures before writing a line of code. Model flows, locks, retries, and obligations once in .faro — prove them in milliseconds, and hand coding agents ultra-dense verified blueprints.
+  tagline: Illuminate complex distributed architectures before writing a line of code. Model flows, transactions, locks, retries, and obligations once in .faro — prove them in milliseconds, and hand coding agents ultra-dense verified blueprints.
   image:
     dark: ../../assets/faro-icon-dark.svg
     light: ../../assets/faro-icon-light.svg
@@ -33,36 +33,36 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
   </div>
   <div class="faro-metric">
     <strong>1.40&times;</strong>
-    <span>Total tokens with Compact Blueprint (only ~1.3k prompt tokens)</span>
+    <span>Total tokens with Compact Blueprint (~340&ndash;900 bp tokens in v0.2)</span>
   </div>
   <div class="faro-metric">
-    <strong>&lt; 100 ms</strong>
-    <span>Warm E0&ndash;E3 formal proof latency (p95 = 98.5 ms)</span>
+    <strong>&lt; 150 ms</strong>
+    <span>Warm E0&ndash;E3 formal proof latency across all 4 catalogs (IAM: 1.9 ms)</span>
   </div>
   <div class="faro-metric">
     <strong>100%</strong>
-    <span>Deterministic, offline, byte-identical verdicts across machines</span>
+    <span>Deterministic, offline, byte-identical verdicts across macOS &amp; Linux</span>
   </div>
   <div class="faro-metric">
     <strong>E0 &rarr; E3</strong>
-    <span>Topology, types, SMT (z3), and bounded concurrency model checker</span>
+    <span>Topology, types, SMT (z3), and Deep SQL concurrency model checker</span>
   </div>
 </div>
 
 ## Why Faro?
 
 <CardGrid stagger>
-  <Card title="Catch Design Bugs Before Code" icon="rocket">
-    Faro formally verifies numeric ranges, nullability, lock ordering, linear obligations, retries, and concurrent interleavings directly on <code>.faro</code> specs&mdash;catching races and leaked resources before any implementation file is touched.
+  <Card title="Catch Design & SQL Bugs Before Code" icon="rocket">
+    Faro formally verifies numeric ranges, nullability, PostgreSQL <code>transaction(db)</code> rollback, implicit row write-locks, isolation levels, version stamps, lock ordering, linear obligations, and retries directly on <code>.faro</code> specs.
   </Card>
   <Card title="Shared Medium for Humans & Agents" icon="open-book">
-    Hierarchical namespaces (<code>App::Commerce::Checkout</code>), explicit <code>@boundary</code> encapsulation, plain-language <code>description</code> metadata, and offline HTML/Mermaid diagrams keep humans and coding agents aligned on one canonical source of truth.
+    Hierarchical namespaces (<code>App::Commerce::Checkout</code>), Go-style qualification, <code>///</code> Markdown doc comments, JetBrains Rider LSP support, and offline HTML/Mermaid renders keep humans and agents on one source of truth.
   </Card>
   <Card title="Ultra-Dense Agent Blueprints (MCP)" icon="setting">
-    <code>faro mcp</code> and <code>faro packet --kind blueprint</code> give coding agents stateless <code>what-if</code> feasibility checks, governed proposals, and 20&ndash;37 line verified blueprints that eliminate distributed edge-case bugs in Rust, C#, Go, TypeScript, or Python.
+    <code>faro mcp</code> and <code>faro packet --kind blueprint</code> give coding agents stateless <code>what-if</code> feasibility checks, governed CAS proposals, and compact verified blueprints that eliminate distributed edge-case bugs across Rust, C#, Go, TypeScript, and Python.
   </Card>
-  <Card title="Honest Verdicts & Zero Magic" icon="approve-check">
-    Unsupported constructs or state-space caps emit <code>UNKNOWN(reason)</code>&mdash;never a silent pass. Optimistic assumptions (<code>A_*</code>) must be explicitly declared, wired, and tested with <code>--assumption-sensitivity</code> and <code>--vacuity</code>.
+  <Card title="Honest Verdicts & Realistic Defaults" icon="approve-check">
+    Unsupported constructs or state caps emit <code>UNKNOWN(reason)</code>&mdash;never a silent pass. Realistic defaults (<code>read_committed</code>, <code>unknown_on_err</code>, <code>crash_between_steps</code>) apply unless explicitly relaxed in <code>relaxations &#123; ... &#125;</code> and tested with <code>--assumption-sensitivity</code> and <code>--vacuity</code>.
   </Card>
 </CardGrid>
 
@@ -71,7 +71,7 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 <CardGrid>
   <LinkCard
     title="Overview & How Faro Works"
-    description="Understand Faro's architecture, verification engines (E0–E3 + z3), and when .faro pays off."
+    description="Understand Faro's v0.2 architecture, verification engines (E0–E3 + z3), and when .faro pays off."
     href="/faro/overview/"
   />
   <LinkCard
@@ -81,7 +81,7 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
   />
   <LinkCard
     title=".faro Language Guide"
-    description="Learn catalogs, namespaces, schemas, ports, flows, retries, compensation, locks, obligations, invariants, and std libraries."
+    description="Learn catalogs, nested schemas, ports, flows, multi-step SQL transactions, scoped locks, obligations, and std libraries."
     href="/faro/language/"
   />
   <LinkCard
@@ -91,12 +91,12 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
   />
   <LinkCard
     title="Shipped Examples Tour"
-    description="Walk through webhook-showcase, acme-platform (commerce + OAuth + telemetry), and faro-self."
+    description="Walk through webhook-showcase, iam-showcase (PostgreSQL read_committed + stamps), acme-platform, and faro-self."
     href="/faro/examples/"
   />
   <LinkCard
     title="CLI, MCP & Syntax Reference"
-    description="Quick-lookup CLI flags, MCP tool schemas, diagnostic codes (E_*, W_*), and a 1-page .faro cheat sheet."
+    description="Quick-lookup CLI flags, MCP tool schemas, live v0.2 diagnostic codes (E_*, W_*), and a 1-page .faro cheat sheet."
     href="/faro/reference/cli/"
   />
 </CardGrid>

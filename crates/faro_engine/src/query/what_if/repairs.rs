@@ -1,262 +1,37 @@
-//! Deterministic AST/type-driven candidate repair synthesizer (`R1..Rn`), CFG `ok`-edge dominance,
-//! `OriginSpan` (`E_PATTERN_OWNED`) pre-validation, and counter-capped `check_repairs` verifier.
+//! Deterministic AST/type-driven candidate repair synthesizer (`R1..Rn`), `OriginSpan`
+//! (`E_PATTERN_OWNED`) pre-validation, and counter-capped `check_repairs` verifier for `.faro` v0.2
+//! (pre-split with `repairs_cfg.rs` and `repairs_types.rs` to stay `<= 800` LOC).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
+
+use faro_syntax::syntax::ast::{CompMemberKind, OblMod, TopEntryKind, Visibility};
+use faro_syntax::syntax::ast_flow::{
+    CompensateSection, FlowStepItem, StepDecl, StepTransfer, TerminalTransfer,
+};
+use faro_syntax::syntax::opline::OpLine;
 
 use crate::catalog::{Catalog, CatalogFile};
-use crate::check::e0_resolve::{ResolvedCatalog, collect_flow_steps, collect_span_steps};
+use crate::check::e0_resolve::ResolvedCatalog;
 use crate::check::e2_interval::{TypeIndex, build_type_index};
 use crate::expand::OriginSpan;
-use crate::fmt::render_path;
+use crate::query::OutputFormat;
 use crate::query::patch::apply_ops;
-use crate::query::sensitivity::{is_fqn_visible_to, run_assumption_sensitivity};
-use crate::query::{OutputFormat, is_visible_to};
-use crate::syntax::ast::{
-    CompMemberKind, CompensateSection, FlowBody, FlowDecl, OpLine, SimpleTarget, StepDecl,
-    StepOutcomeClause, StepTarget, TopEntryKind, Visibility,
-};
+use crate::query::scoped::{is_visible_to, narrower_vis};
+use crate::query::sensitivity::{AssumptionSensitivityStatus, run_assumption_sensitivity};
 
-use super::eval::{evaluate_variant_core, internal_panic_outcome};
-use super::lift::{add_assumptions, lift_assumptions};
-use super::repairs_types::{
-    synth_nullability_leak, synth_on_invoke_contract_mismatch, synth_unmapped_input,
+use super::core_extract_checks::{
+    backtick_tokens, collect_flow_steps_flat, find_enclosing_lock_target, find_flow,
 };
+use super::core_vis::is_compensate_step;
+use super::eval::{BaselineCtx, evaluate_variant_core, internal_panic_outcome};
+use super::lift::lift_assumptions;
+use super::lift_add::add_assumptions;
+use super::repairs_types::{synth_nullability_leak, synth_unmapped_input};
 use super::{
     CheckRepairsMode, FindingRepair, MAX_CHECKED_REPAIRS_PER_CALL, MAX_PARALLEL_VARIANTS,
     MAX_REPAIRS_PER_FINDING, VariantOutcome, WhatIfDepth, WhatIfFinding, WhatIfRequest,
     compute_evidence_id,
 };
-
-/// Computes all steps in `flow` whose `ok`-bound output (`step.tail.bind`) strictly dominates
-/// `target_step` along `ok`/fallthrough edges (excluding `on_fail`/`on_env` edges out of the
-/// candidate binder so compensation steps never see uninitialized bindings).
-#[must_use]
-pub(super) fn compute_ok_dominating_steps<'a>(
-    flow: &'a FlowDecl,
-    target_step: &str,
-) -> Vec<&'a StepDecl> {
-    let mut normal_steps: Vec<&'a StepDecl> = Vec::new();
-    let mut all_steps: Vec<&'a StepDecl> = Vec::new();
-    match &flow.body {
-        FlowBody::Explicit(items) => {
-            for it in items {
-                if !it.is_compensate {
-                    normal_steps.push(&it.step);
-                }
-                all_steps.push(&it.step);
-            }
-        }
-        FlowBody::Sectioned { steps, compensate } => {
-            normal_steps.extend(steps.iter());
-            all_steps.extend(steps.iter());
-            if let Some(CompensateSection::Steps(cs)) = compensate {
-                all_steps.extend(cs.iter());
-            }
-        }
-    }
-
-    let Some(entry_step) = normal_steps.first().map(|s| s.name.as_str()) else {
-        return Vec::new();
-    };
-    if target_step == entry_step {
-        return Vec::new();
-    }
-    let step_map: BTreeMap<&str, &'a StepDecl> =
-        all_steps.iter().map(|s| (s.name.as_str(), *s)).collect();
-    if !step_map.contains_key(target_step) {
-        return Vec::new();
-    }
-
-    let mut fallthrough: BTreeMap<&str, &str> = BTreeMap::new();
-    for pair in normal_steps.windows(2) {
-        fallthrough.insert(pair[0].name.as_str(), pair[1].name.as_str());
-    }
-
-    if !is_step_reachable(entry_step, target_step, &step_map, &fallthrough, None) {
-        return Vec::new();
-    }
-
-    let Some(target_pos) = all_steps.iter().position(|s| s.name == target_step) else {
-        return Vec::new();
-    };
-
-    let mut dominators = Vec::new();
-    for (cand_pos, cand) in all_steps.iter().copied().enumerate() {
-        let Some(bind_name) = cand.tail.bind.as_deref() else {
-            continue;
-        };
-        // E2a walks `all_steps` linearly; `cand` must precede `target_step` textually with no
-        // intervening re-binding of `bind_name` in `(cand_pos + 1)..target_pos`.
-        if cand.name == target_step || cand_pos >= target_pos {
-            continue;
-        }
-        if all_steps[(cand_pos + 1)..target_pos]
-            .iter()
-            .any(|mid| mid.tail.bind.as_deref() == Some(bind_name))
-        {
-            continue;
-        }
-        if !is_step_reachable(
-            entry_step,
-            target_step,
-            &step_map,
-            &fallthrough,
-            Some(cand.name.as_str()),
-        ) && !can_rebind_on_cfg_path_to_target(
-            cand,
-            bind_name,
-            target_step,
-            &step_map,
-            &fallthrough,
-        ) {
-            dominators.push(cand);
-        }
-    }
-    dominators
-}
-
-fn step_ok_successors<'a>(
-    step: &'a StepDecl,
-    fallthrough: &BTreeMap<&str, &'a str>,
-) -> Vec<&'a str> {
-    let mut out = Vec::new();
-    match &step.tail.next {
-        Some(StepTarget::Simple(SimpleTarget::Step(n))) => out.push(n.as_str()),
-        Some(StepTarget::Conditional { arms, else_target }) => {
-            for (_, t) in arms {
-                if let SimpleTarget::Step(n) = t {
-                    out.push(n.as_str());
-                }
-            }
-            if let SimpleTarget::Step(n) = else_target {
-                out.push(n.as_str());
-            }
-        }
-        Some(StepTarget::Simple(_)) => {}
-        None => {
-            if let Some(&ft) = fallthrough.get(step.name.as_str()) {
-                out.push(ft);
-            }
-        }
-    }
-    out
-}
-
-fn can_rebind_on_cfg_path_to_target(
-    cand: &StepDecl,
-    bind_name: &str,
-    target_step: &str,
-    step_map: &BTreeMap<&str, &StepDecl>,
-    fallthrough: &BTreeMap<&str, &str>,
-) -> bool {
-    let mut visited = BTreeSet::new();
-    let mut queue = VecDeque::new();
-    for succ in step_ok_successors(cand, fallthrough) {
-        if step_map.contains_key(succ) && visited.insert(succ) {
-            queue.push_back(succ);
-        }
-    }
-    while let Some(cur) = queue.pop_front() {
-        let Some(step) = step_map.get(cur) else {
-            continue;
-        };
-        if cur != cand.name
-            && step.tail.bind.as_deref() == Some(bind_name)
-            && step_ok_successors(step, fallthrough)
-                .into_iter()
-                .any(|succ| {
-                    is_step_reachable(
-                        succ,
-                        target_step,
-                        step_map,
-                        fallthrough,
-                        Some(cand.name.as_str()),
-                    )
-                })
-        {
-            return true;
-        }
-        let mut nexts = if cur == cand.name {
-            Vec::new()
-        } else {
-            step_ok_successors(step, fallthrough)
-        };
-        for clause in &step.tail.outcomes {
-            if let StepOutcomeClause::OnFail(arms) | StepOutcomeClause::OnEnv(arms) = clause {
-                for arm in arms {
-                    if let SimpleTarget::Step(n) = &arm.target {
-                        nexts.push(n.as_str());
-                    }
-                }
-            }
-        }
-        for dst in nexts {
-            if step_map.contains_key(dst) && visited.insert(dst) {
-                queue.push_back(dst);
-            }
-        }
-    }
-    false
-}
-
-fn is_step_reachable(
-    entry: &str,
-    target: &str,
-    step_map: &BTreeMap<&str, &StepDecl>,
-    fallthrough: &BTreeMap<&str, &str>,
-    cut_ok_of: Option<&str>,
-) -> bool {
-    let mut visited = BTreeSet::new();
-    let mut queue = VecDeque::new();
-    visited.insert(entry);
-    queue.push_back(entry);
-
-    while let Some(cur) = queue.pop_front() {
-        if cur == target {
-            return true;
-        }
-        let Some(step) = step_map.get(cur) else {
-            continue;
-        };
-        let mut nexts: Vec<&str> = Vec::new();
-        if cut_ok_of != Some(cur) {
-            match &step.tail.next {
-                Some(StepTarget::Simple(SimpleTarget::Step(n))) => nexts.push(n.as_str()),
-                Some(StepTarget::Conditional { arms, else_target }) => {
-                    for (_, t) in arms {
-                        if let SimpleTarget::Step(n) = t {
-                            nexts.push(n.as_str());
-                        }
-                    }
-                    if let SimpleTarget::Step(n) = else_target {
-                        nexts.push(n.as_str());
-                    }
-                }
-                Some(StepTarget::Simple(_)) => {}
-                None => {
-                    if let Some(&ft) = fallthrough.get(cur) {
-                        nexts.push(ft);
-                    }
-                }
-            }
-        }
-        for clause in &step.tail.outcomes {
-            if let StepOutcomeClause::OnFail(arms) | StepOutcomeClause::OnEnv(arms) = clause {
-                for arm in arms {
-                    if let SimpleTarget::Step(n) = &arm.target {
-                        nexts.push(n.as_str());
-                    }
-                }
-            }
-        }
-        for dst in nexts {
-            if step_map.contains_key(dst) && visited.insert(dst) {
-                queue.push_back(dst);
-            }
-        }
-    }
-    false
-}
 
 /// Synthesizes validated candidate repairs (`R1..Rn`, unique across all findings in the variant)
 /// for blocking findings on a patched catalog.
@@ -284,7 +59,7 @@ pub(super) fn synthesize_variant_repairs(
             continue;
         }
         let raw_candidates =
-            generate_raw_candidates(f, scratch, expanded, &exp_by_rel, &type_idx, default_ns);
+            generate_raw_candidates(f, scratch, &exp_by_rel, &type_idx, default_ns);
         let mut accepted = Vec::new();
         let mut seen_ops = BTreeSet::new();
         for ops in raw_candidates {
@@ -321,7 +96,7 @@ fn validate_repair_ops(
     let mut combined = Vec::with_capacity(prior_ops.len() + candidate_ops.len());
     combined.extend_from_slice(prior_ops);
     for line in candidate_ops {
-        let parsed = crate::parse_opline(line);
+        let parsed = faro_syntax::syntax::opline::parse_line(line);
         let Some(op) = parsed.value else {
             return false;
         };
@@ -333,36 +108,9 @@ fn validate_repair_ops(
     apply_ops(raw_catalog, base_origins, default_ns, &combined).is_ok()
 }
 
-pub(super) fn backtick_tokens(msg: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut rest = msg;
-    while let Some(s) = rest.find('`') {
-        let after = &rest[s + 1..];
-        let Some(e) = after.find('`') else {
-            break;
-        };
-        out.push(&after[..e]);
-        rest = &after[e + 1..];
-    }
-    out
-}
-
-pub(super) fn find_flow_in_cf<'a>(
-    cf: &'a CatalogFile,
-    name: &str,
-) -> Option<(&'a FlowDecl, Visibility)> {
-    cf.file.entries.iter().find_map(|e| match &e.kind {
-        TopEntryKind::Flow(fl) if fl.name == name => {
-            Some((fl, e.vis.clone().unwrap_or(Visibility::Internal)))
-        }
-        _ => None,
-    })
-}
-
 fn generate_raw_candidates(
     f: &WhatIfFinding,
     scratch: &Catalog,
-    expanded: &Catalog,
     exp_by_rel: &BTreeMap<&str, (&str, &CatalogFile)>,
     type_idx: &TypeIndex<'_>,
     default_ns: Option<&str>,
@@ -370,18 +118,13 @@ fn generate_raw_candidates(
     match f.code {
         "E_UNMAPPED_INPUT" => synth_unmapped_input(f, exp_by_rel, type_idx, default_ns),
         "E_NULLABILITY_LEAK" => {
-            synth_nullability_leak(f, scratch, expanded, exp_by_rel, type_idx, default_ns)
+            synth_nullability_leak(f, scratch, exp_by_rel, type_idx, default_ns)
         }
         "E_UNHANDLED_PORT_OUTCOME" => {
             synth_unhandled_outcome(f, scratch, exp_by_rel, type_idx, default_ns)
         }
-        "E_LOCK_HELD_ACROSS_EXTERNAL_IO" => {
-            synth_lock_over_io(f, scratch, exp_by_rel, type_idx.resolved, default_ns)
-        }
+        "E_LOCK_HELD_ACROSS_EXTERNAL_IO" => synth_lock_over_io(f, scratch, exp_by_rel, default_ns),
         "E_EXTERNAL_WITHOUT_ENV" => synth_external_without_env(f, scratch, default_ns),
-        "E_CONTRACT_MISMATCH" => {
-            synth_on_invoke_contract_mismatch(f, scratch, expanded, type_idx, default_ns)
-        }
         _ => Vec::new(),
     }
 }
@@ -394,15 +137,20 @@ fn synth_unhandled_outcome(
     default_ns: Option<&str>,
 ) -> Vec<Vec<String>> {
     let toks = backtick_tokens(&f.message);
-    if toks.len() < 3 {
+    if toks.len() < 2 {
         return Vec::new();
     }
-    let (flow_name, step_name) = (toks[0], toks[1]);
-    let is_env = f.message.contains("does not handle env ");
-    let Some(tag) = f
-        .message
-        .split_whitespace()
-        .find(|w| w.starts_with('\'') && w.ends_with('\''))
+    let (flow_name, step_name) = toks[0].split_once('.').unwrap_or((toks[0], toks[1]));
+    let is_env = f.message.contains("env_err");
+    let Some(tag) = toks
+        .iter()
+        .copied()
+        .find(|t| t.starts_with('\'') && t.ends_with('\''))
+        .or_else(|| {
+            f.message
+                .split_whitespace()
+                .find(|w| w.starts_with('\'') && w.ends_with('\''))
+        })
     else {
         return Vec::new();
     };
@@ -412,41 +160,50 @@ fn synth_unhandled_outcome(
     let Some(raw_cf) = scratch.files.get(ns) else {
         return Vec::new();
     };
-    let Some((flow, flow_vis)) = find_flow_in_cf(raw_cf, flow_name) else {
+    let Some((flow, flow_vis)) = find_flow(raw_cf, flow_name) else {
         return Vec::new();
     };
     if default_ns.is_some_and(|v| !is_visible_to(&flow_vis, ns, v))
-        || (default_ns.is_some_and(|v| v != ns) && super::is_compensate_step(flow, step_name))
+        || (default_ns.is_some_and(|v| v != ns) && is_compensate_step(flow, step_name))
     {
         return Vec::new();
     }
-    let Some(step) = collect_flow_steps(flow)
+    let Some(step) = collect_flow_steps_flat(flow)
         .into_iter()
         .find(|s| s.name == step_name)
     else {
         return Vec::new();
     };
-    let Some(callee) = idx.resolved.resolve_port(ns, &step.tail.callee) else {
+    let Some(callee) = idx.resolved.resolve_port(ns, &step.callee) else {
         return Vec::new();
     };
     if default_ns.is_some_and(|v| !is_visible_to(&callee.vis, &callee.ns, v)) {
         return Vec::new();
     }
+    let is_env = is_env || callee.env_err.iter().any(|t| t == tag);
 
     let mut out = Vec::new();
     if let Some(ep) = idx.resolved.resolve_port(ns, &flow.target)
         && default_ns.is_none_or(|v| is_visible_to(&ep.vis, &ep.ns, v))
     {
         let can_prop = if is_env {
-            ep.env.iter().any(|t| t == tag)
+            ep.env_err.iter().any(|t| t == tag)
         } else {
-            ep.fails.iter().any(|t| t == tag)
+            ep.logic_err.iter().any(|t| t == tag)
         };
         if can_prop {
-            let field = if is_env { "env" } else { "fails" };
             out.push(vec![format!(
-                "set {ns}::{flow_name}.{step_name}.{field} += {tag}"
+                "set {ns}::{flow_name}.{step_name}.catch += {{ {tag} => rethrow }}"
             )]);
+        } else {
+            let err_field = if is_env { "env_err" } else { "logic_err" };
+            out.push(vec![
+                format!(
+                    "set {}::{}.{}.{err_field} += {tag}",
+                    ep.ns, ep.comp, ep.name
+                ),
+                format!("set {ns}::{flow_name}.{step_name}.catch += {{ {tag} => rethrow }}"),
+            ]);
         }
     }
 
@@ -454,23 +211,11 @@ fn synth_unhandled_outcome(
         return out;
     }
 
-    let mut comp_steps: Vec<&StepDecl> = match &flow.body {
-        FlowBody::Explicit(items) => items
-            .iter()
-            .filter(|i| i.is_compensate)
-            .map(|i| &i.step)
-            .collect(),
-        FlowBody::Sectioned {
-            compensate: Some(CompensateSection::Steps(cs)),
-            ..
-        } => cs.iter().collect(),
-        FlowBody::Sectioned {
-            compensate: None | Some(CompensateSection::Pattern(_)),
-            ..
-        } => Vec::new(),
-    };
+    let mut comp_steps: Vec<&StepDecl> = Vec::new();
+    if let Some(CompensateSection::Steps(b)) = &flow.compensate {
+        collect_steps_in_items(&b.items, &mut comp_steps);
+    }
     comp_steps.sort_by_key(|cs| u8::from(is_escalation_step(cs, ns, idx)));
-    let arm_field = if is_env { "on_env" } else { "on_fail" };
     for cs in comp_steps {
         if cs.name == step_name
             || (!is_env && is_escalation_step(cs, ns, idx))
@@ -479,26 +224,42 @@ fn synth_unhandled_outcome(
             continue;
         }
         out.push(vec![format!(
-            "set {ns}::{flow_name}.{step_name}.{arm_field} += {{ {tag} => {} }}",
+            "set {ns}::{flow_name}.{step_name}.catch += {{ {tag} => goto {} }}",
             cs.name
         )]);
     }
     out
 }
 
+fn collect_steps_in_items<'a>(items: &'a [FlowStepItem], out: &mut Vec<&'a StepDecl>) {
+    for it in items {
+        match it {
+            FlowStepItem::Step(s) => out.push(s),
+            FlowStepItem::Transaction(b) | FlowStepItem::Lock(b) => {
+                collect_steps_in_items(&b.items, out);
+            }
+        }
+    }
+}
+
 fn is_escalation_step(cs: &StepDecl, ns: &str, idx: &TypeIndex<'_>) -> bool {
-    let exits_env = match &cs.tail.next {
-        Some(StepTarget::Simple(SimpleTarget::Env(_))) => true,
-        Some(StepTarget::Conditional { arms, else_target }) => {
-            matches!(else_target, SimpleTarget::Env(_))
-                && arms.iter().all(|(_, t)| matches!(t, SimpleTarget::Env(_)))
+    let exits_env = match &cs.transfer {
+        Some(StepTransfer::Terminal(TerminalTransfer::ReturnEnvErr(_))) => true,
+        Some(StepTransfer::IfElse {
+            branches,
+            else_branch,
+        }) => {
+            matches!(else_branch, TerminalTransfer::ReturnEnvErr(_))
+                && branches
+                    .iter()
+                    .all(|(_, t)| matches!(t, TerminalTransfer::ReturnEnvErr(_)))
         }
         _ => false,
     };
     if exits_env {
         return true;
     }
-    let Some(ps) = idx.resolved.resolve_port(ns, &cs.tail.callee) else {
+    let Some(ps) = idx.resolved.resolve_port(ns, &cs.callee) else {
         return false;
     };
     let Some(&(port_decl, _, _)) =
@@ -507,10 +268,15 @@ fn is_escalation_step(cs: &StepDecl, ns: &str, idx: &TypeIndex<'_>) -> bool {
     else {
         return false;
     };
-    port_decl.compensation
-        && port_decl.tail.body.as_ref().is_some_and(|body| {
-            body.iter()
-                .any(|it| matches!(it, crate::syntax::ast::PortBodyItem::TransformsOnOk { .. }))
+    port_decl
+        .body
+        .as_ref()
+        .and_then(|b| b.returns.as_ref())
+        .and_then(|r| r.ok.as_ref())
+        .is_some_and(|ok| {
+            ok.obl_mods
+                .iter()
+                .any(|o| matches!(o, OblMod::Transforms { .. }))
         })
 }
 
@@ -518,72 +284,37 @@ fn synth_lock_over_io(
     f: &WhatIfFinding,
     scratch: &Catalog,
     exp_by_rel: &BTreeMap<&str, (&str, &CatalogFile)>,
-    resolved: &ResolvedCatalog,
     default_ns: Option<&str>,
 ) -> Vec<Vec<String>> {
     let toks = backtick_tokens(&f.message);
-    if toks.len() < 4 {
+    if toks.len() < 2 {
         return Vec::new();
     }
-    let (flow_name, lock_raw, ext_step) = (toks[0], toks[1], toks[3]);
+    let (flow_name, ext_step) = toks[0].split_once('.').unwrap_or_else(|| {
+        (
+            toks[0],
+            toks.get(3).or_else(|| toks.get(2)).copied().unwrap_or(""),
+        )
+    });
     let Some(&(ns, _)) = exp_by_rel.get(f.location.as_str()) else {
         return Vec::new();
     };
     let Some(raw_cf) = scratch.files.get(ns) else {
         return Vec::new();
     };
-    let Some((flow, flow_vis)) = find_flow_in_cf(raw_cf, flow_name) else {
+    let Some((flow, flow_vis)) = find_flow(raw_cf, flow_name) else {
         return Vec::new();
     };
     if default_ns.is_some_and(|v| !is_visible_to(&flow_vis, ns, v))
-        || (default_ns.is_some_and(|v| v != ns) && super::is_compensate_step(flow, ext_step))
+        || (default_ns.is_some_and(|v| v != ns) && is_compensate_step(flow, ext_step))
     {
         return Vec::new();
     }
 
     let mut out = Vec::new();
-    if let Some(ls) = flow
-        .hold_locks
-        .iter()
-        .find(|l| render_path(&l.lock) == lock_raw)
-        && flow.hold_locks.len() == 1
-        && ls.from_step != ext_step
-        && let Some((lns, lname)) = resolved.resolve_item(ns, &ls.lock)
-        && is_fqn_visible_to(resolved, &format!("{lns}::{lname}"), default_ns)
-        && !(default_ns.is_some_and(|v| v != ns) && super::is_compensate_step(flow, &ls.from_step))
-    {
-        let steps = collect_flow_steps(flow);
-        let step_map: BTreeMap<&str, &StepDecl> =
-            steps.iter().map(|s| (s.name.as_str(), *s)).collect();
-        if let Some(covered) = collect_span_steps(flow, &step_map, &ls.from_step, &ls.to_step) {
-            let adj =
-                crate::check::e0_resolve::build_flow_step_adj(flow, &step_map, Some(&ls.to_step));
-            let preds: Vec<&String> = covered
-                .iter()
-                .filter(|c| {
-                    c.as_str() != ext_step
-                        && adj
-                            .get(c.as_str())
-                            .is_some_and(|nexts| nexts.contains(ext_step))
-                })
-                .collect();
-            if let [single_pred] = preds.as_slice()
-                && !(default_ns.is_some_and(|v| v != ns)
-                    && super::is_compensate_step(flow, single_pred))
-            {
-                let lock_emit = if default_ns.is_some_and(|v| v != ns) {
-                    format!("{lns}::{lname}")
-                } else {
-                    lock_raw.to_string()
-                };
-                out.push(vec![format!(
-                    "set {ns}::{flow_name}.hold_locks = {lock_emit} from {} to {single_pred}",
-                    ls.from_step
-                )]);
-            }
-        }
+    if let Some((Some(label), _)) = find_enclosing_lock_target(flow, ext_step) {
+        out.push(vec![format!("del {ns}::{flow_name}.{label}")]);
     }
-    out.push(vec![format!("del {ns}::{flow_name}.hold_locks")]);
     out
 }
 
@@ -615,7 +346,7 @@ fn synth_external_without_env(
                     && p.name == port_name
                 {
                     let p_vis = m.vis.clone().unwrap_or(Visibility::Internal);
-                    return Some(crate::query::narrower_vis(&c_vis, &p_vis, ns));
+                    return Some(narrower_vis(&c_vis, &p_vis, ns));
                 }
             }
         }
@@ -628,39 +359,28 @@ fn synth_external_without_env(
         return Vec::new();
     }
 
-    let mut out = vec![vec![format!("set {port_fqn}.env += 'ExternalUnavailable'")]];
-    let visible_local_asm = raw_cf
+    let mut out = vec![vec![format!(
+        "set {port_fqn}.env_err += 'ExternalUnavailable'"
+    )]];
+    let visible_local_rel = raw_cf
         .file
         .entries
         .iter()
         .find_map(|entry| match &entry.kind {
-            TopEntryKind::Assumptions(list) => list.iter().find_map(|a| {
-                let a_vis = a
+            TopEntryKind::Relaxations(rel) => rel.entries.iter().find_map(|r| {
+                let r_vis = r
                     .vis
                     .clone()
                     .or_else(|| entry.vis.clone())
                     .unwrap_or(Visibility::Internal);
                 default_ns
-                    .is_none_or(|v| is_visible_to(&a_vis, ns, v))
-                    .then(|| a.name.clone())
+                    .is_none_or(|v| is_visible_to(&r_vis, ns, v))
+                    .then(|| r.name.clone())
             }),
-            TopEntryKind::Assumption(a) => {
-                let a_vis = a
-                    .vis
-                    .clone()
-                    .or_else(|| entry.vis.clone())
-                    .unwrap_or(Visibility::Internal);
-                default_ns
-                    .is_none_or(|v| is_visible_to(&a_vis, ns, v))
-                    .then(|| a.name.clone())
-            }
             _ => None,
         });
-    if let Some(first_asm) = visible_local_asm {
-        out.push(vec![
-            format!("set {port_fqn}.env = []"),
-            format!("set {port_fqn}.assumes += {first_asm}"),
-        ]);
+    if let Some(first_rel) = visible_local_rel {
+        out.push(vec![format!("set {port_fqn}.relaxed_by += {first_rel}")]);
     }
     out
 }
@@ -674,29 +394,26 @@ struct RepairJob {
     combined_variant_ops: Vec<String>,
 }
 
-/// Evaluates candidate repairs up to `req.check_repairs` counter caps (`G13`) and promotes
-/// viable (`0`-block, non-`VIOLATED`) `<V>+<R_k>` outcomes into the returned variant list.
 type QueuedRepair = (usize, usize, String, Vec<String>);
 
+/// Evaluates candidate repairs up to `req.check_repairs` counter caps and promotes viable
+/// (`0`-block, non-`VIOLATED`) `<V>+<R_k>` outcomes into the returned variant list.
 #[allow(clippy::too_many_lines)]
 pub(super) fn verify_and_promote_repairs(
     mut outcomes: Vec<VariantOutcome>,
     variant_ops_list: &[Vec<String>],
     raw_catalog: &Catalog,
-    base: &super::eval::BaselineCtx<'_>,
+    base: &BaselineCtx<'_>,
     req: &WhatIfRequest,
 ) -> Vec<VariantOutcome> {
     if req.check_repairs == CheckRepairsMode::Off {
         return outcomes;
     }
 
-    // Collect per-variant prioritized repair queues, then schedule round-robin across variants so
-    // an earlier variant with many findings/candidates cannot starve later variants under `All`.
     let mut per_variant_queues: Vec<Vec<QueuedRepair>> = Vec::with_capacity(outcomes.len());
     for (v_idx, outcome) in outcomes.iter().enumerate() {
         let mut queue = Vec::new();
         if outcome.block_count > 0 && outcome.patch_errors.is_empty() {
-            // Prioritize newly introduced blocking findings (`f.is_new`) before pre-existing debt.
             let mut finding_order: Vec<usize> = outcome
                 .findings
                 .iter()
@@ -757,8 +474,6 @@ pub(super) fn verify_and_promote_repairs(
         }
     }
 
-    // Propagate already-scheduled job verdicts to any remaining duplicate repair targets that
-    // were not visited before the round-robin quota or call cap stopped scheduling new jobs.
     for (v_idx, queue) in per_variant_queues.iter().enumerate() {
         for &(f_idx, r_idx, _, ref combined_ops) in &queue[cursors[v_idx]..] {
             if let Some(existing) = jobs
@@ -832,7 +547,6 @@ pub(super) fn verify_and_promote_repairs(
                 }
             }
             rep_out.name = final_name;
-            // Recompute evidence_id strictly for clean Prove runs (never emit Prove tokens on Impact).
             rep_out.evidence_id = if req.depth == WhatIfDepth::Prove
                 && req.assume_lift.is_empty()
                 && req.assume_add.is_empty()
@@ -856,7 +570,7 @@ pub(super) fn verify_and_promote_repairs(
                 let mut parsed_ops = Vec::new();
                 let mut parse_ok = true;
                 for op_line in req.shared.iter().chain(job.combined_variant_ops.iter()) {
-                    if let Some(op) = crate::parse_opline(op_line).value {
+                    if let Some(op) = faro_syntax::syntax::opline::parse_line(op_line).value {
                         parsed_ops.push(op);
                     } else {
                         parse_ok = false;
@@ -899,8 +613,8 @@ pub(super) fn verify_and_promote_repairs(
                             .filter(|e| {
                                 matches!(
                                     e.status,
-                                    crate::query::sensitivity::AssumptionSensitivityStatus::LoadBearing
-                                        | crate::query::sensitivity::AssumptionSensitivityStatus::UnknownOnLift
+                                    AssumptionSensitivityStatus::LoadBearing
+                                        | AssumptionSensitivityStatus::UnknownOnLift
                                 )
                             })
                             .cloned()
@@ -909,7 +623,6 @@ pub(super) fn verify_and_promote_repairs(
                     }
                 }
             }
-
             promoted_by_parent
                 .entry(job.variant_idx)
                 .or_default()
@@ -917,11 +630,11 @@ pub(super) fn verify_and_promote_repairs(
         }
     }
 
-    let mut final_outcomes = Vec::with_capacity(outcomes.len() + promoted_by_parent.len());
-    for (idx, out) in outcomes.into_iter().enumerate() {
-        final_outcomes.push(out);
-        if let Some(promos) = promoted_by_parent.remove(&idx) {
-            final_outcomes.extend(promos);
+    let mut final_outcomes = Vec::with_capacity(outcomes.len());
+    for (idx, outcome) in outcomes.into_iter().enumerate() {
+        final_outcomes.push(outcome);
+        if let Some(promoted) = promoted_by_parent.remove(&idx) {
+            final_outcomes.extend(promoted);
         }
     }
     final_outcomes

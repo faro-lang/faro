@@ -89,7 +89,11 @@ class FaroLspServerDescriptor(
             }
             "parameter" -> DefaultLanguageHighlighterColors.PARAMETER
             "keyword", "modifier" -> DefaultLanguageHighlighterColors.KEYWORD
-            "comment" -> DefaultLanguageHighlighterColors.LINE_COMMENT
+            "comment" -> if ("defaultLibrary" in modifiers) {
+                DefaultLanguageHighlighterColors.DOC_COMMENT
+            } else {
+                DefaultLanguageHighlighterColors.LINE_COMMENT
+            }
             "string" -> DefaultLanguageHighlighterColors.STRING
             "number" -> DefaultLanguageHighlighterColors.NUMBER
             "operator" -> DefaultLanguageHighlighterColors.OPERATION_SIGN

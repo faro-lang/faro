@@ -1,515 +1,330 @@
-//! Structured counterexample extraction, fallback compact-CEX parsing, and cross-namespace
-//! visibility redaction for HTML CEX scrubbers and Mermaid CEX highlighting.
+//! Counterexample witness extractor for `.faro` v0.2 `faro_render` and the Faro Studio bridge
+//! (surfacing `TraceSnapshot.active_blocks` and `E_REQUIRES_VIOLATED` verbatim).
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use crate::check::e0_resolve::ResolvedCatalog;
-use crate::query::is_visible_to;
+use crate::check::e3::{ProofReport, TraceMachineState, TraceSnapshot};
+use crate::query::scoped::is_visible_to;
 use crate::query::sensitivity::is_fqn_visible_to;
 
-use super::extract::{BOUNDARY_VIEWER_NS, ScopeFilter, is_item_visible, sanitize_diag_for_scope};
-use super::model::{CexStepView, CexView, ProposalFindingView, ProposalView};
-
-/// Non-step `E3` synthetic events that do not correspond to a flow step box on SVG.
-const NON_STEP_E3_EVENTS: &[&str] = &[
-    "dispatch",
-    "redeliver_timeout",
-    "duplicate_deliver",
-    "crash",
-    "deadlock",
-    "auto_env",
-];
-
-/// Extracts the canonical `flow_fqn` prefix from a stored [`ProposalFindingView`].
-///
-/// `what_if/eval.rs` stores the relative `.faro` file path in `finding.location` and prefixes
-/// E3 flow messages with `"<flow_fqn>: ..."`. When that FQN prefix is present, use it so
-/// fallback scrubber traces and Mermaid CEX highlighting resolve real `svg_step_id` targets.
-#[must_use]
-pub(super) fn extract_flow_fqn_from_finding(f: &ProposalFindingView) -> String {
-    if let Some((prefix, _)) = f.message.split_once(": ")
-        && prefix.contains("::")
-    {
-        return prefix.trim().to_owned();
-    }
-    f.location.clone()
-}
+use super::extract_sanitize::sanitize_text;
+use super::extract_scope::RenderScope;
+use super::model::{CexStepView, CexView};
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn extract_counterexamples(
-    e3: Option<&crate::check::e3::ProofReport>,
-    proposal: Option<&ProposalView>,
-    scope: &ScopeFilter,
-    resolved: Option<&ResolvedCatalog>,
+    e3: Option<&ProofReport>,
+    resolved: &ResolvedCatalog,
+    scope: &RenderScope,
 ) -> Vec<CexView> {
+    let Some(proof) = e3 else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
-    let mut next_idx = 1usize;
+    let mut seq = 0usize;
 
-    if let Some(rep) = e3 {
-        for (flow_fqn, fv) in &rep.flow_verdicts {
-            if !scope.includes_node(flow_fqn) {
-                continue;
-            }
-            for cex in &fv.counterexamples {
-                // Match `core[]` from proposal findings if present for the same code & flow/message.
-                let core = proposal
-                    .and_then(|p| {
-                        p.findings.iter().find(|f| {
-                            f.code == cex.code
-                                && (f.message.contains(&cex.message)
-                                    || extract_flow_fqn_from_finding(f) == *flow_fqn)
-                        })
-                    })
-                    .map(|f| f.core.clone())
-                    .unwrap_or_default();
-
-                let flow_ns = flow_fqn.rsplit_once("::").map(|(ns, _)| ns);
-                let eff_viewer = flow_ns.map_or(scope.viewer_ns.as_deref(), |fns| {
-                    scope.effective_viewer_for(fns, Some(flow_fqn))
-                });
-                let msg = resolved.map_or_else(
-                    || cex.message.clone(),
-                    |res| sanitize_diag_for_scope(&cex.message, res, flow_ns, eff_viewer, scope),
-                );
-
-                let steps: Vec<CexStepView> = cex
-                    .steps
-                    .iter()
-                    .enumerate()
-                    .map(|(i, s)| {
-                        let is_non_step =
-                            s.flow == "env" || NON_STEP_E3_EVENTS.contains(&s.step.as_str());
-                        let is_auto_env = s.flow == "env" && s.action.starts_with("auto_env ");
-                        let step_fqn_opt = (!s.owner_ns.is_empty() && s.flow != "env")
-                            .then(|| format!("{}::{}", s.owner_ns, s.flow));
-                        let auto_env_mach = if is_auto_env && !s.owner_ns.is_empty() {
-                            resolved.and_then(|res| {
-                                resolve_auto_env_machine(res, &s.owner_ns, &s.action)
-                            })
-                        } else {
-                            None
-                        };
-                        let step_viewer = if let Some((real_ns, m_name, owner_comp, _)) =
-                            auto_env_mach
-                        {
-                            let m_fqn = format!("{real_ns}::{m_name}");
-                            let c_fqn = format!("{real_ns}::{owner_comp}");
-                            if scope.is_boundary_constrained(real_ns, Some(&m_fqn))
-                                || scope.is_boundary_constrained(real_ns, Some(&c_fqn))
-                            {
-                                Some(BOUNDARY_VIEWER_NS)
-                            } else {
-                                eff_viewer
-                            }
-                        } else if !s.owner_ns.is_empty()
-                            && scope.is_boundary_constrained(&s.owner_ns, step_fqn_opt.as_deref())
-                        {
-                            Some(BOUNDARY_VIEWER_NS)
-                        } else {
-                            eff_viewer
-                        };
-                        let step_visible = match (step_viewer, resolved) {
-                            (Some(vns), Some(res)) if !s.owner_ns.is_empty() && s.flow != "env" => {
-                                let step_flow_fqn = format!("{}::{}", s.owner_ns, s.flow);
-                                is_fqn_visible_to(res, &step_flow_fqn, Some(vns))
-                            }
-                            (Some(vns), Some(res)) if is_auto_env && !s.owner_ns.is_empty() => {
-                                auto_env_mach.map_or(
-                                    s.owner_ns == vns,
-                                    |(real_ns, m_name, owner_comp, m_vis)| {
-                                        let m_fqn = format!("{real_ns}::{m_name}");
-                                        let c_fqn = format!("{real_ns}::{owner_comp}");
-                                        let m_ok = scope.is_vis_allowed_for(
-                                            m_vis,
-                                            real_ns,
-                                            Some(&m_fqn),
-                                            Some(vns),
-                                        );
-                                        let c_ok = res
-                                            .item_visibility(real_ns, owner_comp)
-                                            .is_none_or(|cv| {
-                                                scope.is_vis_allowed_for(
-                                                    cv,
-                                                    real_ns,
-                                                    Some(&c_fqn),
-                                                    Some(vns),
-                                                )
-                                            });
-                                        m_ok && c_ok
-                                    },
-                                )
-                            }
-                            (Some(vns), Some(res))
-                                if s.flow == "env"
-                                    && !s.owner_ns.is_empty()
-                                    && s.owner_ns != vns =>
-                            {
-                                res.item_visibility(&s.owner_ns, &s.step)
-                                    .is_none_or(|vis| is_visible_to(vis, &s.owner_ns, vns))
-                            }
-                            _ => true,
-                        };
-                        let auto_env_event_hidden = step_visible
-                            && is_auto_env
-                            && step_viewer.is_some_and(|vns| {
-                                auto_env_mach.is_some_and(|(real_ns, _, owner_comp, _)| {
-                                    resolved.is_some_and(|res| {
-                                        res.ports
-                                            .get(real_ns)
-                                            .and_then(|cs| cs.get(owner_comp))
-                                            .and_then(|ps| ps.get(&s.step))
-                                            .is_some_and(|p| {
-                                                let pfqn =
-                                                    format!("{real_ns}::{owner_comp}.{}", s.step);
-                                                !scope.is_vis_allowed_for(
-                                                    &p.vis,
-                                                    real_ns,
-                                                    Some(&pfqn),
-                                                    Some(vns),
-                                                )
-                                            })
-                                    })
-                                })
-                            });
-                        let (owner_ns, flow, step, svg_step_id) = if step_visible {
-                            let svg_id = if is_non_step || s.owner_ns.is_empty() {
-                                None
-                            } else {
-                                Some(format!("{}::{}::{}", s.owner_ns, s.flow, s.step))
-                            };
-                            let shown_step = if auto_env_event_hidden {
-                                "<inaccessible>".to_owned()
-                            } else {
-                                s.step.clone()
-                            };
-                            (s.owner_ns.clone(), s.flow.clone(), shown_step, svg_id)
-                        } else {
-                            (
-                                "<inaccessible>".to_owned(),
-                                if s.flow == "env" {
-                                    "env".to_owned()
-                                } else {
-                                    "<inaccessible>".to_owned()
-                                },
-                                "<inaccessible>".to_owned(),
-                                None,
-                            )
-                        };
-                        let step_ns_ctx = auto_env_mach
-                            .map(|(real_ns, _, _, _)| real_ns)
-                            .or_else(|| (!s.owner_ns.is_empty()).then_some(s.owner_ns.as_str()));
-                        let action = if step_visible {
-                            resolved.map_or_else(
-                                || s.action.clone(),
-                                |res| {
-                                    let ns_ctx = step_ns_ctx.or(flow_ns);
-                                    let mut safe = sanitize_diag_for_scope(
-                                        &s.action,
-                                        res,
-                                        ns_ctx,
-                                        step_viewer,
-                                        scope,
-                                    );
-                                    if auto_env_event_hidden {
-                                        safe = safe
-                                            .replace(&format!("`{}`", s.step), "`<inaccessible>`");
-                                    }
-                                    strip_inaccessible_bare_outcome_tag(safe)
-                                },
-                            )
-                        } else if is_auto_env {
-                            "auto_env <inaccessible>".to_owned()
-                        } else {
-                            "<inaccessible>".to_owned()
-                        };
-                        let state_summary = match resolved {
-                            Some(res)
-                                if step_viewer.is_some() || scope.has_boundary_constraints() =>
-                            {
-                                sanitize_state_summary(
-                                    &s.state_summary,
-                                    res,
-                                    step_viewer,
-                                    flow_ns,
-                                    step_ns_ctx.unwrap_or(&s.owner_ns),
-                                    scope,
-                                )
-                            }
-                            _ => s.state_summary.clone(),
-                        };
-                        let snapshot = if step_visible
-                            && step_viewer.is_none()
-                            && !scope.has_boundary_constraints()
-                        {
-                            s.snapshot.clone()
-                        } else {
-                            None
-                        };
-                        CexStepView {
-                            index: i + 1,
-                            actor: s.actor,
-                            owner_ns,
-                            flow,
-                            step,
-                            svg_step_id,
-                            action,
-                            state_summary,
-                            snapshot,
-                        }
-                    })
-                    .collect();
-
-                out.push(CexView {
-                    id: format!("CEX-{next_idx}"),
-                    flow_fqn: flow_fqn.clone(),
-                    code: cex.code.to_owned(),
-                    message: msg,
-                    core,
-                    truncated: cex.truncated,
-                    dropped_prefix_steps: cex.dropped_prefix_steps,
-                    steps,
-                });
-                next_idx += 1;
-            }
+    for (flow_fqn, fv) in &proof.flow_verdicts {
+        let flow_ns = flow_fqn.rsplit_once("::").map_or("", |(n, _)| n);
+        if !scope.includes_node(flow_fqn, flow_ns) {
+            continue;
         }
-    }
-
-    // Fallback when live E3 is absent (`--no-prove`, `reject_proposal`, or stale proposal):
-    // surface stored finding CEXs with recovered `flow_fqn` so scrubber + Mermaid stay wired.
-    if out.is_empty()
-        && let Some(prop) = proposal
-    {
-        for f in &prop.findings {
-            if f.cex.is_empty() && f.core.is_empty() {
-                continue;
+        let eff_viewer = scope.effective_viewer_for(flow_ns, Some(flow_fqn));
+        for cex in &fv.counterexamples {
+            seq += 1;
+            let mut actor_ctx: BTreeMap<usize, (&str, bool)> = BTreeMap::new();
+            for st in &cex.steps {
+                if st.flow == "env" || actor_ctx.contains_key(&st.actor) {
+                    continue;
+                }
+                let a_ns = if st.owner_ns.is_empty() {
+                    flow_ns
+                } else {
+                    st.owner_ns.as_str()
+                };
+                let a_fqn = if st.flow.contains("::") {
+                    st.flow.clone()
+                } else {
+                    format!("{a_ns}::{}", st.flow)
+                };
+                let a_viewer =
+                    eff_viewer.or_else(|| scope.effective_viewer_for(a_ns, Some(&a_fqn)));
+                let a_vis = is_fqn_visible_to(resolved, &a_fqn, a_viewer);
+                actor_ctx.insert(st.actor, (a_ns, a_vis));
             }
-            let flow_fqn = extract_flow_fqn_from_finding(f);
-            let steps: Vec<CexStepView> = f
-                .cex
+            let default_flow_vis = is_fqn_visible_to(resolved, flow_fqn, eff_viewer);
+            let steps: Vec<CexStepView> = cex
+                .steps
                 .iter()
                 .enumerate()
-                .map(|(i, line)| parse_compact_cex_line(i + 1, &flow_fqn, line))
+                .map(|(i, s)| {
+                    let step_ns = if s.owner_ns.is_empty() {
+                        s.flow.rsplit_once("::").map_or(flow_ns, |(n, _)| n)
+                    } else {
+                        s.owner_ns.as_str()
+                    };
+                    let qualified_flow =
+                        if s.flow != "env" && !s.flow.contains("::") && !step_ns.is_empty() {
+                            format!("{step_ns}::{}", s.flow)
+                        } else {
+                            s.flow.clone()
+                        };
+                    let step_viewer = eff_viewer
+                        .or_else(|| scope.effective_viewer_for(step_ns, Some(&qualified_flow)));
+                    let flow_visible = s.flow == "env"
+                        || is_fqn_visible_to(resolved, &qualified_flow, step_viewer);
+                    let flow_label = if flow_visible {
+                        qualified_flow
+                    } else {
+                        "<internal>".to_owned()
+                    };
+                    let step_label = if flow_visible {
+                        s.step.clone()
+                    } else {
+                        "<internal>".to_owned()
+                    };
+                    let action = if !flow_visible {
+                        "<internal>".to_owned()
+                    } else if step_viewer.is_some()
+                        && s.flow == "env"
+                        && action_mentions_hidden_machine(resolved, step_ns, &s.action, step_viewer)
+                    {
+                        "timer <internal>".to_owned()
+                    } else {
+                        sanitize_text(&s.action, resolved, Some(step_ns), step_viewer)
+                    };
+                    let snapshot = s.snapshot.as_ref().map(|sn| {
+                        sanitize_snapshot(
+                            sn,
+                            resolved,
+                            step_ns,
+                            flow_ns,
+                            default_flow_vis,
+                            &actor_ctx,
+                            step_viewer,
+                        )
+                    });
+                    let state_summary = if step_viewer.is_some() {
+                        snapshot.as_ref().map_or_else(
+                            || {
+                                sanitize_text(
+                                    &s.state_summary,
+                                    resolved,
+                                    Some(step_ns),
+                                    step_viewer,
+                                )
+                            },
+                            |sn| format_filtered_state_summary(&sn.machines),
+                        )
+                    } else {
+                        s.state_summary.clone()
+                    };
+                    let active_blocks = snapshot
+                        .as_ref()
+                        .map(|sn| sn.active_blocks.clone())
+                        .unwrap_or_default();
+                    let held_locks = snapshot
+                        .as_ref()
+                        .map(|sn| sn.held_locks.clone())
+                        .unwrap_or_default();
+                    CexStepView {
+                        index: i + 1,
+                        actor: s.actor,
+                        flow: flow_label,
+                        step: step_label,
+                        action,
+                        state_summary,
+                        active_blocks,
+                        held_locks,
+                        snapshot,
+                    }
+                })
                 .collect();
+            let message = sanitize_text(&cex.message, resolved, Some(flow_ns), eff_viewer);
             out.push(CexView {
-                id: f.id.clone(),
-                flow_fqn,
-                code: f.code.clone(),
-                message: f.message.clone(),
-                core: f.core.clone(),
-                truncated: false,
-                dropped_prefix_steps: 0,
+                id: format!("CEX-{seq}"),
+                flow_fqn: flow_fqn.clone(),
+                code: cex.code.to_owned(),
+                message,
+                core: Vec::new(),
+                truncated: cex.truncated,
+                dropped_prefix_steps: cex.dropped_prefix_steps,
                 steps,
             });
         }
     }
-
     out
 }
 
-fn strip_inaccessible_bare_outcome_tag(mut safe: String) -> String {
-    for arrow in ["<inaccessible> -> fail ", "<inaccessible> -> env "] {
-        if let Some(tail) = safe.strip_prefix(arrow) {
-            let suffix = tail.find(['[', ' ']).map_or("", |pos| &tail[pos..]);
-            safe = format!("{arrow}<inaccessible>{suffix}");
-            break;
-        }
-    }
-    safe
+fn action_mentions_hidden_machine(
+    resolved: &ResolvedCatalog,
+    step_ns: &str,
+    action: &str,
+    viewer: Option<&str>,
+) -> bool {
+    let Some(v) = viewer else {
+        return false;
+    };
+    let Some(machines) = resolved.machines.get(step_ns) else {
+        return false;
+    };
+    machines
+        .values()
+        .any(|ms| !is_visible_to(&ms.effective_vis, step_ns, v) && action.contains(&ms.name))
 }
 
-/// Redacts cross-namespace private machine clauses (`MachineName=State(...)`) in E3
-/// `state_summary` strings when rendering for a scoped `--ns` or `@boundary` viewer,
-/// resolving the machine in the flow/step/viewer namespace first so unrelated homonyms
-/// never falsely redact the viewer's own machines.
-fn sanitize_state_summary(
-    raw: &str,
-    resolved: &ResolvedCatalog,
-    viewer_ns: Option<&str>,
-    flow_ns: Option<&str>,
-    step_owner_ns: &str,
-    scope: &ScopeFilter,
-) -> String {
-    if raw.trim().is_empty() {
-        return String::new();
-    }
-    let mut parts = Vec::new();
-    for clause in raw.split(", ") {
-        let trimmed = clause.trim();
-        let Some((mach_name, _)) = trimmed.split_once('=') else {
-            parts.push(sanitize_diag_for_scope(
-                trimmed, resolved, flow_ns, viewer_ns, scope,
-            ));
-            continue;
-        };
-        let mach_name = mach_name.trim();
-        let visible = machine_clause_visible(
-            resolved,
-            mach_name,
-            viewer_ns,
-            flow_ns,
-            step_owner_ns,
-            scope,
-        );
-        if visible {
-            parts.push(trimmed.to_owned());
-        } else {
-            parts.push("<inaccessible>".to_owned());
+fn format_filtered_state_summary(machines: &[TraceMachineState]) -> String {
+    let mut parts = Vec::with_capacity(machines.len());
+    for m in machines {
+        let mut s = format!("{}={}", m.name, m.state);
+        if !m.counters.is_empty() {
+            s.push('(');
+            for (idx, (k, v)) in m.counters.iter().enumerate() {
+                if idx > 0 {
+                    s.push_str(", ");
+                }
+                let _ = write!(s, "{k}={v}");
+            }
+            s.push(')');
         }
+        parts.push(s);
     }
     parts.join(", ")
 }
 
-fn resolve_auto_env_machine<'a>(
-    resolved: &'a ResolvedCatalog,
-    owner_ns: &str,
-    action: &str,
-) -> Option<(
-    &'a str,
-    &'a str,
-    &'a str,
-    &'a crate::syntax::ast::Visibility,
-)> {
-    let m_token = action
-        .split_once(": ")
-        .and_then(|(_, rest)| rest.split_whitespace().next())?;
-    if let Some((ns_key, machs)) = resolved.machines.get_key_value(owner_ns)
-        && let Some((m_key, (owner_comp, m_vis))) = machs.get_key_value(m_token)
-    {
-        return Some((ns_key.as_str(), m_key.as_str(), owner_comp.as_str(), m_vis));
-    }
-    // Macro-synthesized machines can carry `::` in their name (e.g. `App::Ns::Macro::Lifecycle`),
-    // where E3's `fqn_owner_ns` splits at the last `::` so `owner_ns` is `"App::Ns::Macro"`.
-    let full = format!("{owner_ns}::{m_token}");
-    let mut cur = full.as_str();
-    while let Some((prefix, _)) = cur.rsplit_once("::") {
-        let tail = &full[prefix.len() + 2..];
-        if let Some((ns_key, machs)) = resolved.machines.get_key_value(prefix)
-            && let Some((m_key, (owner_comp, m_vis))) = machs.get_key_value(tail)
-        {
-            return Some((ns_key.as_str(), m_key.as_str(), owner_comp.as_str(), m_vis));
-        }
-        cur = prefix;
-    }
-    None
-}
-
-fn machine_entry_visible(
+fn sanitize_snapshot(
+    sn: &TraceSnapshot,
     resolved: &ResolvedCatalog,
-    m_ns: &str,
-    m_name: &str,
-    owner_comp: &str,
-    m_vis: &crate::syntax::ast::Visibility,
-    viewer_ns: Option<&str>,
-    scope: &ScopeFilter,
-) -> bool {
-    let m_fqn = format!("{m_ns}::{m_name}");
-    let c_fqn = format!("{m_ns}::{owner_comp}");
-    let eff_v = if scope.is_boundary_constrained(m_ns, Some(&m_fqn))
-        || scope.is_boundary_constrained(m_ns, Some(&c_fqn))
-    {
-        Some(BOUNDARY_VIEWER_NS)
-    } else {
-        viewer_ns
+    step_ns: &str,
+    flow_ns: &str,
+    default_flow_vis: bool,
+    actor_ctx: &BTreeMap<usize, (&str, bool)>,
+    viewer: Option<&str>,
+) -> TraceSnapshot {
+    if viewer.is_none() {
+        return sn.clone();
+    }
+    let machines: Vec<TraceMachineState> = sn
+        .machines
+        .iter()
+        .filter(|m| is_fqn_visible_to(resolved, &m.fqn, viewer))
+        .cloned()
+        .collect();
+    let redact_vec = |items: &[String]| -> Vec<String> {
+        items
+            .iter()
+            .map(|k| {
+                if is_fqn_visible_to(resolved, k, viewer) {
+                    k.clone()
+                } else {
+                    "<internal>".to_owned()
+                }
+            })
+            .collect()
     };
-    let m_ok = scope.is_vis_allowed_for(m_vis, m_ns, Some(&m_fqn), eff_v);
-    let c_ok = eff_v.is_none_or(|vns| is_item_visible(resolved, m_ns, owner_comp, vns));
-    m_ok && c_ok
+    let held_locks: BTreeMap<usize, Vec<String>> = sn
+        .held_locks
+        .iter()
+        .map(|(&actor, locks)| (actor, redact_vec(locks)))
+        .collect();
+    let step_locks_used = redact_vec(&sn.step_locks_used);
+    let waiting_on: BTreeMap<usize, String> = sn
+        .waiting_on
+        .iter()
+        .map(|(&actor, lock)| {
+            let v = if is_fqn_visible_to(resolved, lock, viewer) {
+                lock.clone()
+            } else {
+                "<internal>".to_owned()
+            };
+            (actor, v)
+        })
+        .collect();
+    let actor_obligations: BTreeMap<usize, Vec<String>> = sn
+        .actor_obligations
+        .iter()
+        .map(|(&actor, obls)| {
+            let kept: Vec<String> = obls
+                .iter()
+                .filter(|k| is_fqn_visible_to(resolved, k, viewer))
+                .cloned()
+                .collect();
+            (actor, kept)
+        })
+        .filter(|(_, obls)| !obls.is_empty())
+        .collect();
+    let partition_obligations: Vec<String> = sn
+        .partition_obligations
+        .iter()
+        .filter(|k| is_fqn_visible_to(resolved, k, viewer))
+        .cloned()
+        .collect();
+    let active_blocks: BTreeMap<usize, Vec<String>> = sn
+        .active_blocks
+        .iter()
+        .map(|(&actor, blocks)| {
+            let (a_ns, a_vis) = actor_ctx
+                .get(&actor)
+                .copied()
+                .unwrap_or((flow_ns, default_flow_vis));
+            let sanitized: Vec<String> = blocks
+                .iter()
+                .map(|b| sanitize_active_block(b, resolved, a_ns, a_vis, viewer))
+                .collect();
+            (actor, sanitized)
+        })
+        .collect();
+    let _ = step_ns;
+    TraceSnapshot {
+        machines,
+        held_locks,
+        step_locks_used,
+        waiting_on,
+        actor_obligations,
+        partition_obligations,
+        active_blocks,
+    }
 }
 
-fn machine_clause_visible(
+fn sanitize_active_block(
+    label: &str,
     resolved: &ResolvedCatalog,
-    mach_name: &str,
-    viewer_ns: Option<&str>,
-    flow_ns: Option<&str>,
-    step_owner_ns: &str,
-    scope: &ScopeFilter,
-) -> bool {
-    let check_in_ns = |m_ns: &str| -> Option<bool> {
-        let machs = resolved.machines.get(m_ns)?;
-        if let Some((owner_comp, m_vis)) = machs.get(mach_name) {
-            return Some(machine_entry_visible(
-                resolved, m_ns, mach_name, owner_comp, m_vis, viewer_ns, scope,
-            ));
-        }
-        for (k, (owner_comp, m_vis)) in machs {
-            if k.rsplit_once("::")
-                .is_some_and(|(_, tail)| tail == mach_name)
-                && !machine_entry_visible(resolved, m_ns, k, owner_comp, m_vis, viewer_ns, scope)
-            {
-                return Some(false);
-            }
-        }
-        None
+    actor_ns: &str,
+    actor_flow_visible: bool,
+    viewer: Option<&str>,
+) -> String {
+    let Some(v_ns) = viewer else {
+        return label.to_owned();
     };
-    if !step_owner_ns.is_empty()
-        && let Some(vis) = check_in_ns(step_owner_ns)
-    {
-        return vis;
+    if !actor_flow_visible {
+        return "<internal>".to_owned();
     }
-    if let Some(fns) = flow_ns
-        && let Some(vis) = check_in_ns(fns)
-    {
-        return vis;
-    }
-    if let Some(vns) = viewer_ns
-        && vns != BOUNDARY_VIEWER_NS
-        && let Some(vis) = check_in_ns(vns)
-    {
-        return vis;
-    }
-    for (m_ns, machs) in &resolved.machines {
-        if let Some((owner_comp, m_vis)) = machs.get(mach_name)
-            && !machine_entry_visible(
-                resolved, m_ns, mach_name, owner_comp, m_vis, viewer_ns, scope,
-            )
-        {
-            return false;
-        }
-        for (k, (owner_comp, m_vis)) in machs {
-            if k.rsplit_once("::")
-                .is_some_and(|(_, tail)| tail == mach_name)
-                && !machine_entry_visible(resolved, m_ns, k, owner_comp, m_vis, viewer_ns, scope)
-            {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-fn parse_compact_cex_line(index: usize, flow_fqn: &str, line: &str) -> CexStepView {
-    // Format from `what_if/eval.rs`: `"A{actor} {step} {action}"`
-    let mut parts = line.splitn(3, ' ');
-    let actor_tok = parts.next().unwrap_or("A0");
-    let actor = actor_tok
-        .strip_prefix('A')
-        .and_then(|n| n.parse::<usize>().ok())
-        .unwrap_or(0);
-    let step = parts.next().unwrap_or("event").to_owned();
-    let action = parts.next().unwrap_or(line).to_owned();
-    let (owner_ns, flow_name) = flow_fqn.rsplit_once("::").map_or_else(
-        || (String::new(), flow_fqn.to_owned()),
-        |(ns, fl)| (ns.to_owned(), fl.to_owned()),
-    );
-    let is_auto_env = action.starts_with("auto_env ");
-    let is_non_step =
-        is_auto_env || flow_name == "env" || NON_STEP_E3_EVENTS.contains(&step.as_str());
-    let svg_step_id = if is_non_step || owner_ns.is_empty() {
-        None
-    } else {
-        Some(format!("{owner_ns}::{flow_name}::{step}"))
-    };
-    CexStepView {
-        index,
-        actor,
-        owner_ns,
-        flow: if is_auto_env {
-            "env".to_owned()
+    let (prefix_lbl, kind_part) = label.split_once(':').map_or((None, label), |(l, rest)| {
+        if rest.starts_with("transaction(") || rest.starts_with("lock(") {
+            (Some(l), rest)
         } else {
-            flow_name
-        },
-        step,
-        svg_step_id,
-        action,
-        state_summary: String::new(),
-        snapshot: None,
+            (None, label)
+        }
+    });
+    for kind in ["transaction", "lock"] {
+        if let Some(inner) = kind_part
+            .strip_prefix(&format!("{kind}("))
+            .and_then(|s| s.strip_suffix(')'))
+        {
+            let path = faro_syntax::syntax::ast::Path {
+                segments: inner.split("::").map(str::to_owned).collect(),
+            };
+            let target_visible = resolved.resolve_item(actor_ns, &path).map_or_else(
+                || inner.contains("::") && is_fqn_visible_to(resolved, inner, Some(v_ns)),
+                |(tns, tname)| is_fqn_visible_to(resolved, &format!("{tns}::{tname}"), Some(v_ns)),
+            );
+            let safe_target = if target_visible { inner } else { "<internal>" };
+            return prefix_lbl.map_or_else(
+                || format!("{kind}({safe_target})"),
+                |l| format!("{l}:{kind}({safe_target})"),
+            );
+        }
     }
+    sanitize_text(label, resolved, Some(actor_ns), viewer)
 }

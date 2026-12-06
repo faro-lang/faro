@@ -1,28 +1,33 @@
-//! Deterministic `PostgreSQL` SQL DDL emitter (`faro_packet` `format=ddl`).
+//! Deterministic native `PostgreSQL` SQL DDL emitter for `.faro` v0.2 (`faro_packet` `format=ddl`).
 //!
-//! Exports only visible schemas backed by a `relational` datastore into `.faro/out/<stem>.sql`,
-//! enforcing `NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `REFERENCES`, and `CHECK` constraints while
-//! excluding machine `ghost counter` fields (`01` §6.1 `C3`).
+//! Emits native `UUID PRIMARY KEY`, `BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY`,
+//! `REFERENCES ... [DEFERRABLE INITIALLY DEFERRED]`, and composite `PRIMARY KEY` / `UNIQUE` /
+//! `FOREIGN KEY` constraints for nested relational `datastore.schema` declarations.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use crate::catalog::{Catalog, sha256_hex};
-use crate::check::e0_resolve::ResolvedCatalog;
+use faro_syntax::syntax::ast::{BaseType, SchemaDecl, SchemaMemberKind, TopEntryKind};
+
+use crate::catalog::Catalog;
+use crate::catalog::manifest::sha256_hex;
+use crate::check::e0_resolve::{self, ResolvedCatalog};
 use crate::check::e2_interval::{self, TypeIndex};
 use crate::query::slice::ScopedSliceSelection;
-use crate::syntax::ast::{ColAttr, SchemaDecl, SchemaMember, TableKeyKind, TopEntryKind};
 
 use super::ResolvedSubject;
 use super::ddl_types::{
     format_sql_default, make_fk_constraint_name, quote_ident, resolve_ddl_type,
 };
-use super::helpers::{is_datastore_visible, is_symbol_visible, render_resolved_symbol};
+use super::helpers::{has_flag_attr, is_datastore_visible};
 
 /// Deterministic output of the `PostgreSQL` DDL generator.
-pub(super) struct BuiltDdl {
+pub struct BuiltDdl {
+    /// Complete formatted `PostgreSQL` DDL script.
     pub sql: String,
+    /// Number of `CREATE TABLE` statements emitted.
     pub table_count: usize,
+    /// Any additional `UNKNOWN(...)` caveats encountered during DDL emission.
     pub extra_unknowns: Vec<String>,
 }
 
@@ -37,13 +42,63 @@ struct SelectedSchema<'a> {
 struct DeferredFk {
     table: String,
     constraint_name: String,
-    col: String,
+    cols: Vec<String>,
     ref_table: String,
-    ref_col: String,
+    ref_cols: Vec<String>,
     deferrable: bool,
 }
 
-/// Builds deterministic `PostgreSQL` DDL for all visible relational schemas in `selection`.
+/// Convenience helper generating deterministic `PostgreSQL` DDL directly for all relational
+/// schemas in `catalog` (or filtered to `target_ns`).
+#[must_use]
+pub fn build_postgres_ddl_for_catalog(catalog: &Catalog, target_ns: Option<&str>) -> BuiltDdl {
+    let expanded = crate::expand::expand_catalog(catalog);
+    let resolved = e0_resolve::resolve_catalog(&expanded.catalog);
+    let mut node_ids = BTreeSet::new();
+    let mut node_ns_map = BTreeMap::new();
+    for (ns, schemas) in &resolved.schemas {
+        if target_ns.is_some_and(|t| t != ns) {
+            continue;
+        }
+        for key in schemas.keys() {
+            let fqn = format!("{ns}::{key}");
+            node_ns_map.insert(fqn.clone(), ns.clone());
+            node_ids.insert(fqn);
+        }
+    }
+    let selection = ScopedSliceSelection {
+        seed_ids: node_ids.clone(),
+        visible_ids: node_ids.clone(),
+        public_ids: node_ids.clone(),
+        node_ids,
+        node_ns_map,
+        boundary_only_nodes: BTreeSet::new(),
+        boundary_namespaces: BTreeSet::new(),
+        total_ports: 0,
+        unknowns: Vec::new(),
+    };
+    let subject = ResolvedSubject {
+        subject_label: target_ns.unwrap_or(&catalog.manifest.name).to_owned(),
+        stem: "catalog".to_owned(),
+        approved: true,
+        digest: catalog.semantic_digest(),
+        catalog: catalog.clone(),
+        proposal_record: None,
+        scope_targets: Vec::new(),
+        default_ns: target_ns.map(str::to_owned),
+    };
+    build_postgres_ddl(
+        &expanded.catalog,
+        &resolved,
+        &selection,
+        target_ns,
+        &catalog.manifest.name,
+        &subject,
+        &[],
+    )
+}
+
+/// Builds deterministic `PostgreSQL` DDL for all visible relational nested schemas in `selection`.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn build_postgres_ddl(
     expanded: &Catalog,
@@ -55,78 +110,42 @@ pub(super) fn build_postgres_ddl(
     honesty_unknowns: &[String],
 ) -> BuiltDdl {
     let type_idx = e2_interval::build_type_index(expanded, resolved);
-    let mut datastore_kinds: BTreeMap<String, (&str, &str)> = BTreeMap::new();
-    for (ns, cf) in &expanded.files {
-        for entry in &cf.file.entries {
-            if let TopEntryKind::Datastore(ds) = &entry.kind {
-                datastore_kinds.insert(
-                    format!("{ns}::{}", ds.name),
-                    (ns.as_str(), ds.kind.as_str()),
-                );
-            }
-        }
-    }
-
     let mut raw_selected: Vec<(String, &str, &SchemaDecl, String)> = Vec::new();
     let mut caveats: BTreeSet<String> = BTreeSet::new();
 
     for (ns, cf) in &expanded.files {
         for entry in &cf.file.entries {
-            let TopEntryKind::Schema(schema) = &entry.kind else {
+            let TopEntryKind::Datastore(ds) = &entry.kind else {
                 continue;
             };
-            let schema_fqn = format!("{ns}::{}", schema.name);
-            if !selection.node_ids.contains(&schema_fqn) {
-                continue;
-            }
-            let Some(ds_path) = &schema.datastore else {
-                caveats.insert(format!(
-                    "skipped schema {schema_fqn} without relational datastore"
-                ));
-                continue;
-            };
-            let Some((ds_ns, ds_name)) = resolved.resolve_item(ns, ds_path) else {
-                caveats.insert(format!(
-                    "skipped schema {schema_fqn} with unresolved datastore"
-                ));
-                continue;
-            };
-            let ds_fqn = format!("{ds_ns}::{ds_name}");
-            let Some((_, kind)) = datastore_kinds.get(&ds_fqn) else {
-                caveats.insert(format!(
-                    "skipped schema {schema_fqn} with unknown datastore"
-                ));
-                continue;
-            };
-            if *kind != "relational" {
-                caveats.insert(format!(
-                    "skipped non-relational schema {schema_fqn} (kind: {kind})"
-                ));
-                continue;
-            }
-            let owner_boundary_only = selection.boundary_only_nodes.contains(&schema_fqn);
-            let ds_label = if is_datastore_visible(
-                expanded,
-                owner_boundary_only,
-                ns,
-                &ds_ns,
-                &ds_name,
-                default_ns,
-                &selection.boundary_namespaces,
-            ) {
-                render_resolved_symbol(
-                    &schema_fqn,
+            let ds_kind = ds.kind.as_str();
+            for schema in &ds.schemas {
+                let schema_fqn = format!("{ns}::{}.{}", ds.name, schema.name);
+                if !selection.node_ids.contains(&schema_fqn) {
+                    continue;
+                }
+                if ds_kind != "relational" {
+                    caveats.insert(format!(
+                        "skipped non-relational schema {schema_fqn} (kind: {ds_kind})"
+                    ));
+                    continue;
+                }
+                let owner_boundary_only = selection.boundary_only_nodes.contains(&schema_fqn);
+                let ds_label = if is_datastore_visible(
+                    expanded,
+                    owner_boundary_only,
                     ns,
-                    &ds_ns,
-                    &ds_name,
-                    ds_path,
+                    ns,
+                    &ds.name,
                     default_ns,
-                    selection,
-                )
-            } else {
-                "<redacted>".to_owned()
-            };
-            raw_selected.push((schema_fqn, ns.as_str(), schema, ds_label));
+                    &selection.boundary_namespaces,
+                ) {
+                    format!("{ns}::{}", ds.name)
+                } else {
+                    "<redacted>".to_owned()
+                };
+                raw_selected.push((schema_fqn, ns.as_str(), schema, ds_label));
+            }
         }
     }
 
@@ -140,7 +159,6 @@ pub(super) fn build_postgres_ddl(
 
     raw_selected.sort_by(|a, b| a.0.cmp(&b.0));
 
-    // Collision-safe deterministic table names (primary + secondary collision guard).
     let mut name_counts: BTreeMap<&str, usize> = BTreeMap::new();
     for (_, _, schema, _) in &raw_selected {
         *name_counts.entry(schema.name.as_str()).or_insert(0) += 1;
@@ -176,7 +194,7 @@ pub(super) fn build_postgres_ddl(
         );
     }
 
-    let ordered_fqns = topo_sort_schemas(&selected_map, resolved, default_ns, selection);
+    let ordered_fqns = topo_sort_schemas(&selected_map, resolved);
     let emitted_pos: BTreeMap<String, usize> = ordered_fqns
         .iter()
         .enumerate()
@@ -213,7 +231,7 @@ pub(super) fn build_postgres_ddl(
     let complete = all_unknowns.is_empty();
 
     let mut sql = String::new();
-    let _ = writeln!(sql, "-- FARO PostgreSQL DDL v0.1");
+    let _ = writeln!(sql, "-- FARO PostgreSQL DDL v0.2");
     let _ = writeln!(sql, "-- catalog: {catalog_name}");
     let _ = writeln!(sql, "-- subject: {}", subject.subject_label);
     let _ = writeln!(sql, "-- approved: {}", subject.approved);
@@ -246,14 +264,16 @@ pub(super) fn build_postgres_ddl(
             } else {
                 ""
             };
+            let lcols: Vec<String> = fk.cols.iter().map(|c| quote_ident(c)).collect();
+            let rcols: Vec<String> = fk.ref_cols.iter().map(|c| quote_ident(c)).collect();
             let _ = writeln!(
                 sql,
                 "ALTER TABLE {} ADD CONSTRAINT {} FOREIGN KEY ({}) REFERENCES {} ({}){def_sfx};",
                 quote_ident(&fk.table),
                 quote_ident(&fk.constraint_name),
-                quote_ident(&fk.col),
+                lcols.join(", "),
                 quote_ident(&fk.ref_table),
-                quote_ident(&fk.ref_col),
+                rcols.join(", "),
             );
         }
     }
@@ -265,11 +285,19 @@ pub(super) fn build_postgres_ddl(
     }
 }
 
+fn fk_schema_in_type(
+    ty: &faro_syntax::syntax::ast::TypeExpr,
+) -> Option<&faro_syntax::syntax::ast::FieldPath> {
+    match &ty.base {
+        BaseType::Fk { schema, .. } => Some(schema),
+        BaseType::Option(inner) => fk_schema_in_type(inner),
+        _ => None,
+    }
+}
+
 fn topo_sort_schemas(
     selected: &BTreeMap<String, SelectedSchema<'_>>,
     resolved: &ResolvedCatalog,
-    default_ns: Option<&str>,
-    selection: &ScopedSliceSelection,
 ) -> Vec<String> {
     let mut indegree: BTreeMap<String, usize> =
         selected.keys().map(|k| (k.clone(), 0usize)).collect();
@@ -278,23 +306,17 @@ fn topo_sort_schemas(
     for (fqn, sel) in selected {
         let mut deps_for_this: BTreeSet<String> = BTreeSet::new();
         for member in &sel.schema.members {
-            let SchemaMember::Column(col) = member else {
-                continue;
+            let target_fp = match &member.kind {
+                SchemaMemberKind::Column(col) => fk_schema_in_type(&col.ty),
+                SchemaMemberKind::Fk(fk) => Some(&fk.target_schema),
+                _ => None,
             };
-            for attr in &col.attrs {
-                let ColAttr::Fk { target, .. } = attr else {
-                    continue;
-                };
-                if let Some((t_ns, t_name)) = resolved.resolve_item(sel.ns, &target.path) {
-                    let target_fqn = format!("{t_ns}::{t_name}");
-                    if &target_fqn != fqn
-                        && selected.contains_key(&target_fqn)
-                        && is_symbol_visible(
-                            resolved, fqn, sel.ns, &t_ns, &t_name, default_ns, selection,
-                        )
-                    {
-                        deps_for_this.insert(target_fqn);
-                    }
+            if let Some(fp) = target_fp
+                && let Some(ss) = resolved.resolve_schema(sel.ns, fp)
+            {
+                let target_fqn = format!("{}::{}.{}", ss.ns, ss.datastore, ss.name);
+                if &target_fqn != fqn && selected.contains_key(&target_fqn) {
+                    deps_for_this.insert(target_fqn);
                 }
             }
         }
@@ -351,23 +373,62 @@ fn render_create_table(
     let mut lines: Vec<(String, String)> = Vec::new();
     let mut pk_sets: BTreeSet<Vec<String>> = BTreeSet::new();
     let mut uk_sets: BTreeSet<Vec<String>> = BTreeSet::new();
+
+    // Count column-level `[pk]` flags and table-level `pk(...)` so a single `[pk]` column emits
+    // inline `PRIMARY KEY` (`UUID PRIMARY KEY` / `BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY`).
     let mut inline_pk_cols: Vec<String> = Vec::new();
+    let mut has_table_pk = false;
+    for member in &sel.schema.members {
+        match &member.kind {
+            SchemaMemberKind::Column(col) if has_flag_attr(&member.bracket_attrs, "pk") => {
+                inline_pk_cols.push(col.name.clone());
+            }
+            SchemaMemberKind::Pk(cols) if !cols.is_empty() => {
+                has_table_pk = true;
+            }
+            _ => {}
+        }
+    }
+    let single_inline_pk = if inline_pk_cols.len() == 1 && !has_table_pk {
+        Some(inline_pk_cols[0].clone())
+    } else {
+        if !inline_pk_cols.is_empty() {
+            pk_sets.insert(inline_pk_cols);
+        }
+        None
+    };
+
+    let mut table_fks: Vec<(Vec<String>, String, Vec<String>, bool)> = Vec::new();
 
     for member in &sel.schema.members {
-        match member {
-            SchemaMember::TableKey { kind, columns } => {
-                if !columns.is_empty() {
-                    match kind {
-                        TableKeyKind::Pk => {
-                            pk_sets.insert(columns.clone());
-                        }
-                        TableKeyKind::Uk => {
-                            uk_sets.insert(columns.clone());
-                        }
-                    }
+        match &member.kind {
+            SchemaMemberKind::Pk(cols) => {
+                if !cols.is_empty() {
+                    pk_sets.insert(cols.clone());
                 }
             }
-            SchemaMember::Column(col) => {
+            SchemaMemberKind::Unique(cols) => {
+                if !cols.is_empty() {
+                    uk_sets.insert(cols.clone());
+                }
+            }
+            SchemaMemberKind::Fk(fk) => {
+                let deferrable = has_flag_attr(&member.bracket_attrs, "deferrable");
+                if let Some(ss) = resolved.resolve_schema(sel.ns, &fk.target_schema) {
+                    let target_fqn = format!("{}::{}.{}", ss.ns, ss.datastore, ss.name);
+                    table_fks.push((
+                        fk.columns.clone(),
+                        target_fqn,
+                        fk.target_columns.clone(),
+                        deferrable,
+                    ));
+                }
+            }
+            SchemaMemberKind::Column(col) => {
+                let is_single_pk = single_inline_pk.as_deref() == Some(col.name.as_str());
+                let auto_increment = has_flag_attr(&member.bracket_attrs, "auto_increment");
+                let is_unique = has_flag_attr(&member.bracket_attrs, "unique");
+                let is_deferrable = has_flag_attr(&member.bracket_attrs, "deferrable");
                 let qcol = quote_ident(&col.name);
                 let mut visited_ids = BTreeSet::new();
                 let mut info = resolve_ddl_type(
@@ -377,6 +438,7 @@ fn render_create_table(
                     &sel.fqn,
                     &col.name,
                     &col.ty,
+                    auto_increment,
                     0,
                     &mut visited_ids,
                     default_ns,
@@ -390,7 +452,9 @@ fn render_create_table(
                 }
 
                 let mut col_def = format!("  {qcol} {}", info.sql_type);
-                if !info.nullable {
+                if is_single_pk {
+                    col_def.push_str(" PRIMARY KEY");
+                } else if !info.nullable {
                     col_def.push_str(" NOT NULL");
                 }
                 if let Some(default_lit) = &col.default {
@@ -407,76 +471,52 @@ fn render_create_table(
                     }
                 }
                 if !info.checks.is_empty() {
-                    // PostgreSQL CHECK constraints pass on NULL (three-valued logic), matching Option<T>.
                     let _ = write!(col_def, " CHECK ({})", info.checks.join(" AND "));
+                }
+                if is_unique {
+                    uk_sets.insert(vec![col.name.clone()]);
                 }
 
                 let mut trailing_comments = info.comments;
-                for attr in &col.attrs {
-                    match attr {
-                        ColAttr::Pk => {
-                            inline_pk_cols.push(col.name.clone());
-                        }
-                        ColAttr::Uk => {
-                            uk_sets.insert(vec![col.name.clone()]);
-                        }
-                        ColAttr::Fk { target, deferrable } => {
-                            let ref_col = target.fields.first().map_or("id", String::as_str);
-                            let resolved_target = resolved.resolve_item(sel.ns, &target.path);
-                            if let Some((t_ns, t_name)) = resolved_target {
-                                let target_fqn = format!("{t_ns}::{t_name}");
-                                let target_vis = is_symbol_visible(
-                                    resolved, &sel.fqn, sel.ns, &t_ns, &t_name, default_ns,
-                                    selection,
-                                );
-                                if target_vis && let Some(ref_sel) = selected_map.get(&target_fqn) {
-                                    let ref_pos =
-                                        emitted_pos.get(&target_fqn).copied().unwrap_or(pos);
-                                    if target_fqn == sel.fqn || ref_pos < pos {
-                                        let def_sfx = if *deferrable {
-                                            " DEFERRABLE INITIALLY DEFERRED"
-                                        } else {
-                                            ""
-                                        };
-                                        let _ = write!(
-                                            col_def,
-                                            " REFERENCES {} ({}){def_sfx}",
-                                            quote_ident(&ref_sel.table_name),
-                                            quote_ident(ref_col)
-                                        );
-                                    } else {
-                                        let constraint_name = make_fk_constraint_name(
-                                            &sel.table_name,
-                                            &col.name,
-                                            &ref_sel.table_name,
-                                            ref_col,
-                                        );
-                                        deferred_fks.push(DeferredFk {
-                                            table: sel.table_name.clone(),
-                                            constraint_name,
-                                            col: col.name.clone(),
-                                            ref_table: ref_sel.table_name.clone(),
-                                            ref_col: ref_col.to_owned(),
-                                            deferrable: *deferrable,
-                                        });
-                                    }
-                                } else {
-                                    trailing_comments.push(
-                                        "FK omitted: target outside exported relational scope"
-                                            .to_owned(),
-                                    );
-                                    caveats.insert(format!(
-                                        "{}.{}: FK omitted (target outside exported relational scope)",
-                                        sel.fqn, col.name
-                                    ));
-                                }
+                if let Some((target_fqn, ref_col)) = info.fk_ref {
+                    if let Some(ref_sel) = selected_map.get(&target_fqn) {
+                        let ref_pos = emitted_pos.get(&target_fqn).copied().unwrap_or(pos);
+                        if target_fqn == sel.fqn || ref_pos < pos {
+                            let def_sfx = if is_deferrable {
+                                " DEFERRABLE INITIALLY DEFERRED"
                             } else {
-                                trailing_comments.push(
-                                    "FK omitted: target outside exported relational scope"
-                                        .to_owned(),
-                                );
-                            }
+                                ""
+                            };
+                            let _ = write!(
+                                col_def,
+                                " REFERENCES {} ({}){def_sfx}",
+                                quote_ident(&ref_sel.table_name),
+                                quote_ident(&ref_col)
+                            );
+                        } else {
+                            let constraint_name = make_fk_constraint_name(
+                                &sel.table_name,
+                                &col.name,
+                                &ref_sel.table_name,
+                                &ref_col,
+                            );
+                            deferred_fks.push(DeferredFk {
+                                table: sel.table_name.clone(),
+                                constraint_name,
+                                cols: vec![col.name.clone()],
+                                ref_table: ref_sel.table_name.clone(),
+                                ref_cols: vec![ref_col],
+                                deferrable: is_deferrable,
+                            });
                         }
+                    } else {
+                        trailing_comments.push(
+                            "FK omitted: target outside exported relational scope".to_owned(),
+                        );
+                        caveats.insert(format!(
+                            "{}.{}: FK omitted (target outside exported relational scope)",
+                            sel.fqn, col.name
+                        ));
                     }
                 }
 
@@ -490,9 +530,6 @@ fn render_create_table(
         }
     }
 
-    if !inline_pk_cols.is_empty() {
-        pk_sets.insert(inline_pk_cols);
-    }
     for pk in pk_sets {
         let cols: Vec<String> = pk.iter().map(|c| quote_ident(c)).collect();
         lines.push((
@@ -503,6 +540,44 @@ fn render_create_table(
     for uk in uk_sets {
         let cols: Vec<String> = uk.iter().map(|c| quote_ident(c)).collect();
         lines.push((format!("  UNIQUE ({})", cols.join(", ")), String::new()));
+    }
+    for (lcols, target_fqn, rcols, deferrable) in table_fks {
+        if let Some(ref_sel) = selected_map.get(&target_fqn) {
+            let ref_pos = emitted_pos.get(&target_fqn).copied().unwrap_or(pos);
+            if target_fqn == sel.fqn || ref_pos < pos {
+                let l_str: Vec<String> = lcols.iter().map(|c| quote_ident(c)).collect();
+                let r_str: Vec<String> = rcols.iter().map(|c| quote_ident(c)).collect();
+                let def_sfx = if deferrable {
+                    " DEFERRABLE INITIALLY DEFERRED"
+                } else {
+                    ""
+                };
+                lines.push((
+                    format!(
+                        "  FOREIGN KEY ({}) REFERENCES {} ({}){def_sfx}",
+                        l_str.join(", "),
+                        quote_ident(&ref_sel.table_name),
+                        r_str.join(", ")
+                    ),
+                    String::new(),
+                ));
+            } else {
+                let constraint_name = make_fk_constraint_name(
+                    &sel.table_name,
+                    &lcols.join("_"),
+                    &ref_sel.table_name,
+                    &rcols.join("_"),
+                );
+                deferred_fks.push(DeferredFk {
+                    table: sel.table_name.clone(),
+                    constraint_name,
+                    cols: lcols,
+                    ref_table: ref_sel.table_name.clone(),
+                    ref_cols: rcols,
+                    deferrable,
+                });
+            }
+        }
     }
 
     let mut out = String::new();

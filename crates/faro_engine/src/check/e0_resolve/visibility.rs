@@ -1,597 +1,127 @@
-//! Cross-namespace visibility traversal over top-level catalog entries for `E0`.
+//! Cross-namespace visibility, nested schema `Fk<...>` / composite key checks, `per:` path
+//! validation, and `source`/`invariant`/`flow` attribute validation for `v0.2` `E0`.
+
+use faro_syntax::diag::{Diagnostic, Span};
+use faro_syntax::syntax::ast::{AttrItem, AttrVal, Expr, InvariantBody, SchemaDecl, TopEntryKind};
 
 use crate::catalog::Catalog;
-use crate::diag::Diagnostic;
-use crate::syntax::ast::{
-    AttrItem, AttrKey, AttrVal, Expr, Param, SchemaMember, SimpleTarget, StepOutcomeClause,
-    StepTarget, TopEntryKind, TypeRhs,
-};
+use crate::expand::patterns::{attr_val_as_field_path, attr_val_as_paths, find_named};
 
-use super::assumptions::check_assumes_attr_val;
-use super::flows::{collect_flow_steps, format_ref};
-use super::ports::collect_type_paths;
-use super::visibility_comp::check_component_visibility;
+use super::visibility_comp::{check_component_visibility, check_machine_visibility};
 use super::visibility_helpers::{
-    check_attr_val_visible, check_expr_visible, check_path_kind_resolved, check_path_visible,
-    check_port_ref_visible, check_ref_visible, collect_attr_val_paths,
+    check_path_visible, format_field_path, is_valid_per_path, is_visible,
 };
 use super::{ItemLookup, ResolvedCatalog, SymbolKind};
 
+/// Runs cross-namespace visibility, `Fk`, `per:`, and reference checks across `catalog`.
 #[allow(clippy::too_many_lines)]
-pub(super) fn check_cross_ns_visibility(catalog: &Catalog, resolved: &mut ResolvedCatalog) {
+pub fn check_cross_ns_visibility(catalog: &Catalog, resolved: &mut ResolvedCatalog) {
     let mut new_diags = Vec::new();
     for (ns, cf) in &catalog.files {
         for entry in &cf.file.entries {
-            let span = entry.span;
             match &entry.kind {
-                TopEntryKind::Type(t) => {
-                    if let TypeRhs::Alias(te) | TypeRhs::Distinct(te) = &t.rhs {
-                        let mut paths = Vec::new();
-                        collect_type_paths(te, &mut paths);
-                        let ctx = format!("type `{}`", t.name);
-                        for p in &paths {
-                            check_path_visible(
-                                resolved,
-                                ns,
-                                &cf.rel_path,
-                                span,
-                                &ctx,
-                                p,
-                                &mut new_diags,
-                            );
-                        }
-                    }
-                }
-                TopEntryKind::Schema(s) => {
-                    let ctx = format!("schema `{}`", s.name);
-                    if let Some(ds) = &s.datastore {
-                        check_path_visible(
+                TopEntryKind::Datastore(ds) => {
+                    for schema in &ds.schemas {
+                        check_schema_details(
                             resolved,
                             ns,
                             &cf.rel_path,
-                            span,
-                            &ctx,
-                            ds,
-                            &mut new_diags,
-                        );
-                        check_path_kind_resolved(
-                            resolved,
-                            ns,
-                            &cf.rel_path,
-                            span,
-                            &ctx,
-                            ds,
-                            SymbolKind::Datastore,
-                            "datastore",
-                            &mut new_diags,
-                        );
-                    }
-                    for a in &s.attrs {
-                        if let AttrItem::Named {
-                            key: AttrKey::Word(k),
-                            value,
-                        } = a
-                            && k == "owner"
-                        {
-                            let mut paths = Vec::new();
-                            collect_attr_val_paths(value, &mut paths);
-                            for p in &paths {
-                                check_path_visible(
-                                    resolved,
-                                    ns,
-                                    &cf.rel_path,
-                                    span,
-                                    &ctx,
-                                    p,
-                                    &mut new_diags,
-                                );
-                            }
-                        }
-                    }
-                    for m in &s.members {
-                        if let SchemaMember::Column(col) = m {
-                            let mut paths = Vec::new();
-                            collect_type_paths(&col.ty, &mut paths);
-                            for p in &paths {
-                                check_path_visible(
-                                    resolved,
-                                    ns,
-                                    &cf.rel_path,
-                                    span,
-                                    &ctx,
-                                    p,
-                                    &mut new_diags,
-                                );
-                            }
-                            for attr in &col.attrs {
-                                if let crate::syntax::ast::ColAttr::Fk { target, .. } = attr {
-                                    check_path_visible(
-                                        resolved,
-                                        ns,
-                                        &cf.rel_path,
-                                        span,
-                                        &ctx,
-                                        &target.path,
-                                        &mut new_diags,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-                TopEntryKind::SpecFn(sf) => {
-                    let ctx = format!("spec_fn `{}`", sf.name);
-                    let mut paths = Vec::new();
-                    for param in &sf.params {
-                        match param {
-                            Param::Spread { schema, .. } => paths.push(schema.clone()),
-                            Param::Named { ty: Some(ty), .. } => collect_type_paths(ty, &mut paths),
-                            Param::Named { ty: None, .. } => {}
-                        }
-                    }
-                    collect_type_paths(&sf.ret, &mut paths);
-                    for p in &paths {
-                        check_path_visible(
-                            resolved,
-                            ns,
-                            &cf.rel_path,
-                            span,
-                            &ctx,
-                            p,
+                            &ds.name,
+                            schema,
                             &mut new_diags,
                         );
                     }
                 }
-                TopEntryKind::Component(comp) => {
-                    check_component_visibility(
+                TopEntryKind::Lock(l) => {
+                    check_per_attr(
+                        catalog,
                         resolved,
                         ns,
                         &cf.rel_path,
-                        span,
+                        entry.span,
+                        &format!("lock `{}`", l.name),
+                        &entry.bracket_attrs,
+                        None,
+                        &mut new_diags,
+                    );
+                }
+                TopEntryKind::Source(src) => {
+                    check_source_attrs(
+                        catalog,
+                        resolved,
+                        ns,
+                        &cf.rel_path,
+                        entry.span,
+                        &src.name,
+                        &entry.bracket_attrs,
+                        &mut new_diags,
+                    );
+                }
+                TopEntryKind::Invariant(inv) => {
+                    if let InvariantBody::Expr(expr) = &inv.body {
+                        check_expr_visibility(
+                            resolved,
+                            ns,
+                            &cf.rel_path,
+                            entry.span,
+                            &format!("invariant `{}`", inv.name),
+                            expr,
+                            &mut new_diags,
+                        );
+                    }
+                }
+                TopEntryKind::Machine(mc) => {
+                    check_machine_visibility(
+                        catalog,
+                        resolved,
+                        ns,
+                        &cf.rel_path,
+                        entry.span,
+                        None,
+                        mc,
+                        &entry.bracket_attrs,
+                        &mut new_diags,
+                    );
+                }
+                TopEntryKind::Component(comp) => {
+                    check_component_visibility(
+                        catalog,
+                        resolved,
+                        ns,
+                        &cf.rel_path,
+                        entry.span,
                         comp,
+                        &entry.bracket_attrs,
                         &mut new_diags,
                     );
                 }
                 TopEntryKind::Flow(flow) => {
-                    let ctx = format!("flow `{}`", flow.name);
-                    for ls in &flow.hold_locks {
-                        check_path_visible(
-                            resolved,
-                            ns,
-                            &cf.rel_path,
-                            span,
-                            &ctx,
-                            &ls.lock,
-                            &mut new_diags,
-                        );
-                    }
-                    if let Some(enforces) = &flow.enforces {
-                        for p in enforces {
+                    if let Some(enforces) = find_named(&entry.bracket_attrs, "enforces") {
+                        for p in attr_val_as_paths(enforces) {
                             check_path_visible(
                                 resolved,
                                 ns,
                                 &cf.rel_path,
-                                span,
-                                &ctx,
-                                p,
+                                entry.span,
+                                &format!("flow `{}` enforces", flow.name),
+                                &p,
                                 &mut new_diags,
                             );
                         }
                     }
-                    if let Some(attrs) = &flow.concurrency {
-                        let mut paths = Vec::new();
-                        let mut conflict_paths = Vec::new();
-                        let mut sub_asm_paths = Vec::new();
-                        for a in attrs {
-                            if let AttrItem::Named {
-                                key: AttrKey::Word(k),
-                                value,
-                            } = a
-                                && matches!(
-                                    k.as_str(),
-                                    "assumes" | "conflicts" | "crash_model" | "liveness"
-                                )
-                            {
-                                collect_attr_val_paths(value, &mut paths);
-                                if k == "conflicts" {
-                                    collect_attr_val_paths(value, &mut conflict_paths);
-                                } else if k == "assumes"
-                                    && let AttrVal::Wildcard(ws) = value
-                                {
-                                    for (op, ps) in &ws.ops {
-                                        if matches!(op, crate::syntax::ast::WildcardOp::Sub) {
-                                            sub_asm_paths.extend(ps.iter().cloned());
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        for p in &paths {
-                            check_path_visible(
-                                resolved,
-                                ns,
-                                &cf.rel_path,
-                                span,
-                                &ctx,
-                                p,
-                                &mut new_diags,
-                            );
-                        }
-                        for p in &conflict_paths {
-                            check_path_kind_resolved(
-                                resolved,
-                                ns,
-                                &cf.rel_path,
-                                span,
-                                &ctx,
-                                p,
-                                SymbolKind::Flow,
-                                "flow",
-                                &mut new_diags,
-                            );
-                        }
-                        for p in &sub_asm_paths {
-                            check_path_kind_resolved(
-                                resolved,
-                                ns,
-                                &cf.rel_path,
-                                span,
-                                &ctx,
-                                p,
-                                SymbolKind::Assumption,
-                                "assumption",
-                                &mut new_diags,
-                            );
-                        }
-                    }
-                    for step in collect_flow_steps(flow) {
-                        for arg in &step.tail.args {
-                            check_expr_visible(
-                                resolved,
-                                ns,
-                                &cf.rel_path,
-                                span,
-                                &ctx,
-                                &arg.value,
-                                &mut new_diags,
-                            );
-                        }
-                        let check_simple =
-                            |t: &SimpleTarget, diags: &mut Vec<(String, Diagnostic)>| {
-                                if let SimpleTarget::Ok(Some(e)) = t {
-                                    check_expr_visible(
-                                        resolved,
-                                        ns,
-                                        &cf.rel_path,
-                                        span,
-                                        &ctx,
-                                        e,
-                                        diags,
-                                    );
-                                }
-                            };
-                        if let Some(next) = &step.tail.next {
-                            match next {
-                                StepTarget::Simple(t) => check_simple(t, &mut new_diags),
-                                StepTarget::Conditional { arms, else_target } => {
-                                    for (cond, t) in arms {
-                                        check_expr_visible(
-                                            resolved,
-                                            ns,
-                                            &cf.rel_path,
-                                            span,
-                                            &ctx,
-                                            cond,
-                                            &mut new_diags,
-                                        );
-                                        check_simple(t, &mut new_diags);
-                                    }
-                                    check_simple(else_target, &mut new_diags);
-                                }
-                            }
-                        }
-                        for clause in &step.tail.outcomes {
-                            if let StepOutcomeClause::OnFail(arms)
-                            | StepOutcomeClause::OnEnv(arms) = clause
-                            {
-                                for arm in arms {
-                                    check_simple(&arm.target, &mut new_diags);
-                                }
-                            }
-                        }
-                    }
-                }
-                TopEntryKind::Datastore(ds) => {
-                    let ctx = format!("datastore `{}`", ds.name);
-                    let mut paths = Vec::new();
-                    for a in &ds.attrs {
-                        if let AttrItem::Named {
-                            key: AttrKey::Word(k),
-                            value,
-                        } = a
-                            && matches!(
-                                k.as_str(),
-                                "isolation" | "commit_outcome" | "consistency" | "assumes"
-                            )
-                        {
-                            collect_attr_val_paths(value, &mut paths);
-                        }
-                    }
-                    for p in &paths {
-                        check_path_visible(
+                    if let Some(conc) = &flow.concurrency {
+                        let target_port = resolved.resolve_port(ns, &flow.target);
+                        check_per_attr(
+                            catalog,
                             resolved,
                             ns,
                             &cf.rel_path,
-                            span,
-                            &ctx,
-                            p,
+                            conc.span,
+                            &format!("flow `{}` concurrency", flow.name),
+                            &conc.attrs,
+                            target_port,
                             &mut new_diags,
                         );
-                    }
-                }
-                TopEntryKind::Obligation(obl) => {
-                    let ctx = format!("obligation `{}`", obl.name);
-                    for a in &obl.attrs {
-                        if let AttrItem::Named {
-                            key: AttrKey::Word(k),
-                            value: AttrVal::Expr(Expr::Ref(r)),
-                        } = a
-                            && k == "cleanup_via"
-                        {
-                            check_port_ref_visible(
-                                resolved,
-                                ns,
-                                &cf.rel_path,
-                                span,
-                                &ctx,
-                                r,
-                                &mut new_diags,
-                            );
-                        }
-                    }
-                }
-                TopEntryKind::Source(src) => {
-                    let ctx = format!("source `{}`", src.name);
-                    for a in &src.attrs {
-                        if let AttrItem::Named {
-                            key: AttrKey::Word(k),
-                            value,
-                        } = a
-                        {
-                            if k == "invokes" || k == "dispatch" {
-                                if let AttrVal::Expr(Expr::Ref(r)) = value
-                                    && r.tag.is_none()
-                                {
-                                    if k == "invokes" && r.field_path.fields.is_empty() {
-                                        check_path_visible(
-                                            resolved,
-                                            ns,
-                                            &cf.rel_path,
-                                            span,
-                                            &ctx,
-                                            &r.field_path.path,
-                                            &mut new_diags,
-                                        );
-                                    } else {
-                                        check_port_ref_visible(
-                                            resolved,
-                                            ns,
-                                            &cf.rel_path,
-                                            span,
-                                            &ctx,
-                                            r,
-                                            &mut new_diags,
-                                        );
-                                    }
-                                    let is_resolved = resolved.resolve_port(ns, r).is_some()
-                                        || (k == "invokes"
-                                            && r.field_path.fields.is_empty()
-                                            && resolved
-                                                .resolve_item(ns, &r.field_path.path)
-                                                .is_some_and(|(fns, fname)| {
-                                                    resolved
-                                                        .symbols
-                                                        .get(&fns)
-                                                        .and_then(|t| t.get(&fname))
-                                                        .is_some_and(|s| s.kind == SymbolKind::Flow)
-                                                }));
-                                    if !is_resolved
-                                        && !matches!(
-                                            resolved.lookup_item(ns, &r.field_path.path),
-                                            ItemLookup::InaccessibleReexport
-                                        )
-                                    {
-                                        new_diags.push((
-                                            cf.rel_path.clone(),
-                                            Diagnostic::error(
-                                                "E_UNRESOLVED_SYMBOL",
-                                                span,
-                                                format!(
-                                                    "{ctx} `{k}` references unresolved target `{}`",
-                                                    format_ref(r)
-                                                ),
-                                            ),
-                                        ));
-                                    }
-                                } else {
-                                    new_diags.push((
-                                        cf.rel_path.clone(),
-                                        Diagnostic::error(
-                                            "E_ATTR_TYPE",
-                                            span,
-                                            format!("{ctx} `{k}` expects a symbol reference"),
-                                        ),
-                                    ));
-                                }
-                            } else if k == "slots" {
-                                if let AttrVal::Expr(Expr::Ref(r)) = value
-                                    && r.tag.is_none()
-                                {
-                                    check_ref_visible(
-                                        resolved,
-                                        ns,
-                                        &cf.rel_path,
-                                        span,
-                                        &ctx,
-                                        r,
-                                        &mut new_diags,
-                                    );
-                                    let is_resolved = match resolved
-                                        .lookup_item(ns, &r.field_path.path)
-                                    {
-                                        ItemLookup::Found(mns, mname) => {
-                                            if r.field_path.fields.is_empty() {
-                                                resolved
-                                                    .machines
-                                                    .get(&mns)
-                                                    .is_some_and(|ms| ms.contains_key(&mname))
-                                            } else {
-                                                r.field_path.fields.len() == 1
-                                                    && resolved
-                                                        .machines
-                                                        .get(&mns)
-                                                        .and_then(|ms| {
-                                                            ms.get(&r.field_path.fields[0])
-                                                        })
-                                                        .is_some_and(|(owner, _)| owner == &mname)
-                                            }
-                                        }
-                                        ItemLookup::InaccessibleReexport => true,
-                                        ItemLookup::NotFound => false,
-                                    };
-                                    if !is_resolved {
-                                        new_diags.push((
-                                            cf.rel_path.clone(),
-                                            Diagnostic::error(
-                                                "E_UNRESOLVED_SYMBOL",
-                                                span,
-                                                format!(
-                                                    "{ctx} `slots` references unresolved machine `{}`",
-                                                    format_ref(r)
-                                                ),
-                                            ),
-                                        ));
-                                    }
-                                } else {
-                                    new_diags.push((
-                                        cf.rel_path.clone(),
-                                        Diagnostic::error(
-                                            "E_ATTR_TYPE",
-                                            span,
-                                            format!("{ctx} `slots` expects a machine reference"),
-                                        ),
-                                    ));
-                                }
-                            } else if k == "assumes" {
-                                check_assumes_attr_val(
-                                    resolved,
-                                    ns,
-                                    &cf.rel_path,
-                                    span,
-                                    &ctx,
-                                    value,
-                                    &mut new_diags,
-                                );
-                            } else if k == "ordering" {
-                                if let AttrVal::Expr(Expr::Call { args, .. }) = value {
-                                    for arg in args {
-                                        if let AttrItem::Named {
-                                            key: AttrKey::Word(ak),
-                                            value: av,
-                                        } = arg
-                                            && ak == "assumes"
-                                        {
-                                            check_assumes_attr_val(
-                                                resolved,
-                                                ns,
-                                                &cf.rel_path,
-                                                span,
-                                                &ctx,
-                                                av,
-                                                &mut new_diags,
-                                            );
-                                        } else {
-                                            let (AttrItem::Named { value: av, .. }
-                                            | AttrItem::Positional(av)) = arg;
-                                            check_attr_val_visible(
-                                                resolved,
-                                                ns,
-                                                &cf.rel_path,
-                                                span,
-                                                &ctx,
-                                                av,
-                                                &mut new_diags,
-                                            );
-                                        }
-                                    }
-                                } else {
-                                    check_attr_val_visible(
-                                        resolved,
-                                        ns,
-                                        &cf.rel_path,
-                                        span,
-                                        &ctx,
-                                        value,
-                                        &mut new_diags,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-                TopEntryKind::Invariant(inv) => {
-                    let ctx = format!("invariant `{}`", inv.name);
-                    for p in &inv.by {
-                        check_path_visible(
-                            resolved,
-                            ns,
-                            &cf.rel_path,
-                            span,
-                            &ctx,
-                            p,
-                            &mut new_diags,
-                        );
-                    }
-                    if let crate::syntax::ast::InvScope::OnInvoke(port_ref) = &inv.scope {
-                        check_port_ref_visible(
-                            resolved,
-                            ns,
-                            &cf.rel_path,
-                            span,
-                            &ctx,
-                            port_ref,
-                            &mut new_diags,
-                        );
-                    }
-                    match &inv.body {
-                        crate::syntax::ast::InvariantBody::Expr(expr) => {
-                            check_expr_visible(
-                                resolved,
-                                ns,
-                                &cf.rel_path,
-                                span,
-                                &ctx,
-                                expr,
-                                &mut new_diags,
-                            );
-                        }
-                        crate::syntax::ast::InvariantBody::Pattern(pat) => {
-                            for a in &pat.args {
-                                match a {
-                                    AttrItem::Positional(v) | AttrItem::Named { value: v, .. } => {
-                                        check_attr_val_visible(
-                                            resolved,
-                                            ns,
-                                            &cf.rel_path,
-                                            span,
-                                            &ctx,
-                                            v,
-                                            &mut new_diags,
-                                        );
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
                 _ => {}
@@ -599,4 +129,479 @@ pub(super) fn check_cross_ns_visibility(catalog: &Catalog, resolved: &mut Resolv
         }
     }
     resolved.diagnostics.extend(new_diags);
+}
+
+#[allow(clippy::too_many_lines)]
+fn check_schema_details(
+    resolved: &ResolvedCatalog,
+    ns: &str,
+    rel_path: &str,
+    ds_name: &str,
+    schema: &SchemaDecl,
+    diags: &mut Vec<(String, Diagnostic)>,
+) {
+    let key = format!("{ds_name}.{}", schema.name);
+    let Some(summary) = resolved.schemas.get(ns).and_then(|m| m.get(&key)) else {
+        return;
+    };
+
+    if let Some(writers) = &summary.writable_by_components {
+        for p in writers {
+            check_path_visible(
+                resolved,
+                ns,
+                rel_path,
+                schema.span,
+                &format!("schema `{key}` `writable_by_components`"),
+                p,
+                diags,
+            );
+            if let Some((cns, cname)) = resolved.resolve_item(ns, p)
+                && let Some(sym) = resolved.symbols.get(&cns).and_then(|t| t.get(&cname))
+                && sym.kind != SymbolKind::Component
+            {
+                diags.push((
+                    rel_path.to_owned(),
+                    Diagnostic::error(
+                        "E_ATTR_TYPE",
+                        schema.span,
+                        format!(
+                            "schema `{key}` `writable_by_components` entry `{}` is not a component",
+                            p.segments.join("::")
+                        ),
+                    ),
+                ));
+            }
+        }
+    }
+
+    for pk_col in &summary.pk_cols {
+        if !summary.columns.contains_key(pk_col) {
+            diags.push((
+                rel_path.to_owned(),
+                Diagnostic::error(
+                    "E_UNRESOLVED_SYMBOL",
+                    schema.span,
+                    format!("schema `{key}` `pk(...)` references unknown column `{pk_col}`"),
+                ),
+            ));
+        }
+    }
+    for uq in &summary.unique_sets {
+        for col in uq {
+            if !summary.columns.contains_key(col) {
+                diags.push((
+                    rel_path.to_owned(),
+                    Diagnostic::error(
+                        "E_UNRESOLVED_SYMBOL",
+                        schema.span,
+                        format!("schema `{key}` `unique(...)` references unknown column `{col}`"),
+                    ),
+                ));
+            }
+        }
+    }
+
+    for fk in &summary.fks {
+        for col in &fk.columns {
+            if !summary.columns.contains_key(col) {
+                diags.push((
+                    rel_path.to_owned(),
+                    Diagnostic::error(
+                        "E_UNRESOLVED_SYMBOL",
+                        fk.span,
+                        format!("schema `{key}` `fk` references unknown local column `{col}`"),
+                    ),
+                ));
+            }
+        }
+        if fk.columns.len() != fk.target_columns.len() {
+            diags.push((
+                rel_path.to_owned(),
+                Diagnostic::error(
+                    "E_ATTR_TYPE",
+                    fk.span,
+                    format!(
+                        "schema `{key}` `fk` column count ({}) does not match target column count ({})",
+                        fk.columns.len(),
+                        fk.target_columns.len()
+                    ),
+                ),
+            ));
+        }
+        if let Some(target_schema) = resolved.resolve_schema(ns, &fk.target_schema) {
+            if !is_visible(&target_schema.effective_vis, &target_schema.ns, ns) {
+                diags.push((
+                    rel_path.to_owned(),
+                    Diagnostic::error(
+                        "E_VISIBILITY_VIOLATION",
+                        fk.span,
+                        format!(
+                            "schema `{key}` `fk` references inaccessible schema `{}`",
+                            format_field_path(&fk.target_schema)
+                        ),
+                    ),
+                ));
+            }
+            for tcol in &fk.target_columns {
+                if !target_schema.columns.contains_key(tcol) {
+                    diags.push((
+                        rel_path.to_owned(),
+                        Diagnostic::error(
+                            "E_UNRESOLVED_SYMBOL",
+                            fk.span,
+                            format!(
+                                "schema `{key}` `fk` references unknown target column `{}.{tcol}`",
+                                format_field_path(&fk.target_schema)
+                            ),
+                        ),
+                    ));
+                }
+            }
+        } else {
+            diags.push((
+                rel_path.to_owned(),
+                Diagnostic::error(
+                    "E_UNRESOLVED_SYMBOL",
+                    fk.span,
+                    format!(
+                        "schema `{key}` `fk` references unresolved target schema `{}`",
+                        format_field_path(&fk.target_schema)
+                    ),
+                ),
+            ));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_source_attrs(
+    catalog: &Catalog,
+    resolved: &ResolvedCatalog,
+    ns: &str,
+    rel_path: &str,
+    span: Span,
+    src_name: &str,
+    attrs: &[AttrItem],
+    diags: &mut Vec<(String, Diagnostic)>,
+) {
+    let ctx = format!("source `{src_name}`");
+    if let Some(inv_fp) = find_named(attrs, "invokes").and_then(attr_val_as_field_path) {
+        if let Some(port) = resolved.resolve_port(ns, &inv_fp) {
+            if !is_visible(&port.vis, &port.ns, ns) {
+                diags.push((
+                    rel_path.to_owned(),
+                    Diagnostic::error(
+                        "E_VISIBILITY_VIOLATION",
+                        span,
+                        format!(
+                            "{ctx} `invokes` references inaccessible port `{}`",
+                            format_field_path(&inv_fp)
+                        ),
+                    ),
+                ));
+            }
+        } else if inv_fp.fields.is_empty() {
+            check_path_visible(resolved, ns, rel_path, span, &ctx, &inv_fp.path, diags);
+        } else {
+            diags.push((
+                rel_path.to_owned(),
+                Diagnostic::error(
+                    "E_UNRESOLVED_SYMBOL",
+                    span,
+                    format!(
+                        "{ctx} `invokes` references unresolved port `{}`",
+                        format_field_path(&inv_fp)
+                    ),
+                ),
+            ));
+        }
+    }
+    if let Some(slots_fp) = find_named(attrs, "slots").and_then(attr_val_as_field_path) {
+        if let Some(mc) = resolved.resolve_machine(ns, &slots_fp) {
+            if !is_visible(&mc.effective_vis, &mc.ns, ns) {
+                diags.push((
+                    rel_path.to_owned(),
+                    Diagnostic::error(
+                        "E_VISIBILITY_VIOLATION",
+                        span,
+                        format!(
+                            "{ctx} `slots` references inaccessible machine `{}`",
+                            format_field_path(&slots_fp)
+                        ),
+                    ),
+                ));
+            }
+        } else {
+            diags.push((
+                rel_path.to_owned(),
+                Diagnostic::error(
+                    "E_UNRESOLVED_SYMBOL",
+                    span,
+                    format!(
+                        "{ctx} `slots` references unresolved machine `{}`",
+                        format_field_path(&slots_fp)
+                    ),
+                ),
+            ));
+        }
+    }
+    if let Some(disp_fp) = find_named(attrs, "dispatch").and_then(attr_val_as_field_path) {
+        if let Some(port) = resolved.resolve_port(ns, &disp_fp) {
+            if !is_visible(&port.vis, &port.ns, ns) {
+                diags.push((
+                    rel_path.to_owned(),
+                    Diagnostic::error(
+                        "E_VISIBILITY_VIOLATION",
+                        span,
+                        format!(
+                            "{ctx} `dispatch` references inaccessible port `{}`",
+                            format_field_path(&disp_fp)
+                        ),
+                    ),
+                ));
+            }
+        } else {
+            diags.push((
+                rel_path.to_owned(),
+                Diagnostic::error(
+                    "E_UNRESOLVED_SYMBOL",
+                    span,
+                    format!(
+                        "{ctx} `dispatch` references unresolved port `{}`",
+                        format_field_path(&disp_fp)
+                    ),
+                ),
+            ));
+        }
+    }
+    check_per_attr(
+        catalog, resolved, ns, rel_path, span, &ctx, attrs, None, diags,
+    );
+}
+
+/// Validates `[per: ...]` attribute on `lock`, `source`, `machine`, or `flow` `concurrency`.
+#[allow(clippy::too_many_arguments)]
+pub fn check_per_attr(
+    catalog: &Catalog,
+    resolved: &ResolvedCatalog,
+    ns: &str,
+    rel_path: &str,
+    span: Span,
+    ctx: &str,
+    attrs: &[AttrItem],
+    flow_port: Option<&super::PortSummary>,
+    diags: &mut Vec<(String, Diagnostic)>,
+) {
+    let Some(val) = find_named(attrs, "per") else {
+        return;
+    };
+    let Some(fp) = attr_val_as_field_path(val) else {
+        diags.push((
+            rel_path.to_owned(),
+            Diagnostic::error(
+                "E_INVALID_PER_PATH",
+                span,
+                format!(
+                    "{ctx} `per:` expects `global`, `db.schema.col`, `Type.field`, or `input.field`"
+                ),
+            ),
+        ));
+        return;
+    };
+    if !is_valid_per_path(catalog, resolved, ns, &fp, flow_port) {
+        diags.push((
+            rel_path.to_owned(),
+            Diagnostic::error(
+                "E_INVALID_PER_PATH",
+                span,
+                format!(
+                    "{ctx} `per: {}` does not resolve to `global`, a visible `db.schema.col`, a type field, or a flow input path",
+                    format_field_path(&fp)
+                ),
+            ),
+        ));
+    }
+}
+
+/// Validates visibility of a `FieldPath` appearing inside an expression (`FaroExpr`).
+///
+/// Unresolved local identifiers (`input`, `result`, parameters, step bindings, built-ins) return
+/// `ItemLookup::NotFound` and are silently ignored; resolved cross-namespace symbols and nested
+/// component machines/ports or datastore schemas must be visible to `ns`.
+pub fn check_field_path_visibility(
+    resolved: &ResolvedCatalog,
+    ns: &str,
+    rel_path: &str,
+    span: Span,
+    ctx: &str,
+    fp: &faro_syntax::syntax::ast::FieldPath,
+    diags: &mut Vec<(String, Diagnostic)>,
+) {
+    let (def_ns, def_name) = match resolved.lookup_item(ns, &fp.path) {
+        ItemLookup::Found(tns, tname) => (tns, tname),
+        ItemLookup::InaccessibleReexport => {
+            diags.push((
+                rel_path.to_owned(),
+                Diagnostic::error(
+                    "E_VISIBILITY_VIOLATION",
+                    span,
+                    format!(
+                        "{ctx} references inaccessible symbol `{}`",
+                        format_field_path(fp)
+                    ),
+                ),
+            ));
+            return;
+        }
+        ItemLookup::NotFound => return,
+    };
+    if def_ns == ns {
+        return;
+    }
+    if let Some(vis) = resolved.item_visibility(&def_ns, &def_name)
+        && !is_visible(vis, &def_ns, ns)
+    {
+        diags.push((
+            rel_path.to_owned(),
+            Diagnostic::error(
+                "E_VISIBILITY_VIOLATION",
+                span,
+                format!(
+                    "{ctx} references inaccessible symbol `{}` (`{def_ns}::{def_name}`)",
+                    format_field_path(fp)
+                ),
+            ),
+        ));
+        return;
+    }
+    if let Some(first_field) = fp.fields.first() {
+        let member_key = format!("{def_name}.{first_field}");
+        if let Some(mc) = resolved
+            .machines
+            .get(&def_ns)
+            .and_then(|ms| ms.get(&member_key))
+        {
+            if !is_visible(&mc.effective_vis, &mc.ns, ns) {
+                diags.push((
+                    rel_path.to_owned(),
+                    Diagnostic::error(
+                        "E_VISIBILITY_VIOLATION",
+                        span,
+                        format!(
+                            "{ctx} references inaccessible machine `{}`",
+                            format_field_path(fp)
+                        ),
+                    ),
+                ));
+            }
+        } else if let Some(port) = resolved
+            .ports
+            .get(&def_ns)
+            .and_then(|cs| cs.get(&def_name))
+            .and_then(|ps| ps.get(first_field))
+        {
+            if !is_visible(&port.vis, &port.ns, ns) {
+                diags.push((
+                    rel_path.to_owned(),
+                    Diagnostic::error(
+                        "E_VISIBILITY_VIOLATION",
+                        span,
+                        format!(
+                            "{ctx} references inaccessible port `{}`",
+                            format_field_path(fp)
+                        ),
+                    ),
+                ));
+            }
+        } else if let Some(schema) = resolved
+            .schemas
+            .get(&def_ns)
+            .and_then(|ss| ss.get(&member_key))
+            && !is_visible(&schema.effective_vis, &schema.ns, ns)
+        {
+            diags.push((
+                rel_path.to_owned(),
+                Diagnostic::error(
+                    "E_VISIBILITY_VIOLATION",
+                    span,
+                    format!(
+                        "{ctx} references inaccessible schema `{}`",
+                        format_field_path(fp)
+                    ),
+                ),
+            ));
+        }
+    }
+}
+
+fn check_attr_val_visibility(
+    resolved: &ResolvedCatalog,
+    ns: &str,
+    rel_path: &str,
+    span: Span,
+    ctx: &str,
+    val: &AttrVal,
+    diags: &mut Vec<(String, Diagnostic)>,
+) {
+    match val {
+        AttrVal::Expr(e) => check_expr_visibility(resolved, ns, rel_path, span, ctx, e, diags),
+        AttrVal::List { items, .. } => {
+            for item in items {
+                check_attr_val_visibility(resolved, ns, rel_path, span, ctx, item, diags);
+            }
+        }
+        AttrVal::Record(fields) => {
+            for (_, v) in fields {
+                check_attr_val_visibility(resolved, ns, rel_path, span, ctx, v, diags);
+            }
+        }
+        AttrVal::Spread(_) | AttrVal::Wildcard | AttrVal::Range(_) => {}
+    }
+}
+
+/// Walks a `FaroExpr` validating obligation references and cross-namespace symbols.
+pub fn check_expr_visibility(
+    resolved: &ResolvedCatalog,
+    ns: &str,
+    rel_path: &str,
+    span: Span,
+    ctx: &str,
+    expr: &Expr,
+    diags: &mut Vec<(String, Diagnostic)>,
+) {
+    match expr {
+        Expr::Obligation { target, .. } => {
+            check_path_visible(resolved, ns, rel_path, span, ctx, target, diags);
+        }
+        Expr::FieldPath(fp) => {
+            check_field_path_visibility(resolved, ns, rel_path, span, ctx, fp, diags);
+        }
+        Expr::Some(inner)
+        | Expr::Paren(inner)
+        | Expr::Unary { expr: inner, .. }
+        | Expr::InList { expr: inner, .. }
+        | Expr::InRange { expr: inner, .. } => {
+            check_expr_visibility(resolved, ns, rel_path, span, ctx, inner, diags);
+        }
+        Expr::Binary { left, right, .. } => {
+            check_expr_visibility(resolved, ns, rel_path, span, ctx, left, diags);
+            check_expr_visibility(resolved, ns, rel_path, span, ctx, right, diags);
+        }
+        Expr::Record(fields) => {
+            for (_, v) in fields {
+                check_expr_visibility(resolved, ns, rel_path, span, ctx, v, diags);
+            }
+        }
+        Expr::Call { callee, args } => {
+            check_field_path_visibility(resolved, ns, rel_path, span, ctx, callee, diags);
+            for arg in args {
+                let val = match arg {
+                    AttrItem::Named { value, .. } | AttrItem::Positional(value) => value,
+                };
+                check_attr_val_visibility(resolved, ns, rel_path, span, ctx, val, diags);
+            }
+        }
+        Expr::Literal(_) => {}
+    }
 }

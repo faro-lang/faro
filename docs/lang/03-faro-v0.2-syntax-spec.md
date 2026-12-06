@@ -1,8 +1,8 @@
 # `.faro` Language Specification (v0.2 — Human & Agent Readability Redesign)
 
-> **Status:** Locked v0.2 Syntax, Semantics & `what-if` Op-Line Reference Specification  
-> **Supersedes (Syntax & Surface Grammar):** [`01-faro-language-spec.md`](./01-faro-language-spec.md) (v0.1)  
-> **Reference Prototype:** [`docs/lang/prototypes/settlement.faro`](./prototypes/settlement.faro)  
+> **Status:** Locked v0.2 Syntax, Semantics & `what-if` Op-Line Reference Specification
+> **Supersedes (Syntax & Surface Grammar):** [`01-faro-language-spec.md`](./01-faro-language-spec.md) (v0.1)
+> **Reference Prototype:** [`examples/webhook-showcase/.faro/app/payments/settlement.faro`](../../examples/webhook-showcase/.faro/app/payments/settlement.faro)
 > **Core Invariant:** Preserves 100% of Faro's non-Turing-complete decidability boundary (`E0`–`E3` + `z3`), honest verdicts, and three-crate architecture (`faro_syntax` → `faro_engine` → `faro_cli`) while aligning `.faro` with C#, Rust, SQL, and TypeScript developer intuition.
 
 ---
@@ -99,11 +99,11 @@ relaxations {
 Schemas live inside their owning `datastore` and are always referenced via `datastore.schema`:
 
 ```faro
-datastore commerce_db: relational {
+pub datastore commerce_db: relational {
   [writable_by_components: [inventory]]
   schema inventory_holds {
     [pk] hold_id: Uuid
-    [unique] order_id: Fk<commerce_db.orders(order_id)>
+    [unique] order_id: Id<commerce_db.orders>
     status: Enum['Held', 'Committed', 'Released', 'Expired']
   }
 
@@ -399,7 +399,7 @@ Because `[...]` attributes may appear right after `add`, everything after `add `
 add [per: settlement_db.dedup_claims.order_id] lock dedup_lock
 add [writable_by_components: [dedup_ledger]] schema settlement_db.dedup_claims
 add [unique] column settlement_db.dedup_claims.external_ref: Text(1..64, bytes)
-add step handle_settlement.s3: let r = settlement_writer.record_settlement(...) retry(on: ['DbUnavailable'], max_attempts: 2) catch { 'DbUnavailable' => goto c2_release_claim }
+add step handle_settlement.s3: let r = settlement_writer.record_settlement(order_id: input.order_id) retry(on: ['DbUnavailable'], max_attempts: 2) catch { 'DbUnavailable' => goto c2_release_claim }
 add transaction rotate_password_flow.tx_commit_rotation(iam_db) { s3_update_pwd, s4_revoke_sessions }
 add lock_scope refresh_session_flow.lk_rotate(Tokens::family_row_lock) { s2_verify_slot, s3_commit_rotation }
 
@@ -489,7 +489,7 @@ pub @webhook PspSettlementWebhook(
 
 ### 8.2 Webhook Consumer, Nested Schemas & Deduplication (`App::Payments::Settlement`)
 
-*(Matches [`docs/lang/prototypes/settlement.faro`](./prototypes/settlement.faro))*
+*(Matches [`examples/webhook-showcase/.faro/app/payments/settlement.faro`](../../examples/webhook-showcase/.faro/app/payments/settlement.faro))*
 
 ```faro
 faro 0.2
@@ -739,11 +739,11 @@ component pkce {
 
 ```faro
 [isolation: snapshot(relaxed_by: atomic_txn), commit_outcome: known_rollback(relaxed_by: commit_outcome_known)]
-datastore commerce_db: relational {
+pub datastore commerce_db: relational {
   [writable_by_components: [inventory]]
   schema inventory_holds {
     [pk] hold_id: Uuid
-    [unique] order_id: Fk<commerce_db.orders(order_id)>
+    [unique] order_id: Id<commerce_db.orders>
     status: Enum['Held', 'Committed', 'Released', 'Expired']
   }
 
@@ -843,11 +843,16 @@ component payment {
 
 ### 8.5 Multi-Step `transaction`, Scoped `lock`, Guarded Writes & Version Stamp (`App::Security::Iam`)
 
+*(Matches [`examples/iam-showcase/.faro/app/security/iam.faro`](../../examples/iam-showcase/.faro/app/security/iam.faro))*
+
 ```faro
 faro 0.2
 
-/// IAM password rotation & session revocation at default PostgreSQL `read_committed` isolation.
+/// IAM password rotation, session revocation, and transactional mail outbox under
+/// default PostgreSQL `read_committed` isolation and `unknown_on_err` commit semantics.
 namespace App::Security::Iam
+
+use std::props::{bounded_counter, no_active_obligations}
 
 /// Uses default relational settings: `isolation: read_committed`, `commit_outcome: unknown_on_err`.
 datastore iam_db: relational {
@@ -856,38 +861,67 @@ datastore iam_db: relational {
     [pk] user_id: Uuid
     password_hash: Bytes(32..64)
     security_stamp: Int(0..4) = 0
-    status: Enum['Active', 'Locked']
+    status: Enum['Active', 'Rotated']
   }
 
   [writable_by_components: [session_store]]
   schema sessions {
     [pk] session_id: Uuid
     user_id: Fk<iam_db.users(user_id)>
-    revoked: Bool = false
+    status: Enum['Active', 'Revoked']
+  }
+
+  [writable_by_components: [mail_outbox_store]]
+  schema mail_outbox {
+    [pk] notice_id: Uuid
+    user_id: Fk<iam_db.users(user_id)>
+    status: Enum['Empty', 'Queued', 'Sent']
   }
 }
 
+/// Flow-scoped obligation created by password rotation and discharged atomically
+/// into the durable `mail_outbox` table inside `transaction(iam_db)`.
 obligation NotifyPasswordChangeObligation
 
-[allow_open_on_err: true]
-obligation MailOutboxPending
+/// Password rotation, session revocation, and durable outbox enqueue commit atomically.
+invariant rotation_atomically_revokes_and_queues {
+  (user_accounts.UserSecurityLifecycle.state == 'Rotated' implies (session_store.SessionLifecycle.state == 'Revoked' && mail_outbox_store.OutboxLifecycle.state in ['Queued', 'Sent'])) && (session_store.SessionLifecycle.state == 'Revoked' implies user_accounts.UserSecurityLifecycle.state == 'Rotated')
+}
 
+/// Optimistic concurrency guard prevents concurrent actors at `read_committed`
+/// from clobbering the same `security_stamp` and double-rotating the account.
+invariant at_most_one_rotation_per_stamp {
+  bounded_counter(user_accounts.UserSecurityLifecycle.stamp, 0..1)
+}
+
+/// Every completed or failed password-rotation flow discharges its notification obligation.
+[check: on_flow_exit]
+invariant no_leaked_notification {
+  no_active_obligations([NotifyPasswordChangeObligation])
+}
+
+/// User credential records and optimistic-concurrency `security_stamp` lifecycle.
 component user_accounts {
   [per: iam_db.users.user_id, stored_in: iam_db.users.status, absent: 'Active']
   machine UserSecurityLifecycle {
     counter stamp: Int(0..4) = 0
-    t_rotate: 'Active' -> 'Active' on update_password_guarded { stamp += 1 }
-    t_stale: 'Active' -> 'Active' on update_password_guarded.logic_err('StaleSecurityStamp')
+    t_rotate: ['Active', 'Rotated'] -> 'Rotated' on update_password_guarded { stamp += 1 }
+    t_stale: ['Active', 'Rotated'] -> self on update_password_guarded.logic_err('StaleSecurityStamp')
   }
 
+  /// Reads the current `security_stamp` outside the write transaction while active.
   [reads: [iam_db.users]]
   port read_security_stamp(user_id: iam_db.users.user_id) {
     returns {
-      ok: Int(0..4),
-      logic_err: ['UserNotFound', 'AccountLocked'],
+      ok: Int(0..4)
+        when UserSecurityLifecycle.state == 'Active',
+      logic_err: [
+        'AccountRotated'
+          when UserSecurityLifecycle.state == 'Rotated',
+      ],
       env_err: ['DbUnavailable'],
     }
-    ensures: result == user_accounts.UserSecurityLifecycle.stamp
+    ensures: result == UserSecurityLifecycle.stamp
   }
 
   /// Single guarded statement (`UPDATE users SET ... WHERE user_id = $1 AND security_stamp = $2`).
@@ -900,32 +934,151 @@ component user_accounts {
   ) {
     returns {
       ok: void
-        when user_accounts.UserSecurityLifecycle.stamp == input.expected_stamp
+        when UserSecurityLifecycle.stamp == input.expected_stamp
         creates [NotifyPasswordChangeObligation],
       logic_err: [
         'StaleSecurityStamp'
-          when user_accounts.UserSecurityLifecycle.stamp != input.expected_stamp,
+          when UserSecurityLifecycle.stamp != input.expected_stamp,
       ],
       env_err: ['DbUnavailable'],
     }
   }
 }
 
+/// Pure CPU-bound password hasher executed outside the DB transaction.
+component password_hasher {
+  [effects: [pure]]
+  port argon2_hash(raw_password: Text(12..128, bytes)) {
+    returns {
+      ok: iam_db.users.password_hash,
+    }
+  }
+}
+
+/// Active user sessions revoked atomically alongside password rotation.
+component session_store {
+  [per: iam_db.sessions.user_id, stored_in: iam_db.sessions.status, absent: 'Active']
+  machine SessionLifecycle {
+    t_revoke: ['Active', 'Revoked'] -> 'Revoked' on revoke_user_sessions
+  }
+
+  [writes: [iam_db.sessions]]
+  port revoke_user_sessions(user_id: iam_db.users.user_id) {
+    returns {
+      ok: void,
+      env_err: ['DbUnavailable'],
+    }
+  }
+}
+
+/// Durable transactional mail outbox table draining password-change emails asynchronously.
+component mail_outbox_store {
+  [per: iam_db.mail_outbox.user_id, stored_in: iam_db.mail_outbox.status, absent: 'Empty']
+  machine OutboxLifecycle {
+    t_enqueue: ['Empty', 'Queued', 'Sent'] -> 'Queued' on enqueue_notice
+    t_sent: 'Queued' -> 'Sent' on mark_sent
+    t_already_sent: 'Sent' -> self on mark_sent.logic_err('AlreadySent')
+    t_no_pending: 'Empty' -> self on mark_sent.logic_err('NoPendingNotice')
+  }
+
+  /// Inserts a durable outbox row inside `transaction(iam_db)` and discharges the flow obligation.
+  [writes: [iam_db.mail_outbox]]
+  port enqueue_notice(user_id: iam_db.users.user_id) {
+    returns {
+      ok: void
+        discharges [NotifyPasswordChangeObligation],
+      env_err: ['DbUnavailable'],
+    }
+  }
+
+  /// Checks whether a queued password-change email is waiting to be sent.
+  [reads: [iam_db.mail_outbox]]
+  port load_queued_notice(user_id: iam_db.users.user_id) {
+    returns {
+      ok: void
+        when OutboxLifecycle.state == 'Queued',
+      logic_err: [
+        'NoPendingNotice'
+          when OutboxLifecycle.state != 'Queued',
+      ],
+      env_err: ['DbUnavailable'],
+    }
+  }
+
+  /// Marks the queued outbox row as sent after idempotent SMTP delivery.
+  [writes: [iam_db.mail_outbox], idempotent: [user_id]]
+  port mark_sent(user_id: iam_db.users.user_id) {
+    returns {
+      ok: void
+        when OutboxLifecycle.state == 'Queued',
+      logic_err: [
+        'AlreadySent'
+          when OutboxLifecycle.state == 'Sent',
+        'NoPendingNotice'
+          when OutboxLifecycle.state == 'Empty',
+      ],
+      env_err: ['DbUnavailable'],
+    }
+  }
+}
+
+/// External SMTP delivery provider called outside the DB transaction by the outbox worker.
+component mailer {
+  [effects: [external(smtp_provider)], idempotent: [user_id]]
+  port send_password_changed_email(user_id: iam_db.users.user_id) {
+    returns {
+      ok: void,
+      env_err: ['SmtpUnavailable'],
+    }
+  }
+}
+
+/// Public IAM password-rotation entry point.
+[deps: [user_accounts, password_hasher, session_store, mail_outbox_store]]
+pub component iam_service {
+  pub port rotate_password(user_id: iam_db.users.user_id, new_password: Text(12..128, bytes)) {
+    returns {
+      ok: void,
+      logic_err: ['AccountRotated', 'StaleSecurityStamp'],
+      env_err: ['DbUnavailable'],
+    }
+  }
+}
+
+/// Background worker draining durable mail outbox notices via external SMTP.
+[deps: [mail_outbox_store, mailer]]
+pub component mail_outbox_worker {
+  pub port drain_notice(user_id: iam_db.users.user_id) {
+    returns {
+      ok: void,
+      logic_err: ['NoPendingNotice', 'AlreadySent'],
+      env_err: ['DbUnavailable', 'SmtpUnavailable'],
+    }
+  }
+}
+
+/// Rotates credentials, revokes sessions, and enqueues the durable mail outbox atomically
+/// while keeping Argon2 hashing outside the transaction and surviving post-commit crashes.
+[enforces: [rotation_atomically_revokes_and_queues, at_most_one_rotation_per_stamp, no_leaked_notification]]
 flow rotate_password_flow for iam_service.rotate_password {
   concurrency {
     per: input.user_id,
+    conflicts: [rotate_password_flow, drain_mail_outbox_flow],
+    max_actors: 2,
   }
 
   steps {
     // 1. Outside transaction: capture version token (`seen_stamp`) and run CPU-heavy Argon2 hash
     s1_read_stamp: let seen_stamp = user_accounts.read_security_stamp(user_id: input.user_id)
       catch {
-        'UserNotFound' | 'AccountLocked' | 'DbUnavailable' => rethrow
+        'AccountRotated' | 'DbUnavailable' => rethrow
       }
 
     s2_hash: let new_hash = password_hasher.argon2_hash(raw_password: input.new_password)
 
-    // 2. Multi-step DB transaction: mid-block crash or error rolls back s3+s4; row write-locks held until `}`
+    // 2. Multi-step DB transaction: mid-block crash or error rolls back s3+s4+s5;
+    //    implicit row write-locks are held until `}` and commit-boundary retry on
+    //    `unknown_on_err` safely hits `'StaleSecurityStamp'` if attempt 1 committed.
     tx_commit_rotation: transaction(iam_db) {
       s3_update_pwd: user_accounts.update_password_guarded(
         user_id: input.user_id,
@@ -934,28 +1087,42 @@ flow rotate_password_flow for iam_service.rotate_password {
       )
 
       s4_revoke_sessions: session_store.revoke_user_sessions(user_id: input.user_id)
+      s5_enqueue_outbox: mail_outbox_store.enqueue_notice(user_id: input.user_id)
     }
       retry(on: ['DbUnavailable'], max_attempts: 2)
       catch {
         'StaleSecurityStamp' | 'DbUnavailable' => rethrow
       }
-
-    // 3. Post-commit external call (`discharges [NotifyPasswordChangeObligation]`):
-    //    `crash_between_steps` remains active right before s5!
-    s5_send_email: mailer.send_password_changed_email(user_id: input.user_id)
-      catch {
-        'SmtpUnavailable' => goto c1_enqueue_mail_outbox
-      }
       return ok()
   }
+}
 
-  compensate {
-    // `enqueue_notice` transforms `[NotifyPasswordChangeObligation] => MailOutboxPending`
-    c1_enqueue_mail_outbox: mail_outbox.enqueue_notice(user_id: input.user_id)
+/// Drains queued mail outbox rows via external SMTP outside any DB transaction.
+[enforces: [rotation_atomically_revokes_and_queues]]
+flow drain_mail_outbox_flow for mail_outbox_worker.drain_notice {
+  concurrency {
+    per: input.user_id,
+    conflicts: [rotate_password_flow, drain_mail_outbox_flow],
+    max_actors: 2,
+  }
+
+  steps {
+    d1_load_notice: mail_outbox_store.load_queued_notice(user_id: input.user_id)
       catch {
-        'DbUnavailable' => rethrow
+        'NoPendingNotice' | 'DbUnavailable' => rethrow
       }
-      return env_err('NotificationDeferredToOutbox')
+
+    d2_send_email: mailer.send_password_changed_email(user_id: input.user_id)
+      retry(on: ['SmtpUnavailable'], max_attempts: 2)
+      catch {
+        'SmtpUnavailable' => rethrow
+      }
+
+    d3_mark_sent: mail_outbox_store.mark_sent(user_id: input.user_id)
+      catch {
+        'AlreadySent' | 'NoPendingNotice' | 'DbUnavailable' => rethrow
+      }
+      return ok()
   }
 }
 ```

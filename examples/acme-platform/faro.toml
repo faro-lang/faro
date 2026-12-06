@@ -1,10 +1,10 @@
 [catalog]
 name = "acme-platform"
-faro = "0.1"
+faro = "0.2"
 root = ".faro"
 
 [libs]
-std = "0.1"
+std = "0.2"
 
 # Optional non-semantic directory hint for coding agents (excluded from contract_digest per G7)
 [layout]

@@ -1,8 +1,9 @@
 //! Pure-std deterministic §4.3 latency benchmark harness (`cargo bench --workspace`).
 //!
 //! Covers all 6 scenarios from `docs/lang/03-language-review-and-prototype-plan.md` §4.3
-//! across `examples/acme-platform` and `examples/faro-self` using 2 warmup iterations and
-//! 30 measured warm iterations (plus cold iter-0 load time and exhaustive defaults-ON probes).
+//! across `examples/acme-platform`, `examples/faro-self`, `examples/iam-showcase`, and
+//! `examples/webhook-showcase` using 2 warmup iterations and 30 measured warm iterations
+//! (plus cold iter-0 load time and exhaustive defaults-ON probes).
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -103,7 +104,7 @@ fn run_catalog_suite(label: &str, dir: &Path, domain_ports: &[(&str, &str)]) {
     });
 
     let parallel_req = WhatIfRequest {
-        default_ns: targets.default_ns.clone(),
+        default_ns: None,
         variants: targets.parallel_variants.clone(),
         depth: WhatIfDepth::Prove,
         ..WhatIfRequest::default()
@@ -235,4 +236,17 @@ fn main() {
         ],
     );
     run_catalog_suite("faro-self", &root.join("examples/faro-self"), &[]);
+    run_catalog_suite(
+        "iam-showcase",
+        &root.join("examples/iam-showcase"),
+        &[("IAM", "App::Security::Iam::iam_service.rotate_password")],
+    );
+    run_catalog_suite(
+        "webhook-showcase",
+        &root.join("examples/webhook-showcase"),
+        &[(
+            "Webhook",
+            "App::Payments::Settlement::settlement_worker.handle_webhook",
+        )],
+    );
 }

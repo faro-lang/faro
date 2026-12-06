@@ -1,456 +1,776 @@
-faro 0.1
-namespace Faro::Host
-description "Thin CLI (faro prove, guide, proposal) and multi-root MCP (faro_guide, faro_catalogs, faro_slice, faro_what_if, faro_propose, faro_packet) host adapters over pure faro_lang core."
+faro 0.2
 
-import Faro::Syntax as Syntax
-import Faro::Catalog as Catalog
-import Faro::Engine as Engine
-import Faro::Query as Query
-use std::patterns::stutter_on_err
+/// Thin CLI and multi-root MCP host adapters over pure faro_lang core.
+namespace Faro::Host
+
+import Faro::Syntax
+import Faro::Catalog
+import Faro::Engine
+import Faro::Query
 use std::props::{bounded_counter, conservation_table}
 
-internal datastore proof_cache: kv(
-  consistency: strong(assumes: A_cache_local_memory),
-  commit_outcome: known_rollback(assumes: A_cache_local_memory)
-) {
-  description "In-process deterministic proof cache keyed by (SemanticDigest, ops_digest, bounds)."
-}
-
-internal datastore proposal_store: kv(
-  consistency: strong(assumes: A_local_fs_atomic_rename),
-  commit_outcome: known_rollback(assumes: A_local_fs_atomic_rename)
-) {
-  description "Local .faro/proposals/ store serialized by O_EXCL lockfile and atomic temp-file renames."
-}
-
-assumptions {
-  internal A_cache_local_memory:
+relaxations {
+  cache_local_memory:
     "In-process BTreeMap proof cache executes synchronous memory lookups and inserts atomically."
-  internal A_local_fs_atomic_rename:
+  local_fs_atomic_rename:
     "POSIX O_EXCL lockfile and sibling temp-file rename serialize local proposal approval and rejection."
-  internal A_host_no_crash:
+  host_no_crash:
     "Synchronous CLI and stdio MCP handlers complete turns without mid-turn process crash."
-  internal A_host_fairness:
+  host_fairness:
     "Bounded retries on z3 subprocess frame cleanup progress under weak fairness."
 }
 
-internal schema cached_verdicts @ proof_cache (owner: workbench_cache, partition: digest_key) {
-  description "Resident base catalog and cached verdict entries; never mutated in place by what_if."
-  digest_key: Catalog::SemanticDigest @pk
-  status: Enum['Cold', 'Warm']
-}
-
-internal schema proposals @ proposal_store (owner: proposal_repo, partition: proposal_id) {
-  description "Governed proposal records transitioning at most once from Pending to Approved or Rejected."
-  proposal_id: Text(1..16, bytes) @pk
-  status: Enum['Pending', 'Approved', 'Rejected']
-}
-
-internal lock cache_write_lock(partition: digest_key, reentrant: false, rank: 1) {
-  description "Serializes cache check-compute-store across concurrent MCP what_if queries for the same digest."
-}
-
-internal lock proposal_lock(partition: proposal_id, reentrant: false, rank: 2) {
-  description "Exclusive .faro/proposals/.lock serializing CAS check and single decision commit per proposal."
-}
-
-pub invariant single_cache_commit_per_digest by [workbench_cache] always =
-  bounded_counter(CacheLifecycle.cache_writes, 0..1)
-
-pub invariant cache_conservation by [mcp_server] on quiescence =
-  conservation_table(cols: [CacheLifecycle.state, CacheLifecycle.cache_writes], rows: [['Cold', 0], ['Warm', 1]])
-
-pub invariant single_proposal_decision by [proposal_repo] always =
-  bounded_counter(ProposalLifecycle.decisions, 0..1)
-
-pub invariant proposal_decision_conservation by [proposal_cli] on quiescence =
-  conservation_table(cols: [ProposalLifecycle.state, ProposalLifecycle.decisions], rows: [['Pending', 0], ['Approved', 1], ['Rejected', 1]])
-
-internal component workbench_cache modifies [cached_verdicts] {
-  description "Deterministic cache keyed by SemanticDigest so repeated what_if deltas skip baseline re-proof."
-
-  internal machine CacheLifecycle(
-    partition: digest_key,
-    stored_in: cached_verdicts.status,
-    absent: 'Cold',
-    initial: 'Cold'
-  ) {
-    ghost counter cache_writes: Int(0..3) = 0
-    @stutter_on_err(lookupCache#'CacheMiss': ['Cold'])
-    t_hit: 'Warm' -> 'Warm' via lookupCache
-    t_store: ['Cold', 'Warm'] -> 'Warm' via storeCache delta(cache_writes: +1)
-  }
-
-  internal port lookupCache(digest: Catalog::SemanticDigest) -> Engine::ProofSummary
-    fails ['CacheMiss' when CacheLifecycle.state == 'Cold']
-    effects [reads(cached_verdicts)]
-    atomic single_writer(cached_verdicts)
-  {
-    description "Checks resident proof cache for an existing baseline verdict matching digest."
-    ok_when: CacheLifecycle.state == 'Warm'
-  }
-
-  internal port storeCache(digest: Catalog::SemanticDigest, summary: Engine::ProofSummary) -> Unit
-    effects [reads(cached_verdicts), writes(cached_verdicts)]
-    atomic db_txn(proof_cache)
-    idempotent(key: [digest])
-  {
-    description "Stores verified baseline verdict while caller holds cache_write_lock; avoids non-reentrant self-lock."
+[
+  consistency: strong(relaxed_by: cache_local_memory),
+  commit_outcome: known_rollback(relaxed_by: cache_local_memory),
+]
+datastore proof_cache: kv {
+  [writable_by_components: [workbench_cache]]
+  schema cached_verdicts {
+    [pk] digest_key: Catalog::SemanticDigest
+    status: Enum['Cold', 'Warm']
   }
 }
 
-internal component proposal_repo modifies [proposals] {
-  description "Deterministic CAS proposal store enforcing a single human decision per proposal."
-
-  internal machine ProposalLifecycle(
-    partition: proposal_id,
-    stored_in: proposals.status,
-    absent: 'Pending',
-    initial: 'Pending'
-  ) {
-    ghost counter decisions: Int(0..3) = 0
-    @stutter_on_err(checkPending#'NotPending': ['Approved', 'Rejected'])
-    t_pending: 'Pending' -> 'Pending' via checkPending
-    t_approve: ['Pending', 'Approved', 'Rejected'] -> 'Approved' via commitApproval delta(decisions: +1)
-    t_reject: ['Pending', 'Approved', 'Rejected'] -> 'Rejected' via recordRejection delta(decisions: +1)
-  }
-
-  internal port checkPending(proposal_id: Text(1..16, bytes)) -> Unit
-    fails ['NotPending' when ProposalLifecycle.state != 'Pending']
-    effects [reads(proposals)]
-    atomic single_writer(proposals)
-  {
-    description "Verifies proposal is still Pending before CAS verification or rejection."
-    ok_when: ProposalLifecycle.state == 'Pending'
-  }
-
-  internal port verifyCasAndVerdict(proposal_id: Text(1..16, bytes), force: Bool) -> Unit
-    fails ['StaleBase', 'ProposalViolated', 'ProposalUnknown']
-    effects [pure]
-    atomic none
-  {
-    description "Checks current disk semantic/source digest against proposal base and verifies verdict gate."
-  }
-
-  internal port commitApproval(proposal_id: Text(1..16, bytes)) -> Unit
-    effects [reads(proposals), writes(proposals)]
-    atomic db_txn(proposal_store)
-  {
-    description "Atomically commits formatted catalog updates and transitions proposal status to Approved."
-  }
-
-  internal port recordRejection(proposal_id: Text(1..16, bytes)) -> Unit
-    effects [reads(proposals), writes(proposals)]
-    atomic db_txn(proposal_store)
-  {
-    description "Transitions proposal status to Rejected without modifying any .faro files."
+[
+  consistency: strong(relaxed_by: local_fs_atomic_rename),
+  commit_outcome: known_rollback(relaxed_by: local_fs_atomic_rename),
+]
+datastore proposal_store: kv {
+  [writable_by_components: [proposal_repo]]
+  schema proposals {
+    [pk] proposal_id: Text(1..16, bytes)
+    status: Enum['Pending', 'Approved', 'Rejected']
   }
 }
 
-pub component proposal_cli deps [proposal_repo] {
-  description "Human governance CLI executing faro proposal approve and faro proposal reject under proposal_lock."
+[per: proof_cache.cached_verdicts.digest_key, reentrant: false, rank: 1]
+lock cache_write_lock
 
-  pub port approveProposal(proposal_id: Text(1..16, bytes), force: Bool) -> Unit
-    fails ['NotPending', 'StaleBase', 'ProposalViolated', 'ProposalUnknown']
-    atomic none
-  {
-    description "Serializes CAS verification and atomic approval under .faro/proposals/.lock."
-    assumes: [A_local_fs_atomic_rename]
+[per: proposal_store.proposals.proposal_id, reentrant: false, rank: 2]
+lock proposal_lock
+
+pub invariant single_cache_commit_per_digest {
+  bounded_counter(workbench_cache.CacheLifecycle.cache_writes, 0..1)
+}
+
+[check: on_quiescence]
+pub invariant cache_conservation {
+  conservation_table(
+    cols: [workbench_cache.CacheLifecycle.state, workbench_cache.CacheLifecycle.cache_writes],
+    rows: [['Cold', 0], ['Warm', 1]],
+  )
+}
+
+pub invariant single_proposal_decision {
+  bounded_counter(proposal_repo.ProposalLifecycle.decisions, 0..1)
+}
+
+[check: on_quiescence]
+pub invariant proposal_decision_conservation {
+  conservation_table(
+    cols: [proposal_repo.ProposalLifecycle.state, proposal_repo.ProposalLifecycle.decisions],
+    rows: [['Pending', 0], ['Approved', 1], ['Rejected', 1]],
+  )
+}
+
+component workbench_cache {
+  [per: proof_cache.cached_verdicts.digest_key, stored_in: proof_cache.cached_verdicts.status, absent: 'Cold']
+  machine CacheLifecycle {
+    counter cache_writes: Int(0..3) = 0
+    t_miss: 'Cold' -> self on lookupCache.logic_err('CacheMiss')
+    t_hit: 'Warm' -> 'Warm' on lookupCache
+    t_store: ['Cold', 'Warm'] -> 'Warm' on storeCache { cache_writes += 1 }
   }
 
-  pub port rejectProposal(proposal_id: Text(1..16, bytes)) -> Unit
-    fails ['NotPending']
-    atomic none
-  {
-    description "Serializes human rejection under .faro/proposals/.lock without touching .faro specs."
-    assumes: [A_local_fs_atomic_rename]
+  [reads: [proof_cache.cached_verdicts], atomic: single_writer(proof_cache.cached_verdicts)]
+  port lookupCache(digest: Catalog::SemanticDigest) {
+    returns {
+      ok: Engine::ProofSummary
+        when CacheLifecycle.state == 'Warm',
+      logic_err: [
+        'CacheMiss'
+          when CacheLifecycle.state == 'Cold',
+      ],
+    }
+  }
+
+  [
+    reads: [proof_cache.cached_verdicts],
+    writes: [proof_cache.cached_verdicts],
+    atomic: db_txn(proof_cache),
+    idempotent_by: [digest],
+  ]
+  port storeCache(digest: Catalog::SemanticDigest, summary: Engine::ProofSummary)
+}
+
+component proposal_repo {
+  [per: proposal_store.proposals.proposal_id, stored_in: proposal_store.proposals.status, absent: 'Pending']
+  machine ProposalLifecycle {
+    counter decisions: Int(0..3) = 0
+    t_not_pending: ['Approved', 'Rejected'] -> self on checkPending.logic_err('NotPending')
+    t_pending: 'Pending' -> 'Pending' on checkPending
+    t_approve: ['Pending', 'Approved', 'Rejected'] -> 'Approved' on commitApproval { decisions += 1 }
+    t_reject: ['Pending', 'Approved', 'Rejected'] -> 'Rejected' on recordRejection { decisions += 1 }
+  }
+
+  [reads: [proposal_store.proposals], atomic: single_writer(proposal_store.proposals)]
+  port checkPending(proposal_id: Text(1..16, bytes)) {
+    returns {
+      ok: void
+        when ProposalLifecycle.state == 'Pending',
+      logic_err: [
+        'NotPending'
+          when ProposalLifecycle.state != 'Pending',
+      ],
+    }
+  }
+
+  port verifyCasAndVerdict(proposal_id: Text(1..16, bytes), force: Bool) {
+    returns {
+      ok: void,
+      logic_err: ['StaleBase', 'ProposalViolated', 'ProposalUnknown'],
+    }
+  }
+
+  [reads: [proposal_store.proposals], writes: [proposal_store.proposals], atomic: db_txn(proposal_store)]
+  port commitApproval(proposal_id: Text(1..16, bytes))
+
+  [reads: [proposal_store.proposals], writes: [proposal_store.proposals], atomic: db_txn(proposal_store)]
+  port recordRejection(proposal_id: Text(1..16, bytes))
+}
+
+[deps: [proposal_repo]]
+pub component proposal_cli {
+  [relaxed_by: [local_fs_atomic_rename]]
+  pub port approveProposal(proposal_id: Text(1..16, bytes), force: Bool) {
+    returns {
+      ok: void,
+      logic_err: ['NotPending', 'StaleBase', 'ProposalViolated', 'ProposalUnknown'],
+    }
+  }
+
+  [relaxed_by: [local_fs_atomic_rename]]
+  pub port rejectProposal(proposal_id: Text(1..16, bytes)) {
+    returns {
+      ok: void,
+      logic_err: ['NotPending'],
+    }
   }
 }
 
-pub component cli_host deps [Catalog::catalog_loader, Engine::static_checker, Engine::smt_adapter, Engine::model_checker, Query::query_engine] {
-  description "Thin server-less native CLI driving faro check, expand, and prove directly over faro_lang."
-
+[
+  deps: [Catalog::catalog_loader, Engine::static_checker, Engine::smt_adapter, Engine::model_checker, Query::query_engine],
+]
+pub component cli_host {
+  [relaxed_by: [Catalog::fs_read_consistent, Catalog::builtin_libs_pure, Engine::z3_process_terminates]]
   pub port runProve(
     root_path: Text(1..4096, bytes),
     max_states: Int(1..100_000),
-    check_vacuity: Bool
-  ) -> Engine::ProofSummary
-    fails ['ManifestMissing', 'NamespacePathMismatch', 'DuplicateNamespace', 'SyntaxError', 'HiddenLibAssumption', 'UnknownMacro', 'UnknownPattern', 'MalformedPatternArgs', 'StaticErrors', 'Unrealizable', 'InvariantViolated', 'ObligationLeak', 'StateCapReached']
-    env ['FsReadFailed', 'SolverUnavailable']
-    atomic none
-  {
-    description "Executes full deterministic pipeline: load -> expand -> E0/E1/E2a -> optional E2b -> E3."
-    requires: in.max_states in 1..100_000
-    assumes: [Catalog::A_fs_read_consistent, Catalog::A_builtin_libs_pure, Engine::A_z3_process_terminates]
+    check_vacuity: Bool,
+  ) {
+    requires: input.max_states in 1..100_000
+    returns {
+      ok: Engine::ProofSummary,
+      logic_err: [
+        'ManifestMissing',
+        'NamespacePathMismatch',
+        'DuplicateNamespace',
+        'SyntaxError',
+        'HiddenLibAssumption',
+        'UnknownMacro',
+        'UnknownPattern',
+        'MalformedPatternArgs',
+        'StaticErrors',
+        'Unrealizable',
+        'InvariantViolated',
+        'ObligationLeak',
+        'StateCapReached',
+      ],
+      env_err: ['FsReadFailed', 'SolverUnavailable'],
+    }
   }
 
-  pub port runRender(root_path: Text(1..4096, bytes), include_proof: Bool) -> Query::RenderArtifact
-    fails ['ManifestMissing', 'NamespacePathMismatch', 'DuplicateNamespace', 'SyntaxError', 'HiddenLibAssumption', 'UnknownMacro', 'UnknownPattern', 'MalformedPatternArgs', 'TargetNotFound']
-    env ['FsReadFailed']
-    atomic none
-  {
-    description "Loads and expands catalog, then renders deterministic offline HTML/SVG or Mermaid architecture lenses."
-    assumes: [Catalog::A_fs_read_consistent, Catalog::A_builtin_libs_pure]
+  [relaxed_by: [Catalog::fs_read_consistent, Catalog::builtin_libs_pure]]
+  pub port runRender(root_path: Text(1..4096, bytes), include_proof: Bool) {
+    returns {
+      ok: Query::RenderArtifact,
+      logic_err: [
+        'ManifestMissing',
+        'NamespacePathMismatch',
+        'DuplicateNamespace',
+        'SyntaxError',
+        'HiddenLibAssumption',
+        'UnknownMacro',
+        'UnknownPattern',
+        'MalformedPatternArgs',
+        'TargetNotFound',
+      ],
+      env_err: ['FsReadFailed'],
+    }
   }
 }
 
-pub component mcp_server deps [Syntax::parser, Catalog::catalog_loader, Engine::static_checker, Engine::model_checker, Query::query_engine, workbench_cache] {
-  description "Token-disciplined multi-root stdio MCP server answering faro_guide, faro_catalogs, faro_slice, faro_what_if, faro_propose, and faro_packet queries."
-
-  pub port handleGuide(topic: Text(1..64, bytes), max_tokens: Int(80..100_000)) -> Unit
-    effects [pure]
-    atomic none
-  {
-    description "Returns a version-locked, token-budgeted .faro language, semantics, op-line, MCP, or reverse-engineering guide without requiring a catalog."
+[
+  deps: [Syntax::parser, Catalog::catalog_loader, Engine::static_checker, Engine::model_checker, Query::query_engine, workbench_cache],
+]
+pub component mcp_server {
+  [relaxed_by: [Catalog::fs_read_consistent, Catalog::builtin_libs_pure]]
+  pub port handleSlice(root_path: Text(1..4096, bytes), max_tokens: Int(80..100_000)) {
+    requires: input.max_tokens in 80..100_000
+    returns {
+      ok: Query::SliceResult,
+      logic_err: [
+        'ManifestMissing',
+        'NamespacePathMismatch',
+        'DuplicateNamespace',
+        'SyntaxError',
+        'HiddenLibAssumption',
+        'UnknownMacro',
+        'UnknownPattern',
+        'MalformedPatternArgs',
+        'TargetNotFound',
+      ],
+      env_err: ['FsReadFailed'],
+    }
   }
 
-  pub port handleCatalogs(max_tokens: Int(80..100_000)) -> Unit
-    effects [pure]
-    atomic none
-  {
-    description "Lists configured or MCP client workspace roots and discovered faro.toml catalogs within max_tokens."
-  }
-
-  pub port handleSlice(
-    root_path: Text(1..4096, bytes),
-    max_tokens: Int(80..100_000)
-  ) -> Query::SliceResult
-    fails ['ManifestMissing', 'NamespacePathMismatch', 'DuplicateNamespace', 'SyntaxError', 'HiddenLibAssumption', 'UnknownMacro', 'UnknownPattern', 'MalformedPatternArgs', 'TargetNotFound']
-    env ['FsReadFailed']
-    atomic none
-  {
-    description "Loads and expands catalog, then returns a deterministic slice within max_tokens."
-    requires: in.max_tokens in 80..100_000
-    assumes: [Catalog::A_fs_read_consistent, Catalog::A_builtin_libs_pure]
-  }
-
+  [relaxed_by: [Catalog::fs_read_consistent, Catalog::builtin_libs_pure]]
   pub port handleWhatIf(
     root_path: Text(1..4096, bytes),
     op_line: Syntax::OpLineText,
     op_len: Int(1..4096),
-    max_states: Int(1..100_000)
-  ) -> Query::WhatIfDelta
-    fails ['InvalidOpLine', 'ManifestMissing', 'NamespacePathMismatch', 'DuplicateNamespace', 'SyntaxError', 'HiddenLibAssumption', 'UnknownMacro', 'UnknownPattern', 'MalformedPatternArgs', 'PatternOwned', 'TargetNotFound', 'DuplicateTarget', 'StaticErrors', 'InvariantViolated', 'ObligationLeak', 'StateCapReached']
-    env ['FsReadFailed']
-    atomic none
-  {
-    description "Computes or loads cached baseline, patches raw AST in scratch copy, re-expands, proves delta, and discards scratch."
-    requires: in.op_len in 1..4096 && in.max_states in 1..100_000
-    assumes: [Catalog::A_fs_read_consistent, Catalog::A_builtin_libs_pure]
+    max_states: Int(1..100_000),
+  ) {
+    requires: input.op_len in 1..4096 && input.max_states in 1..100_000
+    returns {
+      ok: Query::WhatIfDelta,
+      logic_err: [
+        'InvalidOpLine',
+        'ManifestMissing',
+        'NamespacePathMismatch',
+        'DuplicateNamespace',
+        'SyntaxError',
+        'HiddenLibAssumption',
+        'UnknownMacro',
+        'UnknownPattern',
+        'MalformedPatternArgs',
+        'PatternOwned',
+        'TargetNotFound',
+        'DuplicateTarget',
+        'StaticErrors',
+        'InvariantViolated',
+        'ObligationLeak',
+        'StateCapReached',
+      ],
+      env_err: ['FsReadFailed'],
+    }
   }
 
+  [relaxed_by: [Catalog::fs_read_consistent, Catalog::builtin_libs_pure]]
   pub port handlePropose(
     root_path: Text(1..4096, bytes),
     op_line: Syntax::OpLineText,
     op_len: Int(1..4096),
-    max_states: Int(1..100_000)
-  ) -> Query::ProposalSummary
-    fails ['InvalidOpLine', 'ManifestMissing', 'NamespacePathMismatch', 'DuplicateNamespace', 'SyntaxError', 'HiddenLibAssumption', 'UnknownMacro', 'UnknownPattern', 'MalformedPatternArgs', 'PatternOwned', 'TargetNotFound', 'DuplicateTarget', 'StaticErrors', 'InvariantViolated', 'ObligationLeak', 'StateCapReached', 'NoChanges']
-    env ['FsReadFailed']
-    atomic none
-  {
-    description "Validates base CAS and op-lines, re-verifies scratch catalog, persists pending proposal, and discards scratch."
-    requires: in.op_len in 1..4096 && in.max_states in 1..100_000
-    assumes: [Catalog::A_fs_read_consistent, Catalog::A_builtin_libs_pure]
+    max_states: Int(1..100_000),
+  ) {
+    requires: input.op_len in 1..4096 && input.max_states in 1..100_000
+    returns {
+      ok: Query::ProposalSummary,
+      logic_err: [
+        'InvalidOpLine',
+        'ManifestMissing',
+        'NamespacePathMismatch',
+        'DuplicateNamespace',
+        'SyntaxError',
+        'HiddenLibAssumption',
+        'UnknownMacro',
+        'UnknownPattern',
+        'MalformedPatternArgs',
+        'PatternOwned',
+        'TargetNotFound',
+        'DuplicateTarget',
+        'StaticErrors',
+        'InvariantViolated',
+        'ObligationLeak',
+        'StateCapReached',
+        'NoChanges',
+      ],
+      env_err: ['FsReadFailed'],
+    }
   }
 
-  pub port handlePacket(
-    root_path: Text(1..4096, bytes),
-    max_tokens: Int(80..100_000)
-  ) -> Query::PacketSummary
-    fails ['ManifestMissing', 'NamespacePathMismatch', 'DuplicateNamespace', 'SyntaxError', 'HiddenLibAssumption', 'UnknownMacro', 'UnknownPattern', 'MalformedPatternArgs', 'TargetNotFound']
-    env ['FsReadFailed']
-    atomic none
-  {
-    description "Loads and expands catalog, then builds a checklist, scenario pack, work package, or Postgres DDL packet within max_tokens."
-    requires: in.max_tokens in 80..100_000
-    assumes: [Catalog::A_fs_read_consistent, Catalog::A_builtin_libs_pure]
+  [relaxed_by: [Catalog::fs_read_consistent, Catalog::builtin_libs_pure]]
+  pub port handlePacket(root_path: Text(1..4096, bytes), max_tokens: Int(80..100_000)) {
+    requires: input.max_tokens in 80..100_000
+    returns {
+      ok: Query::PacketSummary,
+      logic_err: [
+        'ManifestMissing',
+        'NamespacePathMismatch',
+        'DuplicateNamespace',
+        'SyntaxError',
+        'HiddenLibAssumption',
+        'UnknownMacro',
+        'UnknownPattern',
+        'MalformedPatternArgs',
+        'TargetNotFound',
+      ],
+      env_err: ['FsReadFailed'],
+    }
   }
 }
 
-flow prove_catalog_flow: exemplary for cli_host.runProve {
-  description "End-to-end deterministic proof pipeline with leak-free E2b z3 frame lifecycle."
-  concurrency(
-    partition_key: catalog_id,
+[enforces: [Engine::no_leaked_solver_frames, Engine::bounded_solver_depth, Engine::solver_stack_conservation]]
+flow prove_catalog_flow for cli_host.runProve {
+  concurrency {
+    per: global,
     conflicts: [prove_catalog_flow],
     max_actors: 1,
-    crash_model: none(assumes: A_host_no_crash),
-    liveness: fair(assumes: A_host_fairness),
-    assumes: [A_host_no_crash, A_host_fairness, Catalog::A_fs_read_consistent, Catalog::A_builtin_libs_pure, Engine::A_z3_process_terminates]
-  )
-  enforces [Engine::expanded_before_static_check, Engine::static_clean_before_e3, Engine::no_leaked_solver_frames, Engine::bounded_solver_depth, Engine::solver_stack_conservation]
-  steps {
-    s1_load: raw_cat = Catalog::catalog_loader.loadCatalog(root_path: req.root_path) ?fail['ManifestMissing', 'NamespacePathMismatch', 'DuplicateNamespace', 'SyntaxError'] ?env['FsReadFailed']
-    s2_expand: exp_cat = Catalog::catalog_loader.expandLibraries(catalog: raw_cat) ?fail['HiddenLibAssumption', 'UnknownMacro', 'UnknownPattern', 'MalformedPatternArgs']
-    s3_static: static_sum = Engine::static_checker.runE0E1E2a(catalog: exp_cat) ?fail['StaticErrors']
-    s4_smt_push: Engine::smt_adapter.pushFrame() on_fail { 'NoSolver' => s7_explore_e3 } on_env { 'SolverIoError' => c2_recycle_solver }
-    s5_smt_check: _ = Engine::smt_adapter.checkSat(query_count: 1) on_fail { 'Unrealizable' => c1_pop_on_unrealizable } on_env { 'SolverIoError' => c2_recycle_solver }
-    s6_smt_pop: Engine::smt_adapter.popFrame() retry(env: ['SolverIoError'], max_attempts: 2) on_env { 'SolverIoError' => c2_recycle_solver }
-    s7_explore_e3: result = Engine::model_checker.exploreBfs(catalog: exp_cat, static_summary: static_sum, max_states: req.max_states, check_vacuity: req.check_vacuity) ?fail['InvariantViolated', 'ObligationLeak', 'StateCapReached']
-    s8_rank_assumptions: _ = Query::query_engine.rankAssumptions(catalog: exp_cat, baseline: result) -> ok(result)
+    crash_model: none(relaxed_by: host_no_crash),
+    liveness: fair(relaxed_by: host_fairness),
   }
+
+  steps {
+    s1_load: let raw_cat = Catalog::catalog_loader.loadCatalog(root_path: input.root_path)
+      catch {
+        'ManifestMissing' | 'NamespacePathMismatch' | 'DuplicateNamespace' | 'SyntaxError' => rethrow
+        'FsReadFailed' => rethrow
+      }
+
+    s2_expand: let exp_cat = Catalog::catalog_loader.expandLibraries(catalog: raw_cat)
+      catch {
+        'HiddenLibAssumption' | 'UnknownMacro' | 'UnknownPattern' | 'MalformedPatternArgs' => rethrow
+      }
+
+    s3_static: let static_sum = Engine::static_checker.runE0E1E2a(catalog: exp_cat)
+      catch {
+        'StaticErrors' => rethrow
+      }
+
+    s4_smt_push: Engine::smt_adapter.pushFrame()
+      catch {
+        'NoSolver' => goto s7_explore_e3
+        'SolverIoError' => goto c2_recycle_solver
+      }
+
+    s5_smt_check: let _ = Engine::smt_adapter.checkSat(query_count: 1)
+      catch {
+        'Unrealizable' => goto c1_pop_on_unrealizable
+        'SolverIoError' => goto c2_recycle_solver
+      }
+
+    s6_smt_pop: Engine::smt_adapter.popFrame()
+      retry(on: ['SolverIoError'], max_attempts: 2)
+      catch {
+        'SolverIoError' => goto c2_recycle_solver
+      }
+
+    s7_explore_e3: let summary = Engine::model_checker.exploreBfs(
+      catalog: exp_cat,
+      static_summary: static_sum,
+      max_states: input.max_states,
+      check_vacuity: input.check_vacuity,
+    )
+      catch {
+        'InvariantViolated' | 'ObligationLeak' | 'StateCapReached' => rethrow
+      }
+
+    s8_rank_assumptions: let _ = Query::query_engine.rankAssumptions(
+      catalog: exp_cat,
+      baseline: summary,
+    )
+      return ok(summary)
+  }
+
   compensate {
-    c1_pop_on_unrealizable: Engine::smt_adapter.popFrame() retry(env: ['SolverIoError'], max_attempts: 2) -> err('Unrealizable') on_env { 'SolverIoError' => c2_recycle_solver }
-    c2_recycle_solver: Engine::smt_adapter.recycleProcess() -> env('SolverUnavailable')
+    c1_pop_on_unrealizable: Engine::smt_adapter.popFrame()
+      retry(on: ['SolverIoError'], max_attempts: 2)
+      catch {
+        'SolverIoError' => goto c2_recycle_solver
+      }
+      return logic_err('Unrealizable')
+
+    c2_recycle_solver: Engine::smt_adapter.recycleProcess()
+      return env_err('SolverUnavailable')
   }
 }
 
-flow mcp_slice_flow: exemplary for mcp_server.handleSlice {
-  description "Stateless MCP faro_slice ensuring libraries are expanded before token-budgeted slicing."
-  concurrency(
-    partition_key: digest_key,
+flow mcp_slice_flow for mcp_server.handleSlice {
+  concurrency {
+    per: global,
     conflicts: [mcp_slice_flow],
     max_actors: 1,
-    crash_model: none(assumes: A_host_no_crash),
-    assumes: [A_host_no_crash, Catalog::A_fs_read_consistent, Catalog::A_builtin_libs_pure]
-  )
-  enforces [Query::expanded_before_slice]
+    crash_model: none(relaxed_by: host_no_crash),
+  }
+
   steps {
-    sl1_load: raw_cat = Catalog::catalog_loader.loadCatalog(root_path: req.root_path) ?fail['ManifestMissing', 'NamespacePathMismatch', 'DuplicateNamespace', 'SyntaxError'] ?env['FsReadFailed']
-    sl2_expand: exp_cat = Catalog::catalog_loader.expandLibraries(catalog: raw_cat) ?fail['HiddenLibAssumption', 'UnknownMacro', 'UnknownPattern', 'MalformedPatternArgs']
-    sl3_slice: slice = Query::query_engine.sliceCatalog(catalog: exp_cat, max_tokens: req.max_tokens) -> ok(slice) ?fail['TargetNotFound']
+    sl1_load: let raw_cat = Catalog::catalog_loader.loadCatalog(root_path: input.root_path)
+      catch {
+        'ManifestMissing' | 'NamespacePathMismatch' | 'DuplicateNamespace' | 'SyntaxError' => rethrow
+        'FsReadFailed' => rethrow
+      }
+
+    sl2_expand: let exp_cat = Catalog::catalog_loader.expandLibraries(catalog: raw_cat)
+      catch {
+        'HiddenLibAssumption' | 'UnknownMacro' | 'UnknownPattern' | 'MalformedPatternArgs' => rethrow
+      }
+
+    sl3_slice: let slice = Query::query_engine.sliceCatalog(
+      catalog: exp_cat,
+      max_tokens: input.max_tokens,
+    )
+      catch {
+        'TargetNotFound' => rethrow
+      }
+      return ok(slice)
   }
 }
 
-flow mcp_what_if_flow: exemplary for mcp_server.handleWhatIf {
-  description "Stateless k=2 concurrent MCP what_if: computes baseline on miss, patches raw AST, re-expands, proves delta, and discards scratch."
-  concurrency(
-    partition_key: digest_key,
+[enforces: [single_cache_commit_per_digest, cache_conservation, Query::stateless_what_if_isolation]]
+flow mcp_what_if_flow for mcp_server.handleWhatIf {
+  concurrency {
+    per: global,
     conflicts: [mcp_what_if_flow],
     max_actors: 2,
-    crash_model: none(assumes: A_host_no_crash),
-    assumes: [A_cache_local_memory, A_host_no_crash, Catalog::A_fs_read_consistent, Catalog::A_builtin_libs_pure]
-  )
-  hold_locks cache_write_lock from w4_lookup_cache to w5c_store_cache
-  enforces [single_cache_commit_per_digest, cache_conservation, Engine::expanded_before_static_check, Engine::static_clean_before_e3, Query::stateless_what_if_isolation]
-  steps {
-    w1_parse_op: op = Syntax::parser.parseOpLine(line: req.op_line, byte_len: req.op_len) ?fail['InvalidOpLine']
-    w2_load: raw_cat = Catalog::catalog_loader.loadCatalog(root_path: req.root_path) ?fail['ManifestMissing', 'NamespacePathMismatch', 'DuplicateNamespace', 'SyntaxError'] ?env['FsReadFailed']
-    w3_expand_base: exp_base = Catalog::catalog_loader.expandLibraries(catalog: raw_cat) ?fail['HiddenLibAssumption', 'UnknownMacro', 'UnknownPattern', 'MalformedPatternArgs']
-    w4_lookup_cache: baseline = workbench_cache.lookupCache(digest: exp_base.digest) -> w6_patch_raw on_fail { 'CacheMiss' => w5a_check_base }
-    w5a_check_base: base_static = Engine::static_checker.runE0E1E2a(catalog: exp_base) ?fail['StaticErrors']
-    w5b_prove_base: baseline = Engine::model_checker.exploreBfs(catalog: exp_base, static_summary: base_static, max_states: req.max_states, check_vacuity: false) ?fail['InvariantViolated', 'ObligationLeak', 'StateCapReached']
-    w5c_store_cache: workbench_cache.storeCache(digest: exp_base.digest, summary: baseline)
-    w6_patch_raw: raw_scratch = Query::query_engine.applyOpPatch(raw_catalog: raw_cat, op: op) ?fail['PatternOwned', 'TargetNotFound', 'DuplicateTarget']
-    w7_expand_scratch: exp_scratch = Catalog::catalog_loader.expandLibraries(catalog: raw_scratch) on_fail { 'HiddenLibAssumption' => wc5_discard_on_hidden, 'UnknownMacro' => wc6_discard_on_macro, 'UnknownPattern' => wc7_discard_on_pattern, 'MalformedPatternArgs' => wc8_discard_on_malformed }
-    w8_check_scratch: scratch_static = Engine::static_checker.runE0E1E2a(catalog: exp_scratch) on_fail { 'StaticErrors' => wc1_discard_on_static_err }
-    w9_prove_scratch: patched = Engine::model_checker.exploreBfs(catalog: exp_scratch, static_summary: scratch_static, max_states: req.max_states, check_vacuity: false) on_fail { 'InvariantViolated' => wc2_discard_on_violated, 'ObligationLeak' => wc3_discard_on_leak, 'StateCapReached' => wc4_discard_on_cap }
-    w10_compute_delta: delta = Query::query_engine.computeDelta(baseline: baseline, patched: patched)
-    w11_discard_ok: Query::query_engine.discardScratch() -> ok(delta)
+    crash_model: none(relaxed_by: host_no_crash),
   }
+
+  steps {
+    w1_parse_op: let op = Syntax::parser.parseOpLine(line: input.op_line, byte_len: input.op_len)
+      catch {
+        'InvalidOpLine' => rethrow
+      }
+
+    w2_load: let raw_cat = Catalog::catalog_loader.loadCatalog(root_path: input.root_path)
+      catch {
+        'ManifestMissing' | 'NamespacePathMismatch' | 'DuplicateNamespace' | 'SyntaxError' => rethrow
+        'FsReadFailed' => rethrow
+      }
+
+    w3_expand_base: let exp_base = Catalog::catalog_loader.expandLibraries(catalog: raw_cat)
+      catch {
+        'HiddenLibAssumption' | 'UnknownMacro' | 'UnknownPattern' | 'MalformedPatternArgs' => rethrow
+      }
+
+    lk_cache_write: lock(cache_write_lock) {
+      w4_lookup_cache: let baseline = workbench_cache.lookupCache(digest: exp_base.digest)
+        catch {
+          'CacheMiss' => goto w5a_check_base
+        }
+        goto w6_patch_raw
+
+      w5a_check_base: let base_static = Engine::static_checker.runE0E1E2a(catalog: exp_base)
+        catch {
+          'StaticErrors' => rethrow
+        }
+
+      w5b_prove_base: let baseline = Engine::model_checker.exploreBfs(
+        catalog: exp_base,
+        static_summary: base_static,
+        max_states: input.max_states,
+        check_vacuity: false,
+      )
+        catch {
+          'InvariantViolated' | 'ObligationLeak' | 'StateCapReached' => rethrow
+        }
+
+      w5c_store_cache: workbench_cache.storeCache(digest: exp_base.digest, summary: baseline)
+    }
+
+    w6_patch_raw: let raw_scratch = Query::query_engine.applyOpPatch(raw_catalog: raw_cat, op: op)
+      catch {
+        'PatternOwned' | 'TargetNotFound' | 'DuplicateTarget' => rethrow
+      }
+
+    w7_expand_scratch: let exp_scratch = Catalog::catalog_loader.expandLibraries(
+      catalog: raw_scratch,
+    )
+      catch {
+        'HiddenLibAssumption' => goto wc5_discard_on_hidden
+        'UnknownMacro' => goto wc6_discard_on_macro
+        'UnknownPattern' => goto wc7_discard_on_pattern
+        'MalformedPatternArgs' => goto wc8_discard_on_malformed
+      }
+
+    w8_check_scratch: let scratch_static = Engine::static_checker.runE0E1E2a(catalog: exp_scratch)
+      catch {
+        'StaticErrors' => goto wc1_discard_on_static_err
+      }
+
+    w9_prove_scratch: let patched = Engine::model_checker.exploreBfs(
+      catalog: exp_scratch,
+      static_summary: scratch_static,
+      max_states: input.max_states,
+      check_vacuity: false,
+    )
+      catch {
+        'InvariantViolated' => goto wc2_discard_on_violated
+        'ObligationLeak' => goto wc3_discard_on_leak
+        'StateCapReached' => goto wc4_discard_on_cap
+      }
+
+    w10_compute_delta: let delta = Query::query_engine.computeDelta(
+      baseline: baseline,
+      patched: patched,
+    )
+
+    w11_discard_ok: Query::query_engine.discardScratch()
+      return ok(delta)
+  }
+
   compensate {
-    wc1_discard_on_static_err: Query::query_engine.discardScratch() -> err('StaticErrors')
-    wc2_discard_on_violated: Query::query_engine.discardScratch() -> err('InvariantViolated')
-    wc3_discard_on_leak: Query::query_engine.discardScratch() -> err('ObligationLeak')
-    wc4_discard_on_cap: Query::query_engine.discardScratch() -> err('StateCapReached')
-    wc5_discard_on_hidden: Query::query_engine.discardScratch() -> err('HiddenLibAssumption')
-    wc6_discard_on_macro: Query::query_engine.discardScratch() -> err('UnknownMacro')
-    wc7_discard_on_pattern: Query::query_engine.discardScratch() -> err('UnknownPattern')
-    wc8_discard_on_malformed: Query::query_engine.discardScratch() -> err('MalformedPatternArgs')
+    wc1_discard_on_static_err: Query::query_engine.discardScratch()
+      return logic_err('StaticErrors')
+
+    wc2_discard_on_violated: Query::query_engine.discardScratch()
+      return logic_err('InvariantViolated')
+
+    wc3_discard_on_leak: Query::query_engine.discardScratch()
+      return logic_err('ObligationLeak')
+
+    wc4_discard_on_cap: Query::query_engine.discardScratch()
+      return logic_err('StateCapReached')
+
+    wc5_discard_on_hidden: Query::query_engine.discardScratch()
+      return logic_err('HiddenLibAssumption')
+
+    wc6_discard_on_macro: Query::query_engine.discardScratch()
+      return logic_err('UnknownMacro')
+
+    wc7_discard_on_pattern: Query::query_engine.discardScratch()
+      return logic_err('UnknownPattern')
+
+    wc8_discard_on_malformed: Query::query_engine.discardScratch()
+      return logic_err('MalformedPatternArgs')
   }
 }
 
-flow mcp_propose_flow: exemplary for mcp_server.handlePropose {
-  description "Governed MCP faro_propose validating op-lines, re-verifying scratch copy, and discarding scratch before reply."
-  concurrency(
-    partition_key: digest_key,
+[enforces: [Query::stateless_what_if_isolation]]
+flow mcp_propose_flow for mcp_server.handlePropose {
+  concurrency {
+    per: global,
     conflicts: [mcp_propose_flow],
     max_actors: 1,
-    crash_model: none(assumes: A_host_no_crash),
-    assumes: [A_host_no_crash, Catalog::A_fs_read_consistent, Catalog::A_builtin_libs_pure]
-  )
-  enforces [Engine::expanded_before_static_check, Engine::static_clean_before_e3, Query::stateless_what_if_isolation]
-  steps {
-    pr1_parse_op: op = Syntax::parser.parseOpLine(line: req.op_line, byte_len: req.op_len) ?fail['InvalidOpLine']
-    pr2_load: raw_cat = Catalog::catalog_loader.loadCatalog(root_path: req.root_path) ?fail['ManifestMissing', 'NamespacePathMismatch', 'DuplicateNamespace', 'SyntaxError'] ?env['FsReadFailed']
-    pr3_expand_base: exp_base = Catalog::catalog_loader.expandLibraries(catalog: raw_cat) ?fail['HiddenLibAssumption', 'UnknownMacro', 'UnknownPattern', 'MalformedPatternArgs']
-    pr4_check_base: base_static = Engine::static_checker.runE0E1E2a(catalog: exp_base) ?fail['StaticErrors']
-    pr5_prove_base: baseline = Engine::model_checker.exploreBfs(catalog: exp_base, static_summary: base_static, max_states: req.max_states, check_vacuity: false) ?fail['InvariantViolated', 'ObligationLeak', 'StateCapReached']
-    pr6_patch_raw: raw_scratch = Query::query_engine.applyOpPatch(raw_catalog: raw_cat, op: op) ?fail['PatternOwned', 'TargetNotFound', 'DuplicateTarget']
-    pr7_expand_scratch: exp_scratch = Catalog::catalog_loader.expandLibraries(catalog: raw_scratch) on_fail { 'HiddenLibAssumption' => prc5_discard_on_hidden, 'UnknownMacro' => prc6_discard_on_macro, 'UnknownPattern' => prc7_discard_on_pattern, 'MalformedPatternArgs' => prc8_discard_on_malformed }
-    pr8_check_scratch: scratch_static = Engine::static_checker.runE0E1E2a(catalog: exp_scratch) on_fail { 'StaticErrors' => prc1_discard_on_static_err }
-    pr9_prove_scratch: patched = Engine::model_checker.exploreBfs(catalog: exp_scratch, static_summary: scratch_static, max_states: req.max_states, check_vacuity: false) on_fail { 'InvariantViolated' => prc2_discard_on_violated, 'ObligationLeak' => prc3_discard_on_leak, 'StateCapReached' => prc4_discard_on_cap }
-    pr10_build: proposal = Query::query_engine.buildProposal(baseline: baseline, patched: patched) on_fail { 'NoChanges' => prc9_discard_on_noop }
-    pr11_discard_ok: Query::query_engine.discardScratch() -> ok(proposal)
+    crash_model: none(relaxed_by: host_no_crash),
   }
+
+  steps {
+    pr1_parse_op: let op = Syntax::parser.parseOpLine(line: input.op_line, byte_len: input.op_len)
+      catch {
+        'InvalidOpLine' => rethrow
+      }
+
+    pr2_load: let raw_cat = Catalog::catalog_loader.loadCatalog(root_path: input.root_path)
+      catch {
+        'ManifestMissing' | 'NamespacePathMismatch' | 'DuplicateNamespace' | 'SyntaxError' => rethrow
+        'FsReadFailed' => rethrow
+      }
+
+    pr3_expand_base: let exp_base = Catalog::catalog_loader.expandLibraries(catalog: raw_cat)
+      catch {
+        'HiddenLibAssumption' | 'UnknownMacro' | 'UnknownPattern' | 'MalformedPatternArgs' => rethrow
+      }
+
+    pr4_check_base: let base_static = Engine::static_checker.runE0E1E2a(catalog: exp_base)
+      catch {
+        'StaticErrors' => rethrow
+      }
+
+    pr5_prove_base: let baseline = Engine::model_checker.exploreBfs(
+      catalog: exp_base,
+      static_summary: base_static,
+      max_states: input.max_states,
+      check_vacuity: false,
+    )
+      catch {
+        'InvariantViolated' | 'ObligationLeak' | 'StateCapReached' => rethrow
+      }
+
+    pr6_patch_raw: let raw_scratch = Query::query_engine.applyOpPatch(raw_catalog: raw_cat, op: op)
+      catch {
+        'PatternOwned' | 'TargetNotFound' | 'DuplicateTarget' => rethrow
+      }
+
+    pr7_expand_scratch: let exp_scratch = Catalog::catalog_loader.expandLibraries(
+      catalog: raw_scratch,
+    )
+      catch {
+        'HiddenLibAssumption' => goto prc5_discard_on_hidden
+        'UnknownMacro' => goto prc6_discard_on_macro
+        'UnknownPattern' => goto prc7_discard_on_pattern
+        'MalformedPatternArgs' => goto prc8_discard_on_malformed
+      }
+
+    pr8_check_scratch: let scratch_static = Engine::static_checker.runE0E1E2a(catalog: exp_scratch)
+      catch {
+        'StaticErrors' => goto prc1_discard_on_static_err
+      }
+
+    pr9_prove_scratch: let patched = Engine::model_checker.exploreBfs(
+      catalog: exp_scratch,
+      static_summary: scratch_static,
+      max_states: input.max_states,
+      check_vacuity: false,
+    )
+      catch {
+        'InvariantViolated' => goto prc2_discard_on_violated
+        'ObligationLeak' => goto prc3_discard_on_leak
+        'StateCapReached' => goto prc4_discard_on_cap
+      }
+
+    pr10_build: let proposal = Query::query_engine.buildProposal(
+      baseline: baseline,
+      patched: patched,
+    )
+      catch {
+        'NoChanges' => goto prc9_discard_on_noop
+      }
+
+    pr11_discard_ok: Query::query_engine.discardScratch()
+      return ok(proposal)
+  }
+
   compensate {
-    prc1_discard_on_static_err: Query::query_engine.discardScratch() -> err('StaticErrors')
-    prc2_discard_on_violated: Query::query_engine.discardScratch() -> err('InvariantViolated')
-    prc3_discard_on_leak: Query::query_engine.discardScratch() -> err('ObligationLeak')
-    prc4_discard_on_cap: Query::query_engine.discardScratch() -> err('StateCapReached')
-    prc5_discard_on_hidden: Query::query_engine.discardScratch() -> err('HiddenLibAssumption')
-    prc6_discard_on_macro: Query::query_engine.discardScratch() -> err('UnknownMacro')
-    prc7_discard_on_pattern: Query::query_engine.discardScratch() -> err('UnknownPattern')
-    prc8_discard_on_malformed: Query::query_engine.discardScratch() -> err('MalformedPatternArgs')
-    prc9_discard_on_noop: Query::query_engine.discardScratch() -> err('NoChanges')
+    prc1_discard_on_static_err: Query::query_engine.discardScratch()
+      return logic_err('StaticErrors')
+
+    prc2_discard_on_violated: Query::query_engine.discardScratch()
+      return logic_err('InvariantViolated')
+
+    prc3_discard_on_leak: Query::query_engine.discardScratch()
+      return logic_err('ObligationLeak')
+
+    prc4_discard_on_cap: Query::query_engine.discardScratch()
+      return logic_err('StateCapReached')
+
+    prc5_discard_on_hidden: Query::query_engine.discardScratch()
+      return logic_err('HiddenLibAssumption')
+
+    prc6_discard_on_macro: Query::query_engine.discardScratch()
+      return logic_err('UnknownMacro')
+
+    prc7_discard_on_pattern: Query::query_engine.discardScratch()
+      return logic_err('UnknownPattern')
+
+    prc8_discard_on_malformed: Query::query_engine.discardScratch()
+      return logic_err('MalformedPatternArgs')
+
+    prc9_discard_on_noop: Query::query_engine.discardScratch()
+      return logic_err('NoChanges')
   }
 }
 
-flow mcp_packet_flow: exemplary for mcp_server.handlePacket {
-  description "MCP faro_packet ensuring libraries are expanded before checklist, scenarios, work_package, or ddl export."
-  concurrency(
-    partition_key: digest_key,
+flow mcp_packet_flow for mcp_server.handlePacket {
+  concurrency {
+    per: global,
     conflicts: [mcp_packet_flow],
     max_actors: 1,
-    crash_model: none(assumes: A_host_no_crash),
-    assumes: [A_host_no_crash, Catalog::A_fs_read_consistent, Catalog::A_builtin_libs_pure]
-  )
-  enforces [Query::expanded_before_packet]
+    crash_model: none(relaxed_by: host_no_crash),
+  }
+
   steps {
-    pk1_load: raw_cat = Catalog::catalog_loader.loadCatalog(root_path: req.root_path) ?fail['ManifestMissing', 'NamespacePathMismatch', 'DuplicateNamespace', 'SyntaxError'] ?env['FsReadFailed']
-    pk2_expand: exp_cat = Catalog::catalog_loader.expandLibraries(catalog: raw_cat) ?fail['HiddenLibAssumption', 'UnknownMacro', 'UnknownPattern', 'MalformedPatternArgs']
-    pk3_packet: packet = Query::query_engine.buildPacket(catalog: exp_cat, max_tokens: req.max_tokens) -> ok(packet) ?fail['TargetNotFound']
+    pk1_load: let raw_cat = Catalog::catalog_loader.loadCatalog(root_path: input.root_path)
+      catch {
+        'ManifestMissing' | 'NamespacePathMismatch' | 'DuplicateNamespace' | 'SyntaxError' => rethrow
+        'FsReadFailed' => rethrow
+      }
+
+    pk2_expand: let exp_cat = Catalog::catalog_loader.expandLibraries(catalog: raw_cat)
+      catch {
+        'HiddenLibAssumption' | 'UnknownMacro' | 'UnknownPattern' | 'MalformedPatternArgs' => rethrow
+      }
+
+    pk3_packet: let packet = Query::query_engine.buildPacket(
+      catalog: exp_cat,
+      max_tokens: input.max_tokens,
+    )
+      catch {
+        'TargetNotFound' => rethrow
+      }
+      return ok(packet)
   }
 }
 
-flow approve_proposal_flow: exemplary for proposal_cli.approveProposal {
-  description "Concurrent k=2 human approval serialized under proposal_lock with CAS and verdict checks."
-  concurrency(
-    partition_key: proposal_id,
+[enforces: [single_proposal_decision, proposal_decision_conservation]]
+flow approve_proposal_flow for proposal_cli.approveProposal {
+  concurrency {
+    per: input.proposal_id,
     conflicts: [approve_proposal_flow, reject_proposal_flow],
     max_actors: 2,
-    crash_model: none(assumes: A_host_no_crash),
-    assumes: [A_local_fs_atomic_rename, A_host_no_crash]
-  )
-  hold_locks proposal_lock from ap1_check_pending to ap3_commit_approval
-  enforces [single_proposal_decision, proposal_decision_conservation]
+    crash_model: none(relaxed_by: host_no_crash),
+  }
+
   steps {
-    ap1_check_pending: proposal_repo.checkPending(proposal_id: req.proposal_id) ?fail['NotPending']
-    ap2_verify_cas: proposal_repo.verifyCasAndVerdict(proposal_id: req.proposal_id, force: req.force) ?fail['StaleBase', 'ProposalViolated', 'ProposalUnknown']
-    ap3_commit_approval: proposal_repo.commitApproval(proposal_id: req.proposal_id) -> ok()
+    lk_proposal_approve: lock(proposal_lock) {
+      ap1_check_pending: proposal_repo.checkPending(proposal_id: input.proposal_id)
+        catch {
+          'NotPending' => rethrow
+        }
+
+      ap2_verify_cas: proposal_repo.verifyCasAndVerdict(
+        proposal_id: input.proposal_id,
+        force: input.force,
+      )
+        catch {
+          'StaleBase' | 'ProposalViolated' | 'ProposalUnknown' => rethrow
+        }
+
+      ap3_commit_approval: proposal_repo.commitApproval(proposal_id: input.proposal_id)
+        return ok()
+    }
   }
 }
 
-flow reject_proposal_flow: exemplary for proposal_cli.rejectProposal {
-  description "Concurrent k=2 human rejection serialized under proposal_lock racing with approve_proposal_flow."
-  concurrency(
-    partition_key: proposal_id,
+[enforces: [single_proposal_decision, proposal_decision_conservation]]
+flow reject_proposal_flow for proposal_cli.rejectProposal {
+  concurrency {
+    per: input.proposal_id,
     conflicts: [approve_proposal_flow, reject_proposal_flow],
     max_actors: 2,
-    crash_model: none(assumes: A_host_no_crash),
-    assumes: [A_local_fs_atomic_rename, A_host_no_crash]
-  )
-  hold_locks proposal_lock from rj1_check_pending to rj2_record_rejection
-  enforces [single_proposal_decision, proposal_decision_conservation]
+    crash_model: none(relaxed_by: host_no_crash),
+  }
+
   steps {
-    rj1_check_pending: proposal_repo.checkPending(proposal_id: req.proposal_id) ?fail['NotPending']
-    rj2_record_rejection: proposal_repo.recordRejection(proposal_id: req.proposal_id) -> ok()
+    lk_proposal_reject: lock(proposal_lock) {
+      rj1_check_pending: proposal_repo.checkPending(proposal_id: input.proposal_id)
+        catch {
+          'NotPending' => rethrow
+        }
+
+      rj2_record_rejection: proposal_repo.recordRejection(proposal_id: input.proposal_id)
+        return ok()
+    }
   }
 }
 
-flow render_catalog_flow: exemplary for cli_host.runRender {
-  description "Offline faro render pipeline ensuring library expansion completes before HTML/SVG or Mermaid emission."
-  concurrency(
-    partition_key: catalog_id,
+flow render_catalog_flow for cli_host.runRender {
+  concurrency {
+    per: global,
     conflicts: [render_catalog_flow],
     max_actors: 1,
-    crash_model: none(assumes: A_host_no_crash),
-    assumes: [A_host_no_crash, Catalog::A_fs_read_consistent, Catalog::A_builtin_libs_pure]
-  )
-  enforces [Query::expanded_before_render]
+    crash_model: none(relaxed_by: host_no_crash),
+  }
+
   steps {
-    rd1_load: raw_cat = Catalog::catalog_loader.loadCatalog(root_path: req.root_path) ?fail['ManifestMissing', 'NamespacePathMismatch', 'DuplicateNamespace', 'SyntaxError'] ?env['FsReadFailed']
-    rd2_expand: exp_cat = Catalog::catalog_loader.expandLibraries(catalog: raw_cat) ?fail['HiddenLibAssumption', 'UnknownMacro', 'UnknownPattern', 'MalformedPatternArgs']
-    rd3_render: artifact = Query::query_engine.renderCatalog(catalog: exp_cat, include_proof: req.include_proof) -> ok(artifact) ?fail['TargetNotFound']
+    rd1_load: let raw_cat = Catalog::catalog_loader.loadCatalog(root_path: input.root_path)
+      catch {
+        'ManifestMissing' | 'NamespacePathMismatch' | 'DuplicateNamespace' | 'SyntaxError' => rethrow
+        'FsReadFailed' => rethrow
+      }
+
+    rd2_expand: let exp_cat = Catalog::catalog_loader.expandLibraries(catalog: raw_cat)
+      catch {
+        'HiddenLibAssumption' | 'UnknownMacro' | 'UnknownPattern' | 'MalformedPatternArgs' => rethrow
+      }
+
+    rd3_render: let artifact = Query::query_engine.renderCatalog(
+      catalog: exp_cat,
+      include_proof: input.include_proof,
+    )
+      catch {
+        'TargetNotFound' => rethrow
+      }
+      return ok(artifact)
   }
 }

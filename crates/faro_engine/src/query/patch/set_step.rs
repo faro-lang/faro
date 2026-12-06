@@ -1,21 +1,24 @@
-//! Op-line `set` dispatch, flow step mutation, and canonical deduplication key helpers.
+//! Op-line `set` dispatch, flow step / scoped-block mutation, and canonical deduplication keys
+//! for `.faro` v0.2.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use faro_syntax::diag::Span;
+use faro_syntax::syntax::ast::{Expr, FieldPath, Path};
+use faro_syntax::syntax::ast_flow::{CallArg, CatchArm, CatchBlock, ScopedBlock, StepDecl};
+use faro_syntax::syntax::opline::{OpValue, SetOp};
 
 use crate::catalog::Catalog;
 use crate::check::e0_resolve::{ResolvedCatalog, resolve_catalog};
-use crate::expand::OriginSpan;
-use crate::syntax::ast::{
-    CallArg, LockSpan, OpValue, Path, Ref, SetOp, StepDecl, StepOutcomeClause,
-};
+use crate::expand::{OriginSpan, expand_catalog};
 
 use super::helpers::{
-    check_port_decorator_conflict, find_comp_mut, find_flow_mut, find_port_member_mut,
-    find_step_mut, normalize_comp_machine_target,
+    check_port_decorator_conflict, find_block_mut, find_comp_mut, find_flow_mut, find_machine_mut,
+    find_port_member_mut, find_step_mut,
 };
-use super::resolve::{format_ref, resolve_target_ns_and_local, unknown_id_err};
+use super::resolve::{format_fp, resolve_target_ns_and_local, unknown_id_err};
 use super::set_port::apply_set_port;
-use super::set_top::apply_set_top_level;
+use super::set_top::{apply_set_machine, apply_set_schema, apply_set_top_level};
 use super::{OpAction, PatchError, check_pattern_owned, op_apply_err};
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -24,30 +27,16 @@ pub(super) fn apply_set(
     origins: &BTreeMap<String, OriginSpan>,
     default_ns: Option<&str>,
     op_index: usize,
-    target: &Ref,
+    target: &FieldPath,
     field: &str,
     op: SetOp,
     value: &OpValue,
 ) -> Result<(String, String), PatchError> {
-    let raw_target = format_ref(target);
-    let Some((ns, mut item, mut fields)) =
-        resolve_target_ns_and_local(catalog, default_ns, target, true)
+    let raw_target = format_fp(target);
+    let Some((ns, item, fields)) = resolve_target_ns_and_local(catalog, default_ns, target, true)
     else {
         return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
     };
-    if let Some((mc_name, rest)) = normalize_comp_machine_target(
-        catalog,
-        default_ns,
-        &ns,
-        &item,
-        &fields,
-        true,
-        op_index,
-        &raw_target,
-    )? {
-        item = mc_name;
-        fields = rest;
-    }
 
     check_pattern_owned(
         catalog,
@@ -59,25 +48,27 @@ pub(super) fn apply_set(
         op_index,
     )?;
 
-    // For `+=` / `-=` canonical path matching, resolve against the expanded catalog so
-    // `std::bus::message!`-synthesized `::` symbols (e.g. `Events::RawTelemetry::NoSilentDrop`
-    // vs `App::Pipeline::Events::RawTelemetry::NoSilentDrop`) match identically.
     let resolved = if op == SetOp::Assign {
         resolve_catalog(catalog)
     } else {
-        let expanded = crate::expand::expand_catalog(catalog);
+        let expanded = expand_catalog(catalog);
         resolve_catalog(&expanded.catalog)
     };
     let Some(cf) = catalog.files.get_mut(&ns) else {
         return Err(unknown_id_err(catalog, default_ns, op_index, &raw_target));
     };
 
-    // 1. Step-level `in_map.<param>` (`flow.step.in_map.<param> = expr`)
+    // 1. Step-level `in_map.<param>` / `args.<param>` (`flow.step.in_map.<param> = expr`)
     if fields.len() == 2
-        && fields[1] == "in_map"
+        && matches!(fields[1].as_str(), "in_map" | "args")
         && let Some(flow) = find_flow_mut(&mut cf.file, &item)
         && let Some(step) = find_step_mut(flow, &fields[0])
-        && let OpValue::Expr(expr) = value
+        && let Some(expr) = match value {
+            OpValue::Expr(e) | OpValue::AttrVal(faro_syntax::syntax::ast::AttrVal::Expr(e)) => {
+                Some(e)
+            }
+            _ => None,
+        }
     {
         if op != SetOp::Assign {
             return Err(op_apply_err(
@@ -87,14 +78,13 @@ pub(super) fn apply_set(
             ));
         }
         if let Some(arg) = step
-            .tail
             .args
             .iter_mut()
             .find(|a| a.name.as_deref() == Some(field))
         {
             arg.value = expr.clone();
         } else {
-            step.tail.args.push(CallArg {
+            step.args.push(CallArg {
                 name: Some(field.to_owned()),
                 value: expr.clone(),
             });
@@ -102,23 +92,44 @@ pub(super) fn apply_set(
         return Ok((ns.clone(), format!("{ns}::{item}.{}", fields[0])));
     }
 
-    // 2. Flow step field (`flow.step.<field>`)
+    // 2. Flow step or scoped block field (`flow.<step_or_block>.<field>`)
     if fields.len() == 1
         && let Some(flow) = find_flow_mut(&mut cf.file, &item)
-        && let Some(step) = find_step_mut(flow, &fields[0])
     {
-        apply_set_step(step, field, op, value, op_index, &raw_target)?;
+        if let Some(step) = find_step_mut(flow, &fields[0]) {
+            apply_set_step(step, field, op, value, op_index, &raw_target)?;
+            return Ok((ns.clone(), format!("{ns}::{item}.{}", fields[0])));
+        }
+        if let Some(block) = find_block_mut(flow, &fields[0]) {
+            apply_set_block(block, field, op, value, op_index, &raw_target)?;
+            return Ok((ns.clone(), format!("{ns}::{item}.{}", fields[0])));
+        }
+    }
+
+    // 3. Nested datastore schema (`db.schema.<col|description|writable_by_components>`)
+    if fields.len() == 1
+        && apply_set_schema(
+            &mut cf.file,
+            &item,
+            &fields[0],
+            field,
+            op,
+            value,
+            op_index,
+            &raw_target,
+        )?
+    {
         return Ok((ns.clone(), format!("{ns}::{item}.{}", fields[0])));
     }
 
-    // 3. Component port field (`comp.port.<field>`)
+    // 4. Component member (`comp.port.<field>` or `comp.Machine.<field>`)
     if fields.len() == 1 {
         let rel_path = cf.rel_path.clone();
         if let Some(comp) = find_comp_mut(&mut cf.file, &item)
-            && let Some((attrs, port)) = find_port_member_mut(comp, &fields[0])
+            && let Some(member) = find_port_member_mut(comp, &fields[0])
         {
             check_port_decorator_conflict(
-                attrs,
+                &member.macro_attrs,
                 origins,
                 &ns,
                 &rel_path,
@@ -132,7 +143,7 @@ pub(super) fn apply_set(
                 &resolved,
                 &ns,
                 default_ns,
-                port,
+                member,
                 field,
                 op,
                 value,
@@ -141,9 +152,13 @@ pub(super) fn apply_set(
             )?;
             return Ok((ns.clone(), format!("{ns}::{item}.{}", fields[0])));
         }
+        if let Some((attrs, desc, mc)) = find_machine_mut(&mut cf.file, Some(&item), &fields[0]) {
+            apply_set_machine(desc, attrs, mc, field, op, value, op_index, &raw_target)?;
+            return Ok((ns.clone(), format!("{ns}::{item}.{}", fields[0])));
+        }
     }
 
-    // 4. Top-level items (flow, machine, schema, source, macro, datastore, lock, obligation)
+    // 5. Top-level items
     if fields.is_empty()
         && apply_set_top_level(
             &resolved,
@@ -164,7 +179,7 @@ pub(super) fn apply_set(
     Err(unknown_id_err(catalog, default_ns, op_index, &raw_target))
 }
 
-pub(super) fn apply_set_step(
+fn apply_set_step(
     step: &mut StepDecl,
     field: &str,
     op: SetOp,
@@ -173,34 +188,23 @@ pub(super) fn apply_set_step(
     raw_target: &str,
 ) -> Result<(), PatchError> {
     match (field, value) {
-        ("invokes", OpValue::Ref(r)) if op == SetOp::Assign => step.tail.callee = r.clone(),
-        ("next", OpValue::StepTarget(t)) if op == SetOp::Assign => step.tail.next = Some(t.clone()),
+        ("description", OpValue::RawText(text)) if op == SetOp::Assign => {
+            step.description = Some(text.clone());
+        }
+        (
+            "invokes",
+            OpValue::AttrVal(faro_syntax::syntax::ast::AttrVal::Expr(Expr::FieldPath(fp))),
+        ) if op == SetOp::Assign => {
+            step.callee = fp.clone();
+        }
+        ("next", OpValue::StepTransfer(t)) if op == SetOp::Assign => {
+            step.transfer = Some(t.clone());
+        }
         ("retry", OpValue::Attrs(attrs)) if op == SetOp::Assign => {
-            step.tail.retry = Some(attrs.clone());
+            step.retry = Some(attrs.clone());
         }
-        ("on_fail", OpValue::OutcomeArms(arms)) => {
-            update_step_outcome_arms(&mut step.tail.outcomes, false, op, arms);
-        }
-        ("on_env", OpValue::OutcomeArms(arms)) => {
-            update_step_outcome_arms(&mut step.tail.outcomes, true, op, arms);
-        }
-        ("fails", OpValue::OutcomeSpec(spec)) => {
-            update_step_propagate(
-                &mut step.tail.outcomes,
-                false,
-                op,
-                std::slice::from_ref(&spec.tag),
-            );
-        }
-        ("fails", OpValue::OutcomeSpecs(specs)) if op == SetOp::Assign => {
-            let tags: Vec<String> = specs.iter().map(|s| s.tag.clone()).collect();
-            update_step_propagate(&mut step.tail.outcomes, false, SetOp::Assign, &tags);
-        }
-        ("env", OpValue::Tag(tag)) => {
-            update_step_propagate(&mut step.tail.outcomes, true, op, std::slice::from_ref(tag));
-        }
-        ("env", OpValue::Tags(tags)) if op == SetOp::Assign => {
-            update_step_propagate(&mut step.tail.outcomes, true, SetOp::Assign, tags);
+        ("catch", OpValue::CatchArms(arms)) => {
+            update_catch_block(&mut step.catch, op, arms);
         }
         _ => {
             return Err(op_apply_err(
@@ -213,173 +217,86 @@ pub(super) fn apply_set_step(
     Ok(())
 }
 
-pub(super) fn prune_empty_step_outcomes(outcomes: &mut Vec<StepOutcomeClause>) {
-    outcomes.retain(|c| match c {
-        StepOutcomeClause::PropagateEnv(ts) | StepOutcomeClause::PropagateFail(ts) => {
-            !ts.is_empty()
+fn apply_set_block(
+    block: &mut ScopedBlock,
+    field: &str,
+    op: SetOp,
+    value: &OpValue,
+    op_index: usize,
+    raw_target: &str,
+) -> Result<(), PatchError> {
+    match (field, value) {
+        ("description", OpValue::RawText(text)) if op == SetOp::Assign => {
+            block.description = Some(text.clone());
         }
-        StepOutcomeClause::OnFail(arms) | StepOutcomeClause::OnEnv(arms) => !arms.is_empty(),
-    });
+        ("next", OpValue::StepTransfer(t)) if op == SetOp::Assign => {
+            block.transfer = Some(t.clone());
+        }
+        ("retry", OpValue::Attrs(attrs)) if op == SetOp::Assign => {
+            block.retry = Some(attrs.clone());
+        }
+        ("catch", OpValue::CatchArms(arms)) => {
+            update_catch_block(&mut block.catch, op, arms);
+        }
+        _ => {
+            let label = block.label.as_deref().unwrap_or("block");
+            return Err(op_apply_err(
+                op_index,
+                raw_target,
+                format!("unsupported `set` field `{field}` on scoped block `{label}`"),
+            ));
+        }
+    }
+    Ok(())
 }
 
-pub(super) fn update_step_propagate(
-    outcomes: &mut Vec<StepOutcomeClause>,
-    is_env: bool,
-    op: SetOp,
-    tags: &[String],
-) {
+fn update_catch_block(slot: &mut Option<CatchBlock>, op: SetOp, arms: &[CatchArm]) {
     match op {
         SetOp::Assign => {
-            outcomes.retain(|c| {
-                if is_env {
-                    !matches!(
-                        c,
-                        StepOutcomeClause::PropagateEnv(_) | StepOutcomeClause::OnEnv(_)
-                    )
-                } else {
-                    !matches!(
-                        c,
-                        StepOutcomeClause::PropagateFail(_) | StepOutcomeClause::OnFail(_)
-                    )
-                }
-            });
-            if !tags.is_empty() {
-                outcomes.push(if is_env {
-                    StepOutcomeClause::PropagateEnv(tags.to_vec())
-                } else {
-                    StepOutcomeClause::PropagateFail(tags.to_vec())
-                });
-            }
+            *slot = if arms.is_empty() {
+                None
+            } else {
+                Some(CatchBlock {
+                    arms: arms.to_vec(),
+                    trailing_comments: Vec::new(),
+                    span: Span::default(),
+                })
+            };
         }
         SetOp::AddAssign => {
-            for c in outcomes.iter_mut() {
-                match c {
-                    StepOutcomeClause::OnEnv(arms) if is_env => {
-                        arms.retain(|a| !tags.contains(&a.tag));
-                    }
-                    StepOutcomeClause::OnFail(arms) if !is_env => {
-                        arms.retain(|a| !tags.contains(&a.tag));
-                    }
-                    _ => {}
-                }
+            let incoming_tags: BTreeSet<&str> = arms
+                .iter()
+                .flat_map(|a| a.tags.iter().map(String::as_str))
+                .collect();
+            let block = slot.get_or_insert_with(|| CatchBlock {
+                arms: Vec::new(),
+                trailing_comments: Vec::new(),
+                span: Span::default(),
+            });
+            for existing in &mut block.arms {
+                existing
+                    .tags
+                    .retain(|t| !incoming_tags.contains(t.as_str()));
             }
-            if let Some(existing) = outcomes.iter_mut().find_map(|c| match c {
-                StepOutcomeClause::PropagateEnv(ts) if is_env => Some(ts),
-                StepOutcomeClause::PropagateFail(ts) if !is_env => Some(ts),
-                _ => None,
-            }) {
-                for t in tags {
-                    if !existing.contains(t) {
-                        existing.push(t.clone());
-                    }
-                }
-            } else if !tags.is_empty() {
-                outcomes.push(if is_env {
-                    StepOutcomeClause::PropagateEnv(tags.to_vec())
-                } else {
-                    StepOutcomeClause::PropagateFail(tags.to_vec())
-                });
-            }
-            prune_empty_step_outcomes(outcomes);
+            block.arms.retain(|a| !a.tags.is_empty());
+            block.arms.extend(arms.iter().cloned());
         }
         SetOp::SubAssign => {
-            for c in outcomes.iter_mut() {
-                match c {
-                    StepOutcomeClause::PropagateEnv(ts) if is_env => {
-                        ts.retain(|t| !tags.contains(t));
-                    }
-                    StepOutcomeClause::PropagateFail(ts) if !is_env => {
-                        ts.retain(|t| !tags.contains(t));
-                    }
-                    _ => {}
+            let drop_tags: BTreeSet<&str> = arms
+                .iter()
+                .flat_map(|a| a.tags.iter().map(String::as_str))
+                .collect();
+            if let Some(block) = slot {
+                for existing in &mut block.arms {
+                    existing.tags.retain(|t| !drop_tags.contains(t.as_str()));
+                }
+                block.arms.retain(|a| !a.tags.is_empty());
+                if block.arms.is_empty() {
+                    *slot = None;
                 }
             }
-            prune_empty_step_outcomes(outcomes);
         }
     }
-}
-
-pub(super) fn update_step_outcome_arms(
-    outcomes: &mut Vec<StepOutcomeClause>,
-    is_env: bool,
-    op: SetOp,
-    arms: &[crate::syntax::ast::OutcomeArm],
-) {
-    if op == SetOp::Assign {
-        outcomes.retain(|c| {
-            if is_env {
-                !matches!(
-                    c,
-                    StepOutcomeClause::OnEnv(_) | StepOutcomeClause::PropagateEnv(_)
-                )
-            } else {
-                !matches!(
-                    c,
-                    StepOutcomeClause::OnFail(_) | StepOutcomeClause::PropagateFail(_)
-                )
-            }
-        });
-        if !arms.is_empty() {
-            outcomes.push(if is_env {
-                StepOutcomeClause::OnEnv(arms.to_vec())
-            } else {
-                StepOutcomeClause::OnFail(arms.to_vec())
-            });
-        }
-        return;
-    }
-
-    let tags: Vec<&str> = arms.iter().map(|a| a.tag.as_str()).collect();
-    if op == SetOp::SubAssign {
-        for c in outcomes.iter_mut() {
-            match c {
-                StepOutcomeClause::OnFail(existing) if !is_env => {
-                    existing.retain(|a| !tags.contains(&a.tag.as_str()));
-                }
-                StepOutcomeClause::OnEnv(existing) if is_env => {
-                    existing.retain(|a| !tags.contains(&a.tag.as_str()));
-                }
-                _ => {}
-            }
-        }
-        prune_empty_step_outcomes(outcomes);
-        return;
-    }
-
-    // SetOp::AddAssign: strip matching tags from propagated lists and existing arms, then merge.
-    for c in outcomes.iter_mut() {
-        match c {
-            StepOutcomeClause::PropagateFail(ts) if !is_env => {
-                ts.retain(|t| !tags.contains(&t.as_str()));
-            }
-            StepOutcomeClause::PropagateEnv(ts) if is_env => {
-                ts.retain(|t| !tags.contains(&t.as_str()));
-            }
-            StepOutcomeClause::OnFail(existing) if !is_env => {
-                existing.retain(|a| !tags.contains(&a.tag.as_str()));
-            }
-            StepOutcomeClause::OnEnv(existing) if is_env => {
-                existing.retain(|a| !tags.contains(&a.tag.as_str()));
-            }
-            _ => {}
-        }
-    }
-    if !arms.is_empty() {
-        if let Some(existing) = outcomes.iter_mut().find_map(|c| match c {
-            StepOutcomeClause::OnEnv(v) if is_env => Some(v),
-            StepOutcomeClause::OnFail(v) if !is_env => Some(v),
-            _ => None,
-        }) {
-            existing.extend(arms.iter().cloned());
-        } else {
-            outcomes.push(if is_env {
-                StepOutcomeClause::OnEnv(arms.to_vec())
-            } else {
-                StepOutcomeClause::OnFail(arms.to_vec())
-            });
-        }
-    }
-    prune_empty_step_outcomes(outcomes);
 }
 
 pub(super) fn canonical_path_key(
@@ -398,35 +315,4 @@ pub(super) fn canonical_path_key(
         return format!("{ns}::{}", p.segments[0]);
     }
     p.segments.join("::")
-}
-
-pub(super) fn canonical_effect_key(
-    resolved: &ResolvedCatalog,
-    ns: &str,
-    default_ns: Option<&str>,
-    eff: &crate::syntax::ast::Effect,
-) -> (u8, String) {
-    use crate::syntax::ast::Effect;
-    match eff {
-        Effect::Pure => (0, String::new()),
-        Effect::Nondet => (1, String::new()),
-        Effect::Reads(p) => (2, canonical_path_key(resolved, ns, default_ns, p)),
-        Effect::Writes(p) => (3, canonical_path_key(resolved, ns, default_ns, p)),
-        Effect::External(p) => (4, canonical_path_key(resolved, ns, default_ns, p)),
-        Effect::Acquires(p) => (5, canonical_path_key(resolved, ns, default_ns, p)),
-        Effect::Releases(p) => (6, canonical_path_key(resolved, ns, default_ns, p)),
-    }
-}
-
-pub(super) fn canonical_lock_span_key(
-    resolved: &ResolvedCatalog,
-    ns: &str,
-    default_ns: Option<&str>,
-    hl: &LockSpan,
-) -> (String, String, String) {
-    (
-        canonical_path_key(resolved, ns, default_ns, &hl.lock),
-        hl.from_step.clone(),
-        hl.to_step.clone(),
-    )
 }

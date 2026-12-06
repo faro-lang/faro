@@ -1,18 +1,20 @@
-//! Op-line `set` handlers for top-level declarations, flows, machines, and value conversion.
+//! Op-line `set` handlers for `v0.2` top-level declarations, flows, machines, nested schemas,
+//! and value conversion.
 
 use std::collections::BTreeSet;
 
-use crate::check::e0_resolve::ResolvedCatalog;
-use crate::syntax::ast::{
-    AttrItem, AttrKey, AttrVal, BaseType, Expr, File, FlowDecl, MachineDecl, MachineKind,
-    MachineMember, OpValue, Path, Ref, SchemaMember, SetOp, SimpleTarget, StepTarget, TopEntryKind,
-    TypeExpr, WildcardOp,
+use faro_syntax::diag::Span;
+use faro_syntax::syntax::ast::{
+    AttrItem, AttrKey, AttrVal, BaseType, Expr, FieldDecl, FieldPath, File, Literal, MachineDecl,
+    MachineTail, MacroBodyItem, MacroBodyKind, Path, SchemaMemberKind, TopEntryKind, TypeExpr,
 };
+use faro_syntax::syntax::ast_flow::{ConcurrencyBlock, FlowDecl};
+use faro_syntax::syntax::opline::{OpValue, SetOp};
 
-use super::helpers::{find_flow_mut, find_machine_mut};
-use super::resolve::encode_faro_str_lit;
-use super::set_port::filter_wildcard_local_sub_paths;
-use super::set_step::{canonical_lock_span_key, canonical_path_key};
+use crate::check::e0_resolve::ResolvedCatalog;
+
+use super::helpers::find_schema_mut;
+use super::set_step::canonical_path_key;
 use super::{PatchError, op_apply_err};
 
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
@@ -28,18 +30,37 @@ pub(super) fn apply_set_top_level(
     op_index: usize,
     raw_target: &str,
 ) -> Result<bool, PatchError> {
-    if let Some(flow) = find_flow_mut(file, item) {
-        apply_set_flow(
-            resolved, ns, default_ns, flow, field, op, value, op_index, raw_target,
-        )?;
-        return Ok(true);
-    }
-    if let Some(machine) = find_machine_mut(file, item) {
-        apply_set_machine(machine, field, op, value, op_index, raw_target)?;
-        return Ok(true);
-    }
     for entry in &mut file.entries {
         match &mut entry.kind {
+            TopEntryKind::Flow(flow) if flow.name == item => {
+                apply_set_flow(
+                    resolved,
+                    ns,
+                    default_ns,
+                    &mut entry.description,
+                    &mut entry.bracket_attrs,
+                    flow,
+                    field,
+                    op,
+                    value,
+                    op_index,
+                    raw_target,
+                )?;
+                return Ok(true);
+            }
+            TopEntryKind::Machine(machine) if machine.name == item => {
+                apply_set_machine(
+                    &mut entry.description,
+                    &mut entry.bracket_attrs,
+                    machine,
+                    field,
+                    op,
+                    value,
+                    op_index,
+                    raw_target,
+                )?;
+                return Ok(true);
+            }
             TopEntryKind::Source(d) | TopEntryKind::Lock(d) | TopEntryKind::Obligation(d)
                 if d.name == item =>
             {
@@ -53,11 +74,11 @@ pub(super) fn apply_set_top_level(
                 if field == "description"
                     && let OpValue::RawText(text) = value
                 {
-                    d.description = Some(encode_faro_str_lit(text));
+                    entry.description = Some(text.clone());
                     return Ok(true);
                 }
                 set_named_attr(
-                    &mut d.attrs,
+                    &mut entry.bracket_attrs,
                     field,
                     op_value_to_attr_val(value, op_index, raw_target)?,
                 );
@@ -74,11 +95,11 @@ pub(super) fn apply_set_top_level(
                 if field == "description"
                     && let OpValue::RawText(text) = value
                 {
-                    d.description = Some(encode_faro_str_lit(text));
+                    entry.description = Some(text.clone());
                     return Ok(true);
                 }
                 set_named_attr(
-                    &mut d.attrs,
+                    &mut entry.bracket_attrs,
                     field,
                     op_value_to_attr_val(value, op_index, raw_target)?,
                 );
@@ -95,45 +116,30 @@ pub(super) fn apply_set_top_level(
                 if field == "description"
                     && let OpValue::RawText(text) = value
                 {
-                    let body = m.body.get_or_insert_with(Vec::new);
-                    body.retain(|i| {
-                        !matches!(i, crate::syntax::ast::MacroBodyItem::Description(_))
-                    });
-                    body.insert(
-                        0,
-                        crate::syntax::ast::MacroBodyItem::Description(encode_faro_str_lit(text)),
-                    );
+                    entry.description = Some(text.clone());
                     return Ok(true);
                 }
-                if let Some(body) = &mut m.body {
-                    if let Some(crate::syntax::ast::MacroBodyItem::Field { ty, .. }) =
-                        body.iter_mut().find(|bi| {
-                            matches!(
-                                bi,
-                                crate::syntax::ast::MacroBodyItem::Field { name, .. } if name == field
-                            )
-                        })
-                    {
-                        let Some(new_ty) = op_value_as_type_expr(value) else {
-                            return Err(op_apply_err(
-                                op_index,
-                                raw_target,
-                                format!("expected a valid type expression for `{item}.{field}`"),
-                            ));
-                        };
-                        *ty = new_ty;
-                        return Ok(true);
-                    }
-                    if let Some(crate::syntax::ast::MacroBodyItem::Assign { val, .. }) =
-                        body.iter_mut().find(|bi| {
-                            matches!(
-                                bi,
-                                crate::syntax::ast::MacroBodyItem::Assign { name, .. } if name == field
-                            )
-                        })
-                    {
-                        *val = op_value_to_attr_val(value, op_index, raw_target)?;
-                        return Ok(true);
+                if let Some(body) = &mut m.body
+                    && let Some(bi) = body.iter_mut().find(|bi| bi.name == field)
+                {
+                    match &mut bi.kind {
+                        MacroBodyKind::Field(ty) => {
+                            let Some(new_ty) = op_value_as_type_expr(value) else {
+                                return Err(op_apply_err(
+                                    op_index,
+                                    raw_target,
+                                    format!(
+                                        "expected a valid type expression for `{item}.{field}`"
+                                    ),
+                                ));
+                            };
+                            *ty = new_ty;
+                            return Ok(true);
+                        }
+                        MacroBodyKind::Assign(val) => {
+                            *val = op_value_to_attr_val(value, op_index, raw_target)?;
+                            return Ok(true);
+                        }
                     }
                 }
                 if field == "payload" {
@@ -145,67 +151,53 @@ pub(super) fn apply_set_top_level(
                         ));
                     };
                     let body = m.body.get_or_insert_with(Vec::new);
-                    body.push(crate::syntax::ast::MacroBodyItem::Field {
+                    body.push(MacroBodyItem {
+                        comments: Vec::new(),
+                        description: None,
                         name: field.to_owned(),
-                        ty: new_ty,
+                        kind: MacroBodyKind::Field(new_ty),
+                        span: Span::default(),
                     });
                     return Ok(true);
                 }
                 set_named_attr(
-                    &mut m.attrs,
+                    &mut m.args,
                     field,
                     op_value_to_attr_val(value, op_index, raw_target)?,
                 );
                 return Ok(true);
             }
-            TopEntryKind::Assumption(a) if a.name == item => {
-                if op == SetOp::Assign
-                    && field == "description"
-                    && let OpValue::RawText(text) = value
-                {
-                    a.text = encode_faro_str_lit(text);
-                    return Ok(true);
-                }
-                return Err(op_apply_err(
-                    op_index,
-                    raw_target,
-                    format!("unsupported `set` field `{field}` on assumption `{item}`"),
-                ));
-            }
-            TopEntryKind::Assumptions(list) if list.iter().any(|a| a.name == item) => {
-                if let Some(a) = list.iter_mut().find(|a| a.name == item) {
+            TopEntryKind::Relaxations(rel) if rel.entries.iter().any(|a| a.name == item) => {
+                if let Some(a) = rel.entries.iter_mut().find(|a| a.name == item) {
                     if op == SetOp::Assign
                         && field == "description"
                         && let OpValue::RawText(text) = value
                     {
-                        a.text = encode_faro_str_lit(text);
+                        a.text.clone_from(text);
                         return Ok(true);
                     }
                     return Err(op_apply_err(
                         op_index,
                         raw_target,
-                        format!("unsupported `set` field `{field}` on assumption `{item}`"),
+                        format!("unsupported `set` field `{field}` on relaxation `{item}`"),
                     ));
                 }
             }
-            TopEntryKind::Schema(s) if s.name == item => {
+            TopEntryKind::Struct(st) if st.name == item => {
                 if op != SetOp::Assign {
                     return Err(op_apply_err(
                         op_index,
                         raw_target,
-                        format!("`{field}` on schema `{item}` only supports `=`"),
+                        format!("`{field}` on struct `{item}` only supports `=`"),
                     ));
                 }
                 if field == "description"
                     && let OpValue::RawText(text) = value
                 {
-                    s.description = Some(encode_faro_str_lit(text));
+                    entry.description = Some(text.clone());
                     return Ok(true);
                 }
-                if let Some(col) = s.members.iter_mut().find_map(|mem| match mem {
-                    SchemaMember::Column(col) if col.name == field => Some(col),
-                    _ => None,
-                }) {
+                if let Some(f) = st.fields.iter_mut().find(|f| f.name == field) {
                     let Some(ty) = op_value_as_type_expr(value) else {
                         return Err(op_apply_err(
                             op_index,
@@ -213,13 +205,13 @@ pub(super) fn apply_set_top_level(
                             format!("expected a valid type expression for `{item}.{field}`"),
                         ));
                     };
-                    col.ty = ty;
+                    f.ty = ty;
                     return Ok(true);
                 }
                 return Err(op_apply_err(
                     op_index,
                     raw_target,
-                    format!("unsupported `set` field `{field}` on schema `{item}`"),
+                    format!("unsupported `set` field `{field}` on struct `{item}`"),
                 ));
             }
             TopEntryKind::Component(c) if c.name == item => {
@@ -227,7 +219,15 @@ pub(super) fn apply_set_top_level(
                     && field == "description"
                     && let OpValue::RawText(text) = value
                 {
-                    c.description = Some(encode_faro_str_lit(text));
+                    entry.description = Some(text.clone());
+                    return Ok(true);
+                }
+                if op == SetOp::Assign && matches!(field, "deps" | "async_deps") {
+                    set_named_attr(
+                        &mut entry.bracket_attrs,
+                        field,
+                        op_value_to_attr_val(value, op_index, raw_target)?,
+                    );
                     return Ok(true);
                 }
                 return Err(op_apply_err(
@@ -241,7 +241,7 @@ pub(super) fn apply_set_top_level(
                     && field == "description"
                     && let OpValue::RawText(text) = value
                 {
-                    t.description = Some(encode_faro_str_lit(text));
+                    entry.description = Some(text.clone());
                     return Ok(true);
                 }
                 return Err(op_apply_err(
@@ -250,18 +250,18 @@ pub(super) fn apply_set_top_level(
                     format!("unsupported `set` field `{field}` on type `{item}`"),
                 ));
             }
-            TopEntryKind::SpecFn(sf) if sf.name == item => {
+            TopEntryKind::ExternFn(ef) if ef.name == item => {
                 if op == SetOp::Assign
                     && field == "description"
                     && let OpValue::RawText(text) = value
                 {
-                    sf.description = Some(encode_faro_str_lit(text));
+                    entry.description = Some(text.clone());
                     return Ok(true);
                 }
                 return Err(op_apply_err(
                     op_index,
                     raw_target,
-                    format!("unsupported `set` field `{field}` on spec_fn `{item}`"),
+                    format!("unsupported `set` field `{field}` on extern fn `{item}`"),
                 ));
             }
             TopEntryKind::Invariant(inv) if inv.name == item => {
@@ -269,7 +269,15 @@ pub(super) fn apply_set_top_level(
                     && field == "description"
                     && let OpValue::RawText(text) = value
                 {
-                    inv.description = Some(encode_faro_str_lit(text));
+                    entry.description = Some(text.clone());
+                    return Ok(true);
+                }
+                if op == SetOp::Assign && field == "check" {
+                    set_named_attr(
+                        &mut entry.bracket_attrs,
+                        field,
+                        op_value_to_attr_val(value, op_index, raw_target)?,
+                    );
                     return Ok(true);
                 }
                 return Err(op_apply_err(
@@ -285,10 +293,68 @@ pub(super) fn apply_set_top_level(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(super) fn apply_set_schema(
+    file: &mut File,
+    ds_name: &str,
+    schema_name: &str,
+    field: &str,
+    op: SetOp,
+    value: &OpValue,
+    op_index: usize,
+    raw_target: &str,
+) -> Result<bool, PatchError> {
+    let Some(schema) = find_schema_mut(file, ds_name, schema_name) else {
+        return Ok(false);
+    };
+    if op != SetOp::Assign {
+        return Err(op_apply_err(
+            op_index,
+            raw_target,
+            format!("`{field}` on schema `{ds_name}.{schema_name}` only supports `=`"),
+        ));
+    }
+    if field == "description"
+        && let OpValue::RawText(text) = value
+    {
+        schema.description = Some(text.clone());
+        return Ok(true);
+    }
+    if field == "writable_by_components" {
+        set_named_attr(
+            &mut schema.bracket_attrs,
+            field,
+            op_value_to_attr_val(value, op_index, raw_target)?,
+        );
+        return Ok(true);
+    }
+    if let Some(col) = schema.members.iter_mut().find_map(|m| match &mut m.kind {
+        SchemaMemberKind::Column(c) if c.name == field => Some(c),
+        _ => None,
+    }) {
+        let Some(ty) = op_value_as_type_expr(value) else {
+            return Err(op_apply_err(
+                op_index,
+                raw_target,
+                format!("expected a valid type expression for `{ds_name}.{schema_name}.{field}`"),
+            ));
+        };
+        col.ty = ty;
+        return Ok(true);
+    }
+    Err(op_apply_err(
+        op_index,
+        raw_target,
+        format!("unsupported `set` field `{field}` on schema `{ds_name}.{schema_name}`"),
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_set_flow(
     resolved: &ResolvedCatalog,
     ns: &str,
     default_ns: Option<&str>,
+    description: &mut Option<String>,
+    bracket_attrs: &mut Vec<AttrItem>,
     flow: &mut FlowDecl,
     field: &str,
     op: SetOp,
@@ -296,276 +362,66 @@ pub(super) fn apply_set_flow(
     op_index: usize,
     raw_target: &str,
 ) -> Result<(), PatchError> {
-    match (field, value) {
-        ("description", OpValue::RawText(text)) if op == SetOp::Assign => {
-            flow.description = Some(encode_faro_str_lit(text));
-        }
-        ("hold_locks", OpValue::LockSpans(spans)) => match op {
-            SetOp::Assign => flow.hold_locks.clone_from(spans),
-            SetOp::AddAssign => {
-                let mut existing_keys: BTreeSet<(String, String, String)> = flow
-                    .hold_locks
-                    .iter()
-                    .map(|hl| canonical_lock_span_key(resolved, ns, default_ns, hl))
-                    .collect();
-                for span in spans {
-                    if existing_keys.insert(canonical_lock_span_key(resolved, ns, default_ns, span))
-                    {
-                        flow.hold_locks.push(span.clone());
-                    }
-                }
-            }
-            SetOp::SubAssign => {
-                let drop_keys: BTreeSet<(String, String, String)> = spans
-                    .iter()
-                    .map(|hl| canonical_lock_span_key(resolved, ns, default_ns, hl))
-                    .collect();
-                flow.hold_locks.retain(|hl| {
-                    !drop_keys.contains(&canonical_lock_span_key(resolved, ns, default_ns, hl))
-                });
-            }
-        },
-        ("enforces", OpValue::Paths(ps)) => match op {
-            SetOp::Assign => {
-                flow.enforces = if ps.is_empty() {
-                    None
-                } else {
-                    Some(ps.clone())
-                };
-            }
-            SetOp::AddAssign => {
-                let enforces = flow.enforces.get_or_insert_with(Vec::new);
-                let mut existing_keys: BTreeSet<String> = enforces
-                    .iter()
-                    .map(|p| canonical_path_key(resolved, ns, default_ns, p))
-                    .collect();
-                for p in ps {
-                    if existing_keys.insert(canonical_path_key(resolved, ns, default_ns, p)) {
-                        enforces.push(p.clone());
-                    }
-                }
-            }
-            SetOp::SubAssign => {
-                if let Some(enforces) = &mut flow.enforces {
-                    let drop_keys: BTreeSet<String> = ps
-                        .iter()
-                        .map(|p| canonical_path_key(resolved, ns, default_ns, p))
-                        .collect();
-                    enforces.retain(|p| {
-                        !drop_keys.contains(&canonical_path_key(resolved, ns, default_ns, p))
-                    });
-                    if enforces.is_empty() {
-                        flow.enforces = None;
-                    }
-                }
-            }
-        },
-        ("max_actors", OpValue::Int(raw)) if op == SetOp::Assign => {
-            let attrs = flow.concurrency.get_or_insert_with(Vec::new);
-            set_named_attr(
-                attrs,
-                "max_actors",
-                AttrVal::Expr(Expr::Literal(crate::syntax::ast::Literal::Int(raw.clone()))),
-            );
-        }
-        ("assumes", OpValue::Paths(ps)) => {
-            let attrs = flow.concurrency.get_or_insert_with(Vec::new);
-            update_flow_assumes(resolved, ns, default_ns, attrs, op, ps);
-            if flow.concurrency.as_ref().is_some_and(Vec::is_empty) {
-                flow.concurrency = None;
-            }
-        }
-        ("assumes", OpValue::Wildcard(ws)) if op == SetOp::Assign => {
-            let attrs = flow.concurrency.get_or_insert_with(Vec::new);
-            set_named_attr(attrs, "assumes", AttrVal::Wildcard(ws.clone()));
-        }
-        _ => {
+    if field == "description"
+        && op == SetOp::Assign
+        && let OpValue::RawText(text) = value
+    {
+        *description = Some(text.clone());
+        return Ok(());
+    }
+    if field == "enforces" {
+        let av = op_value_to_attr_val(value, op_index, raw_target)?;
+        update_attr_list(resolved, ns, default_ns, bracket_attrs, "enforces", op, &av);
+        return Ok(());
+    }
+    if matches!(
+        field,
+        "relaxed_by"
+            | "without_relaxations"
+            | "max_actors"
+            | "crash_model"
+            | "liveness"
+            | "per"
+            | "conflicts"
+    ) {
+        let conc = flow.concurrency.get_or_insert_with(|| ConcurrencyBlock {
+            comments: Vec::new(),
+            inner_comments: Vec::new(),
+            attrs: Vec::new(),
+            trailing_comments: Vec::new(),
+            span: Span::default(),
+        });
+        let av = op_value_to_attr_val(value, op_index, raw_target)?;
+        if matches!(field, "relaxed_by" | "without_relaxations" | "conflicts") {
+            update_attr_list(resolved, ns, default_ns, &mut conc.attrs, field, op, &av);
+        } else if op == SetOp::Assign {
+            set_named_attr(&mut conc.attrs, field, av);
+        } else {
             return Err(op_apply_err(
                 op_index,
                 raw_target,
-                format!(
-                    "unsupported `set` field `{field}` or operator on flow `{}`",
-                    flow.name
-                ),
+                format!("`{field}` on flow `{}` only supports `=`", flow.name),
             ));
         }
-    }
-    Ok(())
-}
-
-#[allow(clippy::too_many_lines)]
-pub(super) fn update_flow_assumes(
-    resolved: &ResolvedCatalog,
-    ns: &str,
-    default_ns: Option<&str>,
-    attrs: &mut Vec<AttrItem>,
-    op: SetOp,
-    ps: &[Path],
-) {
-    let as_vals: Vec<AttrVal> = ps
-        .iter()
-        .map(|p| {
-            AttrVal::Expr(Expr::Ref(Ref {
-                field_path: crate::syntax::ast::FieldPath {
-                    path: p.clone(),
-                    fields: Vec::new(),
-                },
-                tag: None,
-            }))
-        })
-        .collect();
-    if let Some(AttrItem::Named { value, .. }) = attrs.iter_mut().find(|a| {
-        matches!(
-            a,
-            AttrItem::Named {
-                key: AttrKey::Word(k),
-                ..
-            } if k == "assumes"
-        )
-    }) {
-        match value {
-            AttrVal::Expr(Expr::Ref(r)) => match op {
-                SetOp::Assign => {
-                    *value = AttrVal::List {
-                        items: as_vals,
-                        suffix: None,
-                    };
-                }
-                SetOp::AddAssign => {
-                    let mut existing_keys = BTreeSet::new();
-                    existing_keys.insert(canonical_path_key(
-                        resolved,
-                        ns,
-                        default_ns,
-                        &r.field_path.path,
-                    ));
-                    let mut items = vec![AttrVal::Expr(Expr::Ref(r.clone()))];
-                    for (p, v) in ps.iter().zip(as_vals) {
-                        if existing_keys.insert(canonical_path_key(resolved, ns, default_ns, p)) {
-                            items.push(v);
-                        }
-                    }
-                    *value = AttrVal::List {
-                        items,
-                        suffix: None,
-                    };
-                }
-                SetOp::SubAssign => {
-                    let existing_key =
-                        canonical_path_key(resolved, ns, default_ns, &r.field_path.path);
-                    if ps
-                        .iter()
-                        .any(|p| canonical_path_key(resolved, ns, default_ns, p) == existing_key)
-                    {
-                        *value = AttrVal::List {
-                            items: Vec::new(),
-                            suffix: None,
-                        };
-                    }
-                }
-            },
-            AttrVal::List { items, .. } => {
-                match op {
-                    SetOp::Assign => *items = as_vals,
-                    SetOp::AddAssign => {
-                        let mut existing_keys: BTreeSet<String> = items
-                            .iter()
-                            .filter_map(|v| match v {
-                                AttrVal::Expr(Expr::Ref(r)) => Some(canonical_path_key(
-                                    resolved,
-                                    ns,
-                                    default_ns,
-                                    &r.field_path.path,
-                                )),
-                                _ => None,
-                            })
-                            .collect();
-                        for (p, v) in ps.iter().zip(as_vals) {
-                            if existing_keys.insert(canonical_path_key(resolved, ns, default_ns, p))
-                            {
-                                items.push(v);
-                            }
-                        }
-                    }
-                    SetOp::SubAssign => {
-                        let drop_keys: BTreeSet<String> = ps
-                            .iter()
-                            .map(|p| canonical_path_key(resolved, ns, default_ns, p))
-                            .collect();
-                        items.retain(|v| match v {
-                            AttrVal::Expr(Expr::Ref(r)) => !drop_keys.contains(
-                                &canonical_path_key(resolved, ns, default_ns, &r.field_path.path),
-                            ),
-                            _ => true,
-                        });
-                    }
-                }
-            }
-            AttrVal::Wildcard(ws) => match op {
-                SetOp::Assign => {
-                    *value = AttrVal::List {
-                        items: as_vals,
-                        suffix: None,
-                    };
-                }
-                SetOp::AddAssign => {
-                    let add_keys: BTreeSet<String> = ps
-                        .iter()
-                        .map(|p| canonical_path_key(resolved, ns, default_ns, p))
-                        .collect();
-                    for (wop, paths) in &mut ws.ops {
-                        if *wop == WildcardOp::Sub {
-                            paths.retain(|p| {
-                                !add_keys.contains(&canonical_path_key(resolved, ns, default_ns, p))
-                            });
-                        }
-                    }
-                    ws.ops.retain(|(_, paths)| !paths.is_empty());
-                    if !ps.is_empty() {
-                        ws.ops.push((WildcardOp::Add, ps.to_vec()));
-                    }
-                }
-                SetOp::SubAssign => {
-                    let sub_keys: BTreeSet<String> = ps
-                        .iter()
-                        .map(|p| canonical_path_key(resolved, ns, default_ns, p))
-                        .collect();
-                    for (wop, paths) in &mut ws.ops {
-                        if *wop == WildcardOp::Add {
-                            paths.retain(|p| {
-                                !sub_keys.contains(&canonical_path_key(resolved, ns, default_ns, p))
-                            });
-                        }
-                    }
-                    ws.ops.retain(|(_, paths)| !paths.is_empty());
-                    let local_subs =
-                        filter_wildcard_local_sub_paths(resolved, ns, default_ns, &ws.ops, ps);
-                    if !local_subs.is_empty() {
-                        ws.ops.push((WildcardOp::Sub, local_subs));
-                    }
-                }
-            },
-            _ => {
-                if op != SetOp::SubAssign {
-                    *value = AttrVal::List {
-                        items: as_vals,
-                        suffix: None,
-                    };
-                }
-            }
+        if conc.attrs.is_empty() {
+            flow.concurrency = None;
         }
-    } else if op != SetOp::SubAssign {
-        attrs.push(AttrItem::Named {
-            key: AttrKey::Word("assumes".to_owned()),
-            value: AttrVal::List {
-                items: as_vals,
-                suffix: None,
-            },
-        });
+        return Ok(());
     }
+    Err(op_apply_err(
+        op_index,
+        raw_target,
+        format!(
+            "unsupported `set` field `{field}` or operator on flow `{}`",
+            flow.name
+        ),
+    ))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_set_machine(
+    description: &mut Option<String>,
+    bracket_attrs: &mut Vec<AttrItem>,
     machine: &mut MachineDecl,
     field: &str,
     op: SetOp,
@@ -580,31 +436,18 @@ pub(super) fn apply_set_machine(
             format!("`{field}` on machine `{}` only supports `=`", machine.name),
         ));
     }
-    match &mut machine.kind {
-        MachineKind::Inline { attrs, members } => {
-            if field == "description"
-                && let OpValue::RawText(text) = value
-            {
-                members.retain(|m| !matches!(m, MachineMember::Description(_)));
-                members.insert(0, MachineMember::Description(encode_faro_str_lit(text)));
-                return Ok(());
-            }
-            set_named_attr(
-                attrs,
-                field,
-                op_value_to_attr_val(value, op_index, raw_target)?,
-            );
-            Ok(())
-        }
-        MachineKind::Pattern(pat) => {
-            set_named_attr(
-                &mut pat.args,
-                field,
-                op_value_to_attr_val(value, op_index, raw_target)?,
-            );
-            Ok(())
-        }
+    if field == "description"
+        && let OpValue::RawText(text) = value
+    {
+        *description = Some(text.clone());
+        return Ok(());
     }
+    let val = op_value_to_attr_val(value, op_index, raw_target)?;
+    match &mut machine.tail {
+        MachineTail::Inline { .. } => set_named_attr(bracket_attrs, field, val),
+        MachineTail::Pattern(pat) => set_named_attr(&mut pat.args, field, val),
+    }
+    Ok(())
 }
 
 pub(super) fn set_named_attr(attrs: &mut Vec<AttrItem>, key: &str, val: AttrVal) {
@@ -626,7 +469,86 @@ pub(super) fn set_named_attr(attrs: &mut Vec<AttrItem>, key: &str, val: AttrVal)
     }
 }
 
-pub(super) fn is_reserved_builtin_type_head(name: &str) -> bool {
+pub(super) fn update_attr_list(
+    resolved: &ResolvedCatalog,
+    ns: &str,
+    default_ns: Option<&str>,
+    attrs: &mut Vec<AttrItem>,
+    key: &str,
+    op: SetOp,
+    val: &AttrVal,
+) {
+    let incoming: Vec<AttrVal> = match val {
+        AttrVal::List { items, .. } => items.clone(),
+        other => vec![other.clone()],
+    };
+    let item_key = |v: &AttrVal| -> String {
+        match v {
+            AttrVal::Expr(Expr::FieldPath(fp)) if fp.fields.is_empty() => {
+                canonical_path_key(resolved, ns, default_ns, &fp.path)
+            }
+            AttrVal::Expr(Expr::FieldPath(fp)) => format!(
+                "{}.{}",
+                canonical_path_key(resolved, ns, default_ns, &fp.path),
+                fp.fields.join(".")
+            ),
+            AttrVal::Spread(fp) => format!("...{}", super::resolve::format_fp(fp)),
+            other => format!("{other:?}"),
+        }
+    };
+    if let Some(AttrItem::Named { value, .. }) = attrs.iter_mut().find(|a| {
+        matches!(
+            a,
+            AttrItem::Named {
+                key: AttrKey::Word(k),
+                ..
+            } if k == key
+        )
+    }) {
+        let mut current: Vec<AttrVal> = match &*value {
+            AttrVal::List { items, .. } => items.clone(),
+            other => vec![other.clone()],
+        };
+        match op {
+            SetOp::Assign => current = incoming,
+            SetOp::AddAssign => {
+                let mut seen: BTreeSet<String> = current.iter().map(item_key).collect();
+                for item in incoming {
+                    if seen.insert(item_key(&item)) {
+                        current.push(item);
+                    }
+                }
+            }
+            SetOp::SubAssign => {
+                let drop: BTreeSet<String> = incoming.iter().map(item_key).collect();
+                current.retain(|it| !drop.contains(&item_key(it)));
+            }
+        }
+        *value = AttrVal::List {
+            items: current,
+            fat_arrow: None,
+        };
+    } else if op != SetOp::SubAssign && !incoming.is_empty() {
+        attrs.push(AttrItem::Named {
+            key: AttrKey::Word(key.to_owned()),
+            value: AttrVal::List {
+                items: incoming,
+                fat_arrow: None,
+            },
+        });
+    }
+    attrs.retain(|a| {
+        !matches!(
+            a,
+            AttrItem::Named {
+                key: AttrKey::Word(k),
+                value: AttrVal::List { items, .. }
+            } if k == key && items.is_empty()
+        )
+    });
+}
+
+fn is_reserved_builtin_type_head(name: &str) -> bool {
     matches!(
         name,
         "Int"
@@ -638,6 +560,7 @@ pub(super) fn is_reserved_builtin_type_head(name: &str) -> bool {
             | "Id"
             | "Row"
             | "Pick"
+            | "Fk"
             | "List"
             | "Map"
             | "Option"
@@ -647,10 +570,9 @@ pub(super) fn is_reserved_builtin_type_head(name: &str) -> bool {
 pub(super) fn attr_val_as_type_expr(av: &AttrVal) -> Option<TypeExpr> {
     match av {
         AttrVal::Expr(Expr::Call { callee, args })
-            if callee.tag.is_none()
-                && callee.field_path.path.segments.len() == 1
-                && callee.field_path.path.segments[0] == "Int"
-                && callee.field_path.fields.is_empty() =>
+            if callee.path.segments.len() == 1
+                && callee.path.segments[0] == "Int"
+                && callee.fields.is_empty() =>
         {
             if let [AttrItem::Positional(AttrVal::Range(r))] = args.as_slice() {
                 Some(TypeExpr {
@@ -661,70 +583,65 @@ pub(super) fn attr_val_as_type_expr(av: &AttrVal) -> Option<TypeExpr> {
                 None
             }
         }
-        AttrVal::Expr(Expr::Ref(r)) => {
-            if r.tag.is_some() || r.field_path.fields.len() > 1 {
-                return None;
-            }
-            if r.field_path.path.segments.len() == 1 {
-                let head = r.field_path.path.segments[0].as_str();
+        AttrVal::Expr(Expr::FieldPath(fp)) => {
+            if fp.path.segments.len() == 1 {
+                let head = fp.path.segments[0].as_str();
                 if is_reserved_builtin_type_head(head) {
                     return None;
                 }
-                if !r.field_path.fields.is_empty() && matches!(head, "Bool" | "Unit") {
-                    return None;
+                if fp.fields.is_empty() {
+                    let base = match head {
+                        "Bool" => BaseType::Bool,
+                        "Uuid" => BaseType::Uuid,
+                        "void" => BaseType::Void,
+                        _ => BaseType::Named(fp.clone()),
+                    };
+                    return Some(TypeExpr {
+                        base,
+                        optional: false,
+                    });
                 }
             }
-            let base = r.field_path.fields.first().map_or_else(
-                || {
-                    if r.field_path.path.segments.len() == 1 {
-                        match r.field_path.path.segments[0].as_str() {
-                            "Bool" => BaseType::Bool,
-                            "Unit" => BaseType::Unit,
-                            _ => BaseType::Named {
-                                path: r.field_path.path.clone(),
-                                projection: None,
-                            },
-                        }
-                    } else {
-                        BaseType::Named {
-                            path: r.field_path.path.clone(),
-                            projection: None,
-                        }
-                    }
-                },
-                |field| BaseType::Named {
-                    path: r.field_path.path.clone(),
-                    projection: Some(crate::syntax::ast::NamedTypeProj::Member(field.clone())),
-                },
-            );
             Some(TypeExpr {
-                base,
+                base: BaseType::Named(fp.clone()),
                 optional: false,
             })
         }
         AttrVal::Expr(Expr::Record(fields)) if !fields.is_empty() => {
             let mut rec_fields = Vec::with_capacity(fields.len());
             for (name, expr) in fields {
-                rec_fields.push(crate::syntax::ast::RecordField {
+                rec_fields.push(FieldDecl {
+                    comments: Vec::new(),
+                    description: None,
                     name: name.clone(),
                     ty: attr_val_as_type_expr(&AttrVal::Expr(expr.clone()))?,
+                    span: Span::default(),
                 });
             }
             Some(TypeExpr {
-                base: BaseType::Record(rec_fields),
+                base: BaseType::Record {
+                    fields: rec_fields,
+                    trailing_comments: Vec::new(),
+                },
                 optional: false,
             })
         }
         AttrVal::Record(fields) if !fields.is_empty() => {
             let mut rec_fields = Vec::with_capacity(fields.len());
             for (name, val) in fields {
-                rec_fields.push(crate::syntax::ast::RecordField {
+                rec_fields.push(FieldDecl {
+                    comments: Vec::new(),
+                    description: None,
                     name: name.clone(),
                     ty: attr_val_as_type_expr(val)?,
+                    span: Span::default(),
                 });
             }
             Some(TypeExpr {
-                base: BaseType::Record(rec_fields),
+                base: BaseType::Record {
+                    fields: rec_fields,
+                    trailing_comments: Vec::new(),
+                },
                 optional: false,
             })
         }
@@ -737,31 +654,16 @@ pub(super) fn op_value_as_type_expr(value: &OpValue) -> Option<TypeExpr> {
         OpValue::Type(ty) => Some(ty.clone()),
         OpValue::AttrVal(av) => attr_val_as_type_expr(av),
         OpValue::Expr(e) => attr_val_as_type_expr(&AttrVal::Expr(e.clone())),
-        OpValue::Ref(r) => attr_val_as_type_expr(&AttrVal::Expr(Expr::Ref(r.clone()))),
         OpValue::Paths(ps) if ps.len() == 1 => {
-            attr_val_as_type_expr(&AttrVal::Expr(Expr::Ref(Ref {
-                field_path: crate::syntax::ast::FieldPath {
-                    path: ps[0].clone(),
-                    fields: Vec::new(),
-                },
-                tag: None,
+            attr_val_as_type_expr(&AttrVal::Expr(Expr::FieldPath(FieldPath {
+                path: ps[0].clone(),
+                fields: Vec::new(),
             })))
         }
         OpValue::Attrs(attrs) if attrs.len() == 1 => match &attrs[0] {
             AttrItem::Positional(av) => attr_val_as_type_expr(av),
             AttrItem::Named { .. } => None,
         },
-        OpValue::StepTarget(StepTarget::Simple(SimpleTarget::Step(name))) => {
-            attr_val_as_type_expr(&AttrVal::Expr(Expr::Ref(Ref {
-                field_path: crate::syntax::ast::FieldPath {
-                    path: Path {
-                        segments: vec![name.clone()],
-                    },
-                    fields: Vec::new(),
-                },
-                tag: None,
-            })))
-        }
         _ => None,
     }
 }
@@ -774,42 +676,180 @@ pub(super) fn op_value_to_attr_val(
     match value {
         OpValue::AttrVal(av) => Ok(av.clone()),
         OpValue::Expr(e) => Ok(AttrVal::Expr(e.clone())),
-        OpValue::Ref(r) => Ok(AttrVal::Expr(Expr::Ref(r.clone()))),
         OpValue::Paths(ps) => Ok(AttrVal::List {
             items: ps
                 .iter()
                 .map(|p| {
-                    AttrVal::Expr(Expr::Ref(Ref {
-                        field_path: crate::syntax::ast::FieldPath {
-                            path: p.clone(),
-                            fields: Vec::new(),
-                        },
-                        tag: None,
+                    AttrVal::Expr(Expr::FieldPath(FieldPath {
+                        path: p.clone(),
+                        fields: Vec::new(),
                     }))
                 })
                 .collect(),
-            suffix: None,
+            fat_arrow: None,
         }),
-        OpValue::Wildcard(ws) => Ok(AttrVal::Wildcard(ws.clone())),
-        OpValue::Int(i) => Ok(AttrVal::Expr(Expr::Literal(
-            crate::syntax::ast::Literal::Int(i.clone()),
-        ))),
-        OpValue::Tag(t) => Ok(AttrVal::Expr(Expr::Literal(
-            crate::syntax::ast::Literal::Tag(t.clone()),
-        ))),
-        OpValue::Word(w) => Ok(AttrVal::Expr(Expr::Ref(Ref {
-            field_path: crate::syntax::ast::FieldPath {
-                path: Path {
-                    segments: vec![w.clone()],
-                },
-                fields: Vec::new(),
+        OpValue::Word(w) => Ok(AttrVal::Expr(Expr::FieldPath(FieldPath {
+            path: Path {
+                segments: vec![w.clone()],
             },
-            tag: None,
+            fields: Vec::new(),
         }))),
+        OpValue::RawText(s) => Ok(AttrVal::Expr(Expr::Literal(Literal::Str(s.clone())))),
         _ => Err(op_apply_err(
             op_index,
             raw_target,
-            "unsupported attribute value kind",
+            "cannot convert `set` value to attribute expression",
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use faro_syntax::syntax::ast::RangeSpec;
+
+    fn fp1(s: &str) -> FieldPath {
+        FieldPath {
+            path: Path {
+                segments: vec![s.to_owned()],
+            },
+            fields: Vec::new(),
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn attr_val_and_op_value_type_and_attr_conversions_cover_all_arms() {
+        // Reserved builtin heads return None as bare field paths.
+        for head in [
+            "Int", "Decimal", "Text", "Bytes", "Instant", "Enum", "Id", "Row", "Pick", "Fk",
+            "List", "Map", "Option",
+        ] {
+            assert!(is_reserved_builtin_type_head(head));
+            assert!(attr_val_as_type_expr(&AttrVal::Expr(Expr::FieldPath(fp1(head)))).is_none());
+        }
+        assert!(!is_reserved_builtin_type_head("CustomType"));
+
+        // `Int(range)` call -> Int(Some(range)), bad args -> None.
+        let r = RangeSpec {
+            lo: Some("1".to_owned()),
+            hi: Some("10".to_owned()),
+        };
+        let int_call = AttrVal::Expr(Expr::Call {
+            callee: fp1("Int"),
+            args: vec![AttrItem::Positional(AttrVal::Range(r))],
+        });
+        assert!(matches!(
+            attr_val_as_type_expr(&int_call).map(|t| t.base),
+            Some(BaseType::Int(Some(_)))
+        ));
+        let bad_int_call = AttrVal::Expr(Expr::Call {
+            callee: fp1("Int"),
+            args: Vec::new(),
+        });
+        assert!(attr_val_as_type_expr(&bad_int_call).is_none());
+
+        // Builtin bare types + named + qualified path + Expr::Record + AttrVal::Record + fallback.
+        assert!(matches!(
+            attr_val_as_type_expr(&AttrVal::Expr(Expr::FieldPath(fp1("Bool")))).map(|t| t.base),
+            Some(BaseType::Bool)
+        ));
+        assert!(matches!(
+            attr_val_as_type_expr(&AttrVal::Expr(Expr::FieldPath(fp1("Uuid")))).map(|t| t.base),
+            Some(BaseType::Uuid)
+        ));
+        assert!(matches!(
+            attr_val_as_type_expr(&AttrVal::Expr(Expr::FieldPath(fp1("void")))).map(|t| t.base),
+            Some(BaseType::Void)
+        ));
+        assert!(matches!(
+            attr_val_as_type_expr(&AttrVal::Expr(Expr::FieldPath(fp1("MyAlias")))).map(|t| t.base),
+            Some(BaseType::Named(_))
+        ));
+        let qual_fp = FieldPath {
+            path: Path {
+                segments: vec!["App".to_owned(), "Alias".to_owned()],
+            },
+            fields: vec!["col".to_owned()],
+        };
+        assert!(matches!(
+            attr_val_as_type_expr(&AttrVal::Expr(Expr::FieldPath(qual_fp))).map(|t| t.base),
+            Some(BaseType::Named(_))
+        ));
+        let expr_rec = AttrVal::Expr(Expr::Record(vec![(
+            "a".to_owned(),
+            Expr::FieldPath(fp1("Bool")),
+        )]));
+        assert!(matches!(
+            attr_val_as_type_expr(&expr_rec).map(|t| t.base),
+            Some(BaseType::Record { .. })
+        ));
+        let attr_rec = AttrVal::Record(vec![(
+            "b".to_owned(),
+            AttrVal::Expr(Expr::FieldPath(fp1("Uuid"))),
+        )]);
+        assert!(matches!(
+            attr_val_as_type_expr(&attr_rec).map(|t| t.base),
+            Some(BaseType::Record { .. })
+        ));
+        assert!(
+            attr_val_as_type_expr(&AttrVal::Expr(Expr::Literal(Literal::Bool(true)))).is_none()
+        );
+
+        // `op_value_as_type_expr` across all OpValue arms.
+        let ty = TypeExpr {
+            base: BaseType::Bool,
+            optional: false,
+        };
+        assert!(op_value_as_type_expr(&OpValue::Type(ty)).is_some());
+        assert!(op_value_as_type_expr(&OpValue::AttrVal(attr_rec.clone())).is_some());
+        assert!(op_value_as_type_expr(&OpValue::Expr(Expr::FieldPath(fp1("Uuid")))).is_some());
+        assert!(
+            op_value_as_type_expr(&OpValue::Paths(vec![Path {
+                segments: vec!["Bool".to_owned()],
+            }]))
+            .is_some()
+        );
+        assert!(
+            op_value_as_type_expr(&OpValue::Attrs(vec![AttrItem::Positional(
+                attr_rec.clone()
+            )]))
+            .is_some()
+        );
+        assert!(
+            op_value_as_type_expr(&OpValue::Attrs(vec![AttrItem::Named {
+                key: AttrKey::Word("k".to_owned()),
+                value: attr_rec.clone(),
+            }]))
+            .is_none()
+        );
+        assert!(op_value_as_type_expr(&OpValue::Word("x".to_owned())).is_none());
+
+        // `op_value_to_attr_val` across all OpValue arms.
+        assert!(op_value_to_attr_val(&OpValue::AttrVal(attr_rec), 0, "t").is_ok());
+        assert!(op_value_to_attr_val(&OpValue::Expr(Expr::FieldPath(fp1("x"))), 0, "t").is_ok());
+        assert!(
+            op_value_to_attr_val(
+                &OpValue::Paths(vec![Path {
+                    segments: vec!["a".to_owned()],
+                }]),
+                0,
+                "t",
+            )
+            .is_ok()
+        );
+        assert!(op_value_to_attr_val(&OpValue::Word("w".to_owned()), 0, "t").is_ok());
+        assert!(op_value_to_attr_val(&OpValue::RawText("hi".to_owned()), 0, "t").is_ok());
+        assert!(
+            op_value_to_attr_val(
+                &OpValue::Type(TypeExpr {
+                    base: BaseType::Bool,
+                    optional: false,
+                }),
+                0,
+                "t",
+            )
+            .is_err()
+        );
     }
 }

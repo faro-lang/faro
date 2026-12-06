@@ -1,16 +1,16 @@
-//! Deterministic UTF-8 lexer for `.faro` v0.1.
+//! Deterministic UTF-8 lexer for `.faro` v0.2 (`docs/lang/03-faro-v0.2-syntax-spec.md` §3.1).
 
 use crate::diag::{Diagnostic, Span};
 use crate::syntax::token::{Comment, Token, TokenKind};
 
-/// Output of lexing a `.faro` source string.
+/// Output of lexing a `.faro` v0.2 source string.
 #[derive(Debug, Clone)]
 pub struct LexOutput {
     pub tokens: Vec<Token>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// Lexes a `.faro` source file or op-line into tokens and lexical diagnostics.
+/// Lexes a `.faro` v0.2 source file or op-line into tokens and lexical diagnostics.
 #[must_use]
 pub fn lex(source: &str) -> LexOutput {
     let mut scanner = Scanner::new(source);
@@ -19,6 +19,60 @@ pub fn lex(source: &str) -> LexOutput {
         tokens: scanner.tokens,
         diagnostics: scanner.diagnostics,
     }
+}
+
+/// Unescapes a raw `.faro` string literal token (`"..."` or `"""..."""`) into plain text.
+#[must_use]
+pub fn unescape_str_lit(raw: &str) -> String {
+    if let Some(inner) = raw
+        .strip_prefix("\"\"\"")
+        .and_then(|s| s.strip_suffix("\"\"\""))
+    {
+        return inner.to_owned();
+    }
+    let inner = raw
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(raw);
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('"') => out.push('"'),
+                Some('\\') | None => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Formats plain text as a double-quoted `.faro` string literal with standard escapes.
+#[must_use]
+pub fn escape_str_lit(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
 }
 
 struct Scanner<'a> {
@@ -55,7 +109,14 @@ impl<'a> Scanner<'a> {
                 b' ' | b'\t' | b'\r' => {
                     self.pos += 1;
                 }
-                b'/' if self.peek_byte(1) == Some(b'/') => self.scan_line_comment(),
+                b'/' if self.peek_byte(1) == Some(b'/') => {
+                    // Rule R2: exact 3 slashes `///` (not `////+`) lex as DocComment.
+                    if self.peek_byte(2) == Some(b'/') && self.peek_byte(3) != Some(b'/') {
+                        self.scan_doc_comment();
+                    } else {
+                        self.scan_line_comment();
+                    }
+                }
                 b'/' if self.peek_byte(1) == Some(b'*') => self.scan_block_comment(),
                 b'"' => self.scan_string(),
                 b'\'' => self.scan_tag(),
@@ -82,15 +143,32 @@ impl<'a> Scanner<'a> {
     }
 
     fn emit(&mut self, kind: TokenKind, start: usize, end: usize) {
+        self.emit_with_text(kind, start, end, self.src[start..end].to_owned());
+    }
+
+    fn emit_with_text(&mut self, kind: TokenKind, start: usize, end: usize, text: String) {
         let leading_comments = std::mem::take(&mut self.pending_comments);
         self.tokens.push(Token {
             kind,
             span: Span::new(start, end),
-            text: self.src[start..end].to_owned(),
+            text,
             at_bol: self.bol,
             leading_comments,
         });
         self.bol = false;
+    }
+
+    fn scan_doc_comment(&mut self) {
+        let start = self.pos;
+        self.pos += 3;
+        while self.pos < self.bytes.len() && self.bytes[self.pos] != b'\n' {
+            self.pos += 1;
+        }
+        let body = &self.src[start + 3..self.pos];
+        let body = body.strip_suffix('\r').unwrap_or(body);
+        // Strip at most one leading ASCII space so indented Markdown lists/code blocks survive.
+        let body = body.strip_prefix(' ').unwrap_or(body);
+        self.emit_with_text(TokenKind::DocComment, start, self.pos, body.to_owned());
     }
 
     fn scan_line_comment(&mut self) {
@@ -99,9 +177,11 @@ impl<'a> Scanner<'a> {
         while self.pos < self.bytes.len() && self.bytes[self.pos] != b'\n' {
             self.pos += 1;
         }
+        let text = &self.src[start..self.pos];
+        let text = text.strip_suffix('\r').unwrap_or(text);
         self.pending_comments.push(Comment {
             span: Span::new(start, self.pos),
-            text: self.src[start..self.pos].to_owned(),
+            text: text.to_owned(),
             is_block: false,
         });
     }
@@ -140,10 +220,10 @@ impl<'a> Scanner<'a> {
 
     fn scan_string(&mut self) {
         let start = self.pos;
-        if self.src[self.pos..].starts_with("\"\"\"") {
+        if self.bytes[self.pos..].starts_with(b"\"\"\"") {
             self.pos += 3;
             while self.pos < self.bytes.len() {
-                if self.src[self.pos..].starts_with("\"\"\"") {
+                if self.bytes[self.pos..].starts_with(b"\"\"\"") {
                     self.pos += 3;
                     self.emit(TokenKind::StrLit, start, self.pos);
                     return;
@@ -264,6 +344,26 @@ impl<'a> Scanner<'a> {
     fn scan_punct(&mut self) {
         let start = self.pos;
         let rest = &self.src[self.pos..];
+
+        if rest.starts_with("~>") {
+            self.pos += 2;
+            self.diagnostics.push(Diagnostic::error(
+                "E_LEX_RETIRED_SYNTAX",
+                Span::new(start, self.pos),
+                "`~>` counter delta syntax is retired in .faro 0.2; use `{ counter += 1 }`",
+            ));
+            return;
+        }
+        if rest.starts_with('#') {
+            self.pos += 1;
+            self.diagnostics.push(Diagnostic::error(
+                "E_LEX_RETIRED_SYNTAX",
+                Span::new(start, self.pos),
+                "`#` outcome sigil is retired in .faro 0.2; use `.logic_err('Tag')` or `.env_err('Tag')`",
+            ));
+            return;
+        }
+
         let matched: Option<(TokenKind, usize)> = if rest.starts_with("...") {
             Some((TokenKind::Ellipsis, 3))
         } else if rest.starts_with("..") {
@@ -272,8 +372,6 @@ impl<'a> Scanner<'a> {
             Some((TokenKind::ColonColon, 2))
         } else if rest.starts_with("->") {
             Some((TokenKind::Arrow, 2))
-        } else if rest.starts_with("~>") {
-            Some((TokenKind::TildeArrow, 2))
         } else if rest.starts_with("=>") {
             Some((TokenKind::FatArrow, 2))
         } else if rest.starts_with("==") {
@@ -314,7 +412,6 @@ impl<'a> Scanner<'a> {
     const fn single_punct(b: u8) -> Option<TokenKind> {
         match b {
             b'.' => Some(TokenKind::Dot),
-            b'#' => Some(TokenKind::Hash),
             b'!' => Some(TokenKind::Bang),
             b'?' => Some(TokenKind::Question),
             b':' => Some(TokenKind::Colon),

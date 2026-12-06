@@ -1,18 +1,22 @@
-//! Flow callsite compatibility, arithmetic safety, and value-compatibility checks for `E2a`.
+//! Flow callsite compatibility, nominal PK/FK tag checks, arithmetic safety, and
+//! `port.requires` data-conjunct checking for `v0.2` `E2a`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::check::e0_resolve::collect_flow_steps;
-use crate::diag::{Diagnostic, Span};
-use crate::syntax::ast::{
-    AttrItem, AttrVal, BinaryOp, Expr, FlowDecl, Literal, PortBodyItem, TopEntryKind, UnaryOp,
+use faro_syntax::diag::{Diagnostic, Span};
+use faro_syntax::syntax::ast::{
+    AttrItem, AttrKey, AttrVal, BinaryOp, Expr, Literal, TopEntryKind, UnaryOp,
 };
+use faro_syntax::syntax::ast_flow::{CatchAction, FlowDecl, StepTransfer, TerminalTransfer};
+
+use crate::check::e0_resolve::flows_cfg::{collect_flat_flow, compute_must_ok_steps};
 
 use super::eval::{
     eval_attr_val_type_info, eval_binary_interval, eval_type_info, is_pure_none_info,
     strip_paren_int_lit,
 };
-use super::refine::{parse_i128, parse_interval, parse_neg_i128, refine_in_params_all};
+use super::refine::{parse_i128, parse_interval, parse_neg_i128, refine_input_params_all};
+use super::requires::{FlowFactSet, check_callsite_requires, substitute_expr};
 use super::{
     E2Report, ExprCtx, Interval, TypeIndex, TypeInfo, fmt_interval, type_info_has_int_overflow,
 };
@@ -29,7 +33,7 @@ pub(super) fn check_flows_e2a(idx: &TypeIndex<'_>, report: &mut E2Report) {
 }
 
 #[allow(clippy::too_many_lines)]
-pub(super) fn check_single_flow_e2a(
+fn check_single_flow_e2a(
     idx: &TypeIndex<'_>,
     ns: &str,
     rel_path: &str,
@@ -38,43 +42,71 @@ pub(super) fn check_single_flow_e2a(
     report: &mut E2Report,
 ) {
     let mut env: BTreeMap<String, TypeInfo> = BTreeMap::new();
+    let mut facts = FlowFactSet::default();
     let entry_ret = if let Some(ep) = idx.resolved.resolve_port(ns, &flow.target)
         && let Some((decl, _, _)) =
             idx.ports
                 .get(&(ep.ns.clone(), ep.comp.clone(), ep.name.clone()))
     {
-        let mut req_fields = idx.port_params(&ep.ns, decl);
-        if let Some(body) = &decl.tail.body {
-            let reqs: Vec<&Expr> = body
-                .iter()
-                .filter_map(|item| match item {
-                    PortBodyItem::Requires(e) => Some(e),
-                    _ => None,
-                })
-                .collect();
-            refine_in_params_all(&reqs, &mut req_fields);
+        let mut input_fields = idx.port_params(&ep.ns, decl);
+        if let Some(req) = decl.body.as_ref().and_then(|b| b.requires.as_ref()) {
+            refine_input_params_all(&[req], &mut input_fields);
+            facts.record_expr_facts(req);
         }
         env.insert(
-            "req".to_owned(),
+            "input".to_owned(),
             TypeInfo {
-                fields: req_fields,
+                known_non_null: true,
+                fields_exact: true,
+                fields: input_fields,
                 ..TypeInfo::default()
             },
         );
-        let declared_ret = decl
-            .tail
-            .ret
-            .as_ref()
-            .map(|t| idx.resolve_type_expr(&ep.ns, t, 0))
-            .unwrap_or_default();
+        let declared_ret = TypeIndex::port_ok_type(decl).map_or_else(
+            || TypeInfo {
+                known_non_null: true,
+                ..TypeInfo::default()
+            },
+            |t| idx.resolve_type_expr(&ep.ns, t, 0),
+        );
         let ret_info = idx.port_return_info(&ep.ns, decl);
         Some((ret_info, declared_ret))
     } else {
         None
     };
 
-    for step in collect_flow_steps(flow) {
-        let callee_summary = idx.resolved.resolve_port(ns, &step.tail.callee);
+    let flat = collect_flat_flow(flow);
+    let must_ok = compute_must_ok_steps(flow, &flat);
+    let mut bind_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for s in &flat.steps {
+        if let Some(b) = s.step.bind.as_deref()
+            && b != "_"
+        {
+            *bind_counts.entry(b).or_insert(0) += 1;
+        }
+    }
+    let mut step_ensures: Vec<Option<Expr>> = vec![None; flat.steps.len()];
+    let entry_facts = facts;
+
+    for (step_idx, info) in flat.steps.iter().enumerate() {
+        let step = info.step;
+        let step_span = if step.span.end > step.span.start {
+            step.span
+        } else {
+            span
+        };
+        let mut step_facts = entry_facts.clone();
+        for &dom_idx in &must_ok[step_idx] {
+            let rebound = flat.steps[dom_idx]
+                .step
+                .bind
+                .as_deref()
+                .is_some_and(|b| bind_counts.get(b).copied().unwrap_or(0) > 1);
+            if !rebound && let Some(inst_ens) = &step_ensures[dom_idx] {
+                step_facts.record_expr_facts(inst_ens);
+            }
+        }
+        let callee_summary = idx.resolved.resolve_port(ns, &step.callee);
         let callee_decl = callee_summary.and_then(|s| {
             idx.ports
                 .get(&(s.ns.clone(), s.comp.clone(), s.name.clone()))
@@ -88,27 +120,22 @@ pub(super) fn check_single_flow_e2a(
         let mut expected_params: BTreeMap<String, TypeInfo> =
             ordered_params.iter().cloned().collect();
         if let Some((_, p)) = callee_decl
-            && let Some(body) = &p.tail.body
+            && let Some(req) = p.body.as_ref().and_then(|b| b.requires.as_ref())
         {
-            let reqs: Vec<&Expr> = body
-                .iter()
-                .filter_map(|item| match item {
-                    PortBodyItem::Requires(e) => Some(e),
-                    _ => None,
-                })
-                .collect();
-            refine_in_params_all(&reqs, &mut expected_params);
+            refine_input_params_all(&[req], &mut expected_params);
         }
 
-        let mut provided: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut provided: BTreeSet<String> = BTreeSet::new();
+        let mut arg_expr_map: BTreeMap<String, &Expr> = BTreeMap::new();
         let mut pos_idx = 0usize;
         let pre_bind_ctx = ExprCtx { idx, ns, env: &env };
-        for arg in &step.tail.args {
+        let step_prefix = format!("flow `{}` step `{}`", flow.name, step.name);
+        for arg in &step.args {
             check_expr_arith(
                 &arg.value,
                 pre_bind_ctx,
                 rel_path,
-                span,
+                step_span,
                 &mut report.diagnostics,
             );
             let actual = eval_type_info(&arg.value, pre_bind_ctx);
@@ -127,25 +154,26 @@ pub(super) fn check_single_flow_e2a(
                     pname.clone()
                 })
             };
-            if let Some(arg_name) = matched_name
-                && let Some(expected) = expected_params.get(&arg_name)
-            {
-                check_value_compat(
-                    Some(&arg.value),
-                    &actual,
-                    expected,
-                    declared_params.get(&arg_name),
-                    &format!("flow `{}` step `{}`", flow.name, step.name),
-                    &format!("parameter `{arg_name}`"),
-                    &format!("argument `{arg_name}`"),
-                    rel_path,
-                    span,
-                    &mut report.diagnostics,
-                );
+            if let Some(arg_name) = matched_name {
+                arg_expr_map.insert(arg_name.clone(), &arg.value);
+                if let Some(expected) = expected_params.get(&arg_name) {
+                    check_value_compat(
+                        Some(&arg.value),
+                        &actual,
+                        expected,
+                        declared_params.get(&arg_name),
+                        &step_prefix,
+                        &format!("parameter `{arg_name}`"),
+                        &format!("argument `{arg_name}`"),
+                        rel_path,
+                        step_span,
+                        &mut report.diagnostics,
+                    );
+                }
             }
         }
 
-        if let Some((s, _)) = callee_decl {
+        if let Some((s, p)) = callee_decl {
             for (pname, pinfo) in &ordered_params {
                 let is_optional = expected_params
                     .get(pname)
@@ -155,113 +183,120 @@ pub(super) fn check_single_flow_e2a(
                         rel_path.to_owned(),
                         Diagnostic::error(
                             "E_UNMAPPED_INPUT",
-                            span,
+                            step_span,
                             format!(
-                                "flow `{}` step `{}` missing required parameter `{pname}` for `{}.{}`",
-                                flow.name, step.name, s.comp, s.name
+                                "{step_prefix} missing required parameter `{pname}` for `{}.{}`",
+                                s.comp, s.name
                             ),
                         ),
                     ));
                 }
             }
-        }
-
-        // Check `on_fail` / `on_env` return expressions before binding the step's ok-result.
-        for clause in &step.tail.outcomes {
-            let arms = match clause {
-                crate::syntax::ast::StepOutcomeClause::OnFail(arms)
-                | crate::syntax::ast::StepOutcomeClause::OnEnv(arms) => arms.as_slice(),
-                crate::syntax::ast::StepOutcomeClause::PropagateFail(_)
-                | crate::syntax::ast::StepOutcomeClause::PropagateEnv(_) => &[],
-            };
-            for arm in arms {
-                check_simple_target_e2a(
-                    &arm.target,
+            if let Some(req) = p.body.as_ref().and_then(|b| b.requires.as_ref()) {
+                let callee_fqn = format!("{}::{}.{}", s.ns, s.comp, s.name);
+                check_callsite_requires(
+                    &s.ns,
+                    Some(s.comp.as_str()),
+                    &callee_fqn,
+                    req,
+                    &arg_expr_map,
+                    &step_facts,
                     pre_bind_ctx,
-                    entry_ret.as_ref(),
-                    &flow.name,
-                    &step.name,
+                    &step_prefix,
                     rel_path,
-                    span,
+                    step_span,
                     &mut report.diagnostics,
                 );
             }
         }
 
-        if let Some(binding) = &step.tail.bind
-            && let Some((s, p)) = callee_decl
-        {
-            env.insert(binding.clone(), idx.port_return_info(&s.ns, p));
-        }
-
-        let post_bind_ctx = ExprCtx { idx, ns, env: &env };
-        if let Some(next) = &step.tail.next {
-            match next {
-                crate::syntax::ast::StepTarget::Simple(target) => {
-                    check_simple_target_e2a(
-                        target,
-                        post_bind_ctx,
+        // Check `catch` return expressions before binding the step's ok-result.
+        if let Some(catch) = &step.catch {
+            for arm in &catch.arms {
+                if let CatchAction::Transfer(term) = &arm.action {
+                    check_terminal_e2a(
+                        term,
+                        pre_bind_ctx,
                         entry_ret.as_ref(),
                         &flow.name,
                         &step.name,
                         rel_path,
-                        span,
-                        &mut report.diagnostics,
-                    );
-                }
-                crate::syntax::ast::StepTarget::Conditional { arms, else_target } => {
-                    for (cond, target) in arms {
-                        check_expr_arith(
-                            cond,
-                            post_bind_ctx,
-                            rel_path,
-                            span,
-                            &mut report.diagnostics,
-                        );
-                        let cond_info = eval_type_info(cond, post_bind_ctx);
-                        if cond_info.optional && !cond_info.known_some {
-                            report.diagnostics.push((
-                                rel_path.to_owned(),
-                                Diagnostic::error(
-                                    "E_NULLABILITY_LEAK",
-                                    span,
-                                    format!(
-                                        "flow `{}` step `{}` conditional guard uses optional value without narrowing",
-                                        flow.name, step.name
-                                    ),
-                                ),
-                            ));
-                        }
-                        check_simple_target_e2a(
-                            target,
-                            post_bind_ctx,
-                            entry_ret.as_ref(),
-                            &flow.name,
-                            &step.name,
-                            rel_path,
-                            span,
-                            &mut report.diagnostics,
-                        );
-                    }
-                    check_simple_target_e2a(
-                        else_target,
-                        post_bind_ctx,
-                        entry_ret.as_ref(),
-                        &flow.name,
-                        &step.name,
-                        rel_path,
-                        span,
+                        arm.span,
                         &mut report.diagnostics,
                     );
                 }
             }
         }
+
+        if let Some(binding) = &step.bind
+            && binding != "_"
+            && let Some((s, p)) = callee_decl
+        {
+            let ret_info = idx.port_return_info(&s.ns, p);
+            env.entry(binding.clone())
+                .and_modify(|prev| {
+                    *prev = super::join_type_info(prev, &ret_info);
+                })
+                .or_insert(ret_info);
+            if let Some(ens) = p.body.as_ref().and_then(|b| b.ensures.as_ref()) {
+                let inst_ens = substitute_expr(ens, &arg_expr_map, Some(binding));
+                step_ensures[step_idx] = Some(inst_ens);
+            }
+        }
+
+        let post_bind_ctx = ExprCtx { idx, ns, env: &env };
+        if let Some(transfer) = &step.transfer {
+            check_transfer_e2a(
+                transfer,
+                post_bind_ctx,
+                entry_ret.as_ref(),
+                &flow.name,
+                &step.name,
+                rel_path,
+                step_span,
+                &mut report.diagnostics,
+            );
+        }
+    }
+
+    // Check scoped block `catch` and `transfer` return expressions.
+    let block_ctx = ExprCtx { idx, ns, env: &env };
+    for b in &flat.blocks {
+        let lbl = b.block.label.as_deref().unwrap_or("block");
+        if let Some(catch) = &b.block.catch {
+            for arm in &catch.arms {
+                if let CatchAction::Transfer(term) = &arm.action {
+                    check_terminal_e2a(
+                        term,
+                        block_ctx,
+                        entry_ret.as_ref(),
+                        &flow.name,
+                        lbl,
+                        rel_path,
+                        arm.span,
+                        &mut report.diagnostics,
+                    );
+                }
+            }
+        }
+        if let Some(transfer) = &b.block.transfer {
+            check_transfer_e2a(
+                transfer,
+                block_ctx,
+                entry_ret.as_ref(),
+                &flow.name,
+                lbl,
+                rel_path,
+                b.block.span,
+                &mut report.diagnostics,
+            );
+        }
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn check_simple_target_e2a(
-    target: &crate::syntax::ast::SimpleTarget,
+fn check_transfer_e2a(
+    transfer: &StepTransfer,
     ctx: ExprCtx<'_, '_>,
     entry_ret: Option<&(TypeInfo, TypeInfo)>,
     flow_name: &str,
@@ -270,7 +305,75 @@ pub(super) fn check_simple_target_e2a(
     span: Span,
     diagnostics: &mut Vec<(String, Diagnostic)>,
 ) {
-    let crate::syntax::ast::SimpleTarget::Ok(Some(ret_expr)) = target else {
+    match transfer {
+        StepTransfer::Terminal(term) => {
+            check_terminal_e2a(
+                term,
+                ctx,
+                entry_ret,
+                flow_name,
+                step_name,
+                rel_path,
+                span,
+                diagnostics,
+            );
+        }
+        StepTransfer::IfElse {
+            branches,
+            else_branch,
+        } => {
+            for (cond, term) in branches {
+                check_expr_arith(cond, ctx, rel_path, span, diagnostics);
+                let cond_info = eval_type_info(cond, ctx);
+                if cond_info.optional && !cond_info.known_some {
+                    diagnostics.push((
+                        rel_path.to_owned(),
+                        Diagnostic::error(
+                            "E_NULLABILITY_LEAK",
+                            span,
+                            format!(
+                                "flow `{flow_name}` step `{step_name}` conditional guard uses optional value without narrowing"
+                            ),
+                        ),
+                    ));
+                }
+                check_terminal_e2a(
+                    term,
+                    ctx,
+                    entry_ret,
+                    flow_name,
+                    step_name,
+                    rel_path,
+                    span,
+                    diagnostics,
+                );
+            }
+            check_terminal_e2a(
+                else_branch,
+                ctx,
+                entry_ret,
+                flow_name,
+                step_name,
+                rel_path,
+                span,
+                diagnostics,
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_terminal_e2a(
+    term: &TerminalTransfer,
+    ctx: ExprCtx<'_, '_>,
+    entry_ret: Option<&(TypeInfo, TypeInfo)>,
+    flow_name: &str,
+    step_name: &str,
+    rel_path: &str,
+    span: Span,
+    diagnostics: &mut Vec<(String, Diagnostic)>,
+) {
+    let TerminalTransfer::ReturnOk(Some(ret_expr)) = term else {
         return;
     };
     check_expr_arith(ret_expr, ctx, rel_path, span, diagnostics);
@@ -291,7 +394,7 @@ pub(super) fn check_simple_target_e2a(
     }
 }
 
-pub(super) fn unwrap_record_literal_fields(expr: &Expr) -> Option<BTreeMap<&str, &Expr>> {
+fn unwrap_record_literal_fields(expr: &Expr) -> Option<BTreeMap<&str, &Expr>> {
     match expr {
         Expr::Paren(inner) | Expr::Some(inner) => unwrap_record_literal_fields(inner),
         Expr::Record(fields) => Some(
@@ -338,6 +441,20 @@ pub(super) fn check_value_compat(
                 span,
                 format!(
                     "{step_prefix} passes optional value to non-optional {target_label} without narrowing"
+                ),
+            ),
+        ));
+    }
+    if let (Some(a_tag), Some(e_tag)) = (&actual.nominal_key_tag, &expected.nominal_key_tag)
+        && a_tag != e_tag
+    {
+        diagnostics.push((
+            rel_path.to_owned(),
+            Diagnostic::error(
+                "E_CONTRACT_MISMATCH",
+                span,
+                format!(
+                    "{step_prefix} {value_label} has nominal key `{a_tag}` incompatible with required `{e_tag}`"
                 ),
             ),
         ));
@@ -421,8 +538,7 @@ pub(super) fn check_expr_arith(
     match expr {
         Expr::InRange { expr: e, range } => {
             check_expr_arith(e, ctx, rel_path, span, diags);
-            let (_, overflow) = parse_interval(Some(range));
-            if overflow {
+            if parse_interval(Some(range)).1 {
                 diags.push((
                     rel_path.to_owned(),
                     Diagnostic::warning(
@@ -506,17 +622,16 @@ pub(super) fn check_expr_arith(
                 };
                 check_attr_val_arith(val, ctx, rel_path, span, diags);
             }
-            if let Some((sf_ns, sf)) = ctx.idx.resolve_spec_fn(ctx.ns, callee) {
-                let ordered_params = ctx.idx.params_ordered(&sf_ns, &sf.params);
+            if let Some((ef_ns, ef)) = ctx.idx.resolve_extern_fn(ctx.ns, callee) {
+                let ordered_params = ctx.idx.params_ordered(&ef_ns, &ef.params);
                 let param_map: BTreeMap<String, TypeInfo> =
                     ordered_params.iter().cloned().collect();
-                let mut provided: std::collections::BTreeSet<String> =
-                    std::collections::BTreeSet::new();
+                let mut provided: BTreeSet<String> = BTreeSet::new();
                 let mut pos_idx = 0usize;
                 for a in args {
                     let (matched_name, val) = match a {
                         AttrItem::Named {
-                            key: crate::syntax::ast::AttrKey::Word(arg_name),
+                            key: AttrKey::Word(arg_name),
                             value,
                         } => {
                             provided.insert(arg_name.clone());
@@ -550,7 +665,7 @@ pub(super) fn check_expr_arith(
                             &actual,
                             expected,
                             Some(expected),
-                            &format!("spec_fn call `{}`", sf.name),
+                            &format!("extern fn call `{}`", ef.name),
                             &format!("parameter `{arg_name}`"),
                             &format!("argument `{arg_name}`"),
                             rel_path,
@@ -567,8 +682,8 @@ pub(super) fn check_expr_arith(
                                 "E_UNMAPPED_INPUT",
                                 span,
                                 format!(
-                                    "spec_fn call `{}` missing required parameter `{pname}`",
-                                    sf.name
+                                    "extern fn call `{}` missing required parameter `{pname}`",
+                                    ef.name
                                 ),
                             ),
                         ));
@@ -587,8 +702,8 @@ pub(super) fn check_expr_arith(
                 })
                 .collect();
             if matches!(
-                callee.field_path.path.segments.last().map(String::as_str),
-                Some("div" | "mod")
+                callee.path.segments.last().map(String::as_str),
+                Some("div" | "mod" | "div_floor" | "div_trunc" | "mod_euclid")
             ) && expr_args.len() == 2
             {
                 let r_info = eval_type_info(expr_args[1], ctx);
@@ -654,7 +769,7 @@ pub(super) fn check_expr_arith(
     }
 }
 
-pub(super) fn check_attr_val_arith(
+fn check_attr_val_arith(
     val: &AttrVal,
     ctx: ExprCtx<'_, '_>,
     rel_path: &str,

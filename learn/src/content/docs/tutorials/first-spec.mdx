@@ -1,11 +1,11 @@
 ---
 title: Write & Prove Your First Spec
-description: Build a single-use coupon redemption specification in .faro, catch a real concurrency bug with E3, fix it, and verify the proof.
+description: Build a single-use coupon redemption specification in .faro 0.2, catch a real concurrency bug with E3, fix it, and verify the proof.
 ---
 
 import { Steps } from '@astrojs/starlight/components';
 
-In this 5-minute tutorial you will build a minimal `.faro` catalog for a **single-use coupon service**, watch Faro's concurrency model checker (`E3`) catch a double-redemption race with an exact 2-actor counterexample, and then fix the design so Faro proves it sound.
+In this 5-minute tutorial you will build a minimal `.faro 0.2` catalog for a **single-use coupon service**, watch Faro's concurrency model checker (`E3`) catch a double-redemption race with an exact 2-actor counterexample, and then fix the design so Faro proves it sound.
 
 ## Prerequisites
 
@@ -30,24 +30,24 @@ make build
    [!code-toml[faro.toml](../../../../snippets/first-spec/faro.toml)]
 
    :::tip[Namespace-to-path rule]
-   Under `style = "hierarchical"`, every file's `namespace` must match its relative path in lowercase. For example, `namespace App::Coupons` lives at `.faro/app/coupons.faro`.
+   Under the default hierarchical layout, every file's `namespace` must match its relative path in lowercase. For example, `namespace App::Coupons` lives at `.faro/app/coupons.faro`.
    :::
 
-2. **Declare the datastore and explicit assumptions**
+2. **Declare explicit `relaxations`**
 
-   Faro is pessimistic by default: nothing is assumed about your database or runtime unless you declare and wire an `A_*` assumption. Create `.faro/app/coupons.faro` and start with the datastore and assumptions:
+   Faro models pessimistic real-world defaults out of the box (`read_committed`, `unknown_on_err`, `crash_between_steps`). Any optimistic property must be declared explicitly in `relaxations { ... }` and wired via `relaxed_by`:
 
-   [!code-faro[.faro/app/coupons.faro — Datastore & Assumptions](../../../../snippets/first-spec/.faro/app/coupons.faro#DatastoreAndAssumptions)]
+   [!code-faro[.faro/app/coupons.faro — Relaxations](../../../../snippets/first-spec/.faro/app/coupons.faro#Relaxations)]
 
-3. **Define the schema and per-coupon lock**
+3. **Define the datastore, nested schema, and per-coupon lock**
 
-   Next, define the `coupons` table owned by `coupon_store` and a non-reentrant row lock partitioned by `coupon_code`:
+   In `.faro 0.2`, schemas live inside their owning `datastore`, prefix `[...]` attributes configure traits, and `///` Markdown doc comments attach documentation cleanly above each declaration:
 
-   [!code-faro[.faro/app/coupons.faro — Schema & Lock](../../../../snippets/first-spec/.faro/app/coupons.faro#SchemaAndLock)]
+   [!code-faro[.faro/app/coupons.faro — Datastore, Schema & Lock](../../../../snippets/first-spec/.faro/app/coupons.faro#DatastoreAndLock)]
 
 4. **Start with a buggy store (no single-use guard) and run `faro prove`**
 
-   Suppose your first draft allows `markRedeemed` to run even when `status` is already `'Redeemed'`:
+   Suppose your first draft allows `mark_redeemed` to run even when `status` is already `'Redeemed'`:
 
    [!code-faro[.faro/app/coupons.faro — Buggy Store](../../../../snippets/first-spec-buggy/.faro/app/coupons.faro#BuggyStore)]
 
@@ -60,20 +60,20 @@ make build
    Faro's `E3` concurrency checker explores 2 concurrent actors sharing the same `coupon_code` and immediately catches the double redemption with a minimal 2-step counterexample:
 
    ```text
-   app/coupons.faro:67:1: error[E_INVARIANT_VIOLATED]: App::Coupons::redeem_coupon_flow: always invariant `App::Coupons::at_most_one_redemption` violated
+   app/coupons.faro:62:1: error[E_INVARIANT_VIOLATED]: App::Coupons::redeem_coupon_flow: always invariant `App::Coupons::at_most_one_redemption` violated
      cex [E_INVARIANT_VIOLATED]: always invariant `App::Coupons::at_most_one_redemption` violated
-       1. [actor 0] redeem_coupon_flow.s1_mark: coupon_store.markRedeemed -> ok | CouponLifecycle='Redeemed'(redemptions=1)
-       2. [actor 1] redeem_coupon_flow.s1_mark: coupon_store.markRedeemed -> ok | CouponLifecycle='Redeemed'(redemptions=2)
+       1. [actor 0] redeem_coupon_flow.s1_mark: coupon_store.mark_redeemed -> ok | CouponLifecycle='Redeemed'(redemptions=1)
+       2. [actor 1] redeem_coupon_flow.s1_mark: coupon_store.mark_redeemed -> ok | CouponLifecycle='Redeemed'(redemptions=2)
    flow App::Coupons::redeem_coupon_flow: VIOLATED (states=4, escalation_share=0.00, trusted_contracts=0, design_only=1)
    ```
 
-5. **Fix the state machine with `@stutter_on_err` and an explicit failure variant**
+5. **Fix the state machine with a `.logic_err(...)` stutter transition**
 
-   Restrict `t_redeem` to `'Active' -> 'Redeemed'` and reject `'Redeemed'` callers with `AlreadyRedeemed`:
+   Restrict `t_redeem` to `'Active' -> 'Redeemed'` and explicitly reject `'Redeemed'` callers with `on mark_redeemed.logic_err('AlreadyRedeemed')`:
 
    [!code-faro[.faro/app/coupons.faro — Fixed Invariant & Store](../../../../snippets/first-spec/.faro/app/coupons.faro#InvariantAndStore)]
 
-   Wire the public API component and the `redeem_coupon_flow` witness:
+   Wire the public API component and `redeem_coupon_flow`:
 
    [!code-faro[.faro/app/coupons.faro — Component & Flow](../../../../snippets/first-spec/.faro/app/coupons.faro#ComponentAndFlow)]
 
@@ -87,11 +87,12 @@ make build
    ./target/debug/faro prove --vacuity learn/snippets/first-spec
    ```
 
-   Faro verifies every topology rule (`E0`), type/range (`E1`), contract (`E2a/E2b`), and 2-actor interleaving (`E3`), returning **`PROVED`** cleanly with exit code `0`.
+   Faro verifies every topology rule (`E0`), cycle/ownership rule (`E1`), contract (`E2a/E2b`), and 2-actor interleaving (`E3`), returning **`PROVED`** with `vacuity=1/1` and exit code `0`.
 
 </Steps>
 
 ## Next Steps
 
 - Scale up to external calls, retries, linear obligations, and compensation in [Model a Retrying Saga & Locks](/faro/tutorials/payment-saga/).
+- Explore multi-step `transaction(db)` rollback, `read_committed` races, and version stamps in [Transactions, SQL Isolation & Version Stamps](/faro/language/transactions-and-sql/).
 - Learn how coding agents consume verified specs via MCP in [Use Faro with Coding Agents](/faro/tutorials/agent-workflow/).

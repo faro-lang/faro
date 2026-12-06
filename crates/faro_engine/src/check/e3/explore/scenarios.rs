@@ -1,4 +1,4 @@
-//! Deterministic scenario extraction and counterexample trace reconstruction for `E3`.
+//! Deterministic scenario extraction and counterexample trace reconstruction for `v0.2` `E3`.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -12,6 +12,7 @@ use super::sources::{
     can_source_dispatch_mandatory, can_source_duplicate, check_inescapable_env_quiescence,
     generate_successors, is_quiescent,
 };
+use super::trace_snapshot::build_trace_snapshot;
 use super::{
     ActorPc, ExitKind, ParentLink, State, StepProvenance, ViolationCollector, build_initial_states,
     canonicalize,
@@ -20,11 +21,17 @@ use super::{
 /// Category of a deterministic test scenario extracted for `faro_packet`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ScenarioCategory {
+    /// Successful `ok` completion path.
     HappyPath,
+    /// Domain failure (`logic_err`) path with cleanup.
     FailBranch,
+    /// Environment fault (`env_err`) recovery or escalation path.
     EnvRecovery,
+    /// Multi-actor or duplicate-delivery interleaving under concurrency.
     ConcurrencyRace,
+    /// Data/guard boundary witness.
     GuardBoundary,
+    /// Derived partial-port trusted contract witness.
     TrustedContract,
 }
 
@@ -43,39 +50,45 @@ impl ScenarioCategory {
     }
 }
 
-/// A single deterministic observable test scenario extracted from an E3 [`FlowModel`].
+/// A single deterministic observable test scenario extracted from a `v0.2` `E3` [`FlowModel`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlowScenario {
+    /// Scenario classification.
     pub category: ScenarioCategory,
+    /// Canonical flow FQN.
     pub flow_fqn: String,
+    /// Short human-readable title.
     pub title: String,
+    /// Expected terminal outcome (`ok`, `logic_err(...)`, `env_err(...)`, etc.).
     pub expected_outcome: String,
+    /// Referenced ports and invariants.
     pub source_refs: Vec<String>,
+    /// Ordered observable trace steps.
     pub steps: Vec<String>,
 }
 
-/// Structured outcome of [`collect_flow_scenarios`], preserving honesty signals (`state_cap`,
-/// `unsupported_reason`, and `had_violation`) so `faro_packet` never hides partial exploration.
+/// Structured outcome of [`collect_flow_scenarios`], preserving honesty signals (`hit_state_cap`,
+/// `unsupported_reason`, and `had_violation`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ScenarioCollection {
+    /// Deterministic observable scenarios collected during BFS.
     pub scenarios: Vec<FlowScenario>,
+    /// `true` when BFS reached `options.max_states` before exhaustion.
     pub hit_state_cap: bool,
+    /// Non-`None` when `model` has an unsupported construct (e.g. `nested_transaction_unsupported`).
     pub unsupported_reason: Option<String>,
+    /// `true` when any violation was detected during scenario collection.
     pub had_violation: bool,
 }
 
-/// Collects shortest deterministic observable BFS witnesses from `model` for `faro_packet`.
-///
-/// Runs with `exhaustive = true` (bounded by `options.max_states`) so pending `VIOLATED` drafts
-/// still emit reachable scenarios while flagging [`ScenarioCollection::had_violation`].
+/// Collects shortest deterministic observable BFS witnesses from `model`.
 #[must_use]
 pub fn collect_flow_scenarios(model: &FlowModel, options: ProofOptions) -> ScenarioCollection {
     collect_flow_scenarios_scoped(model, options, |_| true)
 }
 
 /// Like [`collect_flow_scenarios`], redacting any flow, port, machine, or source symbol that
-/// fails `is_visible(fqn)` to `<internal>` in emitted scenario steps while preserving observable
-/// outcomes.
+/// fails `is_visible(fqn)` to `<internal>` in emitted scenario steps.
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn collect_flow_scenarios_scoped(
@@ -180,10 +193,10 @@ pub fn collect_flow_scenarios_scoped(
             usize::from(actor.flow_idx) == model.entry_flow_idx
                 && match &actor.pc {
                     ActorPc::Done(ExitKind::Ok) => happy.is_none(),
-                    ActorPc::Done(ExitKind::Err(tag)) => {
+                    ActorPc::Done(ExitKind::LogicErr(tag)) => {
                         fail_by_tag.len() < 4 && !fail_by_tag.contains_key(tag)
                     }
-                    ActorPc::Done(ExitKind::Env(tag)) => {
+                    ActorPc::Done(ExitKind::EnvErr(tag)) => {
                         env_by_tag.len() < 3 && !env_by_tag.contains_key(tag)
                     }
                     _ => false,
@@ -308,7 +321,7 @@ pub fn collect_flow_scenarios_scoped(
                                     steps: formatted_steps.clone(),
                                 });
                             }
-                            ExitKind::Err(tag)
+                            ExitKind::LogicErr(tag)
                                 if fail_by_tag.len() < 4 && !fail_by_tag.contains_key(tag) =>
                             {
                                 fail_by_tag.insert(
@@ -320,13 +333,13 @@ pub fn collect_flow_scenarios_scoped(
                                             "{}: failure path `{tag}` with cleanup",
                                             model.flow_fqn
                                         ),
-                                        expected_outcome: format!("err({tag})"),
+                                        expected_outcome: format!("logic_err({tag})"),
                                         source_refs: scenario_refs.clone(),
                                         steps: formatted_steps.clone(),
                                     },
                                 );
                             }
-                            ExitKind::Env(tag)
+                            ExitKind::EnvErr(tag)
                                 if env_by_tag.len() < 3 && !env_by_tag.contains_key(tag) =>
                             {
                                 env_by_tag.insert(
@@ -338,7 +351,7 @@ pub fn collect_flow_scenarios_scoped(
                                             "{}: environment fault `{tag}` recovery/escalation",
                                             model.flow_fqn
                                         ),
-                                        expected_outcome: format!("env({tag})"),
+                                        expected_outcome: format!("env_err({tag})"),
                                         source_refs: scenario_refs.clone(),
                                         steps: formatted_steps.clone(),
                                     },
@@ -501,9 +514,9 @@ pub(super) fn reconstruct_trace_with_snapshots(
                         .unwrap_or_default(),
                     StepProvenance::FlowCrash { .. }
                     | StepProvenance::Source
-                    | StepProvenance::AutoEnv { .. } => Vec::new(),
+                    | StepProvenance::Timer { .. } => Vec::new(),
                 };
-                step.snapshot = Some(super::invariants::build_trace_snapshot(
+                step.snapshot = Some(build_trace_snapshot(
                     model,
                     &link.state,
                     step_locks,
@@ -588,7 +601,7 @@ pub(super) fn format_scenario_step(
                 format!("A{} {} {redacted_action}", ts.actor, ts.step)
             }
         }
-        StepProvenance::AutoEnv { machine_idx } => {
+        StepProvenance::Timer { machine_idx } => {
             let mach_vis = model
                 .machines
                 .get(machine_idx)
@@ -596,7 +609,7 @@ pub(super) fn format_scenario_step(
             if mach_vis {
                 format!("A{} {} {}", ts.actor, ts.step, ts.action)
             } else {
-                format!("A{} <internal> auto_env <internal>", ts.actor)
+                format!("A{} <internal> timer <internal>", ts.actor)
             }
         }
     }

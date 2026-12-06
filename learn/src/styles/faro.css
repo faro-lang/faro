@@ -88,7 +88,7 @@ header.header {
   padding: 0.12rem 0.35rem;
 }
 
-/* Measured v0.1.1 metrics strip on landing page */
+/* Measured v0.2.0 metrics strip on landing page */
 .faro-metrics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));

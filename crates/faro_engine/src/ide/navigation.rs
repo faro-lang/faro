@@ -1,114 +1,37 @@
-//! Hover documentation, Go-to-Definition (including `OriginSpan` macro provenance), and
-//! hierarchical Document Symbols for `.faro` files.
+//! Go-to-Definition (including `OriginSpan` macro provenance, nested `db.schema[.col]`,
+//! `comp.port`, `comp.Machine`, and `relaxations` entries) and hierarchical Document Symbols for
+//! `.faro` v0.2 files (pre-split from `hover.rs` per `R3`).
 
-use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::catalog::{Catalog, CatalogFile, normalize_existing_ancestor};
+use faro_syntax::diag::{SourceMap, Span, Utf16Position, Utf16Range};
+use faro_syntax::fmt::{render_field_path, render_type_expr};
+use faro_syntax::syntax::ast::{
+    CompMemberKind, Param, SchemaMemberKind, TopEntry, TopEntryKind, TypeRhs,
+};
+use faro_syntax::syntax::lexer::lex;
+use faro_syntax::syntax::token::TokenKind;
+
+use crate::catalog::overlay::normalize_existing_ancestor;
+use crate::catalog::{Catalog, CatalogFile};
 use crate::check::CheckReport;
 use crate::check::e0_resolve::SymbolKind;
-use crate::diag::{SourceMap, Span, Utf16Position, Utf16Range};
-use crate::expand::library_signature;
-use crate::fmt::{
-    render_attr, render_field_path, render_params, render_path, render_port_clause,
-    render_type_expr, render_vis_prefix,
+use crate::query::scoped::{
+    ScopedSymbolHit, all_viewers_visible, narrower_vis, resolve_in_ns_scoped,
 };
-use crate::query::{ScopedSymbolHit, is_visible_to, resolve_in_ns_scoped};
-use crate::syntax::ast::{
-    CompMemberKind, ComponentDecl, MachineDecl, MachineKind, PortDecl, SchemaDecl, SchemaMember,
-    TopEntry, TopEntryKind, TypeRhs,
-};
-use crate::syntax::lexer::lex;
-use crate::syntax::token::TokenKind;
 
 use super::workspace::OpenDocument;
-use super::{DocumentSymbol, HoverInfo, IdeLocation, SymbolTagKind};
+use super::{DocumentSymbol, IdeLocation, SymbolTagKind};
 
+/// Active identifier or dot-member chain under the editor cursor.
 #[derive(Debug, Clone)]
-struct CursorTarget {
-    /// Qualified symbol path before any `.member` (e.g. `"Auth::oauth_service"`).
-    path: String,
-    /// Optional member name when cursor sits on `.member` (e.g. `Some("verifyAccessToken")`).
-    member: Option<String>,
+pub(super) struct CursorTarget {
+    /// Qualified symbol path before any `.member` (e.g. `"Auth::oauth_service"`, `"db"`).
+    pub(super) path: String,
+    /// Trailing dot-separated member chain after `path` (e.g. `["port"]`, `["schema", "col"]`).
+    pub(super) members: Vec<String>,
     /// Byte span of the active hovered/clicked identifier or chain.
-    span: Span,
-}
-
-/// Computes Markdown hover documentation at `pos`.
-#[must_use]
-pub(super) fn compute_hover(
-    _norm_path: &Path,
-    doc: &OpenDocument,
-    pos: Utf16Position,
-    ctx: Option<(&Catalog, &CheckReport)>,
-) -> Option<HoverInfo> {
-    let cursor = doc.source_map.utf16_to_byte(&doc.text, pos);
-    let target = extract_cursor_target(&doc.text, cursor)?;
-    let range = Some(doc.source_map.span_to_utf16(&doc.text, target.span));
-
-    // Built-in library macros (`std::bus::message`, `std::http::webhook`, `message`, `webhook`).
-    let macro_rule = match target.path.as_str() {
-        "std::bus::message" | "message" => Some("std::bus::message"),
-        "std::http::webhook" | "webhook" => Some("std::http::webhook"),
-        _ => None,
-    };
-    if let Some(rule) = macro_rule
-        && let Some(sig) = library_signature(rule)
-    {
-        let mut md = format!("```faro\n{rule}!(...)\n```\n\n**Attributes:**\n");
-        for p in sig.params {
-            let req = if p.required { "required" } else { "optional" };
-            let _ = writeln!(md, "- `{}` ({req})", p.name);
-        }
-        return Some(HoverInfo {
-            markdown: md.trim_end().to_owned(),
-            range,
-        });
-    }
-
-    let (catalog, check) = ctx?;
-    let from_ns = doc
-        .last_good
-        .as_ref()
-        .map(|(_, _, f)| f.namespace.segments.join("::"))?;
-
-    // Handle member hover (`comp.port`, `comp.machine`, `schema.column`).
-    if let Some(member) = &target.member {
-        let ScopedSymbolHit::Item {
-            def_ns,
-            def_name,
-            kind,
-            ..
-        } = resolve_in_ns_scoped(&check.resolved, &from_ns, &target.path, Some(&from_ns))
-        else {
-            return None;
-        };
-        let md = render_member_hover(catalog, check, &from_ns, &def_ns, &def_name, kind, member)?;
-        return Some(HoverInfo {
-            markdown: md,
-            range,
-        });
-    }
-
-    match resolve_in_ns_scoped(&check.resolved, &from_ns, &target.path, Some(&from_ns)) {
-        ScopedSymbolHit::Item {
-            def_ns,
-            def_name,
-            kind,
-            ..
-        } => {
-            let md = render_item_hover(catalog, check, &def_ns, &def_name, kind)?;
-            Some(HoverInfo {
-                markdown: md,
-                range,
-            })
-        }
-        ScopedSymbolHit::Namespace { target_ns, .. } => Some(HoverInfo {
-            markdown: format!("```faro\nnamespace {target_ns}\n```"),
-            range,
-        }),
-        _ => None,
-    }
+    pub(super) span: Span,
 }
 
 /// Resolves Go-to-Definition at `pos` using exact AST spans from `CatalogFile.file` and
@@ -128,20 +51,40 @@ pub(super) fn compute_definition(
         .as_ref()
         .map(|(_, _, f)| f.namespace.segments.join("::"))?;
 
-    if let Some(member) = &target.member {
+    if !target.members.is_empty() {
         let ScopedSymbolHit::Item {
             def_ns,
             def_name,
             kind,
+            req_viewers,
             ..
         } = resolve_in_ns_scoped(&check.resolved, &from_ns, &target.path, Some(&from_ns))
         else {
             return None;
         };
-        if let Some(loc) = locate_member_definition(catalog, &def_ns, &def_name, kind, member) {
+        if !member_is_visible(
+            catalog,
+            check,
+            &from_ns,
+            &def_ns,
+            &def_name,
+            kind,
+            &target.members,
+            &req_viewers,
+        ) {
+            return None;
+        }
+        if let Some(loc) =
+            locate_member_definition(catalog, &def_ns, &def_name, kind, &target.members)
+        {
             return Some(loc);
         }
-        // Fallback for macro-synthesized component ports/machines via OriginSpan.
+        if let Some(first) = target.members.first()
+            && let Some(loc) =
+                locate_origin_definition(catalog, check, &def_ns, &format!("{def_name}.{first}"))
+        {
+            return Some(loc);
+        }
         return locate_origin_definition(catalog, check, &def_ns, &def_name);
     }
 
@@ -166,8 +109,138 @@ pub(super) fn compute_definition(
         ScopedSymbolHit::MacroChild {
             def_ns, def_name, ..
         } => locate_origin_definition(catalog, check, &def_ns, &def_name),
-        _ => None,
+        _ => locate_local_component_member(catalog, &from_ns, cursor, &target.path),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn member_is_visible(
+    catalog: &Catalog,
+    check: &CheckReport,
+    from_ns: &str,
+    def_ns: &str,
+    def_name: &str,
+    kind: SymbolKind,
+    members: &[String],
+    required_viewers: &[String],
+) -> bool {
+    let Some(first) = members.first() else {
+        return false;
+    };
+    match kind {
+        SymbolKind::Component => {
+            if let Some(ps) = check
+                .resolved
+                .ports
+                .get(def_ns)
+                .and_then(|c| c.get(def_name))
+                .and_then(|p| p.get(first))
+            {
+                return all_viewers_visible(
+                    &ps.vis,
+                    def_ns,
+                    required_viewers,
+                    Some(from_ns),
+                    false,
+                );
+            }
+            let mkey = format!("{def_name}.{first}");
+            if let Some(ms) = check
+                .resolved
+                .machines
+                .get(def_ns)
+                .and_then(|m| m.get(&mkey))
+            {
+                return all_viewers_visible(
+                    &ms.effective_vis,
+                    def_ns,
+                    required_viewers,
+                    Some(from_ns),
+                    false,
+                );
+            }
+            if let Some(cf) = catalog.files.get(def_ns) {
+                for entry in &cf.file.entries {
+                    if let TopEntryKind::Component(c) = &entry.kind
+                        && c.name == def_name
+                    {
+                        let comp_vis = entry
+                            .vis
+                            .clone()
+                            .unwrap_or(faro_syntax::syntax::ast::Visibility::Internal);
+                        for cm in &c.members {
+                            let hit = match &cm.kind {
+                                CompMemberKind::Port(p) => p.name == *first,
+                                CompMemberKind::Machine(m) => m.name == *first,
+                                CompMemberKind::Macro(mac) => mac.name == *first,
+                            };
+                            if hit {
+                                let m_vis = cm
+                                    .vis
+                                    .clone()
+                                    .unwrap_or(faro_syntax::syntax::ast::Visibility::Internal);
+                                let eff_vis = narrower_vis(&comp_vis, &m_vis, def_ns);
+                                return all_viewers_visible(
+                                    &eff_vis,
+                                    def_ns,
+                                    required_viewers,
+                                    Some(from_ns),
+                                    false,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            true
+        }
+        SymbolKind::Datastore => {
+            let skey = format!("{def_name}.{first}");
+            if let Some(ss) = check
+                .resolved
+                .schemas
+                .get(def_ns)
+                .and_then(|m| m.get(&skey))
+            {
+                return all_viewers_visible(
+                    &ss.effective_vis,
+                    def_ns,
+                    required_viewers,
+                    Some(from_ns),
+                    false,
+                );
+            }
+            true
+        }
+        _ => true,
+    }
+}
+
+fn locate_local_component_member(
+    catalog: &Catalog,
+    ns: &str,
+    cursor: usize,
+    member_name: &str,
+) -> Option<IdeLocation> {
+    let cf = catalog.files.get(ns)?;
+    for entry in &cf.file.entries {
+        if entry.span.start <= cursor
+            && cursor <= entry.span.end
+            && let TopEntryKind::Component(c) = &entry.kind
+        {
+            for cm in &c.members {
+                let hit = match &cm.kind {
+                    CompMemberKind::Port(p) => p.name == member_name,
+                    CompMemberKind::Machine(m) => m.name == member_name,
+                    CompMemberKind::Macro(mac) => mac.name == member_name,
+                };
+                if hit {
+                    return Some(make_loc(cf, cm.span, member_name));
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Builds hierarchical [`DocumentSymbol`] nodes using paired `(source, source_map, file)` so
@@ -191,78 +264,101 @@ fn entry_to_symbol(src: &str, sm: &SourceMap, entry: &TopEntry) -> Option<Docume
     let range = sm.span_to_utf16(src, entry.span);
     match &entry.kind {
         TopEntryKind::Use(_) | TopEntryKind::Import(_) => None,
-        TopEntryKind::Datastore(d) => Some(leaf_sym(
-            &d.name,
-            Some(d.kind.clone()),
-            SymbolTagKind::Datastore,
-            src,
-            sm,
-            entry.span,
-            range,
-        )),
-        TopEntryKind::Assumption(a) => Some(leaf_sym(
-            &a.name,
-            None,
-            SymbolTagKind::Assumption,
-            src,
-            sm,
-            a.span,
-            range,
-        )),
-        TopEntryKind::Assumptions(items) => {
-            let children = items
+        TopEntryKind::Datastore(d) => {
+            let children = d
+                .schemas
                 .iter()
-                .map(|a| {
-                    let c_range = sm.span_to_utf16(src, a.span);
-                    leaf_sym(
-                        &a.name,
-                        None,
-                        SymbolTagKind::Assumption,
-                        src,
-                        sm,
-                        a.span,
-                        c_range,
-                    )
+                .map(|s| {
+                    let s_range = sm.span_to_utf16(src, s.span);
+                    let col_children = s
+                        .members
+                        .iter()
+                        .filter_map(|m| match &m.kind {
+                            SchemaMemberKind::Column(col) => {
+                                let c_range = sm.span_to_utf16(src, m.span);
+                                Some(leaf_sym(
+                                    &col.name,
+                                    Some(render_type_expr(&col.ty)),
+                                    SymbolTagKind::Column,
+                                    src,
+                                    sm,
+                                    m.span,
+                                    c_range,
+                                ))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    let sel = clamped_selection_range(src, sm, s.span, &s.name, s_range);
+                    DocumentSymbol {
+                        name: s.name.clone(),
+                        detail: Some(format!("{}.{}", d.name, s.name)),
+                        kind: SymbolTagKind::Schema,
+                        range: s_range,
+                        selection_range: sel,
+                        children: col_children,
+                    }
                 })
                 .collect();
-            let sel = clamped_selection_range(src, sm, entry.span, "assumptions", range);
+            let sel = clamped_selection_range(src, sm, entry.span, &d.name, range);
             Some(DocumentSymbol {
-                name: "assumptions".to_owned(),
-                detail: None,
-                kind: SymbolTagKind::Assumptions,
+                name: d.name.clone(),
+                detail: Some(d.kind.clone()),
+                kind: SymbolTagKind::Datastore,
                 range,
                 selection_range: sel,
                 children,
             })
         }
-        TopEntryKind::Schema(s) => {
-            let children = s
-                .members
+        TopEntryKind::Relaxations(rel) => {
+            let children = rel
+                .entries
                 .iter()
-                .filter_map(|m| match m {
-                    SchemaMember::Column(col) => {
-                        let c_range = sm.span_to_utf16(src, col.span);
-                        Some(leaf_sym(
-                            &col.name,
-                            Some(render_type_expr(&col.ty)),
-                            SymbolTagKind::Column,
-                            src,
-                            sm,
-                            col.span,
-                            c_range,
-                        ))
-                    }
-                    SchemaMember::TableKey { .. } => None,
+                .map(|r| {
+                    let c_range = sm.span_to_utf16(src, r.span);
+                    leaf_sym(
+                        &r.name,
+                        None,
+                        SymbolTagKind::Relaxation,
+                        src,
+                        sm,
+                        r.span,
+                        c_range,
+                    )
                 })
                 .collect();
-            let sel = clamped_selection_range(src, sm, entry.span, &s.name, range);
+            let sel = clamped_selection_range(src, sm, entry.span, "relaxations", range);
             Some(DocumentSymbol {
-                name: s.name.clone(),
-                detail: s
-                    .datastore
-                    .as_ref()
-                    .map(|d| format!("@ {}", render_path(d))),
-                kind: SymbolTagKind::Schema,
+                name: "relaxations".to_owned(),
+                detail: None,
+                kind: SymbolTagKind::Relaxations,
+                range,
+                selection_range: sel,
+                children,
+            })
+        }
+        TopEntryKind::Struct(st) => {
+            let children = st
+                .fields
+                .iter()
+                .map(|f| {
+                    let f_range = sm.span_to_utf16(src, f.span);
+                    leaf_sym(
+                        &f.name,
+                        Some(render_type_expr(&f.ty)),
+                        SymbolTagKind::Column,
+                        src,
+                        sm,
+                        f.span,
+                        f_range,
+                    )
+                })
+                .collect();
+            let sel = clamped_selection_range(src, sm, entry.span, &st.name, range);
+            Some(DocumentSymbol {
+                name: st.name.clone(),
+                detail: None,
+                kind: SymbolTagKind::Struct,
                 range,
                 selection_range: sel,
                 children,
@@ -277,14 +373,14 @@ fn entry_to_symbol(src: &str, sm: &SourceMap, entry: &TopEntry) -> Option<Docume
             entry.span,
             range,
         )),
-        TopEntryKind::SpecFn(sf) => Some(leaf_sym(
-            &sf.name,
+        TopEntryKind::ExternFn(ef) => Some(leaf_sym(
+            &ef.name,
             Some(format!(
                 "({}) -> {}",
-                render_params(&sf.params),
-                render_type_expr(&sf.ret)
+                render_param_list(&ef.params),
+                render_type_expr(&ef.ret)
             )),
-            SymbolTagKind::SpecFn,
+            SymbolTagKind::ExternFn,
             src,
             sm,
             entry.span,
@@ -326,6 +422,15 @@ fn entry_to_symbol(src: &str, sm: &SourceMap, entry: &TopEntry) -> Option<Docume
             entry.span,
             range,
         )),
+        TopEntryKind::Machine(m) => Some(leaf_sym(
+            &m.name,
+            None,
+            SymbolTagKind::Machine,
+            src,
+            sm,
+            entry.span,
+            range,
+        )),
         TopEntryKind::Component(comp) => {
             let children = comp
                 .members
@@ -333,22 +438,23 @@ fn entry_to_symbol(src: &str, sm: &SourceMap, entry: &TopEntry) -> Option<Docume
                 .map(|cm| {
                     let c_range = sm.span_to_utf16(src, cm.span);
                     match &cm.kind {
-                        CompMemberKind::Port(p) => leaf_sym(
-                            &p.name,
-                            Some(format!(
-                                "({}) -> {}",
-                                render_params(&p.tail.params),
-                                p.tail
-                                    .ret
-                                    .as_ref()
-                                    .map_or_else(|| "Unit".to_owned(), render_type_expr)
-                            )),
-                            SymbolTagKind::Port,
-                            src,
-                            sm,
-                            cm.span,
-                            c_range,
-                        ),
+                        CompMemberKind::Port(p) => {
+                            let ret = p
+                                .body
+                                .as_ref()
+                                .and_then(|b| b.returns.as_ref())
+                                .and_then(|r| r.ok.as_ref())
+                                .map_or_else(|| "void".to_owned(), |ok| render_type_expr(&ok.ty));
+                            leaf_sym(
+                                &p.name,
+                                Some(format!("({}) -> {ret}", render_param_list(&p.params))),
+                                SymbolTagKind::Port,
+                                src,
+                                sm,
+                                cm.span,
+                                c_range,
+                            )
+                        }
                         CompMemberKind::Machine(m) => leaf_sym(
                             &m.name,
                             None,
@@ -360,7 +466,7 @@ fn entry_to_symbol(src: &str, sm: &SourceMap, entry: &TopEntry) -> Option<Docume
                         ),
                         CompMemberKind::Macro(mac) => leaf_sym(
                             &mac.name,
-                            Some(format!("{}!", render_path(&mac.path))),
+                            Some(format!("@{}", mac.path.join("::"))),
                             SymbolTagKind::Macro,
                             src,
                             sm,
@@ -382,7 +488,7 @@ fn entry_to_symbol(src: &str, sm: &SourceMap, entry: &TopEntry) -> Option<Docume
         }
         TopEntryKind::Flow(flow) => Some(leaf_sym(
             &flow.name,
-            Some(render_field_path(&flow.target.field_path)),
+            Some(render_field_path(&flow.target)),
             SymbolTagKind::Flow,
             src,
             sm,
@@ -391,7 +497,7 @@ fn entry_to_symbol(src: &str, sm: &SourceMap, entry: &TopEntry) -> Option<Docume
         )),
         TopEntryKind::Macro(mac) => Some(leaf_sym(
             &mac.name,
-            Some(format!("{}!", render_path(&mac.path))),
+            Some(format!("@{}", mac.path.join("::"))),
             SymbolTagKind::Macro,
             src,
             sm,
@@ -444,23 +550,20 @@ fn locate_item_definition(catalog: &Catalog, def_ns: &str, def_name: &str) -> Op
             TopEntryKind::Datastore(d) if d.name == def_name => {
                 return Some(make_loc(cf, entry.span, def_name));
             }
-            TopEntryKind::Assumption(a) if a.name == def_name => {
-                return Some(make_loc(cf, a.span, def_name));
-            }
-            TopEntryKind::Assumptions(items) => {
-                for a in items {
-                    if a.name == def_name {
-                        return Some(make_loc(cf, a.span, def_name));
+            TopEntryKind::Relaxations(rel) => {
+                for r in &rel.entries {
+                    if r.name == def_name {
+                        return Some(make_loc(cf, r.span, def_name));
                     }
                 }
             }
-            TopEntryKind::Schema(s) if s.name == def_name => {
+            TopEntryKind::Struct(st) if st.name == def_name => {
                 return Some(make_loc(cf, entry.span, def_name));
             }
             TopEntryKind::Type(t) if t.name == def_name => {
                 return Some(make_loc(cf, entry.span, def_name));
             }
-            TopEntryKind::SpecFn(sf) if sf.name == def_name => {
+            TopEntryKind::ExternFn(ef) if ef.name == def_name => {
                 return Some(make_loc(cf, entry.span, def_name));
             }
             TopEntryKind::Lock(d) | TopEntryKind::Obligation(d) | TopEntryKind::Source(d)
@@ -471,17 +574,11 @@ fn locate_item_definition(catalog: &Catalog, def_ns: &str, def_name: &str) -> Op
             TopEntryKind::Invariant(inv) if inv.name == def_name => {
                 return Some(make_loc(cf, entry.span, def_name));
             }
-            TopEntryKind::Component(c) => {
-                if c.name == def_name {
-                    return Some(make_loc(cf, entry.span, def_name));
-                }
-                for cm in &c.members {
-                    if let CompMemberKind::Machine(m) = &cm.kind
-                        && m.name == def_name
-                    {
-                        return Some(make_loc(cf, cm.span, def_name));
-                    }
-                }
+            TopEntryKind::Machine(m) if m.name == def_name => {
+                return Some(make_loc(cf, entry.span, def_name));
+            }
+            TopEntryKind::Component(c) if c.name == def_name => {
+                return Some(make_loc(cf, entry.span, def_name));
             }
             TopEntryKind::Flow(f) if f.name == def_name => {
                 return Some(make_loc(cf, entry.span, def_name));
@@ -500,29 +597,45 @@ fn locate_member_definition(
     def_ns: &str,
     def_name: &str,
     kind: SymbolKind,
-    member: &str,
+    members: &[String],
 ) -> Option<IdeLocation> {
     let cf = catalog.files.get(def_ns)?;
+    let first = members.first()?;
     for entry in &cf.file.entries {
         match (kind, &entry.kind) {
             (SymbolKind::Component, TopEntryKind::Component(c)) if c.name == def_name => {
                 for cm in &c.members {
                     let hit = match &cm.kind {
-                        CompMemberKind::Port(p) => p.name == member,
-                        CompMemberKind::Machine(m) => m.name == member,
-                        CompMemberKind::Macro(mac) => mac.name == member,
+                        CompMemberKind::Port(p) => p.name == *first,
+                        CompMemberKind::Machine(m) => m.name == *first,
+                        CompMemberKind::Macro(mac) => mac.name == *first,
                     };
                     if hit {
-                        return Some(make_loc(cf, cm.span, member));
+                        return Some(make_loc(cf, cm.span, first));
                     }
                 }
             }
-            (SymbolKind::Schema, TopEntryKind::Schema(s)) if s.name == def_name => {
-                for sm in &s.members {
-                    if let SchemaMember::Column(col) = sm
-                        && col.name == member
-                    {
-                        return Some(make_loc(cf, col.span, member));
+            (SymbolKind::Datastore, TopEntryKind::Datastore(d)) if d.name == def_name => {
+                for schema in &d.schemas {
+                    if schema.name != *first {
+                        continue;
+                    }
+                    if let Some(col_name) = members.get(1) {
+                        for sm in &schema.members {
+                            if let SchemaMemberKind::Column(col) = &sm.kind
+                                && col.name == *col_name
+                            {
+                                return Some(make_loc(cf, sm.span, col_name));
+                            }
+                        }
+                    }
+                    return Some(make_loc(cf, schema.span, first));
+                }
+            }
+            (SymbolKind::Struct, TopEntryKind::Struct(st)) if st.name == def_name => {
+                for f in &st.fields {
+                    if f.name == *first {
+                        return Some(make_loc(cf, f.span, first));
                     }
                 }
             }
@@ -558,271 +671,7 @@ fn make_loc(cf: &CatalogFile, container_span: Span, name: &str) -> IdeLocation {
     }
 }
 
-fn render_item_hover(
-    catalog: &Catalog,
-    check: &CheckReport,
-    def_ns: &str,
-    def_name: &str,
-    kind: SymbolKind,
-) -> Option<String> {
-    if let Some(cf) = catalog.files.get(def_ns) {
-        for entry in &cf.file.entries {
-            if let Some(md) = format_entry_hover(def_ns, entry, def_name) {
-                return Some(md);
-            }
-        }
-    }
-    // Synthesized macro item fallback using expanded catalog + OriginSpan.
-    let fqn = format!("{def_ns}::{def_name}");
-    if let Some(origin) = check.expanded.origins.get(&fqn) {
-        return Some(format!(
-            "```faro\n{kind:?} {def_ns}::{def_name}\n```\n\nSynthesized by `{}!` at `{}` (`{}`).",
-            origin.library_rule, origin.rel_path, origin.callsite_name
-        ));
-    }
-    None
-}
-
-#[allow(clippy::too_many_lines)]
-fn format_entry_hover(def_ns: &str, entry: &TopEntry, target_name: &str) -> Option<String> {
-    let vis = render_vis_prefix(entry.vis.as_ref());
-    let attrs: Vec<String> = entry.attrs.iter().map(render_attr).collect();
-    let attr_prefix = if attrs.is_empty() {
-        String::new()
-    } else {
-        format!("{}\n", attrs.join("\n"))
-    };
-
-    match &entry.kind {
-        TopEntryKind::Datastore(d) if d.name == target_name => Some(format_md(
-            &format!("{attr_prefix}{vis}datastore {}: {}", d.name, d.kind),
-            def_ns,
-            d.description.as_deref(),
-        )),
-        TopEntryKind::Assumption(a) if a.name == target_name => Some(format_md(
-            &format!("{vis}assumption {}", a.name),
-            def_ns,
-            Some(&a.text),
-        )),
-        TopEntryKind::Assumptions(items) => items.iter().find(|a| a.name == target_name).map(|a| {
-            let a_vis = render_vis_prefix(a.vis.as_ref());
-            format_md(
-                &format!("{a_vis}assumption {}", a.name),
-                def_ns,
-                Some(&a.text),
-            )
-        }),
-        TopEntryKind::Schema(SchemaDecl {
-            name,
-            datastore,
-            description,
-            ..
-        }) if name == target_name => {
-            let ds = datastore
-                .as_ref()
-                .map_or_else(String::new, |p| format!(" @ {}", render_path(p)));
-            Some(format_md(
-                &format!("{attr_prefix}{vis}schema {name}{ds}"),
-                def_ns,
-                description.as_deref(),
-            ))
-        }
-        TopEntryKind::Type(t) if t.name == target_name => Some(format_md(
-            &format!(
-                "{attr_prefix}{vis}type {} = {}",
-                t.name,
-                render_type_rhs(&t.rhs)
-            ),
-            def_ns,
-            t.description.as_deref(),
-        )),
-        TopEntryKind::SpecFn(sf) if sf.name == target_name => Some(format_md(
-            &format!(
-                "{vis}spec fn {}({}) -> {}",
-                sf.name,
-                render_params(&sf.params),
-                render_type_expr(&sf.ret)
-            ),
-            def_ns,
-            sf.description.as_deref(),
-        )),
-        TopEntryKind::Lock(d) if d.name == target_name => Some(format_md(
-            &format!("{vis}lock {}", d.name),
-            def_ns,
-            d.description.as_deref(),
-        )),
-        TopEntryKind::Obligation(d) if d.name == target_name => Some(format_md(
-            &format!("{vis}obligation {}", d.name),
-            def_ns,
-            d.description.as_deref(),
-        )),
-        TopEntryKind::Source(d) if d.name == target_name => Some(format_md(
-            &format!("{vis}source {}", d.name),
-            def_ns,
-            d.description.as_deref(),
-        )),
-        TopEntryKind::Invariant(inv) if inv.name == target_name => Some(format_md(
-            &format!("{vis}invariant {}", inv.name),
-            def_ns,
-            inv.description.as_deref(),
-        )),
-        TopEntryKind::Component(ComponentDecl {
-            name,
-            description,
-            members,
-            ..
-        }) => {
-            if name == target_name {
-                return Some(format_md(
-                    &format!("{attr_prefix}{vis}component {name}"),
-                    def_ns,
-                    description.as_deref(),
-                ));
-            }
-            for cm in members {
-                if let CompMemberKind::Machine(m) = &cm.kind
-                    && m.name == target_name
-                {
-                    return Some(render_machine_hover(def_ns, name, cm.vis.as_ref(), m));
-                }
-            }
-            None
-        }
-        TopEntryKind::Flow(f) if f.name == target_name => Some(format_md(
-            &format!(
-                "{}flow {}({})",
-                vis,
-                f.name,
-                render_field_path(&f.target.field_path)
-            ),
-            def_ns,
-            f.description.as_deref(),
-        )),
-        TopEntryKind::Macro(mac) if mac.name == target_name => Some(format_md(
-            &format!("{vis}{}! {}", render_path(&mac.path), mac.name),
-            def_ns,
-            None,
-        )),
-        _ => None,
-    }
-}
-
-fn render_member_hover(
-    catalog: &Catalog,
-    check: &CheckReport,
-    from_ns: &str,
-    def_ns: &str,
-    def_name: &str,
-    kind: SymbolKind,
-    member: &str,
-) -> Option<String> {
-    if kind == SymbolKind::Component
-        && let Some(ps) = check
-            .resolved
-            .ports
-            .get(def_ns)
-            .and_then(|c| c.get(def_name))
-            .and_then(|p| p.get(member))
-        && !is_visible_to(&ps.vis, def_ns, from_ns)
-    {
-        return None;
-    }
-
-    let cf = catalog
-        .files
-        .get(def_ns)
-        .or_else(|| check.expanded.catalog.files.get(def_ns))?;
-    for entry in &cf.file.entries {
-        match (kind, &entry.kind) {
-            (SymbolKind::Component, TopEntryKind::Component(c)) if c.name == def_name => {
-                for cm in &c.members {
-                    match &cm.kind {
-                        CompMemberKind::Port(p) if p.name == member => {
-                            return Some(render_port_hover(def_ns, def_name, cm.vis.as_ref(), p));
-                        }
-                        CompMemberKind::Machine(m) if m.name == member => {
-                            return Some(render_machine_hover(
-                                def_ns,
-                                def_name,
-                                cm.vis.as_ref(),
-                                m,
-                            ));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            (SymbolKind::Schema, TopEntryKind::Schema(s)) if s.name == def_name => {
-                for sm in &s.members {
-                    if let SchemaMember::Column(col) = sm
-                        && col.name == member
-                    {
-                        return Some(format!(
-                            "```faro\n{}: {}\n```\n\nColumn of `{def_ns}::{def_name}`.",
-                            col.name,
-                            render_type_expr(&col.ty)
-                        ));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn render_port_hover(
-    def_ns: &str,
-    comp_name: &str,
-    vis: Option<&crate::syntax::ast::Visibility>,
-    p: &PortDecl,
-) -> String {
-    let vis_s = render_vis_prefix(vis);
-    let comp_kw = if p.compensation { "compensation " } else { "" };
-    let ret = p
-        .tail
-        .ret
-        .as_ref()
-        .map_or_else(String::new, |t| format!(" -> {}", render_type_expr(t)));
-    let mut sig = format!(
-        "{vis_s}{comp_kw}port {}({}){ret}",
-        p.name,
-        render_params(&p.tail.params)
-    );
-    for clause in &p.tail.clauses {
-        let _ = write!(sig, "\n  {}", render_port_clause(clause));
-    }
-    let desc = p.tail.body.as_ref().and_then(|items| {
-        items.iter().find_map(|it| match it {
-            crate::syntax::ast::PortBodyItem::Description(d) => Some(d.as_str()),
-            _ => None,
-        })
-    });
-    format_md(&sig, &format!("{def_ns}::{comp_name}"), desc)
-}
-
-fn render_machine_hover(
-    def_ns: &str,
-    comp_name: &str,
-    vis: Option<&crate::syntax::ast::Visibility>,
-    m: &MachineDecl,
-) -> String {
-    let vis_s = render_vis_prefix(vis);
-    let desc = match &m.kind {
-        MachineKind::Inline { members, .. } => members.iter().find_map(|mm| match mm {
-            crate::syntax::ast::MachineMember::Description(d) => Some(d.as_str()),
-            _ => None,
-        }),
-        MachineKind::Pattern(_) => None,
-    };
-    format_md(
-        &format!("{vis_s}machine {}", m.name),
-        &format!("{def_ns}::{comp_name}"),
-        desc,
-    )
-}
-
-fn render_type_rhs(rhs: &TypeRhs) -> String {
+pub(super) fn render_type_rhs(rhs: &TypeRhs) -> String {
     match rhs {
         TypeRhs::Opaque => "opaque".to_owned(),
         TypeRhs::Distinct(ty) => format!("distinct {}", render_type_expr(ty)),
@@ -830,26 +679,22 @@ fn render_type_rhs(rhs: &TypeRhs) -> String {
     }
 }
 
-fn format_md(sig: &str, scope: &str, desc: Option<&str>) -> String {
-    let mut out = format!("```faro\n{sig}\n```\n\n*Namespace:* `{scope}`");
-    if let Some(raw) = desc {
-        let clean = unquote_str(raw);
-        if !clean.is_empty() {
-            let _ = write!(out, "\n\n{clean}");
-        }
-    }
-    out
+pub(super) fn render_param_list(params: &[Param]) -> String {
+    params
+        .iter()
+        .map(|p| {
+            p.ty.as_ref().map_or_else(
+                || p.name.clone(),
+                |t| format!("{}: {}", p.name, render_type_expr(t)),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
-fn unquote_str(raw: &str) -> &str {
-    raw.strip_prefix("\"\"\"")
-        .and_then(|s| s.strip_suffix("\"\"\""))
-        .or_else(|| raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
-        .unwrap_or(raw)
-        .trim()
-}
-
-fn extract_cursor_target(source: &str, cursor: usize) -> Option<CursorTarget> {
+/// Extracts the active qualified identifier or `.member` chain (up to 3 parts like `db.schema.col`)
+/// at byte offset `cursor`.
+pub(super) fn extract_cursor_target(source: &str, cursor: usize) -> Option<CursorTarget> {
     let bytes = source.as_bytes();
     if bytes.is_empty() {
         return None;
@@ -874,23 +719,39 @@ fn extract_cursor_target(source: &str, cursor: usize) -> Option<CursorTarget> {
     }
     let word = &source[word_start..word_end];
 
-    // Check if preceded by `.` (member access `Path::comp.port` or `schema.col`).
+    // Check if preceded by `.` (supports `comp.port`, `db.schema`, and `db.schema.col`).
     if word_start > 0
         && bytes[word_start - 1] == b'.'
         && !(word_start >= 2 && bytes[word_start - 2] == b'.')
     {
-        let mut lhs_start = word_start - 1;
-        while lhs_start > 0 && (is_ident_byte(bytes[lhs_start - 1]) || bytes[lhs_start - 1] == b':')
+        let mut chain_start = word_start - 1;
+        while chain_start > 0
+            && (is_ident_byte(bytes[chain_start - 1])
+                || bytes[chain_start - 1] == b':'
+                || bytes[chain_start - 1] == b'.')
         {
-            lhs_start -= 1;
+            if bytes[chain_start - 1] == b'.' && chain_start >= 2 && bytes[chain_start - 2] == b'.'
+            {
+                break;
+            }
+            chain_start -= 1;
         }
-        let lhs = source[lhs_start..word_start - 1].trim_matches(':');
-        if !lhs.is_empty() {
-            return Some(CursorTarget {
-                path: lhs.to_owned(),
-                member: Some(word.to_owned()),
-                span: Span::new(word_start, word_end),
-            });
+        let raw_lhs = source[chain_start..word_start - 1].trim_matches([':', '.']);
+        if !raw_lhs.is_empty() {
+            let mut dot_parts = raw_lhs.split('.');
+            let base = dot_parts.next().unwrap_or("").trim_matches(':');
+            if !base.is_empty() {
+                let mut members: Vec<String> = dot_parts
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                members.push(word.to_owned());
+                return Some(CursorTarget {
+                    path: base.to_owned(),
+                    members,
+                    span: Span::new(word_start, word_end),
+                });
+            }
         }
     }
 
@@ -909,7 +770,7 @@ fn extract_cursor_target(source: &str, cursor: usize) -> Option<CursorTarget> {
     let path = source[chain_start..word_end].to_owned();
     Some(CursorTarget {
         path,
-        member: None,
+        members: Vec::new(),
         span: Span::new(chain_start, word_end),
     })
 }
@@ -929,8 +790,6 @@ fn find_ident_span(source: &str, container: Span, name: &str) -> Option<Span> {
     None
 }
 
-/// Locates the declared namespace path span (e.g. `App::Security::Authentication`) immediately
-/// following the `namespace` keyword in `source`.
 fn find_namespace_name_span(source: &str) -> Option<Span> {
     let lexed = lex(source);
     let kw_idx = lexed

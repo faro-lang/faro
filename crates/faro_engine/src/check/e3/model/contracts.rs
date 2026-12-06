@@ -1,27 +1,31 @@
-//! Trusted-contract derivation, concurrency/assumes extraction, and target compilation for `E3`.
+//! Trusted-contract derivation, concurrency/relaxation extraction, and target compilation for `v0.2` `E3`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use faro_syntax::syntax::ast::{
+    AttrItem, AttrKey, AttrVal, Expr, FieldPath, InvariantDecl, TopEntryKind,
+};
+use faro_syntax::syntax::ast_flow::FlowDecl;
+use faro_syntax::syntax::ast_flow::TerminalTransfer;
+
 use crate::catalog::Catalog;
+use crate::check::e0_resolve::visibility_helpers::is_visible;
 use crate::check::e0_resolve::{ResolvedCatalog, SymbolKind};
 use crate::check::e3::TrustedContract;
-use crate::syntax::ast::{
-    AttrItem, AttrKey, AttrVal, DatastoreDecl, Expr, FlowDecl, InvariantDecl, SimpleTarget,
-    TopEntryKind, WildcardOp,
-};
+use crate::expand::patterns::find_named;
 
 use super::helpers::{
-    extract_assumes_inside_call, extract_i64_attr, extract_paths_from_val, find_attr_ref,
-    pred_unsupported_reason,
+    extract_i64_attr, extract_paths_from_val, extract_relaxed_by_inside_call, find_attr_fp,
+    port_has_obligation_cap_overflow, pred_unsupported_reason,
 };
 use super::pred::resolve_visible_item;
 use super::{
-    Builder, CompiledFlow, CompiledSimpleTarget, CompiledTransitionKind, MachineDef, PortDef,
-    SourceDef,
+    Builder, CommitOutcome, CompiledFlow, CompiledSimpleTarget, CompiledTransitionKind,
+    IsolationLevel, MachineDef, PortDef, SourceDef,
 };
 
-/// Derives all [`TrustedContract`] pairs across every machine and port in `catalog` without
-/// requiring any flow to exist.
+/// Derives all [`TrustedContract`] pairs and catalog-level `UNKNOWN` reasons across every machine,
+/// port, invariant, and source without requiring any flow to exist.
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn catalog_trusted_contracts_and_unknowns(
@@ -31,8 +35,11 @@ pub fn catalog_trusted_contracts_and_unknowns(
     let mut b = Builder {
         catalog,
         resolved,
-        active_assumes: BTreeSet::new(),
-        datastores: BTreeMap::new(),
+        active_relaxations: BTreeSet::new(),
+        datastores: Vec::new(),
+        datastore_idx: BTreeMap::new(),
+        schemas: Vec::new(),
+        schema_idx: BTreeMap::new(),
         machines: Vec::new(),
         machine_idx: BTreeMap::new(),
         ports: Vec::new(),
@@ -55,7 +62,7 @@ pub fn catalog_trusted_contracts_and_unknowns(
     };
     let mut unknowns = Vec::new();
     for m in &b.machines {
-        let ns = m.comp_fqn.rsplit_once("::").map_or("", |(n, _)| n);
+        let ns = m.fqn.rsplit_once("::").map_or("", |(n, _)| n);
         let rel = rel_for_ns(ns);
         if let Some(reason) = m.unsupported_reason {
             unknowns.push((m.fqn.clone(), rel, reason));
@@ -75,6 +82,10 @@ pub fn catalog_trusted_contracts_and_unknowns(
             unknowns.push((p.fqn.clone(), rel, reason));
             continue;
         }
+        if let Some(r) = p.requires_preds.iter().find_map(pred_unsupported_reason) {
+            unknowns.push((p.fqn.clone(), rel, r));
+            continue;
+        }
         if let Some(g) = &p.ok_when
             && let Some(r) = pred_unsupported_reason(g)
         {
@@ -82,36 +93,24 @@ pub fn catalog_trusted_contracts_and_unknowns(
             continue;
         }
         if let Some(r) = p
-            .fails
+            .logic_err
             .iter()
             .find_map(|(_, g)| g.as_ref().and_then(pred_unsupported_reason))
         {
             unknowns.push((p.fqn.clone(), rel, r));
             continue;
         }
-        let any_obl_overflow = p
-            .creates_on_ok
-            .iter()
-            .chain(p.discharges_on_ok.iter())
-            .chain(p.discharges_on_fail.values().flatten())
-            .chain(p.discharges_if_active_on_ok.iter())
-            .chain(p.creates_on_fail.values().flatten())
-            .chain(p.creates_on_env.values().flatten())
-            .any(|&o| o >= 64)
-            || p.transforms_on_ok
-                .iter()
-                .any(|(fs, t)| *t >= 64 || fs.iter().any(|&f| f >= 64));
-        if any_obl_overflow {
+        if port_has_obligation_cap_overflow(p) {
             unknowns.push((p.fqn.clone(), rel, "obligation_cap"));
         }
     }
-    let inv_entries: Vec<(String, String, &InvariantDecl)> = b
+    let inv_entries: Vec<(String, String, &[AttrItem], &InvariantDecl)> = b
         .all_invariants
         .iter()
-        .map(|(fqn, (ns, decl))| (fqn.clone(), ns.clone(), *decl))
+        .map(|(fqn, (ns, attrs, decl))| (fqn.clone(), ns.clone(), *attrs, *decl))
         .collect();
-    for (inv_fqn, inv_ns, idecl) in inv_entries {
-        let compiled = b.compile_invariant(&inv_ns, idecl);
+    for (inv_fqn, inv_ns, inv_attrs, idecl) in inv_entries {
+        let compiled = b.compile_invariant(&inv_ns, inv_attrs, idecl);
         if let Some(reason) = pred_unsupported_reason(&compiled.pred) {
             unknowns.push((inv_fqn, rel_for_ns(&inv_ns), reason));
         }
@@ -122,11 +121,11 @@ pub fn catalog_trusted_contracts_and_unknowns(
                 continue;
             };
             let src_fqn = format!("{sns}::{}", src.name);
-            if !b.source_invokes_target_valid(sns, src) {
+            if !b.source_invokes_target_valid(sns, &entry.bracket_attrs) {
                 unknowns.push((src_fqn, cf.rel_path.clone(), "unresolved_source"));
                 continue;
             }
-            if let Err(reason) = b.validate_source_decl(sns, src, 0) {
+            if let Err(reason) = b.validate_source_decl(sns, &src.name, &entry.bracket_attrs, 0) {
                 unknowns.push((src_fqn, cf.rel_path.clone(), reason));
             }
         }
@@ -194,9 +193,6 @@ pub(super) fn compute_extra_initial_states(
     flows: &[CompiledFlow],
     source: Option<&SourceDef>,
 ) -> Vec<Vec<u8>> {
-    // If a flow (like standalone `refresh_session_flow`) does not invoke any normal (non-compensate)
-    // transition that leaves a machine's initial `'None'` state, also explore from the reachable
-    // established state (e.g., `'Active'`) so concurrency races on established entities are checked.
     let mut normal_called_ports = BTreeSet::new();
     for f in flows {
         for s in &f.steps {
@@ -253,106 +249,134 @@ pub(super) fn compute_extra_initial_states(
     if changed { vec![alt] } else { Vec::new() }
 }
 
-pub(super) fn resolve_flow_assumes(
+fn collect_local_relaxation_fqns(catalog: &Catalog, ns: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    if let Some(cf) = catalog.files.get(ns) {
+        for entry in &cf.file.entries {
+            if let TopEntryKind::Relaxations(rel) = &entry.kind {
+                for item in &rel.entries {
+                    out.insert(format!("{ns}::{}", item.name));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn expand_relax_attr_to_fqns(
+    catalog: &Catalog,
+    resolved: &ResolvedCatalog,
+    ns: &str,
+    val: &AttrVal,
+    unresolved: &mut bool,
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    match val {
+        AttrVal::List { items, .. } => {
+            for item in items {
+                out.extend(expand_relax_attr_to_fqns(
+                    catalog, resolved, ns, item, unresolved,
+                ));
+            }
+        }
+        AttrVal::Spread(fp) if fp.fields.is_empty() && fp.path.segments.as_slice() == ["local"] => {
+            out.extend(collect_local_relaxation_fqns(catalog, ns));
+        }
+        AttrVal::Expr(Expr::FieldPath(fp)) if fp.fields.is_empty() => {
+            if let Some((tns, tname)) = resolve_visible_item(resolved, ns, &fp.path)
+                && is_declared_relaxation(resolved, &tns, &tname)
+            {
+                out.insert(format!("{tns}::{tname}"));
+            } else {
+                *unresolved = true;
+            }
+        }
+        _ => *unresolved = true,
+    }
+    out
+}
+
+/// Resolves active relaxations for `flow` following `03` §3.3 DRY flow inheritance:
+/// when `relaxed_by` is omitted in `concurrency { ... }`, defaults to
+/// `[...local, ...<target_port>.relaxed_by]` minus `without_relaxations`.
+pub(super) fn resolve_flow_relaxations(
     catalog: &Catalog,
     resolved: &ResolvedCatalog,
     ns: &str,
     flow: &FlowDecl,
 ) -> (BTreeSet<String>, bool) {
-    let mut active = BTreeSet::new();
-    let mut has_unresolved_sub = false;
-    let Some(attrs) = &flow.concurrency else {
-        return (active, false);
-    };
-    for item in attrs {
-        let AttrItem::Named {
-            key: AttrKey::Word(k),
-            value,
-        } = item
-        else {
-            continue;
-        };
-        if k == "assumes" {
-            match value {
-                AttrVal::Wildcard(ws) => {
-                    // `*` includes all assumptions declared in `ns`.
-                    if let Some(cf) = catalog.files.get(ns) {
-                        for entry in &cf.file.entries {
-                            match &entry.kind {
-                                TopEntryKind::Assumptions(items) => {
-                                    for a in items {
-                                        active.insert(format!("{ns}::{}", a.name));
-                                    }
-                                }
-                                TopEntryKind::Assumption(a) => {
-                                    active.insert(format!("{ns}::{}", a.name));
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                    for (op, paths) in &ws.ops {
-                        for p in paths {
-                            if let Some((tns, tname)) = resolve_visible_item(resolved, ns, p)
-                                && is_declared_assumption(resolved, &tns, &tname)
-                            {
-                                let key = format!("{tns}::{tname}");
-                                match op {
-                                    WildcardOp::Sub => {
-                                        active.remove(&key);
-                                    }
-                                    WildcardOp::Add => {
-                                        active.insert(key);
-                                    }
-                                }
-                            } else if matches!(op, WildcardOp::Sub) {
-                                has_unresolved_sub = true;
-                            }
-                        }
-                    }
-                }
-                _ => {
-                    for p in extract_paths_from_val(value) {
-                        if let Some((tns, tname)) = resolve_visible_item(resolved, ns, &p)
-                            && is_declared_assumption(resolved, &tns, &tname)
-                        {
-                            active.insert(format!("{tns}::{tname}"));
-                        }
-                    }
-                }
+    let attrs = flow
+        .concurrency
+        .as_ref()
+        .map_or(&[][..], |c| c.attrs.as_slice());
+    let mut active = find_named(attrs, "relaxed_by").map_or_else(
+        || {
+            let mut inherited = collect_local_relaxation_fqns(catalog, ns);
+            if let Some(target_port) = resolved.resolve_port(ns, &flow.target)
+                && let Some(port_rel) = find_named(&target_port.relaxed_by_raw, "relaxed_by")
+            {
+                let mut ignored = false;
+                inherited.extend(expand_relax_attr_to_fqns(
+                    catalog,
+                    resolved,
+                    &target_port.ns,
+                    port_rel,
+                    &mut ignored,
+                ));
             }
+            inherited
+        },
+        |rel_val| {
+            let mut ignored = false;
+            expand_relax_attr_to_fqns(catalog, resolved, ns, rel_val, &mut ignored)
+        },
+    );
+
+    let mut has_unresolved_without = false;
+    if let Some(without_val) = find_named(attrs, "without_relaxations") {
+        let excluded = expand_relax_attr_to_fqns(
+            catalog,
+            resolved,
+            ns,
+            without_val,
+            &mut has_unresolved_without,
+        );
+        for key in excluded {
+            active.remove(&key);
         }
     }
-    if has_unresolved_sub {
+    if has_unresolved_without {
         active.clear();
     }
-    (active, has_unresolved_sub)
+    (active, has_unresolved_without)
 }
 
-pub(super) fn is_declared_assumption(resolved: &ResolvedCatalog, tns: &str, tname: &str) -> bool {
+pub(super) fn is_declared_relaxation(resolved: &ResolvedCatalog, tns: &str, tname: &str) -> bool {
     resolved
         .symbols
         .get(tns)
         .and_then(|t| t.get(tname))
-        .is_some_and(|s| s.kind == crate::check::e0_resolve::SymbolKind::Assumption)
+        .is_some_and(|s| s.kind == SymbolKind::Relaxation)
 }
 
 pub(super) fn extract_concurrency_cfg(
     resolved: &ResolvedCatalog,
     ns: &str,
-    active_assumes: &BTreeSet<String>,
+    active_relaxations: &BTreeSet<String>,
     flow: &FlowDecl,
 ) -> (usize, bool, Option<&'static str>) {
-    let Some(attrs) = &flow.concurrency else {
-        return (1, true, None);
+    let Some(conc) = &flow.concurrency else {
+        // `03` §4 real-world defaults: `max_actors: 2`, `crash_model: crash_between_steps`.
+        return (2, true, None);
     };
-    let raw_actors = extract_i64_attr(attrs, "max_actors").unwrap_or(1);
+    let attrs = &conc.attrs;
+    let raw_actors = extract_i64_attr(attrs, "max_actors").unwrap_or(2);
     let cap_reason = if (1..=2).contains(&raw_actors) {
         None
     } else {
         Some("actor_cap")
     };
-    let max_actors = usize::try_from(raw_actors).unwrap_or(1).clamp(1, 2);
+    let max_actors = usize::try_from(raw_actors).unwrap_or(2).clamp(1, 2);
     let mut crash_between_steps = true;
     for item in attrs {
         if let AttrItem::Named {
@@ -360,14 +384,14 @@ pub(super) fn extract_concurrency_cfg(
             value: value @ AttrVal::Expr(Expr::Call { callee, .. }),
         } = item
             && k == "crash_model"
-            && callee.field_path.path.segments.last().map(String::as_str) == Some("none")
+            && callee.path.segments.last().map(String::as_str) == Some("none")
         {
-            let needed_paths = extract_assumes_inside_call(value);
+            let needed_paths = extract_relaxed_by_inside_call(resolved, ns, value);
             if !needed_paths.is_empty()
                 && needed_paths.iter().all(|p| {
                     resolve_visible_item(resolved, ns, p).is_some_and(|(tns, tname)| {
-                        is_declared_assumption(resolved, &tns, &tname)
-                            && active_assumes.contains(&format!("{tns}::{tname}"))
+                        is_declared_relaxation(resolved, &tns, &tname)
+                            && active_relaxations.contains(&format!("{tns}::{tname}"))
                     })
                 })
             {
@@ -382,14 +406,14 @@ pub(super) fn extract_conflict_flows(
     resolved: &ResolvedCatalog,
     ns: &str,
     flow: &FlowDecl,
-    all_flows: &BTreeMap<String, (String, &FlowDecl)>,
+    all_flows: &BTreeMap<String, (String, &[AttrItem], &FlowDecl)>,
 ) -> (Vec<String>, bool) {
     let mut out = Vec::new();
     let mut has_unresolved = false;
-    let Some(attrs) = &flow.concurrency else {
+    let Some(conc) = &flow.concurrency else {
         return (out, false);
     };
-    for item in attrs {
+    for item in &conc.attrs {
         if let AttrItem::Named {
             key: AttrKey::Word(k),
             value,
@@ -413,13 +437,15 @@ pub(super) fn extract_conflict_flows(
     (out, has_unresolved)
 }
 
+/// Evaluates `[commit_outcome: known_rollback(relaxed_by: ...)]` on a `v0.2` datastore.
+/// Returns `(is_unknown_on_err, required_relaxation_fqns)`.
 pub(super) fn is_datastore_unknown_on_err(
     resolved: &ResolvedCatalog,
-    ds: &DatastoreDecl,
-    active_assumes: &BTreeSet<String>,
+    attrs: &[AttrItem],
+    active_relaxations: &BTreeSet<String>,
     ns: &str,
-) -> bool {
-    for item in &ds.attrs {
+) -> (bool, Vec<String>) {
+    for item in attrs {
         if let AttrItem::Named {
             key: AttrKey::Word(k),
             value,
@@ -428,7 +454,7 @@ pub(super) fn is_datastore_unknown_on_err(
         {
             return match value {
                 AttrVal::Expr(Expr::Call { callee, args })
-                    if callee.field_path.path.segments.last().map(String::as_str)
+                    if callee.path.segments.last().map(String::as_str)
                         == Some("known_rollback") =>
                 {
                     let mut needed = Vec::new();
@@ -437,88 +463,171 @@ pub(super) fn is_datastore_unknown_on_err(
                             key: AttrKey::Word(ak),
                             value: av,
                         } = a
-                            && ak == "assumes"
+                            && ak == "relaxed_by"
                         {
-                            needed.extend(extract_paths_from_val(av));
+                            needed.extend(super::helpers::extract_relaxation_paths_in_ns(
+                                resolved, ns, av,
+                            ));
                         }
                     }
-                    needed.is_empty()
-                        || !needed.iter().all(|p| {
+                    let mut needed_fqns = Vec::new();
+                    let all_active = !needed.is_empty()
+                        && needed.iter().all(|p| {
                             resolve_visible_item(resolved, ns, p).is_some_and(|(tns, tname)| {
-                                is_declared_assumption(resolved, &tns, &tname)
-                                    && active_assumes.contains(&format!("{tns}::{tname}"))
+                                let fqn = format!("{tns}::{tname}");
+                                needed_fqns.push(fqn.clone());
+                                is_declared_relaxation(resolved, &tns, &tname)
+                                    && active_relaxations.contains(&fqn)
                             })
-                        })
+                        });
+                    (!all_active, needed_fqns)
                 }
-                _ => true,
+                _ => (true, Vec::new()),
             };
         }
     }
-    true // Pessimistic default: unknown_on_err
+    // Pessimistic default: `unknown_on_err`.
+    (true, Vec::new())
 }
 
-pub(super) fn schema_declares_datastore(catalog: &Catalog, sns: &str, sname: &str) -> bool {
-    catalog.files.get(sns).is_some_and(|cf| {
-        cf.file.entries.iter().any(|e| {
-            matches!(
-                &e.kind,
-                TopEntryKind::Schema(s) if s.name == sname && s.datastore.is_some()
-            )
-        })
-    })
+/// Evaluates `[isolation: repeatable_read|snapshot|serializable(relaxed_by: ...)]` on a `v0.2` datastore.
+/// Returns `(effective_isolation, required_relaxation_fqns)`.
+pub(super) fn extract_datastore_isolation(
+    resolved: &ResolvedCatalog,
+    attrs: &[AttrItem],
+    active_relaxations: &BTreeSet<String>,
+    ns: &str,
+) -> (IsolationLevel, Vec<String>) {
+    for item in attrs {
+        if let AttrItem::Named {
+            key: AttrKey::Word(k),
+            value,
+        } = item
+            && k == "isolation"
+        {
+            return match value {
+                AttrVal::Expr(Expr::Call { callee, args }) => {
+                    let level = match callee.path.segments.last().map(String::as_str) {
+                        Some("repeatable_read") => IsolationLevel::RepeatableRead,
+                        Some("snapshot") => IsolationLevel::Snapshot,
+                        Some("serializable") => IsolationLevel::Serializable,
+                        _ => return (IsolationLevel::ReadCommitted, Vec::new()),
+                    };
+                    let mut needed = Vec::new();
+                    for a in args {
+                        if let AttrItem::Named {
+                            key: AttrKey::Word(ak),
+                            value: av,
+                        } = a
+                            && ak == "relaxed_by"
+                        {
+                            needed.extend(super::helpers::extract_relaxation_paths_in_ns(
+                                resolved, ns, av,
+                            ));
+                        }
+                    }
+                    let mut needed_fqns = Vec::new();
+                    let all_active = !needed.is_empty()
+                        && needed.iter().all(|p| {
+                            resolve_visible_item(resolved, ns, p).is_some_and(|(tns, tname)| {
+                                let fqn = format!("{tns}::{tname}");
+                                needed_fqns.push(fqn.clone());
+                                is_declared_relaxation(resolved, &tns, &tname)
+                                    && active_relaxations.contains(&fqn)
+                            })
+                        });
+                    if all_active {
+                        (level, needed_fqns)
+                    } else {
+                        (IsolationLevel::ReadCommitted, needed_fqns)
+                    }
+                }
+                _ => (IsolationLevel::ReadCommitted, Vec::new()),
+            };
+        }
+    }
+    (IsolationLevel::ReadCommitted, Vec::new())
 }
 
-pub(super) fn extract_stored_in_ds_unknown(
+/// Resolves a machine's backing `(datastore_idx, schema_idx, unknown_on_err, known_rb_ds, rb_rels)`
+/// from `stored_in: db.schema.col`, falling back to `per: db.schema.col` (`R6`).
+pub(super) fn extract_machine_ds_schema(
     b: &Builder<'_>,
     ns: &str,
     attrs: &[AttrItem],
     unsupported: &mut Option<&'static str>,
-) -> (bool, Option<String>) {
-    let Some(r) = find_attr_ref(attrs, "stored_in") else {
-        return (false, None);
-    };
-    let Some((sns, sname)) = resolve_visible_item(b.resolved, ns, &r.field_path.path) else {
-        unsupported.get_or_insert("unresolved_schema");
-        return (true, None);
-    };
-    if !b
-        .resolved
-        .symbols
-        .get(&sns)
-        .and_then(|t| t.get(&sname))
-        .is_some_and(|s| s.kind == SymbolKind::Schema)
-    {
-        unsupported.get_or_insert("unresolved_schema");
-        return (true, None);
-    }
-    let Some(ds_fqn) = b
-        .resolved
-        .schema_datastores
-        .get(&sns)
-        .and_then(|m| m.get(&sname))
-    else {
-        if schema_declares_datastore(b.catalog, &sns, &sname) {
-            unsupported.get_or_insert("unresolved_datastore");
-            return (true, None);
+) -> (
+    Option<usize>,
+    Option<usize>,
+    bool,
+    Option<String>,
+    Vec<String>,
+) {
+    if let Some(fp) = find_attr_fp(attrs, "stored_in") {
+        if fp.fields.len() < 2 {
+            unsupported.get_or_insert("unresolved_schema");
+            return (None, None, true, None, Vec::new());
         }
-        return (false, None);
-    };
-    if let Some(&unknown) = b.datastores.get(ds_fqn) {
-        (unknown, (!unknown).then_some(ds_fqn.clone()))
-    } else {
+        let schema_fp = FieldPath {
+            path: fp.path,
+            fields: vec![fp.fields[0].clone()],
+        };
+        let Some(sum) = b
+            .resolved
+            .resolve_schema(ns, &schema_fp)
+            .filter(|s| is_visible(&s.effective_vis, &s.ns, ns))
+        else {
+            unsupported.get_or_insert("unresolved_schema");
+            return (None, None, true, None, Vec::new());
+        };
+        let schema_fqn = format!("{}.{}", sum.datastore_fqn, sum.name);
+        let s_idx = b.schema_idx.get(&schema_fqn).copied();
+        if let Some(&ds_idx) = b.datastore_idx.get(&sum.datastore_fqn) {
+            let ds = &b.datastores[ds_idx];
+            let unknown = ds.commit_outcome == CommitOutcome::UnknownOnErr;
+            return (
+                Some(ds_idx),
+                s_idx,
+                unknown,
+                (!unknown).then_some(ds.fqn.clone()),
+                ds.rollback_relaxations.clone(),
+            );
+        }
         unsupported.get_or_insert("unresolved_datastore");
-        (true, None)
+        return (None, s_idx, true, None, Vec::new());
     }
+
+    // Fallback: `per: db.schema.col` (used by counter-only machines like `SettlementWriteLifecycle`).
+    if let Some(fp) = find_attr_fp(attrs, "per")
+        && fp.fields.len() >= 2
+    {
+        let schema_fp = FieldPath {
+            path: fp.path,
+            fields: vec![fp.fields[0].clone()],
+        };
+        if let Some(sum) = b
+            .resolved
+            .resolve_schema(ns, &schema_fp)
+            .filter(|s| is_visible(&s.effective_vis, &s.ns, ns))
+        {
+            let schema_fqn = format!("{}.{}", sum.datastore_fqn, sum.name);
+            let s_idx = b.schema_idx.get(&schema_fqn).copied();
+            let ds_idx = b.datastore_idx.get(&sum.datastore_fqn).copied();
+            return (ds_idx, s_idx, false, None, Vec::new());
+        }
+    }
+
+    (None, None, false, None, Vec::new())
 }
 
 impl Builder<'_> {
-    pub(super) fn compile_simple_target(
+    pub(super) fn compile_terminal_target(
         &mut self,
-        t: &SimpleTarget,
+        t: &TerminalTransfer,
         steps: &BTreeMap<&str, usize>,
     ) -> CompiledSimpleTarget {
         match t {
-            SimpleTarget::Step(name) => {
+            TerminalTransfer::Goto(name) => {
                 if let Some(&idx) = steps.get(name.as_str()) {
                     CompiledSimpleTarget::Step(idx)
                 } else {
@@ -526,9 +635,9 @@ impl Builder<'_> {
                     CompiledSimpleTarget::Step(usize::MAX)
                 }
             }
-            SimpleTarget::Ok(_) => CompiledSimpleTarget::Ok,
-            SimpleTarget::Err(tag) => CompiledSimpleTarget::Err(tag.clone()),
-            SimpleTarget::Env(tag) => CompiledSimpleTarget::Env(tag.clone()),
+            TerminalTransfer::ReturnOk(_) => CompiledSimpleTarget::Ok,
+            TerminalTransfer::ReturnLogicErr(tag) => CompiledSimpleTarget::LogicErr(tag.clone()),
+            TerminalTransfer::ReturnEnvErr(tag) => CompiledSimpleTarget::EnvErr(tag.clone()),
         }
     }
 }

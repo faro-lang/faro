@@ -1,107 +1,145 @@
-//! Port hygiene and signature visibility checks for `E0`.
+//! Port hygiene, disjoint outcome tags, `writable_by_components` write authorization, and
+//! public signature visibility checks (`E_PRIVATE_IN_PUBLIC_SIGNATURE`) for `v0.2` `E0`.
 
 use std::collections::BTreeSet;
 
-use crate::catalog::Catalog;
-use crate::diag::{Diagnostic, Span};
-use crate::syntax::ast::{
-    BaseType, CompMemberKind, Effect, Param, Path, PortBodyItem, PortClause, PortDecl,
-    TopEntryKind, TypeExpr, Visibility,
+use faro_syntax::diag::{Diagnostic, Span};
+use faro_syntax::syntax::ast::{
+    BaseType, CompMemberKind, PortDecl, TopEntryKind, TypeExpr, TypeRhs, Visibility,
 };
 
-use super::visibility_helpers::{is_visible, vis_at_least};
-use super::{ItemLookup, ResolvedCatalog, SymbolKind};
+use crate::catalog::Catalog;
 
-pub(super) fn check_ports_and_signatures(catalog: &Catalog, resolved: &mut ResolvedCatalog) {
+use super::visibility_helpers::{format_field_path, is_visible, narrower_vis, vis_at_least};
+use super::{ItemLookup, PortAtomic, PortSummary, ResolvedCatalog, SymbolKind};
+
+/// Runs port hygiene, write ownership, disjoint outcome-tag, and public signature checks.
+pub fn check_ports_and_signatures(catalog: &Catalog, resolved: &mut ResolvedCatalog) {
     let mut new_diags = Vec::new();
     for (ns, cf) in &catalog.files {
         for entry in &cf.file.entries {
-            let TopEntryKind::Component(comp) = &entry.kind else {
-                continue;
-            };
-            let comp_vis = entry.vis.clone().unwrap_or(Visibility::Internal);
-            for member in &comp.members {
-                let CompMemberKind::Port(port) = &member.kind else {
-                    continue;
-                };
-                let port_vis = crate::query::narrower_vis(
-                    &comp_vis,
-                    &member.vis.clone().unwrap_or(Visibility::Internal),
-                    ns,
-                );
-                check_port_hygiene(
-                    catalog,
-                    resolved,
-                    ns,
-                    &cf.rel_path,
-                    &comp.name,
-                    port,
-                    entry.span,
-                    &mut new_diags,
-                );
-                check_port_signature_visibility(
-                    resolved,
-                    ns,
-                    &cf.rel_path,
-                    &comp.name,
-                    port,
-                    &port_vis,
-                    entry.span,
-                    &mut new_diags,
-                );
+            let entry_vis = entry.vis.clone().unwrap_or(Visibility::Internal);
+            match &entry.kind {
+                TopEntryKind::Struct(st) => {
+                    for f in &st.fields {
+                        check_type_visibility(
+                            resolved,
+                            ns,
+                            &cf.rel_path,
+                            &format!("struct `{}.{}`", st.name, f.name),
+                            &f.ty,
+                            &entry_vis,
+                            f.span,
+                            &mut new_diags,
+                        );
+                    }
+                }
+                TopEntryKind::Type(td) => match &td.rhs {
+                    TypeRhs::Opaque => {}
+                    TypeRhs::Distinct(ty) | TypeRhs::Alias(ty) => {
+                        check_type_visibility(
+                            resolved,
+                            ns,
+                            &cf.rel_path,
+                            &format!("type `{}`", td.name),
+                            ty,
+                            &entry_vis,
+                            td.span,
+                            &mut new_diags,
+                        );
+                    }
+                },
+                TopEntryKind::ExternFn(ef) => {
+                    for p in &ef.params {
+                        if let Some(ty) = &p.ty {
+                            check_type_visibility(
+                                resolved,
+                                ns,
+                                &cf.rel_path,
+                                &format!("extern fn `{}` param `{}`", ef.name, p.name),
+                                ty,
+                                &entry_vis,
+                                p.span,
+                                &mut new_diags,
+                            );
+                        }
+                    }
+                    check_type_visibility(
+                        resolved,
+                        ns,
+                        &cf.rel_path,
+                        &format!("extern fn `{}` return type", ef.name),
+                        &ef.ret,
+                        &entry_vis,
+                        ef.span,
+                        &mut new_diags,
+                    );
+                }
+                TopEntryKind::Component(comp) => {
+                    for member in &comp.members {
+                        let CompMemberKind::Port(port) = &member.kind else {
+                            continue;
+                        };
+                        let mem_vis = member.vis.clone().unwrap_or(Visibility::Internal);
+                        let port_vis = narrower_vis(&entry_vis, &mem_vis, ns);
+                        if let Some(summary) = resolved
+                            .ports
+                            .get(ns)
+                            .and_then(|c| c.get(&comp.name))
+                            .and_then(|p| p.get(&port.name))
+                        {
+                            check_port_hygiene(
+                                resolved,
+                                ns,
+                                &cf.rel_path,
+                                &comp.name,
+                                port,
+                                summary,
+                                &mut new_diags,
+                            );
+                        }
+                        check_port_signature_visibility(
+                            resolved,
+                            ns,
+                            &cf.rel_path,
+                            &comp.name,
+                            port,
+                            &port_vis,
+                            member.span,
+                            &mut new_diags,
+                        );
+                    }
+                }
+                _ => {}
             }
         }
     }
     resolved.diagnostics.extend(new_diags);
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn check_port_hygiene(
-    catalog: &Catalog,
+#[allow(clippy::too_many_lines)]
+fn check_port_hygiene(
     resolved: &ResolvedCatalog,
     ns: &str,
     rel_path: &str,
     comp_name: &str,
     port: &PortDecl,
-    span: Span,
+    summary: &PortSummary,
     diags: &mut Vec<(String, Diagnostic)>,
 ) {
-    let mut has_pure = false;
-    let mut has_other_effect = false;
-    let mut has_external = false;
-    let mut has_env_clause = false;
-    let mut has_non_empty_env = false;
+    let has_other_effect = !summary.reads.is_empty()
+        || !summary.writes.is_empty()
+        || !summary.external.is_empty()
+        || !summary.acquires.is_empty()
+        || !summary.releases.is_empty()
+        || !matches!(summary.atomic, PortAtomic::None);
 
-    for clause in &port.tail.clauses {
-        match clause {
-            PortClause::Effects(effs) => {
-                for e in effs {
-                    match e {
-                        Effect::Pure => has_pure = true,
-                        Effect::External(_) => {
-                            has_external = true;
-                            has_other_effect = true;
-                        }
-                        _ => has_other_effect = true,
-                    }
-                }
-            }
-            PortClause::Env(tags) => {
-                has_env_clause = true;
-                if !tags.is_empty() {
-                    has_non_empty_env = true;
-                }
-            }
-            _ => {}
-        }
-    }
-
-    if has_pure && has_other_effect {
+    if summary.is_pure && has_other_effect {
         diags.push((
             rel_path.to_owned(),
             Diagnostic::error(
                 "E_EFFECT_CONFLICT",
-                span,
+                summary.span,
                 format!(
                     "port `{ns}::{comp_name}.{}` cannot combine `pure` with non-pure effects",
                     port.name
@@ -110,100 +148,171 @@ pub(super) fn check_port_hygiene(
         ));
     }
 
-    let has_assumes = port.tail.body.as_ref().is_some_and(|items| {
-        items.iter().any(|it| match it {
-            PortBodyItem::Assumes(spec) => {
-                !collect_effective_port_assumes(catalog, resolved, ns, spec).is_empty()
+    // Disjointness between `logic_err` and `env_err` tags + no duplicates within either.
+    if let Some(body) = &port.body
+        && let Some(ret) = &body.returns
+    {
+        let mut seen_logic = BTreeSet::new();
+        if let Some(errs) = &ret.logic_err {
+            for o in errs {
+                if !seen_logic.insert(o.tag.clone()) {
+                    diags.push((
+                        rel_path.to_owned(),
+                        Diagnostic::error(
+                            "E_DUPLICATE_OUTCOME_TAG",
+                            o.span,
+                            format!(
+                                "port `{comp_name}.{}` duplicates `logic_err` tag `{}`",
+                                port.name, o.tag
+                            ),
+                        ),
+                    ));
+                }
             }
-            _ => false,
-        })
-    });
-    if has_external && !has_non_empty_env && !(has_env_clause && has_assumes) {
-        diags.push((
-            rel_path.to_owned(),
-            Diagnostic::error(
-                "E_EXTERNAL_WITHOUT_ENV",
-                span,
-                format!(
-                    "external port `{ns}::{comp_name}.{}` must declare non-empty `env [...]` or `env []` with wired `assumes`",
-                    port.name
+        }
+        let mut seen_env = BTreeSet::new();
+        if let Some(errs) = &ret.env_err {
+            for o in errs {
+                if !seen_env.insert(o.tag.clone()) {
+                    diags.push((
+                        rel_path.to_owned(),
+                        Diagnostic::error(
+                            "E_DUPLICATE_OUTCOME_TAG",
+                            o.span,
+                            format!(
+                                "port `{comp_name}.{}` duplicates `env_err` tag `{}`",
+                                port.name, o.tag
+                            ),
+                        ),
+                    ));
+                }
+                if seen_logic.contains(&o.tag) {
+                    diags.push((
+                        rel_path.to_owned(),
+                        Diagnostic::error(
+                            "E_DUPLICATE_OUTCOME_TAG",
+                            o.span,
+                            format!(
+                                "port `{comp_name}.{}` uses tag `{}` in both `logic_err` and `env_err`",
+                                port.name, o.tag
+                            ),
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    // External ports must declare `env_err` (unless explicit `env_err: []` + non-empty `relaxed_by`).
+    if !summary.external.is_empty() && summary.env_err.is_empty() {
+        let allowed_empty = summary.has_explicit_env_err && !summary.relaxed_by_raw.is_empty();
+        if !allowed_empty {
+            diags.push((
+                rel_path.to_owned(),
+                Diagnostic::error(
+                    "E_EXTERNAL_WITHOUT_ENV",
+                    summary.span,
+                    format!(
+                        "port `{ns}::{comp_name}.{}` declares `external` I/O without `env_err` outcomes or explicit `relaxed_by`",
+                        port.name
+                    ),
                 ),
-            ),
-        ));
+            ));
+        }
+    }
+
+    // Validate `writes: [db.schema]` against `writable_by_components` (`03` §3.4).
+    for target in &summary.writes {
+        if let Some(schema) = resolved.resolve_schema(ns, target) {
+            if !is_component_allowed_writer(resolved, ns, comp_name, schema) {
+                diags.push((
+                    rel_path.to_owned(),
+                    Diagnostic::error(
+                        "E_SCHEMA_WRITE_DENIED",
+                        summary.span,
+                        format!(
+                            "component `{comp_name}` is not authorized to write schema `{}`",
+                            format_field_path(target)
+                        ),
+                    ),
+                ));
+            }
+        } else {
+            diags.push((
+                rel_path.to_owned(),
+                Diagnostic::error(
+                    "E_UNRESOLVED_SYMBOL",
+                    summary.span,
+                    format!(
+                        "port `{comp_name}.{}` writes unresolved schema `{}`",
+                        port.name,
+                        format_field_path(target)
+                    ),
+                ),
+            ));
+        }
+    }
+
+    // Validate `[atomic: single_writer(db.schema)]` requires single-component `writable_by_components`.
+    if let PortAtomic::SingleWriter(schema_fp) = &summary.atomic {
+        if let Some(schema) = resolved.resolve_schema(ns, schema_fp) {
+            let valid_single = schema.writable_by_components.as_ref().is_some_and(|list| {
+                list.len() == 1
+                    && resolved
+                        .resolve_item(&schema.ns, &list[0])
+                        .is_some_and(|(cns, cname)| cns == ns && cname == comp_name)
+            });
+            if !valid_single {
+                diags.push((
+                    rel_path.to_owned(),
+                    Diagnostic::error(
+                        "E_SCHEMA_WRITE_DENIED",
+                        summary.span,
+                        format!(
+                            "port `{comp_name}.{}` declares `atomic: single_writer({})` but schema does not restrict `writable_by_components` to `[{comp_name}]`",
+                            port.name,
+                            format_field_path(schema_fp)
+                        ),
+                    ),
+                ));
+            }
+        } else {
+            diags.push((
+                rel_path.to_owned(),
+                Diagnostic::error(
+                    "E_UNRESOLVED_SYMBOL",
+                    summary.span,
+                    format!(
+                        "port `{comp_name}.{}` `atomic: single_writer` references unresolved schema `{}`",
+                        port.name,
+                        format_field_path(schema_fp)
+                    ),
+                ),
+            ));
+        }
     }
 }
 
-pub(super) fn collect_effective_port_assumes(
-    catalog: &Catalog,
+fn is_component_allowed_writer(
     resolved: &ResolvedCatalog,
-    ns: &str,
-    spec: &crate::syntax::ast::AssumesSpec,
-) -> BTreeSet<String> {
-    let mut active = BTreeSet::new();
-    match spec {
-        crate::syntax::ast::AssumesSpec::List(paths) => {
-            for p in paths {
-                if let Some((tns, tname)) = resolved.resolve_item(ns, p)
-                    && resolved
-                        .symbols
-                        .get(&tns)
-                        .and_then(|t| t.get(&tname))
-                        .is_some_and(|s| {
-                            s.kind == SymbolKind::Assumption
-                                && (tns == ns || is_visible(&s.vis, &tns, ns))
-                        })
-                {
-                    active.insert(format!("{tns}::{tname}"));
-                }
-            }
-        }
-        crate::syntax::ast::AssumesSpec::Wildcard(ws) => {
-            if let Some(cf) = catalog.files.get(ns) {
-                for entry in &cf.file.entries {
-                    match &entry.kind {
-                        TopEntryKind::Assumptions(items) => {
-                            for a in items {
-                                active.insert(format!("{ns}::{}", a.name));
-                            }
-                        }
-                        TopEntryKind::Assumption(a) => {
-                            active.insert(format!("{ns}::{}", a.name));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            for (op, paths) in &ws.ops {
-                for p in paths {
-                    if let Some((tns, tname)) = resolved.resolve_item(ns, p)
-                        && resolved
-                            .symbols
-                            .get(&tns)
-                            .and_then(|t| t.get(&tname))
-                            .is_some_and(|s| {
-                                s.kind == SymbolKind::Assumption
-                                    && (tns == ns || is_visible(&s.vis, &tns, ns))
-                            })
-                    {
-                        let key = format!("{tns}::{tname}");
-                        match op {
-                            crate::syntax::ast::WildcardOp::Sub => {
-                                active.remove(&key);
-                            }
-                            crate::syntax::ast::WildcardOp::Add => {
-                                active.insert(key);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    active
+    caller_ns: &str,
+    caller_comp: &str,
+    schema: &super::SchemaSummary,
+) -> bool {
+    schema.writable_by_components.as_ref().map_or_else(
+        || schema.ns == caller_ns,
+        |allowed| {
+            allowed.iter().any(|p| {
+                resolved
+                    .resolve_item(&schema.ns, p)
+                    .is_some_and(|(cns, cname)| cns == caller_ns && cname == caller_comp)
+            })
+        },
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn check_port_signature_visibility(
+fn check_port_signature_visibility(
     resolved: &ResolvedCatalog,
     ns: &str,
     rel_path: &str,
@@ -213,89 +322,269 @@ pub(super) fn check_port_signature_visibility(
     span: Span,
     diags: &mut Vec<(String, Diagnostic)>,
 ) {
-    let mut referenced_paths = Vec::new();
-    for param in &port.tail.params {
-        match param {
-            Param::Spread { schema, .. } => referenced_paths.push(schema.clone()),
-            Param::Named { ty: Some(ty), .. } => collect_type_paths(ty, &mut referenced_paths),
-            Param::Named { ty: None, .. } => {}
+    for param in &port.params {
+        if let Some(ty) = &param.ty {
+            check_type_visibility(
+                resolved,
+                ns,
+                rel_path,
+                &format!("port `{comp_name}.{}` param `{}`", port.name, param.name),
+                ty,
+                port_vis,
+                param.span,
+                diags,
+            );
         }
     }
-    if let Some(ret) = &port.tail.ret {
-        collect_type_paths(ret, &mut referenced_paths);
-    }
-
-    for path in referenced_paths {
-        let (def_ns, def_name) = match resolved.lookup_item(ns, &path) {
-            ItemLookup::Found(tns, tname) => (tns, tname),
-            ItemLookup::InaccessibleReexport => {
-                diags.push((
-                    rel_path.to_owned(),
-                    Diagnostic::error(
-                        "E_VISIBILITY_VIOLATION",
-                        span,
-                        format!(
-                            "port `{comp_name}.{}` references inaccessible symbol `{}`",
-                            port.name,
-                            path.segments.join("::")
-                        ),
-                    ),
-                ));
-                continue;
-            }
-            ItemLookup::NotFound => continue,
-        };
-        let Some(sym) = resolved.symbols.get(&def_ns).and_then(|t| t.get(&def_name)) else {
-            continue;
-        };
-        if !is_visible(&sym.vis, &sym.def_ns, ns) {
-            diags.push((
-                rel_path.to_owned(),
-                Diagnostic::error(
-                    "E_VISIBILITY_VIOLATION",
-                    span,
-                    format!(
-                        "port `{comp_name}.{}` references inaccessible symbol `{}`",
-                        port.name,
-                        path.segments.join("::")
-                    ),
-                ),
-            ));
-        } else if !matches!(port_vis, Visibility::Internal)
-            && !vis_at_least(&sym.vis, port_vis, &sym.def_ns, ns)
-        {
-            diags.push((
-                rel_path.to_owned(),
-                Diagnostic::error(
-                    "E_PRIVATE_IN_PUBLIC_SIGNATURE",
-                    span,
-                    format!(
-                        "port `{comp_name}.{}` exposes narrower-visibility symbol `{}` in its public signature",
-                        port.name,
-                        path.segments.join("::")
-                    ),
-                ),
-            ));
-        }
+    if let Some(body) = &port.body
+        && let Some(ret) = &body.returns
+        && let Some(ok) = &ret.ok
+    {
+        check_type_visibility(
+            resolved,
+            ns,
+            rel_path,
+            &format!("port `{comp_name}.{}` return type", port.name),
+            &ok.ty,
+            port_vis,
+            span,
+            diags,
+        );
     }
 }
 
-pub(super) fn collect_type_paths(ty: &TypeExpr, out: &mut Vec<Path>) {
+/// Enforces `E_PRIVATE_IN_PUBLIC_SIGNATURE` on `pub port`, `pub struct`, `pub type`, and
+/// `pub extern fn` signatures (`R4`: opaque `Id<db.schema>` is exempt).
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub fn check_type_visibility(
+    resolved: &ResolvedCatalog,
+    ns: &str,
+    rel_path: &str,
+    ctx: &str,
+    ty: &TypeExpr,
+    req_vis: &Visibility,
+    span: Span,
+    diags: &mut Vec<(String, Diagnostic)>,
+) {
     match &ty.base {
-        BaseType::Id(p) | BaseType::Row(p) | BaseType::Pick { schema: p, .. } => {
-            out.push(p.clone());
-        }
-        BaseType::List { elem, .. } | BaseType::Option(elem) => collect_type_paths(elem, out),
-        BaseType::Map { key, value, .. } => {
-            collect_type_paths(key, out);
-            collect_type_paths(value, out);
-        }
-        BaseType::Record(fields) => {
-            for f in fields {
-                collect_type_paths(&f.ty, out);
+        BaseType::Void
+        | BaseType::Bool
+        | BaseType::Uuid
+        | BaseType::Int(_)
+        | BaseType::Decimal { .. }
+        | BaseType::Text { .. }
+        | BaseType::Bytes(_)
+        | BaseType::Instant(_)
+        | BaseType::Enum(_) => {}
+        // R4: Opaque `Id<db.schema>` handle is permitted in public signatures even if `db.schema`
+        // is `internal` (keeping `settlement.faro:23` unchanged while verifying the schema exists).
+        BaseType::Id(schema_fp) => {
+            if let Some(schema) = resolved.resolve_schema(ns, schema_fp) {
+                if !is_visible(&schema.effective_vis, &schema.ns, ns) {
+                    diags.push((
+                        rel_path.to_owned(),
+                        Diagnostic::error(
+                            "E_VISIBILITY_VIOLATION",
+                            span,
+                            format!(
+                                "{ctx} references inaccessible schema `{}`",
+                                format_field_path(schema_fp)
+                            ),
+                        ),
+                    ));
+                }
+            } else {
+                diags.push((
+                    rel_path.to_owned(),
+                    Diagnostic::error(
+                        "E_UNRESOLVED_SYMBOL",
+                        span,
+                        format!(
+                            "{ctx} references unresolved schema `{}`",
+                            format_field_path(schema_fp)
+                        ),
+                    ),
+                ));
             }
         }
-        BaseType::Named { path, .. } => out.push(path.clone()),
-        _ => {}
+        BaseType::Row(schema_fp)
+        | BaseType::Pick {
+            schema: schema_fp, ..
+        }
+        | BaseType::Fk {
+            schema: schema_fp, ..
+        } => {
+            if let Some(schema) = resolved.resolve_schema(ns, schema_fp) {
+                if !is_visible(&schema.effective_vis, &schema.ns, ns) {
+                    diags.push((
+                        rel_path.to_owned(),
+                        Diagnostic::error(
+                            "E_VISIBILITY_VIOLATION",
+                            span,
+                            format!(
+                                "{ctx} references inaccessible schema `{}`",
+                                format_field_path(schema_fp)
+                            ),
+                        ),
+                    ));
+                } else if !vis_at_least(&schema.effective_vis, &schema.ns, req_vis, ns) {
+                    diags.push((
+                        rel_path.to_owned(),
+                        Diagnostic::error(
+                            "E_PRIVATE_IN_PUBLIC_SIGNATURE",
+                            span,
+                            format!(
+                                "{ctx} exposes less-visible schema `{}` in public signature",
+                                format_field_path(schema_fp)
+                            ),
+                        ),
+                    ));
+                }
+            } else {
+                diags.push((
+                    rel_path.to_owned(),
+                    Diagnostic::error(
+                        "E_UNRESOLVED_SYMBOL",
+                        span,
+                        format!(
+                            "{ctx} references unresolved schema `{}`",
+                            format_field_path(schema_fp)
+                        ),
+                    ),
+                ));
+            }
+        }
+        BaseType::List { elem, .. } | BaseType::Option(elem) => {
+            check_type_visibility(resolved, ns, rel_path, ctx, elem, req_vis, span, diags);
+        }
+        BaseType::Map { key, value, .. } => {
+            check_type_visibility(resolved, ns, rel_path, ctx, key, req_vis, span, diags);
+            check_type_visibility(resolved, ns, rel_path, ctx, value, req_vis, span, diags);
+        }
+        BaseType::Record { fields, .. } => {
+            for f in fields {
+                check_type_visibility(resolved, ns, rel_path, ctx, &f.ty, req_vis, f.span, diags);
+            }
+        }
+        BaseType::Named(fp) => {
+            if fp.fields.is_empty() {
+                match resolved.lookup_item(ns, &fp.path) {
+                    ItemLookup::Found(def_ns, def_name) => {
+                        if let Some(sym) =
+                            resolved.symbols.get(&def_ns).and_then(|t| t.get(&def_name))
+                        {
+                            if !matches!(sym.kind, SymbolKind::Struct | SymbolKind::Type) {
+                                diags.push((
+                                    rel_path.to_owned(),
+                                    Diagnostic::error(
+                                        "E_UNKNOWN_TYPE",
+                                        span,
+                                        format!(
+                                            "{ctx} references `{}` which is not a `type` or `struct`",
+                                            format_field_path(fp)
+                                        ),
+                                    ),
+                                ));
+                            } else if !is_visible(&sym.vis, &def_ns, ns) {
+                                diags.push((
+                                    rel_path.to_owned(),
+                                    Diagnostic::error(
+                                        "E_VISIBILITY_VIOLATION",
+                                        span,
+                                        format!(
+                                            "{ctx} references inaccessible type `{}`",
+                                            format_field_path(fp)
+                                        ),
+                                    ),
+                                ));
+                            } else if !vis_at_least(&sym.vis, &def_ns, req_vis, ns) {
+                                diags.push((
+                                    rel_path.to_owned(),
+                                    Diagnostic::error(
+                                        "E_PRIVATE_IN_PUBLIC_SIGNATURE",
+                                        span,
+                                        format!(
+                                            "{ctx} exposes less-visible type `{}` in public signature",
+                                            format_field_path(fp)
+                                        ),
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                    ItemLookup::InaccessibleReexport => {
+                        diags.push((
+                            rel_path.to_owned(),
+                            Diagnostic::error(
+                                "E_VISIBILITY_VIOLATION",
+                                span,
+                                format!(
+                                    "{ctx} references inaccessible type `{}`",
+                                    format_field_path(fp)
+                                ),
+                            ),
+                        ));
+                    }
+                    ItemLookup::NotFound => {
+                        diags.push((
+                            rel_path.to_owned(),
+                            Diagnostic::error(
+                                "E_UNKNOWN_TYPE",
+                                span,
+                                format!(
+                                    "{ctx} references unresolved type `{}`",
+                                    format_field_path(fp)
+                                ),
+                            ),
+                        ));
+                    }
+                }
+            } else if fp.fields.len() == 2 {
+                // Column-type reference `db.schema.col`.
+                let schema_fp = faro_syntax::syntax::ast::FieldPath {
+                    path: fp.path.clone(),
+                    fields: vec![fp.fields[0].clone()],
+                };
+                if let Some(schema) = resolved.resolve_schema(ns, &schema_fp) {
+                    if !schema.columns.contains_key(&fp.fields[1]) {
+                        diags.push((
+                            rel_path.to_owned(),
+                            Diagnostic::error(
+                                "E_UNKNOWN_TYPE",
+                                span,
+                                format!(
+                                    "{ctx} references unknown column `{}`",
+                                    format_field_path(fp)
+                                ),
+                            ),
+                        ));
+                    } else if !is_visible(&schema.effective_vis, &schema.ns, ns) {
+                        diags.push((
+                            rel_path.to_owned(),
+                            Diagnostic::error(
+                                "E_VISIBILITY_VIOLATION",
+                                span,
+                                format!(
+                                    "{ctx} references inaccessible schema column `{}`",
+                                    format_field_path(fp)
+                                ),
+                            ),
+                        ));
+                    }
+                } else {
+                    diags.push((
+                        rel_path.to_owned(),
+                        Diagnostic::error(
+                            "E_UNKNOWN_TYPE",
+                            span,
+                            format!(
+                                "{ctx} references unresolved schema column `{}`",
+                                format_field_path(fp)
+                            ),
+                        ),
+                    ));
+                }
+            }
+        }
     }
 }

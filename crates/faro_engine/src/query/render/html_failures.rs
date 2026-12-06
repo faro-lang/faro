@@ -1,12 +1,11 @@
-//! Inline plain-language failure explanations and obligation-lifeline legends for HTML renders.
+//! Inline plain-language failure explanations for `.faro` v0.2 HTML renders
+//! (including `E_REQUIRES_VIOLATED` and `active_blocks` state display).
 
 use std::fmt::Write as _;
 
 use super::escape_html;
-use super::model::{CexView, FlowView, LifelineOp};
+use super::model::{CexView, FlowView};
 
-/// Writes an inline "Why This Flow Failed" callout box inside a `VIOLATED` flow card so reviewers
-/// can immediately understand every root cause and step interleaving without leaving the diagram.
 pub(super) fn write_flow_failure_explanations(
     out: &mut String,
     flow: &FlowView,
@@ -34,39 +33,24 @@ pub(super) fn write_flow_failure_explanations(
             out,
             "<div class=\"fail-item\"><div class=\"fail-item-top\">\
              <div><span class=\"pill pill-fail\">{}</span> <strong>{}</strong></div>\
-             <button type=\"button\" class=\"btn-sm cex-jump-btn\" data-cex-idx=\"{global_idx}\">Highlight in Scrubber</button>\
-             </div>",
+             <button type=\"button\" class=\"btn-sm cex-jump-btn\" data-cex-idx=\"{global_idx}\">Highlight</button>\
+             </div><p class=\"fail-explain\">{}</p>",
             escape_html(&cex.code),
             escape_html(&cex.message),
+            escape_html(&explain_counterexample(flow_short, cex)),
         );
-
-        let explanation = explain_counterexample(flow_short, cex);
-        let _ = write!(
-            out,
-            "<p class=\"fail-explain\">{}</p>",
-            escape_html(&explanation)
-        );
-
         if !cex.steps.is_empty() {
             out.push_str(
                 "<table class=\"faro-tbl cex-mini-tbl\"><thead><tr>\
-                 <th>#</th><th>Actor</th><th>Flow.Step</th><th>Action</th><th>State After</th>\
+                 <th>#</th><th>Actor</th><th>Step</th><th>Action</th><th>State</th>\
                  </tr></thead><tbody>",
             );
-            let last_idx = cex.steps.len().saturating_sub(1);
-            for (si, st) in cex.steps.iter().enumerate() {
-                let row_cls = if si == last_idx {
-                    " class=\"cex-step-fail\""
-                } else {
-                    ""
-                };
+            for st in &cex.steps {
                 let _ = write!(
                     out,
-                    "<tr{row_cls}><td>{}</td><td><code>A{}</code></td>\
-                     <td><code>{}.{}</code></td><td><code>{}</code></td><td><code>{}</code></td></tr>",
+                    "<tr><td>{}</td><td><code>A{}</code></td><td><code>{}</code></td><td><code>{}</code></td><td><code>{}</code></td></tr>",
                     st.index,
                     st.actor,
-                    escape_html(&st.flow),
                     escape_html(&st.step),
                     escape_html(&st.action),
                     escape_html(&st.state_summary),
@@ -80,137 +64,23 @@ pub(super) fn write_flow_failure_explanations(
     out.push_str("</div>");
 }
 
-/// Writes an inline symbol legend and plain-language leak causes for a flow's Obligation Lifelines.
-pub(super) fn write_lifeline_legend_and_leaks(
-    out: &mut String,
-    flow: &FlowView,
-    all_cexs: &[CexView],
-) {
-    out.push_str(
-        "<div class=\"lifeline-legend\">\
-         <span class=\"legend-chip legend-create\">+</span> created \
-         <span class=\"legend-chip legend-discharge\">-</span> discharged \
-         <span class=\"legend-chip legend-discharge\">-?</span> discharged if active \
-         <span class=\"legend-chip legend-create\">&lt;-&gt;</span> transformed \
-         <span class=\"legend-chip legend-leak\">!</span> <strong>leaked on unhandled exit</strong>\
-         </div>",
-    );
-
-    let leak_cexs: Vec<&CexView> = all_cexs
-        .iter()
-        .filter(|c| c.flow_fqn == flow.fqn && c.code == "E_OBLIGATION_LEAK")
-        .collect();
-
-    let leaked_rows: Vec<&super::model::ObligationLifelineView> = flow
-        .obligation_lifelines
-        .iter()
-        .filter(|ll| ll.leaked)
-        .collect();
-    if leaked_rows.is_empty() {
-        return;
-    }
-
-    out.push_str("<ul class=\"lifeline-leak-notes\">");
-    for ll in leaked_rows {
-        let created_steps: Vec<&str> = ll
-            .events
-            .iter()
-            .filter(|(_, ops)| ops.contains(&LifelineOp::Create))
-            .map(|(s, _)| s.as_str())
-            .collect();
-        let leak_steps: Vec<&str> = ll
-            .events
-            .iter()
-            .filter(|(_, ops)| ops.contains(&LifelineOp::Leak))
-            .map(|(s, _)| s.as_str())
-            .collect();
-
-        let matched_action = leak_cexs.iter().find_map(|c| {
-            let last = c.steps.last()?;
-            if leak_steps.contains(&last.step.as_str()) || c.message.contains(&ll.label) {
-                Some(last.action.as_str())
-            } else {
-                None
-            }
-        });
-
-        let where_leaked = if leak_steps.is_empty() {
-            "terminal exit".to_owned()
-        } else {
-            leak_steps.join(", ")
-        };
-        let where_created = if created_steps.is_empty() {
-            "an earlier step".to_owned()
-        } else {
-            created_steps.join(", ")
-        };
-        let cleanup_note = ll
-            .cleanup_via
-            .as_deref()
-            .map_or_else(String::new, |cv| format!(" (expected cleanup_via: {cv})"));
-        let cause = matched_action.map_or_else(
-            || {
-                format!(
-                    "created at {where_created} and exited at {where_leaked} on an unhandled fail/env path without discharging{cleanup_note}."
-                )
-            },
-            |act| {
-                format!(
-                    "created at {where_created}, then exited at {where_leaked} via `{act}` without discharging{cleanup_note}."
-                )
-            },
-        );
-        let _ = write!(
-            out,
-            "<li><strong><code>{}</code> leaked at <code>{}</code>:</strong> {}</li>",
-            escape_html(&ll.label),
-            escape_html(&where_leaked),
-            escape_html(&cause),
-        );
-    }
-    out.push_str("</ul>");
-}
-
 fn explain_counterexample(flow_short: &str, cex: &CexView) -> String {
-    let Some(last) = cex.steps.last() else {
-        return format!("{}: {}", cex.code, cex.message);
-    };
-    let peer_note = if last.flow != flow_short && last.flow != "env" && !last.flow.starts_with('<')
-    {
-        format!(
-            " (Triggered while concurrent peer flow `{}` ran alongside `{flow_short}`.)",
-            last.flow
-        )
-    } else {
-        String::new()
-    };
-
-    let state_note = if last.state_summary.is_empty() {
-        String::new()
-    } else {
-        format!(" State reached: {}.", last.state_summary)
-    };
-
     match cex.code.as_str() {
+        "E_REQUIRES_VIOLATED" => format!(
+            "Flow `{flow_short}` invoked a port whose `requires:` precondition did not hold in the reached state."
+        ),
         "E_OBLIGATION_LEAK" => format!(
-            "Actor A{} exited at `{}.{}` via `{}` while an obligation was still active — no compensate/cleanup step discharged it before exit.{state_note}{peer_note}",
-            last.actor, last.flow, last.step, last.action
+            "Flow `{flow_short}` exited while a linear obligation remained active without discharge."
         ),
-        "E_INVARIANT_VIOLATED" => format!(
-            "After {} step(s), Actor A{} executed `{}.{}` (`{}`), breaking the invariant.{state_note}{peer_note}",
-            cex.steps.len(),
-            last.actor,
-            last.flow,
-            last.step,
-            last.action
+        "E_DEADLOCK" | "E_LOCK_ORDER_CYCLE" => format!(
+            "Concurrent actors in `{flow_short}` reached a deadlock waiting on mutually held locks."
         ),
-        "E_SELF_DEADLOCK" | "E_LOCK_ORDER_CYCLE" => format!(
-            "Lock deadlock at `{}.{}`: {}.{state_note}{peer_note}",
-            last.flow, last.step, last.action
+        "E_PORT_NON_TOTAL" => format!(
+            "Flow `{flow_short}` invoked a `writes` port in a reachable state with no enabled `ok` or `logic_err` outcome."
         ),
         _ => format!(
-            "At step {} (`{}.{}`), `{}` triggered `{}`.{state_note}{peer_note}",
-            last.index, last.flow, last.step, last.action, cex.code
+            "Flow `{flow_short}` reached a state violating `{}`.",
+            cex.message
         ),
     }
 }

@@ -1,339 +1,200 @@
-//! Obligation lifeline collection and exact outcome-tagged `E_OBLIGATION_LEAK` trace replay
-//! for L3 Flow diagrams.
+//! Obligation lifeline strip extractor for `.faro` v0.2 `faro_render`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
+use faro_syntax::syntax::ast::{CompMemberKind, OblMod, TopEntryKind};
+use faro_syntax::syntax::ast_flow::{CompensateSection, FlowDecl, FlowStepItem, StepDecl};
+
+use crate::catalog::Catalog;
 use crate::check::e0_resolve::ResolvedCatalog;
-use crate::fmt::render_path;
-use crate::syntax::ast::PortBodyItem;
+use crate::check::e3::FlowVerdict;
 
-use super::extract::{ScopeFilter, path_item_visible};
-use super::model::LifelineOp;
+use super::extract_scope::RenderScope;
+use super::model::{LifelineOp, ObligationLifelineView};
 
-#[derive(Default)]
-pub(super) struct StepOblEffects {
-    pub(super) creates_on_ok: Vec<String>,
-    pub(super) creates_on_fail: BTreeMap<String, Vec<String>>,
-    pub(super) creates_on_env: BTreeMap<String, Vec<String>>,
-    pub(super) discharges_on_ok: Vec<String>,
-    pub(super) discharges_on_fail: BTreeMap<String, Vec<String>>,
-    pub(super) transforms_on_ok: Vec<(Vec<String>, String)>,
-}
+#[allow(clippy::too_many_lines)]
+pub(super) fn extract_flow_lifelines(
+    expanded: &Catalog,
+    resolved: &ResolvedCatalog,
+    scope: &RenderScope,
+    ns: &str,
+    flow_fqn: &str,
+    flow: &FlowDecl,
+    verdict: Option<&FlowVerdict>,
+) -> Vec<ObligationLifelineView> {
+    let eff_viewer = scope.effective_viewer_for(ns, Some(flow_fqn));
+    let mut rows: BTreeMap<String, BTreeMap<String, Vec<LifelineOp>>> = BTreeMap::new();
+    let mut steps = Vec::new();
+    if let Some(sb) = &flow.steps {
+        collect_steps(&sb.items, &mut steps);
+    }
+    if let Some(CompensateSection::Steps(cb)) = &flow.compensate {
+        collect_steps(&cb.items, &mut steps);
+    }
 
-/// Determines which obligations in `lifeline_events` leaked in `E_OBLIGATION_LEAK`
-/// counterexamples or diagnostics for `(flow_ns, flow_name)`.
-///
-/// Uses exact backtick-delimited FQN matching for direct actor-local leak messages and exact
-/// outcome-tagged trace replay (scoped by flow, actor vs partition scope, `terminal_allowed_on_err`,
-/// outcome tag, retry suppression, and conditional `transforms_on_ok`) for `on terminal_exit`
-/// invariants.
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
-pub(super) fn compute_leaked_obligations_for_flow(
-    flow_ns: &str,
-    flow_name: &str,
-    lifeline_events: &BTreeMap<String, BTreeMap<String, Vec<LifelineOp>>>,
-    step_effects: &BTreeMap<String, StepOblEffects>,
-    partition_scoped: &BTreeSet<String>,
-    terminal_allowed_on_err: &BTreeSet<String>,
-    leak_cexs: &[&crate::check::e3::Counterexample],
-    leak_diags: &[String],
-) -> BTreeMap<String, Option<String>> {
-    let mut leaked: BTreeMap<String, Option<String>> = BTreeMap::new();
-
-    for cex in leak_cexs {
-        let last_step = cex.steps.last().map(|s| s.step.clone());
-
-        // 1. Exact backtick-delimited FQN match in counterexample message (direct actor leak).
-        let mut matched_direct = false;
-        for obl_fqn in lifeline_events.keys() {
-            let quoted = format!("`{obl_fqn}`");
-            if cex.message.contains(&quoted) {
-                leaked
-                    .entry(obl_fqn.clone())
-                    .or_insert_with(|| last_step.clone());
-                matched_direct = true;
-            }
-        }
-        if matched_direct {
-            continue;
-        }
-
-        // 2. Exact outcome-tagged replay for `on terminal_exit` obligation invariants.
-        let Some(last) = cex.steps.last() else {
+    for step in steps {
+        let Some(ps) = resolved.resolve_port(ns, &step.callee) else {
             continue;
         };
-        let failing_actor = last.actor;
-        let mut active_actor: BTreeSet<String> = BTreeSet::new();
-        let mut active_partition: BTreeSet<String> = BTreeSet::new();
-
-        for ts in &cex.steps {
-            if ts.owner_ns != flow_ns || ts.flow != flow_name {
-                continue;
-            }
-            let Some(eff) = step_effects.get(&ts.step) else {
-                continue;
-            };
-            let is_failing_actor = ts.actor == failing_actor;
-            let act = ts
-                .action
-                .split(" -> exit violated")
-                .next()
-                .unwrap_or(&ts.action);
-            let is_retry = act.contains("(retry attempt");
-
-            let activate =
-                |obl: &str, a_set: &mut BTreeSet<String>, p_set: &mut BTreeSet<String>| {
-                    if partition_scoped.contains(obl) {
-                        p_set.insert(obl.to_owned());
-                    } else if is_failing_actor {
-                        a_set.insert(obl.to_owned());
-                    }
-                };
-            let clear = |obl: &str, a_set: &mut BTreeSet<String>, p_set: &mut BTreeSet<String>| {
-                if partition_scoped.contains(obl) {
-                    p_set.remove(obl);
-                } else if is_failing_actor {
-                    a_set.remove(obl);
-                }
-            };
-            let is_active = |obl: &str, a_set: &BTreeSet<String>, p_set: &BTreeSet<String>| {
-                if partition_scoped.contains(obl) {
-                    p_set.contains(obl)
-                } else {
-                    is_failing_actor && a_set.contains(obl)
-                }
-            };
-
-            if act.ends_with("-> ok") || act.contains("-> ok ") {
-                for obl in &eff.creates_on_ok {
-                    activate(obl, &mut active_actor, &mut active_partition);
-                }
-                for obl in &eff.discharges_on_ok {
-                    clear(obl, &mut active_actor, &mut active_partition);
-                }
-                for (from_list, to_obl) in &eff.transforms_on_ok {
-                    let mut any_active = false;
-                    for f in from_list {
-                        if is_active(f, &active_actor, &active_partition) {
-                            clear(f, &mut active_actor, &mut active_partition);
-                            any_active = true;
-                        }
-                    }
-                    if any_active {
-                        activate(to_obl, &mut active_actor, &mut active_partition);
-                    }
-                }
-            } else if let Some(rest) = act.split("-> fail ").nth(1) {
-                let tag = rest
-                    .split(|c: char| c.is_whitespace() || c == '[')
-                    .next()
-                    .unwrap_or("");
-                if let Some(obls) = eff.creates_on_fail.get(tag) {
-                    for obl in obls {
-                        activate(obl, &mut active_actor, &mut active_partition);
-                    }
-                }
-                if let Some(obls) = eff.discharges_on_fail.get(tag) {
-                    for obl in obls {
-                        clear(obl, &mut active_actor, &mut active_partition);
-                    }
-                }
-            } else if !is_retry && let Some(rest) = act.split("-> env ").nth(1) {
-                let tag = rest
-                    .split(|c: char| c.is_whitespace() || c == '[')
-                    .next()
-                    .unwrap_or("");
-                if let Some(obls) = eff.creates_on_env.get(tag) {
-                    for obl in obls {
-                        activate(obl, &mut active_actor, &mut active_partition);
-                    }
-                }
-            }
-        }
-
-        let exit_is_non_ok = last.action.contains("-> fail ") || last.action.contains("-> env ");
-        for obl in active_actor.into_iter().chain(active_partition) {
-            if exit_is_non_ok && terminal_allowed_on_err.contains(&obl) {
-                continue;
-            }
-            if lifeline_events.contains_key(&obl) {
-                leaked.entry(obl).or_insert_with(|| last_step.clone());
-            }
-        }
-    }
-
-    // 3. Fallback exact backtick-delimited diagnostic match.
-    for obl_fqn in lifeline_events.keys() {
-        if leaked.contains_key(obl_fqn) {
+        if !scope.is_port_visible_to(resolved, ps, eff_viewer) {
             continue;
         }
-        let quoted = format!("`{obl_fqn}`");
-        if leak_diags.iter().any(|m| m.contains(&quoted)) {
-            leaked.insert(obl_fqn.clone(), None);
+        let Some(pdecl) = find_port(expanded, &ps.ns, &ps.comp, &ps.name) else {
+            continue;
+        };
+        let Some(ret) = pdecl.body.as_ref().and_then(|b| b.returns.as_ref()) else {
+            continue;
+        };
+        let mut all_mods: Vec<&OblMod> = Vec::new();
+        if let Some(ok) = &ret.ok {
+            all_mods.extend(&ok.obl_mods);
         }
-    }
-
-    leaked
-}
-
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
-pub(super) fn collect_port_obligations_for_step(
-    body: &[PortBodyItem],
-    port_ns: &str,
-    resolved: &ResolvedCatalog,
-    viewer_ns: Option<&str>,
-    scope: &ScopeFilter,
-    step_name: &str,
-    step_ops: &mut Vec<String>,
-    lifelines: &mut BTreeMap<String, BTreeMap<String, Vec<LifelineOp>>>,
-    eff: &mut StepOblEffects,
-) {
-    let resolve_obl = |p: &crate::syntax::ast::Path| -> String {
-        resolved
-            .resolve_item(port_ns, p)
-            .map_or_else(|| render_path(p), |(ons, on)| format!("{ons}::{on}"))
-    };
-    let obl_vis = |p: &crate::syntax::ast::Path| -> bool {
-        path_item_visible(resolved, port_ns, p, viewer_ns, scope)
-    };
-
-    for item in body {
-        match item {
-            PortBodyItem::CreatesOnOk(ps) => {
-                for p in ps {
-                    let fqn = resolve_obl(p);
-                    eff.creates_on_ok.push(fqn.clone());
-                    if obl_vis(p) {
-                        step_ops.push(format!("+{}", render_path(p)));
-                        lifelines
-                            .entry(fqn)
-                            .or_default()
-                            .entry(step_name.to_owned())
-                            .or_default()
-                            .push(LifelineOp::Create);
-                    }
-                }
+        if let Some(le) = &ret.logic_err {
+            for o in le {
+                all_mods.extend(&o.obl_mods);
             }
-            PortBodyItem::CreatesOnFail(arms) => {
-                for a in arms {
-                    for p in &a.obligations {
-                        let fqn = resolve_obl(p);
-                        eff.creates_on_fail
-                            .entry(a.tag.clone())
-                            .or_default()
-                            .push(fqn.clone());
-                        if obl_vis(p) {
-                            step_ops.push(format!("+{}({})", render_path(p), a.tag));
-                            lifelines
-                                .entry(fqn)
+        }
+        if let Some(ee) = &ret.env_err {
+            for o in ee {
+                all_mods.extend(&o.obl_mods);
+            }
+        }
+
+        for om in all_mods {
+            match om {
+                OblMod::Creates(paths) => {
+                    for p in paths {
+                        if let Some(fqn) =
+                            resolve_visible_obl_fqn(resolved, scope, &ps.ns, p, eff_viewer)
+                        {
+                            rows.entry(fqn)
                                 .or_default()
-                                .entry(step_name.to_owned())
+                                .entry(step.name.clone())
                                 .or_default()
                                 .push(LifelineOp::Create);
                         }
                     }
                 }
-            }
-            PortBodyItem::CreatesOnEnv(arms) => {
-                for a in arms {
-                    for p in &a.obligations {
-                        let fqn = resolve_obl(p);
-                        eff.creates_on_env
-                            .entry(a.tag.clone())
-                            .or_default()
-                            .push(fqn.clone());
-                        if obl_vis(p) {
-                            step_ops.push(format!("+{}({})", render_path(p), a.tag));
-                            lifelines
-                                .entry(fqn)
+                OblMod::Discharges(paths) => {
+                    for p in paths {
+                        if let Some(fqn) =
+                            resolve_visible_obl_fqn(resolved, scope, &ps.ns, p, eff_viewer)
+                        {
+                            rows.entry(fqn)
                                 .or_default()
-                                .entry(step_name.to_owned())
-                                .or_default()
-                                .push(LifelineOp::Create);
-                        }
-                    }
-                }
-            }
-            PortBodyItem::DischargesOnOk(ps) => {
-                for p in ps {
-                    let fqn = resolve_obl(p);
-                    eff.discharges_on_ok.push(fqn.clone());
-                    if obl_vis(p) {
-                        step_ops.push(format!("-{}", render_path(p)));
-                        lifelines
-                            .entry(fqn)
-                            .or_default()
-                            .entry(step_name.to_owned())
-                            .or_default()
-                            .push(LifelineOp::Discharge);
-                    }
-                }
-            }
-            PortBodyItem::DischargesOnFail(arms) => {
-                for a in arms {
-                    for p in &a.obligations {
-                        let fqn = resolve_obl(p);
-                        eff.discharges_on_fail
-                            .entry(a.tag.clone())
-                            .or_default()
-                            .push(fqn.clone());
-                        if obl_vis(p) {
-                            step_ops.push(format!("-{}({})", render_path(p), a.tag));
-                            lifelines
-                                .entry(fqn)
-                                .or_default()
-                                .entry(step_name.to_owned())
+                                .entry(step.name.clone())
                                 .or_default()
                                 .push(LifelineOp::Discharge);
                         }
                     }
                 }
-            }
-            PortBodyItem::DischargesIfActiveOnOk(ps) => {
-                for p in ps {
-                    let fqn = resolve_obl(p);
-                    eff.discharges_on_ok.push(fqn.clone());
-                    if obl_vis(p) {
-                        step_ops.push(format!("-?{}", render_path(p)));
-                        lifelines
-                            .entry(fqn)
-                            .or_default()
-                            .entry(step_name.to_owned())
-                            .or_default()
-                            .push(LifelineOp::DischargeIfActive);
-                    }
-                }
-            }
-            PortBodyItem::TransformsOnOk { from, to } => {
-                let to_fqn = resolve_obl(to);
-                let to_vis = obl_vis(to);
-                let mut from_fqns = Vec::with_capacity(from.len());
-                for p in from {
-                    let from_fqn = resolve_obl(p);
-                    from_fqns.push(from_fqn.clone());
-                    if obl_vis(p) {
-                        if to_vis {
-                            step_ops.push(format!("{}->{}", render_path(p), render_path(to)));
+                OblMod::DischargesIfActive(paths) => {
+                    for p in paths {
+                        if let Some(fqn) =
+                            resolve_visible_obl_fqn(resolved, scope, &ps.ns, p, eff_viewer)
+                        {
+                            rows.entry(fqn)
+                                .or_default()
+                                .entry(step.name.clone())
+                                .or_default()
+                                .push(LifelineOp::DischargeIfActive);
                         }
-                        lifelines
-                            .entry(from_fqn)
-                            .or_default()
-                            .entry(step_name.to_owned())
-                            .or_default()
-                            .push(LifelineOp::Transform);
                     }
                 }
-                eff.transforms_on_ok.push((from_fqns, to_fqn.clone()));
-                if to_vis {
-                    lifelines
-                        .entry(to_fqn)
-                        .or_default()
-                        .entry(step_name.to_owned())
-                        .or_default()
-                        .push(LifelineOp::Create);
+                OblMod::Transforms { from, to } => {
+                    for p in from {
+                        if let Some(fqn) =
+                            resolve_visible_obl_fqn(resolved, scope, &ps.ns, p, eff_viewer)
+                        {
+                            rows.entry(fqn)
+                                .or_default()
+                                .entry(step.name.clone())
+                                .or_default()
+                                .push(LifelineOp::Transform);
+                        }
+                    }
+                    if let Some(to_fqn) =
+                        resolve_visible_obl_fqn(resolved, scope, &ps.ns, to, eff_viewer)
+                    {
+                        rows.entry(to_fqn)
+                            .or_default()
+                            .entry(step.name.clone())
+                            .or_default()
+                            .push(LifelineOp::Create);
+                    }
                 }
             }
-            _ => {}
         }
+    }
+
+    rows.into_iter()
+        .map(|(obl_fqn, mut events)| {
+            let short = obl_fqn.rsplit("::").next().unwrap_or(&obl_fqn).to_owned();
+            let leaked = verdict.is_some_and(|v| {
+                v.counterexamples
+                    .iter()
+                    .any(|c| c.code == "E_OBLIGATION_LEAK" && c.message.contains(&short))
+            });
+            if leaked {
+                events
+                    .entry("<exit>".to_owned())
+                    .or_default()
+                    .push(LifelineOp::Leak);
+            }
+            ObligationLifelineView {
+                obligation_fqn: obl_fqn,
+                label: short,
+                events,
+                leaked,
+            }
+        })
+        .collect()
+}
+
+fn collect_steps<'a>(items: &'a [FlowStepItem], out: &mut Vec<&'a StepDecl>) {
+    for it in items {
+        match it {
+            FlowStepItem::Step(s) => out.push(s),
+            FlowStepItem::Transaction(b) | FlowStepItem::Lock(b) => collect_steps(&b.items, out),
+        }
+    }
+}
+
+fn find_port<'a>(
+    catalog: &'a Catalog,
+    ns: &str,
+    comp: &str,
+    port: &str,
+) -> Option<&'a faro_syntax::syntax::ast::PortDecl> {
+    let cf = catalog.files.get(ns)?;
+    for e in &cf.file.entries {
+        if let TopEntryKind::Component(c) = &e.kind
+            && c.name == comp
+        {
+            for m in &c.members {
+                if let CompMemberKind::Port(p) = &m.kind
+                    && p.name == port
+                {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn resolve_visible_obl_fqn(
+    resolved: &ResolvedCatalog,
+    scope: &RenderScope,
+    ns: &str,
+    p: &faro_syntax::syntax::ast::Path,
+    viewer: Option<&str>,
+) -> Option<String> {
+    if let Some((ons, oname)) = resolved.resolve_item(ns, p) {
+        scope
+            .is_item_visible_to(resolved, &ons, &oname, viewer)
+            .then(|| format!("{ons}::{oname}"))
+    } else {
+        viewer.is_none().then(|| p.segments.join("::"))
     }
 }

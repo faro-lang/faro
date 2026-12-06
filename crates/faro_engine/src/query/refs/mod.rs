@@ -1,34 +1,38 @@
-//! Exhaustive, zero-allocation AST reference walker for `patch` `E_DANGLING` checks.
+//! Exhaustive AST reference walker for `v0.2` `patch` `E_DANGLING` checks.
 //!
-//! All five reference finders (`find_port_references`, `find_machine_references`,
-//! `find_counter_references`, `find_column_references`, `find_top_item_references`)
-//! share one exhaustive traversal over [`Catalog`] so newly added AST variants are
-//! enforced at compile time and cannot silently drift between deletion kinds.
+//! Covers port, machine, counter, nested schema (`db.schema`), column (`db.schema.col`),
+//! struct field, and top-level item references across all `v0.2` AST nodes.
 
-mod walk_decls;
-mod walk_exprs;
+pub mod walk_decls;
+pub mod walk_exprs;
 
 use std::collections::BTreeSet;
 
+use faro_syntax::syntax::ast::{
+    AttrItem, AttrVal, CompMemberKind, Expr, FieldPath, Path, TopEntryKind,
+};
+
 use crate::catalog::Catalog;
 use crate::check::e0_resolve::ResolvedCatalog;
-use crate::syntax::ast::{AttrItem, AttrVal, CompMemberKind, Expr, Path, TopEntryKind};
 
 use walk_decls::walk_catalog_refs;
 
 #[derive(Clone, Copy)]
-struct WalkCtx<'a> {
-    from_ns: &'a str,
-    enclosing_top: Option<(&'a str, &'a str)>,
-    enclosing_comp: Option<&'a str>,
-    enclosing_port: Option<&'a str>,
-    enclosing_machine: Option<&'a str>,
+pub(super) struct WalkCtx<'a> {
+    pub(super) from_ns: &'a str,
+    pub(super) enclosing_top: Option<(&'a str, &'a str)>,
+    pub(super) enclosing_ds: Option<&'a str>,
+    pub(super) enclosing_schema: Option<&'a str>,
+    pub(super) enclosing_comp: Option<&'a str>,
+    pub(super) enclosing_port: Option<&'a str>,
+    pub(super) enclosing_machine: Option<&'a str>,
 }
 
 #[derive(Clone, Copy)]
-enum SiteLabel<'a> {
+pub(super) enum SiteLabel<'a> {
     Item(&'a str),
     Member(&'a str, &'a str),
+    SubMember(&'a str, &'a str, &'a str),
     Import(&'a Path, &'a str),
 }
 
@@ -37,6 +41,7 @@ impl SiteLabel<'_> {
         match self {
             Self::Item(name) => format!("{ns}::{name}"),
             Self::Member(owner, member) => format!("{ns}::{owner}.{member}"),
+            Self::SubMember(a, b, c) => format!("{ns}::{a}.{b}.{c}"),
             Self::Import(imp_path, name) => {
                 format!("{ns}::import({}::{name})", imp_path.segments.join("::"))
             }
@@ -45,14 +50,14 @@ impl SiteLabel<'_> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RefSlot {
+pub(super) enum RefSlot {
     Type,
     Datastore,
     Enforces,
     Lock,
     Resource,
     Obligation,
-    Assumption,
+    Relaxation,
     Component,
     Schema,
     PortRef {
@@ -67,38 +72,22 @@ enum RefSlot {
     },
 }
 
-enum RefKind<'a> {
-    Path {
-        slot: RefSlot,
-        path: &'a Path,
-    },
-    FieldPath {
-        slot: RefSlot,
-        path: &'a Path,
-        fields: &'a [String],
-    },
-    TypeColProj {
-        schema: &'a Path,
-        col: &'a str,
-    },
+pub(super) enum RefKind<'a> {
+    Path { slot: RefSlot, path: &'a Path },
+    FieldPath { slot: RefSlot, fp: &'a FieldPath },
+    SchemaColProj { schema: &'a FieldPath, col: &'a str },
     SelfSchemaCol(&'a str),
     CounterDelta(&'a str),
-    RequireStatesKey(&'a str),
-    OblCallArg {
-        callee: &'a Path,
-        arg: &'a Path,
-    },
-    ImportGroup {
-        imp_path: &'a Path,
-        name: &'a str,
-    },
+    RequireStatesKey(&'a FieldPath),
+    OblCallArg { callee: &'a Path, arg: &'a Path },
+    ImportGroup { imp_path: &'a Path, name: &'a str },
 }
 
-struct RefSite<'a> {
-    ctx: WalkCtx<'a>,
-    site: SiteLabel<'a>,
-    counter_site: Option<SiteLabel<'a>>,
-    kind: RefKind<'a>,
+pub(super) struct RefSite<'a> {
+    pub(super) ctx: WalkCtx<'a>,
+    pub(super) site: SiteLabel<'a>,
+    pub(super) counter_site: Option<SiteLabel<'a>>,
+    pub(super) kind: RefKind<'a>,
 }
 
 fn path_matches_target(
@@ -115,6 +104,18 @@ fn path_matches_target(
         return true;
     }
     path.segments.join("::") == format!("{target_ns}::{target_name}")
+}
+
+fn fp_matches_schema(
+    resolved: &ResolvedCatalog,
+    from_ns: &str,
+    fp: &FieldPath,
+    target_ns: &str,
+    ds_name: &str,
+    schema_name: &str,
+) -> bool {
+    fp.fields.first().map(String::as_str) == Some(schema_name)
+        && path_matches_target(resolved, from_ns, &fp.path, target_ns, ds_name)
 }
 
 fn path_matches_macro(
@@ -182,14 +183,18 @@ fn find_machine_owner_comp(
     catalog: &Catalog,
     resolved: &ResolvedCatalog,
     target_ns: &str,
+    owner_hint: Option<&str>,
     machine_name: &str,
 ) -> Option<String> {
-    if let Some((owner, _)) = resolved
+    if let Some(owner) = owner_hint {
+        return Some(owner.to_owned());
+    }
+    if let Some(ms) = resolved
         .machines
         .get(target_ns)
-        .and_then(|ms| ms.get(machine_name))
+        .and_then(|m| m.values().find(|ms| ms.name == machine_name))
     {
-        return Some(owner.clone());
+        return ms.owner_comp.clone();
     }
     let cf = catalog.files.get(target_ns)?;
     for entry in &cf.file.entries {
@@ -207,14 +212,12 @@ fn find_machine_owner_comp(
 }
 
 /// Checks whether a bare single-segment identifier `ident` appears in `expr`.
+#[must_use]
 pub fn expr_mentions_ident(expr: &Expr, ident: &str) -> bool {
     match expr {
-        Expr::Ref(r) => {
-            r.field_path.path.segments.len() == 1 && r.field_path.path.segments[0] == ident
-        }
+        Expr::FieldPath(fp) => fp.path.segments.len() == 1 && fp.path.segments[0] == ident,
         Expr::Call { callee, args } => {
-            (callee.field_path.path.segments.len() == 1
-                && callee.field_path.path.segments[0] == ident)
+            (callee.path.segments.len() == 1 && callee.path.segments[0] == ident)
                 || args.iter().any(|a| match a {
                     AttrItem::Named { value, .. } | AttrItem::Positional(value) => {
                         attr_val_mentions_ident(value, ident)
@@ -241,10 +244,13 @@ fn attr_val_mentions_ident(val: &AttrVal, ident: &str) -> bool {
         AttrVal::Record(fields) => fields
             .iter()
             .any(|(_, v)| attr_val_mentions_ident(v, ident)),
-        AttrVal::TagTransition { .. } | AttrVal::Wildcard(_) | AttrVal::Range(_) => false,
+        AttrVal::Spread(fp) => fp.path.segments.len() == 1 && fp.path.segments[0] == ident,
+        AttrVal::Wildcard | AttrVal::Range(_) => false,
     }
 }
 
+/// Finds all reference sites pointing to port `target_ns::comp_name.port_name`.
+#[must_use]
 pub fn find_port_references(
     catalog: &Catalog,
     resolved: &ResolvedCatalog,
@@ -260,7 +266,7 @@ pub fn find_port_references(
         {
             return;
         }
-        if let RefKind::FieldPath { slot, path, fields } = site.kind {
+        if let RefKind::FieldPath { slot, fp } = site.kind {
             let (RefSlot::PortRef {
                 allow_bare_port: allow_bare,
             }
@@ -271,14 +277,14 @@ pub fn find_port_references(
             else {
                 return;
             };
-            let qualified = fields.first().map(String::as_str) == Some(port_name)
-                && path_matches_target(resolved, site.ctx.from_ns, path, target_ns, comp_name);
+            let qualified = fp.fields.first().map(String::as_str) == Some(port_name)
+                && path_matches_target(resolved, site.ctx.from_ns, &fp.path, target_ns, comp_name);
             let bare = allow_bare
                 && site.ctx.from_ns == target_ns
                 && site.ctx.enclosing_comp == Some(comp_name)
-                && fields.is_empty()
-                && path.segments.len() == 1
-                && path.segments[0] == port_name;
+                && fp.fields.is_empty()
+                && fp.path.segments.len() == 1
+                && fp.path.segments[0] == port_name;
             if qualified || bare {
                 refs.insert(site.site.format(site.ctx.from_ns));
             }
@@ -287,50 +293,61 @@ pub fn find_port_references(
     refs.into_iter().collect()
 }
 
+/// Finds all reference sites pointing to machine `machine_name` (optionally owned by `owner_comp`).
+#[must_use]
 pub fn find_machine_references(
     catalog: &Catalog,
     resolved: &ResolvedCatalog,
     target_ns: &str,
+    owner_comp: Option<&str>,
     machine_name: &str,
 ) -> Vec<String> {
-    let owner_comp = find_machine_owner_comp(catalog, resolved, target_ns, machine_name);
+    let resolved_owner =
+        find_machine_owner_comp(catalog, resolved, target_ns, owner_comp, machine_name);
     let mut refs = BTreeSet::new();
     walk_catalog_refs(catalog, |site| {
-        if site.ctx.from_ns == target_ns && site.ctx.enclosing_machine == Some(machine_name) {
+        if site.ctx.from_ns == target_ns
+            && site.ctx.enclosing_machine == Some(machine_name)
+            && site.ctx.enclosing_comp == resolved_owner.as_deref()
+        {
             return;
         }
         let hit = match site.kind {
             RefKind::ImportGroup { imp_path, name } => {
-                import_matches_target(resolved, imp_path, name, target_ns, machine_name, false)
+                resolved_owner.is_none()
+                    && import_matches_target(
+                        resolved,
+                        imp_path,
+                        name,
+                        target_ns,
+                        machine_name,
+                        false,
+                    )
             }
-            RefKind::RequireStatesKey(k) => {
-                (site.ctx.from_ns == target_ns && k == machine_name)
-                    || resolved
-                        .symbols
-                        .get(site.ctx.from_ns)
-                        .and_then(|t| t.get(k))
-                        .is_some_and(|s| s.def_ns == target_ns && s.def_name == machine_name)
-            }
+            RefKind::RequireStatesKey(fp)
+            | RefKind::FieldPath {
+                slot: RefSlot::Expr { .. } | RefSlot::Attr { .. },
+                fp,
+            } => matches_machine_fp(
+                resolved,
+                site.ctx.from_ns,
+                fp,
+                target_ns,
+                resolved_owner.as_deref(),
+                machine_name,
+            ),
             RefKind::Path {
                 slot: RefSlot::Expr { .. } | RefSlot::Attr { .. },
                 path,
-            } => path_matches_target(resolved, site.ctx.from_ns, path, target_ns, machine_name),
-            RefKind::FieldPath {
-                slot: RefSlot::Expr { .. } | RefSlot::Attr { .. },
-                path,
-                fields,
             } => {
-                path_matches_target(resolved, site.ctx.from_ns, path, target_ns, machine_name)
-                    || owner_comp.as_deref().is_some_and(|owner| {
-                        fields.first().map(String::as_str) == Some(machine_name)
-                            && path_matches_target(
-                                resolved,
-                                site.ctx.from_ns,
-                                path,
-                                target_ns,
-                                owner,
-                            )
-                    })
+                resolved_owner.is_none()
+                    && path_matches_target(
+                        resolved,
+                        site.ctx.from_ns,
+                        path,
+                        target_ns,
+                        machine_name,
+                    )
             }
             _ => false,
         };
@@ -341,38 +358,66 @@ pub fn find_machine_references(
     refs.into_iter().collect()
 }
 
+fn matches_machine_fp(
+    resolved: &ResolvedCatalog,
+    from_ns: &str,
+    fp: &FieldPath,
+    target_ns: &str,
+    owner_comp: Option<&str>,
+    machine_name: &str,
+) -> bool {
+    owner_comp.map_or_else(
+        || path_matches_target(resolved, from_ns, &fp.path, target_ns, machine_name),
+        |owner| {
+            fp.fields.first().map(String::as_str) == Some(machine_name)
+                && path_matches_target(resolved, from_ns, &fp.path, target_ns, owner)
+        },
+    )
+}
+
+/// Finds all reference sites pointing to counter `counter_name` on `machine_name`.
+#[must_use]
 pub fn find_counter_references(
     catalog: &Catalog,
     resolved: &ResolvedCatalog,
     target_ns: &str,
+    owner_comp: Option<&str>,
     machine_name: &str,
     counter_name: &str,
 ) -> Vec<String> {
-    let owner_comp = find_machine_owner_comp(catalog, resolved, target_ns, machine_name);
+    let resolved_owner =
+        find_machine_owner_comp(catalog, resolved, target_ns, owner_comp, machine_name);
     let mut refs = BTreeSet::new();
     walk_catalog_refs(catalog, |site| {
-        let is_self =
-            site.ctx.from_ns == target_ns && site.ctx.enclosing_machine == Some(machine_name);
+        let is_self = site.ctx.from_ns == target_ns
+            && site.ctx.enclosing_machine == Some(machine_name)
+            && site.ctx.enclosing_comp == resolved_owner.as_deref();
         let hit = match site.kind {
             RefKind::CounterDelta(name) => is_self && name == counter_name,
             RefKind::FieldPath {
                 slot: slot @ (RefSlot::Expr { .. } | RefSlot::Attr { .. }),
-                path,
-                fields,
+                fp,
             } => {
-                let direct = fields.first().map(String::as_str) == Some(counter_name)
+                let direct = resolved_owner.is_none()
+                    && fp.fields.first().map(String::as_str) == Some(counter_name)
                     && path_matches_target(
                         resolved,
                         site.ctx.from_ns,
-                        path,
+                        &fp.path,
                         target_ns,
                         machine_name,
                     );
-                let comp_qualified = owner_comp.as_deref().is_some_and(|owner| {
-                    fields.len() >= 2
-                        && fields[0] == machine_name
-                        && fields[1] == counter_name
-                        && path_matches_target(resolved, site.ctx.from_ns, path, target_ns, owner)
+                let comp_qualified = resolved_owner.as_deref().is_some_and(|owner| {
+                    fp.fields.len() >= 2
+                        && fp.fields[0] == machine_name
+                        && fp.fields[1] == counter_name
+                        && path_matches_target(
+                            resolved,
+                            site.ctx.from_ns,
+                            &fp.path,
+                            target_ns,
+                            owner,
+                        )
                 });
                 let self_bare_guard = is_self
                     && matches!(
@@ -381,9 +426,9 @@ pub fn find_counter_references(
                             is_transition_guard: true
                         }
                     )
-                    && fields.is_empty()
-                    && path.segments.len() == 1
-                    && path.segments[0] == counter_name;
+                    && fp.fields.is_empty()
+                    && fp.path.segments.len() == 1
+                    && fp.path.segments[0] == counter_name;
                 direct || comp_qualified || self_bare_guard
             }
             _ => false,
@@ -396,10 +441,64 @@ pub fn find_counter_references(
     refs.into_iter().collect()
 }
 
+/// Finds all reference sites pointing to nested schema `target_ns::ds_name.schema_name`.
+#[must_use]
+pub fn find_schema_references(
+    catalog: &Catalog,
+    resolved: &ResolvedCatalog,
+    target_ns: &str,
+    ds_name: &str,
+    schema_name: &str,
+) -> Vec<String> {
+    let mut refs = BTreeSet::new();
+    walk_catalog_refs(catalog, |site| {
+        if site.ctx.from_ns == target_ns
+            && site.ctx.enclosing_ds == Some(ds_name)
+            && site.ctx.enclosing_schema == Some(schema_name)
+        {
+            return;
+        }
+        let hit = match site.kind {
+            RefKind::FieldPath {
+                slot:
+                    RefSlot::Type
+                    | RefSlot::Resource
+                    | RefSlot::Schema
+                    | RefSlot::Expr { .. }
+                    | RefSlot::Attr { .. },
+                fp,
+            } => fp_matches_schema(
+                resolved,
+                site.ctx.from_ns,
+                fp,
+                target_ns,
+                ds_name,
+                schema_name,
+            ),
+            RefKind::SchemaColProj { schema, .. } => fp_matches_schema(
+                resolved,
+                site.ctx.from_ns,
+                schema,
+                target_ns,
+                ds_name,
+                schema_name,
+            ),
+            _ => false,
+        };
+        if hit {
+            refs.insert(site.site.format(site.ctx.from_ns));
+        }
+    });
+    refs.into_iter().collect()
+}
+
+/// Finds all reference sites pointing to column `target_ns::ds_name.schema_name.col_name`.
+#[must_use]
 pub fn find_column_references(
     catalog: &Catalog,
     resolved: &ResolvedCatalog,
     target_ns: &str,
+    ds_name: &str,
     schema_name: &str,
     col_name: &str,
 ) -> Vec<String> {
@@ -408,26 +507,29 @@ pub fn find_column_references(
         let hit = match site.kind {
             RefKind::SelfSchemaCol(col) => {
                 site.ctx.from_ns == target_ns
-                    && site.ctx.enclosing_top == Some(("schema", schema_name))
+                    && site.ctx.enclosing_ds == Some(ds_name)
+                    && site.ctx.enclosing_schema == Some(schema_name)
                     && col == col_name
             }
-            RefKind::TypeColProj { schema, col } => {
+            RefKind::SchemaColProj { schema, col } => {
                 col == col_name
-                    && path_matches_target(
+                    && fp_matches_schema(
                         resolved,
                         site.ctx.from_ns,
                         schema,
                         target_ns,
+                        ds_name,
                         schema_name,
                     )
             }
             RefKind::FieldPath {
-                slot: RefSlot::Expr { .. } | RefSlot::Attr { .. },
-                path,
-                fields,
+                slot: RefSlot::Type | RefSlot::Expr { .. } | RefSlot::Attr { .. },
+                fp,
             } => {
-                fields.first().map(String::as_str) == Some(col_name)
-                    && path_matches_target(resolved, site.ctx.from_ns, path, target_ns, schema_name)
+                fp.fields.len() >= 2
+                    && fp.fields[0] == schema_name
+                    && fp.fields[1] == col_name
+                    && path_matches_target(resolved, site.ctx.from_ns, &fp.path, target_ns, ds_name)
             }
             _ => false,
         };
@@ -446,20 +548,20 @@ const fn slot_matches_top_kind(slot: RefSlot, kind: &str) -> bool {
         ),
         b"lock" => matches!(slot, RefSlot::Lock | RefSlot::Attr { .. }),
         b"obligation" => matches!(slot, RefSlot::Obligation | RefSlot::Attr { .. }),
-        b"schema" => matches!(
-            slot,
-            RefSlot::Type
-                | RefSlot::Resource
-                | RefSlot::Schema
-                | RefSlot::Expr { .. }
-                | RefSlot::Attr { .. }
-        ),
         b"flow" => matches!(slot, RefSlot::Attr { .. }),
-        b"type" => matches!(slot, RefSlot::Type | RefSlot::Attr { is_macro: true, .. }),
-        b"spec_fn" => matches!(slot, RefSlot::Expr { .. } | RefSlot::Attr { .. }),
+        b"type" | b"struct" => matches!(
+            slot,
+            RefSlot::Type | RefSlot::Expr { .. } | RefSlot::Attr { .. }
+        ),
+        b"extern_fn" => matches!(slot, RefSlot::Expr { .. } | RefSlot::Attr { .. }),
         b"datastore" => matches!(
             slot,
-            RefSlot::Datastore | RefSlot::Resource | RefSlot::Attr { .. }
+            RefSlot::Datastore
+                | RefSlot::Resource
+                | RefSlot::Schema
+                | RefSlot::Type
+                | RefSlot::Expr { .. }
+                | RefSlot::Attr { .. }
         ),
         b"component" => matches!(
             slot,
@@ -468,13 +570,16 @@ const fn slot_matches_top_kind(slot: RefSlot, kind: &str) -> bool {
                 | RefSlot::Expr { .. }
                 | RefSlot::Attr { .. }
         ),
-        b"assumption" => matches!(slot, RefSlot::Assumption | RefSlot::Attr { .. }),
+        b"machine" => matches!(slot, RefSlot::Expr { .. } | RefSlot::Attr { .. }),
+        b"relaxation" => matches!(slot, RefSlot::Relaxation | RefSlot::Attr { .. }),
         b"source" => matches!(slot, RefSlot::Attr { is_macro: true, .. }),
         b"macro" => true,
         _ => false,
     }
 }
 
+/// Finds all reference sites pointing to top-level item `target_ns::item` of kind `kind`.
+#[must_use]
 pub fn find_top_item_references(
     catalog: &Catalog,
     resolved: &ResolvedCatalog,
@@ -501,30 +606,41 @@ pub fn find_top_item_references(
                     path_matches_target(resolved, site.ctx.from_ns, path, target_ns, item)
                 }
             }
-            RefKind::FieldPath { slot, path, fields } => {
+            RefKind::FieldPath { slot, fp } => {
                 let is_bare_local_port = matches!(
                     slot,
                     RefSlot::PortRef {
                         allow_bare_port: true
                     }
-                ) && fields.is_empty();
+                ) && fp.fields.is_empty();
                 if is_bare_local_port || !slot_matches_top_kind(slot, kind) {
                     false
                 } else if is_macro {
-                    path_matches_macro(resolved, site.ctx.from_ns, path, target_ns, item)
+                    path_matches_macro(resolved, site.ctx.from_ns, &fp.path, target_ns, item)
                 } else {
-                    path_matches_target(resolved, site.ctx.from_ns, path, target_ns, item)
+                    path_matches_target(resolved, site.ctx.from_ns, &fp.path, target_ns, item)
                 }
+            }
+            RefKind::SchemaColProj { schema, .. } => {
+                kind == "datastore"
+                    && path_matches_target(
+                        resolved,
+                        site.ctx.from_ns,
+                        &schema.path,
+                        target_ns,
+                        item,
+                    )
+            }
+            RefKind::RequireStatesKey(fp) => {
+                matches!(kind, "component" | "machine")
+                    && path_matches_target(resolved, site.ctx.from_ns, &fp.path, target_ns, item)
             }
             RefKind::OblCallArg { callee, arg } => {
                 kind == "obligation"
                     && resolved.resolve_item(site.ctx.from_ns, callee).is_none()
                     && path_matches_target(resolved, site.ctx.from_ns, arg, target_ns, item)
             }
-            RefKind::TypeColProj { .. }
-            | RefKind::SelfSchemaCol(_)
-            | RefKind::CounterDelta(_)
-            | RefKind::RequireStatesKey(_) => false,
+            RefKind::SelfSchemaCol(_) | RefKind::CounterDelta(_) => false,
         };
         if hit {
             refs.insert(site.site.format(site.ctx.from_ns));

@@ -1,11 +1,15 @@
-//! Proposal ID validation, structural AST diffing, and source-digest calculation.
+//! Proposal ID validation, structural AST diffing, and source-digest calculation for `.faro` v0.2.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::catalog::{Catalog, sha256_hex, strip_non_semantic};
-use crate::fmt;
+use faro_syntax::fmt::format_file;
+use faro_syntax::syntax::ast::{CompMemberKind, SchemaMemberKind, TopEntryKind};
+use faro_syntax::syntax::ast_flow::{CompensateSection, FlowStepItem};
+
+use crate::catalog::manifest::sha256_hex;
+use crate::catalog::{Catalog, strip_ast_metadata};
+use crate::query::format_import_key_base;
 use crate::query::patch::PatchSummary;
-use crate::syntax::ast::{CompMemberKind, FlowBody, SchemaMember, TopEntryKind};
 
 use super::ProposalDiff;
 
@@ -61,9 +65,9 @@ pub fn compute_structural_diff(
 
     let mut touched_files = Vec::new();
     for (ns, after_cf) in &after.files {
-        let formatted_after = fmt::format_file(&after_cf.file);
+        let formatted_after = format_file(&after_cf.file);
         let changed = before.files.get(ns).is_none_or(|before_cf| {
-            let formatted_before = fmt::format_file(&before_cf.file);
+            let formatted_before = format_file(&before_cf.file);
             formatted_before != formatted_after
         });
         if changed {
@@ -100,15 +104,14 @@ pub fn compute_structural_diff(
     )
 }
 
-/// Computes the exact `source_digest()` that `Catalog::load` will produce once `touched_files`
-/// are written with canonical `fmt::format_file` output and untouched files keep their original text.
+/// Computes the exact `source_digest()` produced once `touched_files` are formatted canonically.
 #[must_use]
 pub fn compute_reapplied_after_source_digest(before: &Catalog, after: &Catalog) -> String {
     let mut touched_files = Vec::new();
     for (ns, after_cf) in &after.files {
-        let formatted_after = fmt::format_file(&after_cf.file);
+        let formatted_after = format_file(&after_cf.file);
         let changed = before.files.get(ns).is_none_or(|before_cf| {
-            let formatted_before = fmt::format_file(&before_cf.file);
+            let formatted_before = format_file(&before_cf.file);
             formatted_before != formatted_after
         });
         if changed {
@@ -118,7 +121,7 @@ pub fn compute_reapplied_after_source_digest(before: &Catalog, after: &Catalog) 
     compute_after_source_digest(before, after, &touched_files)
 }
 
-pub fn compute_after_source_digest(
+pub(super) fn compute_after_source_digest(
     before: &Catalog,
     after: &Catalog,
     touched_files: &[String],
@@ -130,12 +133,12 @@ pub fn compute_after_source_digest(
         canonical.push_str(ns);
         canonical.push('\n');
         let text = if touched_set.contains(after_cf.rel_path.as_str()) {
-            fmt::format_file(&after_cf.file)
+            format_file(&after_cf.file)
         } else {
             before
                 .files
                 .get(ns)
-                .map_or_else(|| fmt::format_file(&after_cf.file), |b| b.source.clone())
+                .map_or_else(|| format_file(&after_cf.file), |b| b.source.clone())
         };
         canonical.push_str(&text);
         if !text.ends_with('\n') {
@@ -145,6 +148,58 @@ pub fn compute_after_source_digest(
     sha256_hex(canonical.as_bytes())
 }
 
+fn collect_flow_items_structural(
+    ns: &str,
+    flow_name: &str,
+    section: &str,
+    items: &[FlowStepItem],
+    seq: &mut usize,
+    out: &mut BTreeMap<(String, String), String>,
+) {
+    for it in items {
+        match it {
+            FlowStepItem::Step(s) => {
+                out.insert(
+                    ("step".to_owned(), format!("{ns}::{flow_name}.{}", s.name)),
+                    format!("{s:?}"),
+                );
+            }
+            FlowStepItem::Transaction(b) => {
+                *seq += 1;
+                let key = b.label.as_ref().map_or_else(
+                    || format!("{ns}::{flow_name}.{section}#{seq}@tx"),
+                    |lbl| format!("{ns}::{flow_name}.{lbl}@tx"),
+                );
+                out.insert(
+                    ("block".to_owned(), key),
+                    format!(
+                        "{:?}:{:?}:{:?}:{:?}:{:?}",
+                        b.description, b.target, b.retry, b.catch, b.transfer
+                    ),
+                );
+                collect_flow_items_structural(ns, flow_name, section, &b.items, seq, out);
+            }
+            FlowStepItem::Lock(b) => {
+                *seq += 1;
+                let key = b.label.as_ref().map_or_else(
+                    || format!("{ns}::{flow_name}.{section}#{seq}@lock"),
+                    |lbl| format!("{ns}::{flow_name}.{lbl}@lock"),
+                );
+                out.insert(
+                    ("block".to_owned(), key),
+                    format!(
+                        "{:?}:{:?}:{:?}:{:?}:{:?}",
+                        b.description, b.target, b.retry, b.catch, b.transfer
+                    ),
+                );
+                collect_flow_items_structural(ns, flow_name, section, &b.items, seq, out);
+            }
+        }
+    }
+}
+
+/// Collects deterministic `(kind, fqn) -> canonical_repr` structural signatures for `catalog`.
+#[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn collect_structural_items(
     catalog: &Catalog,
@@ -152,11 +207,7 @@ pub fn collect_structural_items(
 ) -> BTreeMap<(String, String), String> {
     let mut out = BTreeMap::new();
     for (ns, cf) in &catalog.files {
-        let file = if semantic_only {
-            strip_non_semantic(&cf.file)
-        } else {
-            cf.file.clone()
-        };
+        let file = strip_ast_metadata(&cf.file, semantic_only);
         if !semantic_only {
             out.insert(
                 ("namespace".to_owned(), ns.clone()),
@@ -164,47 +215,71 @@ pub fn collect_structural_items(
             );
         }
         for entry in &file.entries {
-            let meta = (&entry.vis, &entry.attrs);
+            let meta = (
+                &entry.vis,
+                &entry.bracket_attrs,
+                &entry.macro_attrs,
+                &entry.description,
+            );
             match &entry.kind {
                 TopEntryKind::Datastore(d) => {
                     out.insert(
                         ("datastore".to_owned(), format!("{ns}::{}", d.name)),
-                        format!("{meta:?}:{d:?}"),
+                        format!("{meta:?}:{:?}", d.kind),
                     );
-                }
-                TopEntryKind::Schema(s) => {
-                    out.insert(
-                        ("schema".to_owned(), format!("{ns}::{}", s.name)),
-                        format!(
-                            "{meta:?}:{:?}:{:?}:{:?}",
-                            s.datastore, s.attrs, s.description
-                        ),
-                    );
-                    for m in &s.members {
-                        match m {
-                            SchemaMember::Column(col) => {
-                                out.insert(
-                                    (
-                                        "column".to_owned(),
-                                        format!("{ns}::{}.{}", s.name, col.name),
-                                    ),
-                                    format!(
-                                        "{}:{:?}:{:?}:{:?}",
-                                        col.name, col.ty, col.default, col.attrs
-                                    ),
-                                );
-                            }
-                            SchemaMember::TableKey { kind, columns } => {
-                                out.insert(
-                                    (
-                                        "schema".to_owned(),
-                                        format!("{ns}::{}@key:{kind:?}:{columns:?}", s.name),
-                                    ),
-                                    format!("{kind:?}:{columns:?}"),
-                                );
+                    for s in &d.schemas {
+                        let s_fqn = format!("{ns}::{}.{}", d.name, s.name);
+                        out.insert(
+                            ("schema".to_owned(), s_fqn.clone()),
+                            format!("{:?}:{:?}:{:?}", s.vis, s.bracket_attrs, s.description),
+                        );
+                        for m in &s.members {
+                            match &m.kind {
+                                SchemaMemberKind::Column(col) => {
+                                    out.insert(
+                                        ("column".to_owned(), format!("{s_fqn}.{}", col.name)),
+                                        format!(
+                                            "{:?}:{:?}:{:?}:{:?}",
+                                            m.bracket_attrs, col.ty, col.default, m.description
+                                        ),
+                                    );
+                                }
+                                SchemaMemberKind::Pk(cols) => {
+                                    out.insert(
+                                        ("schema".to_owned(), format!("{s_fqn}@pk:{cols:?}")),
+                                        format!("{cols:?}"),
+                                    );
+                                }
+                                SchemaMemberKind::Unique(cols) => {
+                                    out.insert(
+                                        ("schema".to_owned(), format!("{s_fqn}@unique:{cols:?}")),
+                                        format!("{cols:?}"),
+                                    );
+                                }
+                                SchemaMemberKind::Fk(fk) => {
+                                    out.insert(
+                                        (
+                                            "schema".to_owned(),
+                                            format!("{s_fqn}@fk:{:?}", fk.columns),
+                                        ),
+                                        format!(
+                                            "{:?}:{:?}->{:?}({:?})",
+                                            m.bracket_attrs,
+                                            fk.columns,
+                                            fk.target_schema,
+                                            fk.target_columns
+                                        ),
+                                    );
+                                }
                             }
                         }
                     }
+                }
+                TopEntryKind::Struct(st) => {
+                    out.insert(
+                        ("struct".to_owned(), format!("{ns}::{}", st.name)),
+                        format!("{meta:?}:{st:?}"),
+                    );
                 }
                 TopEntryKind::Type(t) => {
                     out.insert(
@@ -212,9 +287,9 @@ pub fn collect_structural_items(
                         format!("{meta:?}:{t:?}"),
                     );
                 }
-                TopEntryKind::SpecFn(f) => {
+                TopEntryKind::ExternFn(f) => {
                     out.insert(
-                        ("spec_fn".to_owned(), format!("{ns}::{}", f.name)),
+                        ("extern_fn".to_owned(), format!("{ns}::{}", f.name)),
                         format!("{meta:?}:{f:?}"),
                     );
                 }
@@ -236,6 +311,12 @@ pub fn collect_structural_items(
                         format!("{meta:?}:{d:?}"),
                     );
                 }
+                TopEntryKind::Machine(m) => {
+                    out.insert(
+                        ("machine".to_owned(), format!("{ns}::{}", m.name)),
+                        format!("{meta:?}:{m:?}"),
+                    );
+                }
                 TopEntryKind::Invariant(i) => {
                     out.insert(
                         ("invariant".to_owned(), format!("{ns}::{}", i.name)),
@@ -245,20 +326,16 @@ pub fn collect_structural_items(
                 TopEntryKind::Component(c) => {
                     out.insert(
                         ("component".to_owned(), format!("{ns}::{}", c.name)),
-                        format!(
-                            "{meta:?}:{:?}:{:?}:{:?}:{:?}",
-                            c.deps, c.async_deps, c.modifies, c.description
-                        ),
+                        format!("{meta:?}"),
                     );
                     for member in &c.members {
-                        let mem_comments: Vec<(&str, bool)> = member
-                            .comments
-                            .iter()
-                            .map(|cm| (cm.text.as_str(), cm.is_block))
-                            .collect();
                         let mem_sig = format!(
-                            "{mem_comments:?}:{:?}:{:?}:{:?}",
-                            member.attrs, member.vis, member.kind
+                            "{:?}:{:?}:{:?}:{:?}:{:?}",
+                            member.description,
+                            member.macro_attrs,
+                            member.bracket_attrs,
+                            member.vis,
+                            member.kind
                         );
                         match &member.kind {
                             CompMemberKind::Port(p) => {
@@ -285,65 +362,38 @@ pub fn collect_structural_items(
                 TopEntryKind::Flow(f) => {
                     out.insert(
                         ("flow".to_owned(), format!("{ns}::{}", f.name)),
-                        format!(
-                            "{meta:?}:{:?}:{:?}:{:?}:{:?}:{:?}:{:?}:{:?}",
-                            f.mode,
-                            f.target,
-                            f.attrs,
-                            f.concurrency,
-                            f.hold_locks,
-                            f.enforces,
-                            f.description
-                        ),
+                        format!("{meta:?}:{:?}:{:?}", f.target, f.concurrency),
                     );
-                    let fmt_step = |s: &crate::syntax::ast::StepDecl| {
-                        let sc: Vec<(&str, bool)> = s
-                            .comments
-                            .iter()
-                            .map(|cm| (cm.text.as_str(), cm.is_block))
-                            .collect();
-                        format!("{sc:?}:{:?}:{:?}", s.name, s.tail)
-                    };
-                    match &f.body {
-                        FlowBody::Explicit(items) => {
-                            for it in items {
-                                out.insert(
-                                    (
-                                        "step".to_owned(),
-                                        format!("{ns}::{}.{}", f.name, it.step.name),
-                                    ),
-                                    format!("{}:{}", it.is_compensate, fmt_step(&it.step)),
-                                );
-                            }
+                    let mut steps_seq = 0usize;
+                    if let Some(steps) = &f.steps {
+                        collect_flow_items_structural(
+                            ns,
+                            &f.name,
+                            "steps",
+                            &steps.items,
+                            &mut steps_seq,
+                            &mut out,
+                        );
+                    }
+                    let mut comp_seq = 0usize;
+                    match &f.compensate {
+                        Some(CompensateSection::Steps(b)) => {
+                            collect_flow_items_structural(
+                                ns,
+                                &f.name,
+                                "comp",
+                                &b.items,
+                                &mut comp_seq,
+                                &mut out,
+                            );
                         }
-                        FlowBody::Sectioned { steps, compensate } => {
-                            for s in steps {
-                                out.insert(
-                                    ("step".to_owned(), format!("{ns}::{}.{}", f.name, s.name)),
-                                    fmt_step(s),
-                                );
-                            }
-                            match compensate {
-                                Some(crate::syntax::ast::CompensateSection::Steps(cs)) => {
-                                    for s in cs {
-                                        out.insert(
-                                            (
-                                                "step".to_owned(),
-                                                format!("{ns}::{}.{}", f.name, s.name),
-                                            ),
-                                            fmt_step(s),
-                                        );
-                                    }
-                                }
-                                Some(crate::syntax::ast::CompensateSection::Pattern(pat)) => {
-                                    out.insert(
-                                        ("flow".to_owned(), format!("{ns}::{}@compensate", f.name)),
-                                        format!("{pat:?}"),
-                                    );
-                                }
-                                None => {}
-                            }
+                        Some(CompensateSection::Pattern { call, .. }) => {
+                            out.insert(
+                                ("flow".to_owned(), format!("{ns}::{}@compensate", f.name)),
+                                format!("{call:?}"),
+                            );
                         }
+                        None => {}
                     }
                 }
                 TopEntryKind::Macro(m) => {
@@ -352,22 +402,16 @@ pub fn collect_structural_items(
                         format!("{meta:?}:{m:?}"),
                     );
                 }
-                TopEntryKind::Assumption(a) => {
-                    out.insert(
-                        ("assumption".to_owned(), format!("{ns}::{}", a.name)),
-                        format!("{meta:?}:{:?}:{}:{}", a.vis, a.name, a.text),
-                    );
-                }
-                TopEntryKind::Assumptions(list) => {
-                    for a in list {
+                TopEntryKind::Relaxations(rel) => {
+                    for r in &rel.entries {
                         out.insert(
-                            ("assumption".to_owned(), format!("{ns}::{}", a.name)),
-                            format!("{meta:?}:{:?}:{}:{}", a.vis, a.name, a.text),
+                            ("relaxation".to_owned(), format!("{ns}::{}", r.name)),
+                            format!("{meta:?}:{:?}:{}:{}", r.vis, r.name, r.text),
                         );
                     }
                 }
                 TopEntryKind::Import(imp) => {
-                    let base = crate::query::format_import_key_base(ns, "import", imp);
+                    let base = format_import_key_base(ns, "import", imp);
                     let mut key = ("import".to_owned(), base.clone());
                     let mut n = 2usize;
                     while out.contains_key(&key) {
@@ -377,7 +421,7 @@ pub fn collect_structural_items(
                     out.insert(key, format!("{meta:?}:{imp:?}"));
                 }
                 TopEntryKind::Use(u) => {
-                    let base = crate::query::format_import_key_base(ns, "use", u);
+                    let base = format_import_key_base(ns, "use", u);
                     let mut key = ("use".to_owned(), base.clone());
                     let mut n = 2usize;
                     while out.contains_key(&key) {

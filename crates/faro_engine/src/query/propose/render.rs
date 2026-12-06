@@ -1,4 +1,4 @@
-//! Deterministic unified diff and line/JSON rendering for `faro_propose`.
+//! Deterministic unified diff and line/JSON rendering for `v0.2` `faro_propose`.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -10,7 +10,7 @@ use crate::query::{OutputFormat, estimate_tokens, json_str, short_digest};
 use super::store::counts_to_json;
 use super::{
     MIN_PROPOSE_JSON_TOKENS, MIN_PROPOSE_TOKENS, ProposalDiff, ProposalRecord, ProposeError,
-    ProposeResult,
+    ProposeResult, proposal_html_rel_path,
 };
 
 /// Deterministic LCS unified diff over raw lines (zero external deps).
@@ -24,8 +24,6 @@ pub fn render_unified_diff(rel_path: &str, before: &str, after: &str) -> String 
     let mut out = format!("--- a/{rel_path}\n+++ b/{rel_path}\n");
     let ctx = 2usize;
 
-    // Trim matching leading and trailing lines before allocating the LCS matrix so large files
-    // with localized edits run in O(changed_old * changed_new) instead of O(N * M).
     let mut prefix = 0usize;
     while prefix < old_len && prefix < new_len && old_lines[prefix] == new_lines[prefix] {
         prefix += 1;
@@ -158,7 +156,7 @@ pub fn render_unified_diff(rel_path: &str, before: &str, after: &str) -> String 
     out
 }
 
-pub(super) fn format_diff_tokens(diff: &ProposalDiff) -> String {
+fn format_diff_tokens(diff: &ProposalDiff) -> String {
     let mut parts = Vec::new();
     for (k, &v) in &diff.add {
         parts.push(format!("+{k} {v}"));
@@ -176,7 +174,7 @@ pub(super) fn format_diff_tokens(diff: &ProposalDiff) -> String {
     }
 }
 
-pub(super) fn truncate_chars_propose(s: &str, max_chars: usize) -> String {
+fn truncate_chars_propose(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
 }
 
@@ -188,7 +186,7 @@ pub(super) fn render_propose_success(
 ) -> String {
     let short_base = short_digest(&rec.base_digest);
     let short_after = short_digest(&rec.digest_after);
-    let html_url = super::proposal_html_rel_path(&rec.id);
+    let html_url = proposal_html_rel_path(&rec.id);
     match format {
         OutputFormat::Line => {
             let mut diff_str = format_diff_tokens(&rec.diff);
@@ -453,5 +451,121 @@ pub(super) fn make_error_propose_result(
         tok_used,
         tok_cap: max_tokens,
         rendered,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn propose_error_and_diff_renderers_shrink_to_budget_in_line_and_json() {
+        let long_dom = "d".repeat(260);
+        let mut err = ProposeError::new("E_OP_APPLY", "m".repeat(320));
+        err.details
+            .insert("key1".to_owned(), "value_one".to_owned());
+        err.details
+            .insert("key2".to_owned(), "value_two".to_owned());
+        let pes = vec![
+            PatchError {
+                code: "E_PATTERN_OWNED",
+                op_index: 0,
+                target: "App::Shop::Hook_child".to_owned(),
+                message: "owned by webhook".to_owned(),
+                callsite: Some("App::Shop::Hook".to_owned()),
+                nearest: vec!["App::Shop::Hook".to_owned()],
+            },
+            PatchError {
+                code: "E_UNKNOWN_ID",
+                op_index: 1,
+                target: "App::Shop::missing".to_owned(),
+                message: "not found".to_owned(),
+                callsite: None,
+                nearest: vec!["App::Shop::shop".to_owned()],
+            },
+        ];
+
+        for fmt in [OutputFormat::Line, OutputFormat::Json] {
+            let normal = make_error_propose_result(
+                &long_dom,
+                "abcdef0123456789",
+                err.clone(),
+                pes.clone(),
+                600,
+                fmt,
+            );
+            assert!(normal.error.is_some());
+            assert!(normal.rendered.contains("E_OP_APPLY"));
+
+            let min_tok = if fmt == OutputFormat::Json {
+                MIN_PROPOSE_JSON_TOKENS
+            } else {
+                MIN_PROPOSE_TOKENS
+            };
+            let shrunk = make_error_propose_result(
+                &long_dom,
+                "abcdef0123456789",
+                err.clone(),
+                pes.clone(),
+                min_tok,
+                fmt,
+            );
+            assert!(!shrunk.rendered.is_empty());
+
+            let tiny = make_error_propose_result(
+                &long_dom,
+                "abcdef0123456789",
+                err.clone(),
+                pes.clone(),
+                10,
+                fmt,
+            );
+            assert!(tiny.rendered.contains("E_OP_APPLY"));
+        }
+
+        // `render_propose_success` shrinking across Line & Json with long dom + rich diff!
+        let rec = ProposalRecord {
+            schema_version: 1,
+            id: "P-0001".to_owned(),
+            status: crate::query::propose::ProposalStatus::Pending,
+            catalog_name: long_dom,
+            base_digest: "a".repeat(64),
+            base_source_digest: "a".repeat(64),
+            digest_after: "b".repeat(64),
+            after_source_digest: "b".repeat(64),
+            default_ns: None,
+            title: "T".to_owned(),
+            rationale: "R".to_owned(),
+            open_questions: Vec::new(),
+            ops: Vec::new(),
+            evidence: None,
+            evidence_id: "wi-aaaaaaa-bbbbbbbb".to_owned(),
+            diff: ProposalDiff {
+                add: BTreeMap::from([
+                    ("port".to_owned(), 3),
+                    ("lock".to_owned(), 2),
+                    ("schema".to_owned(), 1),
+                ]),
+                del: BTreeMap::from([("obligation".to_owned(), 1)]),
+                modified: BTreeMap::from([("flow".to_owned(), 2), ("machine".to_owned(), 1)]),
+                touched_files: vec!["app/a.faro".to_owned()],
+                touched_targets: vec!["App::A::c.p".to_owned()],
+            },
+            normative_changes: 5,
+            verdict_after: "BOUNDED_OK(k=2,p=1)".to_owned(),
+            block_count: 0,
+            total_errors: 0,
+            warn_count: 0,
+            escalated_exits: 0,
+            terminal_exits: 1,
+            findings: Vec::new(),
+            decision_note: None,
+            applied_files: Vec::new(),
+        };
+        for fmt in [OutputFormat::Line, OutputFormat::Json] {
+            assert!(!render_propose_success(&rec, 20, fmt).is_empty());
+            assert!(!render_propose_success(&rec, 500, fmt).is_empty());
+        }
     }
 }

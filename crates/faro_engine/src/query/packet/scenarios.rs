@@ -1,21 +1,23 @@
-//! Deterministic `E3` BFS and trusted-contract scenario extraction for `faro_packet`.
+//! Deterministic `E3` BFS and trusted-contract scenario extraction for `v0.2` `faro_packet`.
 
 use std::collections::BTreeMap;
 
+use faro_syntax::syntax::ast::{CompMemberKind, SchemaMemberKind, TopEntryKind};
+
 use crate::catalog::Catalog;
-use crate::check::e0_resolve::{self};
+use crate::check::e0_resolve;
 use crate::check::e2_interval;
-use crate::check::e3::explore::{ScenarioCategory, collect_flow_scenarios_scoped, explore_model};
+use crate::check::e3::explore::explore_model;
+use crate::check::e3::explore::scenarios::{ScenarioCategory, collect_flow_scenarios_scoped};
 use crate::check::e3::{ProofOptions, VerdictStatus, model};
 use crate::query::slice::ScopedSliceSelection;
-use crate::syntax::ast::{CompMemberKind, PortBodyItem, PortClause, SchemaMember, TopEntryKind};
 
 use super::helpers::resolved_port_int_guards;
 use super::{MAX_SCENARIOS_PER_PACKET, PacketScenario};
 
 pub(super) type TrustedContractTuple = (String, String, String, Vec<String>);
 
-pub(super) type RawScenarioTuple = (
+type RawScenarioTuple = (
     ScenarioCategory,
     String,
     String,
@@ -124,8 +126,6 @@ pub(super) fn build_scenarios(
         }
     }
 
-    // Derive target-scoped trusted contracts across the catalog once (works for flow, port,
-    // machine, and flowless catalog targets without pulling in unrelated namespaces).
     let (all_trusted, primitive_unknowns) =
         model::catalog_trusted_contracts_and_unknowns(expanded, &resolved);
     for (fqn, _rel_path, reason) in primitive_unknowns {
@@ -161,7 +161,6 @@ pub(super) fn build_scenarios(
         }
     }
 
-    // Deduplicate trusted contracts deterministically and add contract scenarios for them.
     trusted_contracts.sort();
     trusted_contracts.dedup();
     for (port_fqn, machine, outcome, omitted) in &trusted_contracts {
@@ -181,7 +180,6 @@ pub(super) fn build_scenarios(
         ));
     }
 
-    // Static contract boundary scenarios for scoped ports & schemas (using resolved & narrowed types).
     let type_idx = e2_interval::build_type_index(expanded, &resolved);
     for (ns, cf) in &expanded.files {
         for entry in &cf.file.entries {
@@ -200,8 +198,13 @@ pub(super) fn build_scenarios(
                                     "UNKNOWN(int_bound_overflow): {port_fqn}.{pname} integer range exceeds i128"
                                 ));
                             }
-                            if let Some(ret_te) = &port.tail.ret {
-                                let ret_info = type_idx.resolve_type_expr(ns, ret_te, 0);
+                            if let Some(ok) = port
+                                .body
+                                .as_ref()
+                                .and_then(|b| b.returns.as_ref())
+                                .and_then(|r| r.ok.as_ref())
+                            {
+                                let ret_info = type_idx.resolve_type_expr(ns, &ok.ty, 0);
                                 if e2_interval::type_info_has_int_overflow(&ret_info) {
                                     honesty_unknowns.push(format!(
                                         "UNKNOWN(int_bound_overflow): {port_fqn}.out integer range exceeds i128"
@@ -251,107 +254,72 @@ pub(super) fn build_scenarios(
                                     steps,
                                 ));
                             }
-                            let has_guarded_fail = port.tail.clauses.iter().any(|c| {
-                                matches!(c, PortClause::Fails(fs) if fs.iter().any(|f| f.guard.is_some()))
+                            let has_req_or_ok_when = port.body.as_ref().is_some_and(|b| {
+                                b.requires.is_some()
+                                    || b.returns
+                                        .as_ref()
+                                        .and_then(|r| r.ok.as_ref())
+                                        .is_some_and(|ok| ok.guard.is_some())
                             });
-                            let has_req_or_ok_when = port.tail.body.as_ref().is_some_and(|items| {
-                                items.iter().any(|item| {
-                                    matches!(
-                                        item,
-                                        PortBodyItem::Requires(_) | PortBodyItem::OkWhen(_)
-                                    )
-                                })
-                            });
+                            let has_guarded_fail = port
+                                .body
+                                .as_ref()
+                                .and_then(|b| b.returns.as_ref())
+                                .and_then(|r| r.logic_err.as_ref())
+                                .is_some_and(|fs| fs.iter().any(|f| f.guard.is_some()));
                             if has_req_or_ok_when || has_guarded_fail {
-                                let title = if has_req_or_ok_when && has_guarded_fail {
-                                    format!(
-                                        "{}.{}: enforce requires/ok_when and guarded fails",
-                                        comp.name, port.name
-                                    )
-                                } else if has_guarded_fail {
-                                    format!(
-                                        "{}.{}: enforce guarded fails predicate",
-                                        comp.name, port.name
-                                    )
-                                } else {
-                                    format!(
-                                        "{}.{}: enforce requires/ok_when guard",
-                                        comp.name, port.name
-                                    )
-                                };
                                 raw_scenarios.push((
                                     ScenarioCategory::GuardBoundary,
                                     port_fqn.clone(),
-                                    title,
-                                    "reject when precondition or fail guard triggers".to_owned(),
+                                    format!(
+                                        "{}.{}: enforce requires/guard contract",
+                                        comp.name, port.name
+                                    ),
+                                    "reject when precondition or error guard triggers".to_owned(),
                                     vec![port_fqn.clone()],
-                                    vec![format!("call {port_fqn} with violated guard -> fail")],
+                                    vec![format!("call {port_fqn} with violated guard -> err")],
                                 ));
                             }
                         }
                     }
                 }
-                TopEntryKind::Schema(schema) => {
-                    let schema_fqn = format!("{ns}::{}", schema.name);
-                    if !selection.node_ids.contains(&schema_fqn) {
-                        continue;
-                    }
-                    for m in &schema.members {
-                        if let SchemaMember::Column(col) = m {
-                            let info = type_idx.resolve_type_expr(ns, &col.ty, 0);
-                            if e2_interval::type_info_has_int_overflow(&info) {
-                                honesty_unknowns.push(format!(
-                                    "UNKNOWN(int_bound_overflow): {schema_fqn}.{} integer range exceeds i128",
-                                    col.name
-                                ));
-                            } else if let Some(iv) = info.int_range
-                                && (iv.lo.is_some() || iv.hi.is_some())
-                            {
-                                let (lo_opt, hi_opt) = (iv.lo, iv.hi);
-                                let is_opt = info.optional;
-                                let lo =
-                                    lo_opt.map_or_else(|| "-inf".to_owned(), |v| v.to_string());
-                                let hi =
-                                    hi_opt.map_or_else(|| "+inf".to_owned(), |v| v.to_string());
-                                let (title, expected, steps) = if is_opt {
-                                    (
-                                        format!(
-                                            "{}.{}: range invariant (allow None or {lo}..{hi})",
-                                            schema.name, col.name
-                                        ),
-                                        format!("allow None or {lo}..{hi}"),
-                                        vec![
-                                            format!(
-                                                "write {}.{}=None -> ok",
-                                                schema.name, col.name
-                                            ),
-                                            format!(
-                                                "write {}.{} boundary {lo}..{hi}",
-                                                schema.name, col.name
-                                            ),
-                                        ],
-                                    )
-                                } else {
-                                    (
-                                        format!(
-                                            "{}.{}: range invariant {lo}..{hi}",
-                                            schema.name, col.name
-                                        ),
-                                        format!("value stays in {lo}..{hi}"),
+                TopEntryKind::Datastore(ds) => {
+                    for schema in &ds.schemas {
+                        let schema_fqn = format!("{ns}::{}.{}", ds.name, schema.name);
+                        if !selection.node_ids.contains(&schema_fqn) {
+                            continue;
+                        }
+                        for m in &schema.members {
+                            if let SchemaMemberKind::Column(col) = &m.kind {
+                                let info = type_idx.resolve_type_expr(ns, &col.ty, 0);
+                                if e2_interval::type_info_has_int_overflow(&info) {
+                                    honesty_unknowns.push(format!(
+                                        "UNKNOWN(int_bound_overflow): {schema_fqn}.{} integer range exceeds i128",
+                                        col.name
+                                    ));
+                                } else if let Some(iv) = info.int_range
+                                    && (iv.lo.is_some() || iv.hi.is_some())
+                                {
+                                    let lo =
+                                        iv.lo.map_or_else(|| "-inf".to_owned(), |v| v.to_string());
+                                    let hi =
+                                        iv.hi.map_or_else(|| "+inf".to_owned(), |v| v.to_string());
+                                    let title = format!(
+                                        "{}.{}: range invariant {lo}..{hi}",
+                                        schema.name, col.name
+                                    );
+                                    raw_scenarios.push((
+                                        ScenarioCategory::GuardBoundary,
+                                        schema_fqn.clone(),
+                                        title,
+                                        format!("enforce [{lo},{hi}]"),
+                                        vec![schema_fqn.clone()],
                                         vec![format!(
-                                            "write {}.{} boundary {lo}..{hi}",
-                                            schema.name, col.name
+                                            "persist {schema_fqn}.{} within [{lo},{hi}]",
+                                            col.name
                                         )],
-                                    )
-                                };
-                                raw_scenarios.push((
-                                    ScenarioCategory::GuardBoundary,
-                                    format!("{schema_fqn}.{}", col.name),
-                                    title,
-                                    expected,
-                                    vec![schema_fqn.clone()],
-                                    steps,
-                                ));
+                                    ));
+                                }
                             }
                         }
                     }
@@ -365,27 +333,26 @@ pub(super) fn build_scenarios(
         a.0.cmp(&b.0)
             .then_with(|| a.1.cmp(&b.1))
             .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.cmp(&b.3))
     });
-    raw_scenarios.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1 && a.2 == b.2);
+    raw_scenarios.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3);
     raw_scenarios.truncate(MAX_SCENARIOS_PER_PACKET);
 
-    let scenarios = raw_scenarios
+    let scenarios: Vec<PacketScenario> = raw_scenarios
         .into_iter()
         .enumerate()
         .map(
-            |(idx, (cat, target, title, expected_outcome, source_refs, steps))| PacketScenario {
+            |(idx, (cat, target, title, expected, refs, steps))| PacketScenario {
                 id: format!("S{}", idx + 1),
                 category: cat.as_str().to_owned(),
                 target,
                 title,
-                expected_outcome,
-                source_refs,
+                expected_outcome: expected,
+                source_refs: refs,
                 steps,
             },
         )
         .collect();
 
-    honesty_unknowns.sort();
-    honesty_unknowns.dedup();
     (scenarios, honesty_unknowns, trusted_contracts)
 }

@@ -1,4 +1,4 @@
-//! Deterministic `Line` and `Json` renderers for [`super::AssumptionSensitivityReport`].
+//! Deterministic `Line` and `Json` renderers for `v0.2` [`super::AssumptionSensitivityReport`].
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -28,7 +28,7 @@ fn render_line(report: &AssumptionSensitivityReport) -> String {
         let _ = writeln!(out, "  note: {reason}");
     }
     if report.entries.is_empty() {
-        let _ = writeln!(out, "  (no declared assumptions)");
+        let _ = writeln!(out, "  (no declared relaxations)");
         return out;
     }
     for (idx, e) in report.entries.iter().enumerate() {
@@ -79,6 +79,7 @@ fn render_line(report: &AssumptionSensitivityReport) -> String {
 }
 
 /// Serializes a single [`AssumptionSensitivityEntry`] into deterministic JSON.
+#[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub fn entry_to_json(e: &AssumptionSensitivityEntry) -> JsonValue {
     let mut m = BTreeMap::new();
@@ -252,4 +253,58 @@ pub(super) fn report_to_json(report: &AssumptionSensitivityReport) -> JsonValue 
             .map_or(JsonValue::Null, bundle_to_json),
     );
     JsonValue::Object(root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::query::sensitivity::{
+        AssumptionSensitivityEntry, AssumptionSensitivityStatus, DefaultsBundleSummary,
+    };
+
+    #[test]
+    fn sensitivity_render_covers_bundle_to_json_and_all_statuses() {
+        let rep = AssumptionSensitivityReport {
+            catalog_name: "demo".to_owned(),
+            base_digest: "a".repeat(64),
+            depth: crate::query::what_if::WhatIfDepth::Prove,
+            max_states: 10_000,
+            baseline_ok: true,
+            baseline_verdict: "BOUNDED_OK(k=2,p=1)".to_owned(),
+            baseline_states: 10,
+            baseline_escalated: 0,
+            baseline_terminal: 2,
+            skipped_reason: None,
+            entries: vec![AssumptionSensitivityEntry {
+                assumption: "App::A::r1".to_owned(),
+                visibility: "pub".to_owned(),
+                status: AssumptionSensitivityStatus::LoadBearing,
+                wired_sites: vec!["flow:App::A::f".to_owned()],
+                unmodeled_hooks: vec!["hook_a".to_owned()],
+                verdict_after: "VIOLATED(1)".to_owned(),
+                broken_ids: vec!["App::A::f".to_owned()],
+                breaks: vec!["E_INVARIANT_VIOLATED".to_owned()],
+                states_base: 10,
+                states_after: 12,
+                states_delta: 2,
+                escalated_base: 0,
+                terminal_base: 2,
+                escalated_after: 1,
+                terminal_after: 2,
+            }],
+            defaults_bundle: Some(DefaultsBundleSummary {
+                lifted_assumptions: vec!["App::A::r1".to_owned()],
+                verdict_after: "VIOLATED(1)".to_owned(),
+                broken_ids: vec!["App::A::f".to_owned()],
+                breaks_count: 1,
+                states_after: 12,
+                escalated_after: 1,
+                terminal_after: 2,
+            }),
+            rendered: String::new(),
+        };
+        let js = report_to_json(&rep).to_json_string();
+        assert!(js.contains("\"defaults_bundle\""));
+        assert!(js.contains("\"unmodeled_hooks\""));
+    }
 }

@@ -1,0 +1,89 @@
+faro 0.2
+
+/// Buggy password rotation doing an unguarded read-then-write under default `read_committed` — caught by E3.
+namespace App::Iam
+
+use std::props::bounded_counter
+
+/// Default PostgreSQL settings: `isolation: read_committed`, `commit_outcome: unknown_on_err`.
+datastore iam_db: relational {
+  [writable_by_components: [user_accounts]]
+  schema users {
+    [pk] user_id: Uuid
+    security_stamp: Int(0..4) = 0
+    status: Enum['Active', 'Rotated']
+  }
+}
+
+/// Concurrent requests must not overwrite each other and rotate the same stamp twice.
+invariant at_most_one_rotation_per_stamp {
+  bounded_counter(user_accounts.UserSecurityLifecycle.stamp, 0..1)
+}
+
+// #region BuggyBlindUpdate
+/// BUG: `update_password_blind` does NOT check `expected_stamp` in its `WHERE` clause!
+component user_accounts {
+  [per: iam_db.users.user_id, stored_in: iam_db.users.status, absent: 'Active']
+  machine UserSecurityLifecycle {
+    counter stamp: Int(0..4) = 0
+    t_rotate: ['Active', 'Rotated'] -> 'Rotated' on update_password_blind { stamp += 1 }
+  }
+
+  [reads: [iam_db.users]]
+  port read_user(user_id: iam_db.users.user_id) {
+    returns {
+      ok: void
+        when UserSecurityLifecycle.state == 'Active',
+      logic_err: [
+        'AccountRotated'
+          when UserSecurityLifecycle.state == 'Rotated',
+      ],
+      env_err: ['DbUnavailable'],
+    }
+  }
+
+  [writes: [iam_db.users]]
+  port update_password_blind(user_id: iam_db.users.user_id) {
+    returns {
+      ok: void,
+      env_err: ['DbUnavailable'],
+    }
+  }
+}
+
+// #endregion
+[deps: [user_accounts]]
+pub component iam_service {
+  pub port rotate_password(user_id: iam_db.users.user_id) {
+    returns {
+      ok: void,
+      logic_err: ['AccountRotated'],
+      env_err: ['DbUnavailable'],
+    }
+  }
+}
+
+/// Under default `read_committed`, two actors can both pass `s1_read` and both blind-write in `s2_update`.
+[enforces: [at_most_one_rotation_per_stamp]]
+flow rotate_password_flow for iam_service.rotate_password {
+  concurrency {
+    per: input.user_id,
+    conflicts: [rotate_password_flow],
+    max_actors: 2,
+  }
+
+  steps {
+    s1_read: user_accounts.read_user(user_id: input.user_id)
+      catch {
+        'AccountRotated' | 'DbUnavailable' => rethrow
+      }
+
+    tx_write: transaction(iam_db) {
+      s2_update: user_accounts.update_password_blind(user_id: input.user_id)
+    }
+      catch {
+        'DbUnavailable' => rethrow
+      }
+      return ok()
+  }
+}

@@ -1,373 +1,432 @@
-//! Flow, step, target, outcome, and macro call parsing.
+//! Parsers for `flow`, `concurrency`, `steps`, `compensate`, scoped `transaction`/`lock` blocks,
+//! `retry`, `catch`, and `if / else` transfers in `.faro` v0.2
+//! (`docs/lang/03-faro-v0.2-syntax-spec.md` §3.7, §5).
 
-use crate::syntax::ast::{
-    CallArg, CompensateSection, ExplicitFlowItem, FlowBody, FlowDecl, FlowMode, LockSpan,
-    MacroBodyItem, MacroCall, OutcomeArm, SimpleTarget, StepDecl, StepOutcomeClause, StepTail,
-    StepTarget,
+use crate::diag::Span;
+use crate::syntax::ast::AttrItem;
+use crate::syntax::ast_flow::{
+    CallArg, CatchAction, CatchArm, CatchBlock, CompensateSection, ConcurrencyBlock, FlowDecl,
+    FlowStepItem, ScopedBlock, StepBlock, StepDecl, StepTransfer, TerminalTransfer,
 };
-use crate::syntax::token::TokenKind;
-
-use super::{PResult, Parser, is_macro_body_sync, is_step_sync};
+use crate::syntax::parser::{PResult, Parser, is_flow_step_sync};
+use crate::syntax::token::{Comment, TokenKind};
 
 impl Parser {
     pub(super) fn parse_flow_tail(&mut self) -> PResult<FlowDecl> {
-        self.expect(TokenKind::KwFlow, "`flow`")?;
+        let start = self.expect(TokenKind::KwFlow, "`flow`")?.span.start;
         let name = self.expect_ident()?;
-        self.expect(TokenKind::Colon, "`:`")?;
-        let mode = if self.at_ctx("exemplary") {
-            self.bump();
-            FlowMode::Exemplary
-        } else if self.at_ctx("normative") {
-            self.bump();
-            FlowMode::Normative
-        } else {
-            return Err(self.error_here("expected `exemplary` or `normative`"));
-        };
-        self.expect_ctx("for")?;
-        let target = self.parse_ref()?;
-        let attrs = if self.eat(TokenKind::LParen) {
-            let list = self.parse_attr_list()?;
-            self.expect(TokenKind::RParen, "`)`")?;
-            list
-        } else {
-            Vec::new()
-        };
+        self.expect(TokenKind::KwFor, "`for`")?;
+        let target = self.parse_field_path()?;
         self.expect(TokenKind::LBrace, "`{`")?;
-        let description = self.parse_opt_description()?;
-        let concurrency = if self.at_ctx("concurrency") && self.at_offset(1, TokenKind::LParen) {
-            self.bump();
-            self.bump();
-            let list = self.parse_attr_list()?;
-            self.expect(TokenKind::RParen, "`)`")?;
-            Some(list)
-        } else {
-            None
-        };
-        let hold_locks = if self.at_ctx("hold_locks") {
-            self.bump();
-            self.parse_lock_spans()?
-        } else {
-            Vec::new()
-        };
-        let enforces = if self.at_ctx("enforces") && self.at_offset(1, TokenKind::LBracket) {
-            self.bump();
-            self.bump();
-            let list = if self.at(TokenKind::RBracket) {
-                Vec::new()
-            } else {
-                self.parse_path_list()?
-            };
-            self.expect(TokenKind::RBracket, "`]`")?;
-            Some(list)
-        } else {
-            None
-        };
 
-        let body = self.parse_flow_body()?;
-        self.expect(TokenKind::RBrace, "`}`")?;
+        let mut concurrency = None;
+        let mut steps = None;
+        let mut compensate = None;
+
+        while !self.at(TokenKind::RBrace) && !self.at(TokenKind::Eof) {
+            if self.check_trailing_doc_before(&[TokenKind::RBrace, TokenKind::Eof]) {
+                break;
+            }
+            let mut section_comments = self.reject_doc_comments_here();
+            section_comments.extend(self.take_comments());
+
+            match self.peek(0).kind {
+                TokenKind::KwConcurrency => {
+                    if concurrency.is_some() {
+                        return Err(self.error_here("duplicate `concurrency` block in `flow`"));
+                    }
+                    concurrency = Some(self.parse_concurrency_block(section_comments)?);
+                }
+                TokenKind::KwSteps => {
+                    if steps.is_some() {
+                        return Err(self.error_here("duplicate `steps` block in `flow`"));
+                    }
+                    steps = Some(self.parse_step_block(TokenKind::KwSteps, section_comments)?);
+                }
+                TokenKind::KwCompensate => {
+                    if compensate.is_some() {
+                        return Err(self.error_here("duplicate `compensate` section in `flow`"));
+                    }
+                    compensate = Some(self.parse_compensate_section(section_comments)?);
+                }
+                _ => {
+                    return Err(self.error_here(format!(
+                        "expected `concurrency`, `steps`, or `compensate` inside `flow`, found `{}`",
+                        self.current_label()
+                    )));
+                }
+            }
+        }
+
+        let trailing_comments = self.take_comments();
+        let end = self.expect(TokenKind::RBrace, "`}`")?.span.end;
         Ok(FlowDecl {
             name,
-            mode,
             target,
-            attrs,
-            description,
             concurrency,
-            hold_locks,
-            enforces,
-            body,
+            steps,
+            compensate,
+            trailing_comments,
+            span: Span::new(start, end),
         })
     }
 
-    pub(super) fn parse_flow_body(&mut self) -> PResult<FlowBody> {
-        if self.at_ctx("steps") && self.at_offset(1, TokenKind::LBrace) {
-            self.bump();
-            self.bump();
-            let steps = self.parse_recovered_list(Self::parse_step_decl, is_step_sync, |p| {
-                p.at(TokenKind::RBrace)
-            });
-            self.expect(TokenKind::RBrace, "`}`")?;
-            let compensate = if self.at_ctx("compensate") {
-                self.bump();
-                if self.eat(TokenKind::Eq) {
-                    Some(CompensateSection::Pattern(self.parse_pattern_call()?))
-                } else {
-                    self.expect(TokenKind::LBrace, "`{`")?;
-                    let comp_steps =
-                        self.parse_recovered_list(Self::parse_step_decl, is_step_sync, |p| {
-                            p.at(TokenKind::RBrace)
-                        });
-                    self.expect(TokenKind::RBrace, "`}`")?;
-                    Some(CompensateSection::Steps(comp_steps))
-                }
-            } else {
-                None
-            };
-            Ok(FlowBody::Sectioned { steps, compensate })
+    fn parse_concurrency_block(&mut self, comments: Vec<Comment>) -> PResult<ConcurrencyBlock> {
+        let start = self
+            .expect(TokenKind::KwConcurrency, "`concurrency`")?
+            .span
+            .start;
+        self.expect(TokenKind::LBrace, "`{`")?;
+        let mut inner_comments = self.reject_doc_comments_here();
+        let attrs = if self.at(TokenKind::RBrace) {
+            Vec::new()
         } else {
-            let items = self.parse_recovered_list(
-                |p| {
-                    let is_compensate = if p.at_ctx("step") {
-                        p.bump();
-                        false
-                    } else if p.at_ctx("compensate") {
-                        p.bump();
-                        true
-                    } else {
-                        return Err(p.error_here("expected `step` or `compensate`"));
-                    };
-                    Ok(ExplicitFlowItem {
-                        is_compensate,
-                        step: p.parse_step_decl()?,
-                    })
-                },
-                |toks, i| {
-                    toks[i].kind == TokenKind::Ident
-                        && matches!(toks[i].text.as_str(), "step" | "compensate")
-                },
-                |p| p.at(TokenKind::RBrace),
-            );
-            Ok(FlowBody::Explicit(items))
-        }
-    }
-
-    pub(crate) fn parse_lock_spans(&mut self) -> PResult<Vec<LockSpan>> {
-        let mut spans = vec![self.parse_lock_span()?];
-        while self.eat(TokenKind::Comma) {
-            spans.push(self.parse_lock_span()?);
-        }
-        Ok(spans)
-    }
-
-    pub(super) fn parse_lock_span(&mut self) -> PResult<LockSpan> {
-        let lock = self.parse_path()?;
-        self.expect_ctx("from")?;
-        let from_step = self.expect_ident()?;
-        self.expect_ctx("to")?;
-        let to_step = self.expect_ident()?;
-        Ok(LockSpan {
-            lock,
-            from_step,
-            to_step,
+            inner_comments.extend(self.take_comments());
+            self.parse_attr_list()?
+        };
+        let mut trailing_comments = self.reject_doc_comments_here();
+        trailing_comments.extend(self.take_comments());
+        let end = self.expect(TokenKind::RBrace, "`}`")?.span.end;
+        Ok(ConcurrencyBlock {
+            comments,
+            inner_comments,
+            attrs,
+            trailing_comments,
+            span: Span::new(start, end),
         })
     }
 
-    pub(super) fn parse_step_decl(&mut self) -> PResult<StepDecl> {
-        let comments = self.take_comments();
+    fn parse_step_block(&mut self, kw: TokenKind, comments: Vec<Comment>) -> PResult<StepBlock> {
+        let label = if kw == TokenKind::KwSteps {
+            "`steps`"
+        } else {
+            "`compensate`"
+        };
+        let start = self.expect(kw, label)?.span.start;
+        self.expect(TokenKind::LBrace, "`{`")?;
+        let items = self.parse_recovered_list(
+            &[TokenKind::RBrace, TokenKind::Eof],
+            Self::parse_flow_step_item,
+            is_flow_step_sync,
+            |p| p.at(TokenKind::RBrace),
+        );
+        let trailing_comments = self.take_comments();
+        let end = self.expect(TokenKind::RBrace, "`}`")?.span.end;
+        Ok(StepBlock {
+            comments,
+            items,
+            trailing_comments,
+            span: Span::new(start, end),
+        })
+    }
+
+    fn parse_compensate_section(&mut self, comments: Vec<Comment>) -> PResult<CompensateSection> {
+        if self.at_offset(1, TokenKind::Eq) {
+            let start = self
+                .expect(TokenKind::KwCompensate, "`compensate`")?
+                .span
+                .start;
+            self.bump(); // `=`
+            let call = self.parse_pattern_call()?;
+            let end = self.prev_end(start);
+            Ok(CompensateSection::Pattern {
+                comments,
+                call,
+                span: Span::new(start, end),
+            })
+        } else {
+            Ok(CompensateSection::Steps(
+                self.parse_step_block(TokenKind::KwCompensate, comments)?,
+            ))
+        }
+    }
+
+    fn parse_flow_step_item(&mut self) -> PResult<FlowStepItem> {
+        let (comments, description, start) = self.take_doc_and_comments();
+
+        if matches!(
+            self.peek(0).kind,
+            TokenKind::KwTransaction | TokenKind::KwLock
+        ) {
+            return self.parse_scoped_block(comments, description, None, start);
+        }
+
+        if self.at(TokenKind::Ident)
+            && self.at_offset(1, TokenKind::Colon)
+            && matches!(
+                self.peek(2).kind,
+                TokenKind::KwTransaction | TokenKind::KwLock
+            )
+        {
+            let label = self.expect_ident()?;
+            self.bump(); // `:`
+            return self.parse_scoped_block(comments, description, Some(label), start);
+        }
+
+        let step = self.parse_step_decl_with_prefix(comments, description, start)?;
+        Ok(FlowStepItem::Step(step))
+    }
+
+    fn parse_scoped_block(
+        &mut self,
+        comments: Vec<Comment>,
+        description: Option<String>,
+        label: Option<String>,
+        start: usize,
+    ) -> PResult<FlowStepItem> {
+        let is_transaction = self.eat(TokenKind::KwTransaction);
+        if !is_transaction {
+            self.expect(TokenKind::KwLock, "`lock`")?;
+        }
+        self.expect(TokenKind::LParen, "`(`")?;
+        let target = self.parse_field_path()?;
+        self.expect(TokenKind::RParen, "`)`")?;
+        self.expect(TokenKind::LBrace, "`{`")?;
+        let items = self.parse_recovered_list(
+            &[TokenKind::RBrace, TokenKind::Eof],
+            Self::parse_flow_step_item,
+            is_flow_step_sync,
+            |p| p.at(TokenKind::RBrace),
+        );
+        let trailing_comments = self.take_comments();
+        self.expect(TokenKind::RBrace, "`}`")?;
+
+        let retry = self.parse_opt_retry()?;
+        let catch = self.parse_opt_catch()?;
+        let transfer = self.parse_opt_transfer()?;
+        let end = self.prev_end(start);
+
+        let block = ScopedBlock {
+            comments,
+            description,
+            label,
+            target,
+            items,
+            trailing_comments,
+            retry,
+            catch,
+            transfer,
+            span: Span::new(start, end),
+        };
+        if is_transaction {
+            Ok(FlowStepItem::Transaction(block))
+        } else {
+            Ok(FlowStepItem::Lock(block))
+        }
+    }
+
+    fn parse_step_decl_with_prefix(
+        &mut self,
+        comments: Vec<Comment>,
+        description: Option<String>,
+        start: usize,
+    ) -> PResult<StepDecl> {
         let name = self.expect_ident()?;
         self.expect(TokenKind::Colon, "`:`")?;
-        let tail = self.parse_step_tail()?;
-        Ok(StepDecl {
-            comments,
-            name,
-            tail,
-        })
+        self.parse_step_after_colon(comments, description, name, start)
     }
 
-    pub(crate) fn parse_step_tail(&mut self) -> PResult<StepTail> {
-        let bind = if self.at(TokenKind::Ident) && self.at_offset(1, TokenKind::Eq) {
+    pub(crate) fn parse_step_after_colon(
+        &mut self,
+        comments: Vec<Comment>,
+        description: Option<String>,
+        name: String,
+        start: usize,
+    ) -> PResult<StepDecl> {
+        let bind = if self.eat(TokenKind::KwLet) {
             let ident = self.expect_ident()?;
-            self.bump();
+            self.expect(TokenKind::Eq, "`=`")?;
             Some(ident)
         } else {
             None
         };
-        let callee = self.parse_ref()?;
+        let callee = self.parse_field_path()?;
         self.expect(TokenKind::LParen, "`(`")?;
-        let mut args = Vec::new();
-        if !self.at(TokenKind::RParen) {
-            args.push(self.parse_call_arg()?);
-            while self.eat(TokenKind::Comma) {
-                if self.at(TokenKind::RParen) {
-                    break;
-                }
-                args.push(self.parse_call_arg()?);
-            }
-        }
+        let args = if self.at(TokenKind::RParen) {
+            Vec::new()
+        } else {
+            self.parse_call_args()?
+        };
         self.expect(TokenKind::RParen, "`)`")?;
-        let retry = if self.at_ctx("retry") && self.at_offset(1, TokenKind::LParen) {
-            self.bump();
-            self.bump();
-            let list = self.parse_attr_list()?;
-            self.expect(TokenKind::RParen, "`)`")?;
-            Some(list)
-        } else {
-            None
-        };
-        let next = if self.eat(TokenKind::Arrow) {
-            Some(self.parse_step_target()?)
-        } else {
-            None
-        };
-        let mut outcomes = Vec::new();
-        loop {
-            if self.eat(TokenKind::Question) {
-                let is_fail = if self.at_ctx("fail") {
-                    self.bump();
-                    true
-                } else if self.at_ctx("env") {
-                    self.bump();
-                    false
-                } else {
-                    return Err(self.error_here("expected `fail` or `env` after `?`"));
-                };
-                self.expect(TokenKind::LBracket, "`[`")?;
-                let tags = self.parse_tag_list()?;
-                self.expect(TokenKind::RBracket, "`]`")?;
-                outcomes.push(if is_fail {
-                    StepOutcomeClause::PropagateFail(tags)
-                } else {
-                    StepOutcomeClause::PropagateEnv(tags)
-                });
-            } else if self.at_ctx("on_fail") && self.at_offset(1, TokenKind::LBrace) {
-                self.bump();
-                outcomes.push(StepOutcomeClause::OnFail(self.parse_outcome_arm_block()?));
-            } else if self.at_ctx("on_env") && self.at_offset(1, TokenKind::LBrace) {
-                self.bump();
-                outcomes.push(StepOutcomeClause::OnEnv(self.parse_outcome_arm_block()?));
-            } else {
-                break;
-            }
-        }
-        Ok(StepTail {
+
+        let retry = self.parse_opt_retry()?;
+        let catch = self.parse_opt_catch()?;
+        let transfer = self.parse_opt_transfer()?;
+        let end = self.prev_end(start);
+        Ok(StepDecl {
+            comments,
+            description,
+            name,
             bind,
             callee,
             args,
             retry,
-            next,
-            outcomes,
+            catch,
+            transfer,
+            span: Span::new(start, end),
         })
     }
 
-    pub(super) fn parse_call_arg(&mut self) -> PResult<CallArg> {
-        let name = if self.peek(0).kind.is_word() && self.at_offset(1, TokenKind::Colon) {
-            let word = self.expect_word()?;
+    fn parse_call_args(&mut self) -> PResult<Vec<CallArg>> {
+        let mut args = vec![self.parse_call_arg()?];
+        while self.eat(TokenKind::Comma) {
+            if self.at(TokenKind::RParen) || self.at(TokenKind::Eof) {
+                break;
+            }
+            args.push(self.parse_call_arg()?);
+        }
+        Ok(args)
+    }
+
+    fn parse_call_arg(&mut self) -> PResult<CallArg> {
+        if self.peek(0).kind.is_word() && self.at_offset(1, TokenKind::Colon) {
+            let name = self.expect_word()?;
             self.bump();
-            Some(word)
+            let value = self.parse_expr()?;
+            Ok(CallArg {
+                name: Some(name),
+                value,
+            })
         } else {
-            None
-        };
-        let value = self.parse_expr()?;
-        Ok(CallArg { name, value })
-    }
-
-    pub(crate) fn parse_step_target(&mut self) -> PResult<StepTarget> {
-        if self.eat(TokenKind::KwWhen) {
-            let mut arms = Vec::new();
-            let cond = self.parse_expr()?;
-            self.expect(TokenKind::FatArrow, "`=>`")?;
-            let target = self.parse_simple_target()?;
-            arms.push((cond, target));
-            loop {
-                self.expect(TokenKind::Pipe, "`|`")?;
-                if self.eat(TokenKind::KwElse) {
-                    self.expect(TokenKind::FatArrow, "`=>`")?;
-                    let else_target = self.parse_simple_target()?;
-                    return Ok(StepTarget::Conditional { arms, else_target });
-                }
-                self.expect(TokenKind::KwWhen, "`when`")?;
-                let next_cond = self.parse_expr()?;
-                self.expect(TokenKind::FatArrow, "`=>`")?;
-                let next_target = self.parse_simple_target()?;
-                arms.push((next_cond, next_target));
-            }
+            Ok(CallArg {
+                name: None,
+                value: self.parse_expr()?,
+            })
         }
-        Ok(StepTarget::Simple(self.parse_simple_target()?))
     }
 
-    pub(super) fn parse_simple_target(&mut self) -> PResult<SimpleTarget> {
-        if self.at_offset(1, TokenKind::LParen) {
-            if self.at_ctx("ok") {
-                self.bump();
-                self.bump();
-                let expr = if self.at(TokenKind::RParen) {
-                    None
-                } else {
-                    Some(self.parse_expr()?)
-                };
-                self.expect(TokenKind::RParen, "`)`")?;
-                return Ok(SimpleTarget::Ok(expr));
-            }
-            if self.at_ctx("err") {
-                self.bump();
-                self.bump();
-                let tag = self.expect_tag()?;
-                self.expect(TokenKind::RParen, "`)`")?;
-                return Ok(SimpleTarget::Err(tag));
-            }
-            if self.at_ctx("env") {
-                self.bump();
-                self.bump();
-                let tag = self.expect_tag()?;
-                self.expect(TokenKind::RParen, "`)`")?;
-                return Ok(SimpleTarget::Env(tag));
-            }
+    fn parse_opt_retry(&mut self) -> PResult<Option<Vec<AttrItem>>> {
+        if !(self.at_ctx("retry") && self.at_offset(1, TokenKind::LParen)) {
+            return Ok(None);
         }
-        Ok(SimpleTarget::Step(self.expect_ident()?))
+        self.bump();
+        self.expect(TokenKind::LParen, "`(`")?;
+        let attrs = self.parse_attr_list()?;
+        self.expect(TokenKind::RParen, "`)`")?;
+        Ok(Some(attrs))
     }
 
-    pub(crate) fn parse_outcome_arm_block(&mut self) -> PResult<Vec<OutcomeArm>> {
-        self.expect(TokenKind::LBrace, "`{`")?;
+    fn parse_opt_catch(&mut self) -> PResult<Option<CatchBlock>> {
+        if !self.eat(TokenKind::KwCatch) {
+            return Ok(None);
+        }
+        Ok(Some(self.parse_catch_block()?))
+    }
+
+    pub(crate) fn parse_catch_block(&mut self) -> PResult<CatchBlock> {
+        let start = self.expect(TokenKind::LBrace, "`{`")?.span.start;
         let mut arms = Vec::new();
         while !self.at(TokenKind::RBrace) && !self.at(TokenKind::Eof) {
-            let tag = self.expect_tag()?;
+            if self.check_trailing_doc_before(&[TokenKind::RBrace, TokenKind::Eof]) {
+                break;
+            }
+            let mut comments = self.reject_doc_comments_here();
+            comments.extend(self.take_comments());
+            let arm_start = self.peek(0).span.start;
+            let mut tags = vec![self.expect_tag()?];
+            while self.eat(TokenKind::Pipe) {
+                tags.push(self.expect_tag()?);
+            }
             self.expect(TokenKind::FatArrow, "`=>`")?;
-            let target = self.parse_simple_target()?;
-            self.eat(TokenKind::Comma);
-            arms.push(OutcomeArm { tag, target });
+            let action = if self.eat(TokenKind::KwRethrow) {
+                CatchAction::Rethrow
+            } else {
+                CatchAction::Transfer(self.parse_terminal_transfer()?)
+            };
+            if !self.eat(TokenKind::Comma) {
+                self.eat(TokenKind::Semi);
+            }
+            let arm_end = self.prev_end(arm_start);
+            arms.push(CatchArm {
+                comments,
+                tags,
+                action,
+                span: Span::new(arm_start, arm_end),
+            });
         }
-        self.expect(TokenKind::RBrace, "`}`")?;
-        Ok(arms)
-    }
-
-    pub(super) fn parse_macro_tail(&mut self) -> PResult<MacroCall> {
-        let path = self.parse_path()?;
-        self.expect(TokenKind::Bang, "`!`")?;
-        let name = self.expect_ident()?;
-        self.expect(TokenKind::LParen, "`(`")?;
-        let attrs = if self.at(TokenKind::RParen) {
-            Vec::new()
-        } else {
-            self.parse_attr_list()?
-        };
-        self.expect(TokenKind::RParen, "`)`")?;
-        let body = if self.eat(TokenKind::LBrace) {
-            let items =
-                self.parse_recovered_list(Self::parse_macro_body_item, is_macro_body_sync, |p| {
-                    p.at(TokenKind::RBrace)
-                });
-            self.expect(TokenKind::RBrace, "`}`")?;
-            Some(items)
-        } else {
-            None
-        };
-        Ok(MacroCall {
-            path,
-            name,
-            attrs,
-            body,
+        let trailing_comments = self.take_comments();
+        let end = self.expect(TokenKind::RBrace, "`}`")?.span.end;
+        Ok(CatchBlock {
+            arms,
+            trailing_comments,
+            span: Span::new(start, end),
         })
     }
 
-    pub(crate) fn parse_macro_body_item(&mut self) -> PResult<MacroBodyItem> {
-        if self.at_ctx("description") && self.at_offset(1, TokenKind::StrLit) {
-            self.bump();
-            return Ok(MacroBodyItem::Description(self.expect_str()?));
-        }
-        let name = self.expect_word()?;
-        let item = if self.eat(TokenKind::Colon) {
-            MacroBodyItem::Field {
-                name,
-                ty: self.parse_type_expr()?,
-            }
-        } else if self.eat(TokenKind::Eq) {
-            MacroBodyItem::Assign {
-                name,
-                val: self.parse_attr_val()?,
-            }
+    fn parse_opt_transfer(&mut self) -> PResult<Option<StepTransfer>> {
+        if matches!(
+            self.peek(0).kind,
+            TokenKind::KwGoto | TokenKind::KwReturn | TokenKind::KwIf
+        ) {
+            Ok(Some(self.parse_step_transfer()?))
         } else {
-            return Err(self.error_here("expected `:` or `=` in macro body item"));
-        };
-        let _ = self.eat(TokenKind::Comma) || self.eat(TokenKind::Semi);
-        Ok(item)
+            Ok(None)
+        }
+    }
+
+    pub(crate) fn parse_step_transfer(&mut self) -> PResult<StepTransfer> {
+        if self.eat(TokenKind::KwIf) {
+            let mut branches = Vec::new();
+            let cond = self.parse_expr()?;
+            let body = self.parse_braced_transfer()?;
+            branches.push((cond, body));
+
+            while self.at(TokenKind::KwElse) && self.at_offset(1, TokenKind::KwIf) {
+                self.bump();
+                self.bump();
+                let cond = self.parse_expr()?;
+                let body = self.parse_braced_transfer()?;
+                branches.push((cond, body));
+            }
+            self.expect(TokenKind::KwElse, "`else`")?;
+            let else_branch = self.parse_braced_transfer()?;
+            Ok(StepTransfer::IfElse {
+                branches,
+                else_branch,
+            })
+        } else {
+            Ok(StepTransfer::Terminal(self.parse_terminal_transfer()?))
+        }
+    }
+
+    fn parse_braced_transfer(&mut self) -> PResult<TerminalTransfer> {
+        self.expect(TokenKind::LBrace, "`{`")?;
+        let transfer = self.parse_terminal_transfer()?;
+        self.expect(TokenKind::RBrace, "`}`")?;
+        Ok(transfer)
+    }
+
+    fn parse_terminal_transfer(&mut self) -> PResult<TerminalTransfer> {
+        if self.eat(TokenKind::KwGoto) {
+            return Ok(TerminalTransfer::Goto(self.expect_ident()?));
+        }
+        self.expect(TokenKind::KwReturn, "`return`")?;
+        if self.at_ctx("ok") {
+            self.bump();
+            self.expect(TokenKind::LParen, "`(`")?;
+            let expr = if self.at(TokenKind::RParen) {
+                None
+            } else {
+                Some(self.parse_expr()?)
+            };
+            self.expect(TokenKind::RParen, "`)`")?;
+            Ok(TerminalTransfer::ReturnOk(expr))
+        } else if self.at_ctx("logic_err") {
+            self.bump();
+            self.expect(TokenKind::LParen, "`(`")?;
+            let tag = self.expect_tag()?;
+            self.expect(TokenKind::RParen, "`)`")?;
+            Ok(TerminalTransfer::ReturnLogicErr(tag))
+        } else if self.at_ctx("env_err") {
+            self.bump();
+            self.expect(TokenKind::LParen, "`(`")?;
+            let tag = self.expect_tag()?;
+            self.expect(TokenKind::RParen, "`)`")?;
+            Ok(TerminalTransfer::ReturnEnvErr(tag))
+        } else {
+            Err(self.error_here(
+                "expected `ok(...)`, `logic_err('Tag')`, or `env_err('Tag')` after `return`",
+            ))
+        }
     }
 }

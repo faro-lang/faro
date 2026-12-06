@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Shared deterministic utilities for Faro Studio v0.1 Exit-Gate Evaluation.
+"""Shared deterministic utilities for Faro v0.1/v0.2 Exit-Gate Evaluation.
 
 Zero third-party dependencies (Python 3 stdlib only). Mirrors `estimate_tokens` from
-`crates/faro_lang/src/query/mod.rs` and `tools/agent_edit_eval/score.py`, plus temp-dir
+`crates/faro_engine/src/query/mod.rs` and `tools/agent_edit_eval/score.py`, plus temp-dir
 catalog isolation from `tools/ci/verify_gates.py`.
 """
 
@@ -39,13 +39,15 @@ def estimate_tokens(text: str) -> int:
     return max(byte_proxy, lex_count)
 
 
-# Matches `description "..."` (single-line or multi-line string literal) in `.faro` files.
+# Matches v0.2 `///` doc-comment lines (exact 3 slashes, not `////+`) and legacy v0.1 `description "..."`.
+_FARO_DOC_COMMENT_RE = re.compile(r"^[ \t]*///(?!/).*$\n?", re.MULTILINE)
 _FARO_DESC_RE = re.compile(r'\bdescription\s+"(?:\\.|[^"\\])*"', re.DOTALL)
 
 
 def strip_faro_descriptions(text: str) -> str:
-    """Remove `description "..."` clauses for secondary normative-only token accounting."""
-    return _FARO_DESC_RE.sub("", text)
+    """Remove `///` doc comments (and legacy `description "..."`) for normative-only token accounting."""
+    without_docs = _FARO_DOC_COMMENT_RE.sub("", text)
+    return _FARO_DESC_RE.sub("", without_docs)
 
 
 def count_non_blank_lines(text: str) -> int:

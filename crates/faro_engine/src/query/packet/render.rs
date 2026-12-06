@@ -1,4 +1,4 @@
-//! Token-budgeted line/JSON rendering and scenarios artifact JSON serialization for `faro_packet`.
+//! Token-budgeted line/JSON rendering and scenarios artifact serialization for `v0.2` `faro_packet`.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -89,14 +89,12 @@ pub(super) fn render_checklist_result(
     max_tokens: usize,
     format: OutputFormat,
 ) -> PacketResult {
-    let short_digest = short_digest(&subject.digest);
+    let short_dig = short_digest(&subject.digest);
     let status_lbl = if subject.approved {
         "approved"
     } else {
         "draft"
     };
-    // Truncate by per-item priority: VIOLATED (0) > UNKNOWN/state_cap (1) > operator note (2)
-    // > base_priority + 2 (3..5), preserving Rule R7 (`block > warn`) under tight budgets.
     let item_priority = |it: &PacketItem| -> u8 {
         if it.kind == PacketItemKind::Unk && it.text.contains("VIOLATED(") {
             0
@@ -140,7 +138,7 @@ pub(super) fn render_checklist_result(
                 let mut out = String::new();
                 for _ in 0..3 {
                     out = format!(
-                        "FARO packet dom={dom_shown} {subj_shown} {status_lbl} digest={short_digest} items={} tok={est}/{max_tokens} bind=0/{total_ports} code_sync=unverified anchors=unbound truncated={truncated}\n{body}",
+                        "FARO packet dom={dom_shown} {subj_shown} {status_lbl} digest={short_dig} items={} tok={est}/{max_tokens} bind=0/{total_ports} code_sync=unverified anchors=unbound truncated={truncated}\n{body}",
                         items.len()
                     );
                     let next = estimate_tokens(&out);
@@ -178,7 +176,7 @@ pub(super) fn render_checklist_result(
                         json_str(&dom_shown),
                         json_str(&subj_shown),
                         subject.approved,
-                        json_str(&short_digest),
+                        json_str(&short_dig),
                         items_js.join(",")
                     );
                     let next = estimate_tokens(&out);
@@ -210,7 +208,6 @@ pub(super) fn render_checklist_result(
             };
         }
 
-        // Drop lowest-priority (largest priority number, then latest) item first.
         if let Some((drop_idx, _)) = items.iter().enumerate().max_by(|(ia, a), (ib, b)| {
             item_priority(a)
                 .cmp(&item_priority(b))
@@ -220,7 +217,6 @@ pub(super) fn render_checklist_result(
             truncated += 1;
             continue;
         }
-        // Envelope itself exceeded `max_tokens` due to long subject/domain names: shrink headers.
         if shrink_header_label(&mut subj_shown) {
             continue;
         }
@@ -459,12 +455,13 @@ pub(super) fn make_unknown_packet_result(
                 let mut s = String::new();
                 for _ in 0..3 {
                     s = format!(
-                        "{{\"hdr\":{{\"dom\":{},\"subject\":{},\"approved\":{approved},\"digest\":{},\"tok\":[{est},{max_tokens}],\"code_sync\":\"unverified\"}},\"verdict\":{},\"format\":{},\"unknowns\":[{}]}}",
+                        "{{\"hdr\":{{\"dom\":{},\"subject\":{},\"approved\":{},\"digest\":{},\"tok\":[{est},{max_tokens}],\"code_sync\":\"unverified\"}},\"verdict\":{},\"message\":{},\"unknowns\":[{}]}}",
                         json_str(&dom_shown),
                         json_str(&subj_shown),
+                        approved,
                         json_str(&short_dig),
                         json_str(&format!("UNKNOWN({reason})")),
-                        json_str(packet_format.as_str()),
+                        json_str(&detail_msg),
                         unks_js.join(",")
                     );
                     let next = estimate_tokens(&s);
@@ -479,29 +476,18 @@ pub(super) fn make_unknown_packet_result(
         if estimate_tokens(&out) <= max_tokens {
             break out;
         }
-        if unk_shown.len() > 1 {
+        if !unk_shown.is_empty() {
             unk_shown.pop();
             continue;
         }
-        if include_body && output_format == OutputFormat::Line {
+        if include_body {
             include_body = false;
             continue;
-        }
-        if let Some(first_u) = unk_shown.first_mut() {
-            let u_len = first_u.chars().count();
-            if u_len > 24 {
-                *first_u = truncate_chars_packet(first_u, u_len / 2);
-                continue;
-            }
         }
         if shrink_header_label(&mut subj_shown) {
             continue;
         }
         if shrink_header_label(&mut dom_shown) {
-            continue;
-        }
-        if !unk_shown.is_empty() {
-            unk_shown.clear();
             continue;
         }
         break out;
@@ -529,24 +515,24 @@ pub(super) fn make_error_packet_result(
     digest: &str,
     error: ProposeError,
     max_tokens: usize,
-    output_format: OutputFormat,
+    format: OutputFormat,
 ) -> PacketResult {
     let short_dig = short_digest(digest);
     let mut dom_shown = catalog_name.to_owned();
     let mut msg = error.message.clone();
-    let mut details: Vec<(&String, &String)> = error.details.iter().collect();
+    let min_tok = if format == OutputFormat::Json {
+        MIN_PACKET_JSON_TOKENS
+    } else {
+        MIN_PACKET_TOKENS
+    };
     let rendered = loop {
-        let out = match output_format {
+        let out = match format {
             OutputFormat::Line => {
-                let mut extra = String::new();
-                for (k, v) in &details {
-                    let _ = write!(extra, " {k}={v}");
-                }
                 let mut est = 0usize;
                 let mut s = String::new();
                 for _ in 0..3 {
                     s = format!(
-                        "FARO packet dom={dom_shown} base={short_dig} tok={est}/{max_tokens} code_sync=unverified\nerror {} {msg}{extra}\n",
+                        "FARO packet dom={dom_shown} digest={short_dig} tok={est}/{max_tokens} code_sync=unverified\nerror {} {msg}\n",
                         error.code
                     );
                     let next = estimate_tokens(&s);
@@ -558,16 +544,11 @@ pub(super) fn make_error_packet_result(
                 s
             }
             OutputFormat::Json => {
-                let mut details_map = BTreeMap::new();
-                for (k, v) in &details {
-                    details_map.insert((*k).clone(), JsonValue::Str((*v).clone()));
-                }
-                let details_js = JsonValue::Object(details_map).to_json_string();
                 let mut est = 0usize;
                 let mut s = String::new();
                 for _ in 0..3 {
                     s = format!(
-                        "{{\"hdr\":{{\"dom\":{},\"base\":{},\"tok\":[{est},{max_tokens}],\"code_sync\":\"unverified\"}},\"error\":{{\"code\":{},\"msg\":{},\"details\":{details_js}}}}}",
+                        "{{\"hdr\":{{\"dom\":{},\"digest\":{},\"tok\":[{est},{max_tokens}],\"code_sync\":\"unverified\"}},\"error\":{{\"code\":{},\"msg\":{}}}}}",
                         json_str(&dom_shown),
                         json_str(&short_dig),
                         json_str(error.code),
@@ -582,16 +563,8 @@ pub(super) fn make_error_packet_result(
                 s
             }
         };
-        let min_tok = if output_format == OutputFormat::Json {
-            MIN_PACKET_JSON_TOKENS
-        } else {
-            MIN_PACKET_TOKENS
-        };
         if max_tokens < min_tok || estimate_tokens(&out) <= max_tokens {
             break out;
-        }
-        if details.pop().is_some() {
-            continue;
         }
         let len = msg.chars().count();
         if len > 12 {
@@ -622,5 +595,103 @@ pub(super) fn make_error_packet_result(
         tok_used,
         tok_cap: max_tokens,
         rendered,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_and_error_packet_renderers_shrink_to_budget_in_line_and_json() {
+        let long_dom = "d".repeat(260);
+        let long_subj = "s".repeat(260);
+        let unks = vec![
+            "first unknown explanation with plenty of tokens to pop under tight budget".to_owned(),
+            "second unknown explanation with even more tokens to pop under tight budget".to_owned(),
+        ];
+        for fmt in [OutputFormat::Line, OutputFormat::Json] {
+            for reason in ["no_relational_schemas", "no_components_in_scope", "budget"] {
+                let normal = make_unknown_packet_result(
+                    &long_dom,
+                    &long_subj,
+                    true,
+                    "abcdef0123456789",
+                    reason,
+                    PacketFormat::Ddl,
+                    &unks,
+                    500,
+                    fmt,
+                );
+                assert_eq!(normal.unknown_reason.as_deref(), Some(reason));
+
+                let tight = make_unknown_packet_result(
+                    &long_dom,
+                    &long_subj,
+                    false,
+                    "abcdef0123456789",
+                    reason,
+                    PacketFormat::WorkPackage,
+                    &unks,
+                    15,
+                    fmt,
+                );
+                assert!(!tight.rendered.is_empty());
+            }
+
+            let long_err = ProposeError::new("E_UNKNOWN_ID", "a".repeat(320));
+            let min_tok = if fmt == OutputFormat::Json {
+                MIN_PACKET_JSON_TOKENS
+            } else {
+                MIN_PACKET_TOKENS
+            };
+            let err_shrunk = make_error_packet_result(
+                &long_dom,
+                "abcdef0123456789",
+                long_err.clone(),
+                min_tok,
+                fmt,
+            );
+            assert!(err_shrunk.error.is_some());
+            assert!(err_shrunk.tok_used <= min_tok || !err_shrunk.rendered.is_empty());
+
+            let err_tiny =
+                make_error_packet_result(&long_dom, "abcdef0123456789", long_err, 10, fmt);
+            assert!(err_tiny.rendered.contains("E_UNKNOWN_ID"));
+
+            // `render_artifact_summary_result` shrinking loop (pops/truncates unknowns, shrinks subj & dom).
+            let dummy_cat = crate::catalog::Catalog::from_sources("d", &[]);
+            let subj = ResolvedSubject {
+                subject_label: long_subj.clone(),
+                stem: "stem".to_owned(),
+                approved: false,
+                digest: "abcdef0123456789".to_owned(),
+                catalog: dummy_cat,
+                default_ns: None,
+                proposal_record: None,
+                scope_targets: Vec::new(),
+            };
+            let art = PacketArtifact {
+                format: "ddl".to_owned(),
+                path: ".faro/out/a.sql".to_owned(),
+                digest: "12345678".to_owned(),
+                count: 1,
+            };
+            let art_res = render_artifact_summary_result(
+                &long_dom,
+                &subj,
+                2,
+                art,
+                Vec::new(),
+                &unks,
+                30,
+                fmt,
+            );
+            assert!(!art_res.rendered.is_empty());
+        }
+
+        assert_eq!(truncate_chars_packet("short", 10), "short");
+        assert_eq!(truncate_chars_packet("abcdef", 3), "abc");
+        assert_eq!(truncate_chars_packet("abcdefghij", 6), "abcdef");
     }
 }

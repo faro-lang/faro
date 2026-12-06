@@ -1,42 +1,42 @@
 ---
 title: Model a Retrying Saga & Locks
-description: Model a stock-reservation and payment-gateway saga with bounded retries, idempotency keys, linear obligations, compensation routing, and escalation.
+description: Model a stock-reservation and payment-gateway saga with bounded retries, idempotency keys, linear obligations, compensation routing, and escalation in .faro 0.2.
 ---
 
 import { Steps } from '@astrojs/starlight/components';
 
-Real distributed systems rarely fail cleanly on step 1. What happens when you reserve inventory, call an external payment gateway, get a `GatewayTimeout` (which *might* have already captured the customer's card!), retry once, and then fail to commit stock?
+Real distributed systems rarely fail cleanly on step 1. What happens when you reserve inventory, call an external payment gateway, get a `'GatewayTimeout'` (which *might* have already captured the customer's card!), retry once, and then fail to commit stock?
 
-In this tutorial you will inspect `learn/snippets/payment-saga` — a complete, machine-verified saga proving **at-most-once charge** and **zero leaked obligations** across every retry and compensation path.
+In this tutorial you will inspect `learn/snippets/payment-saga` — a complete, machine-verified `.faro 0.2` saga proving **at-most-once charge** and **zero leaked obligations** across every retry and compensation path.
 
 <Steps>
 
 1. **Declare linear obligations and invariants**
 
-   An `obligation` is a resource or cleanup duty that must be discharged before an actor exits. Here, reserving stock creates `StockObligation`, charging the PSP creates `ChargeObligation`, and if cleanup itself exhausts retries, both transform into `EscalationPending` (`terminal_allowed_on_err: true`):
+   An `obligation` is a resource or cleanup duty (`scope: flow` by default) that must be discharged before the flow returns. Cleanup ports are inferred automatically from `discharges` / `discharges_if_active` in `returns { ... }`. Here, reserving stock creates `StockObligation`, charging the PSP creates `ChargeObligation`, and if cleanup itself exhausts retries, both transform into `EscalationPending` (`[allow_open_on_err: true]`):
 
    [!code-faro[saga.faro — Obligations & Invariants](../../../../snippets/payment-saga/.faro/app/orders/saga.faro#ObligationsAndInvariants)]
 
    Notice the two invariant scopes:
-   - `always`: `no_double_charge` must hold at **every intermediate state** of every interleaving.
-   - `on terminal_exit`: `no_leaked_obligations` ensures no actor can return while still holding an unhandled `StockObligation` or `ChargeObligation`.
+   - Default `[check: always]`: `no_double_charge` must hold at **every intermediate state** of every interleaving.
+   - `[check: on_flow_exit]`: `no_leaked_obligations` ensures no actor can return while still holding an unhandled `StockObligation` or `ChargeObligation`.
 
-2. **Model bounded retries, compensation routing, and conditional escalation**
+2. **Model bounded retries, `catch` routing, and conditional escalation**
 
-   In `place_order_flow`, every external or DB call declares its exact `retry(env: [...], max_attempts: N)` cap and where failures route:
+   In `place_order_flow`, every external or DB call declares its exact `retry(on: [...], max_attempts: N)` cap and `catch { ... }` routing:
 
    [!code-faro[saga.faro — Saga Flow](../../../../snippets/payment-saga/.faro/app/orders/saga.faro#SagaFlow)]
 
    :::caution[Important: `max_attempts` means total attempts]
-   `retry(env: ['GatewayTimeout'], max_attempts: 2)` means **2 total attempts** (1 initial call + 1 retry), **not** 2 retries (3 calls). Both E3 and `faro packet --kind blueprint` enforce this exact meaning.
+   `retry(on: ['GatewayTimeout'], max_attempts: 2)` means **2 total attempts** (1 initial call + 1 retry), **not** 2 retries (3 calls). Both `E3` and `faro packet --kind blueprint` enforce this exact meaning.
    :::
 
    Trace how every failure is handled:
-   - If `s2_charge` returns `CardDeclined` (business failure): skip refund and jump straight to `c2_release` to free stock.
-   - If `s2_charge` exhausts `GatewayTimeout` retries: because an ambiguous timeout may have charged the card, route to `c1_refund` (idempotent!) and then `c2_release`.
-   - In `c2_release`: `when c1_refund.outcome == 'GatewayTimeout' => c3_escalate | else => err('OrderAborted')` ensures a failed refund still triggers `c3_escalate` (`reconciler.escalate`) so `ChargeObligation` is never silently dropped.
+   - If `s2_charge` returns `'CardDeclined'` (business failure): skip refund and `goto c2_release` to free stock.
+   - If `s2_charge` exhausts `'GatewayTimeout'` retries: because an ambiguous timeout may have charged the card, `goto c1_refund` (idempotent!) and then `goto c2_release`.
+   - In `c2_release`: `if c1_refund.outcome == 'GatewayTimeout' { goto c3_escalate } else { return logic_err('OrderAborted') }` ensures a failed refund still triggers `c3_escalate` (`reconciler.escalate`) so `ChargeObligation` is never silently dropped.
 
-3. **Prove and inspect assumption sensitivity**
+3. **Prove and inspect relaxation sensitivity**
 
    Run `faro prove` with both `--vacuity` and `--assumption-sensitivity`:
 
@@ -44,36 +44,42 @@ In this tutorial you will inspect `learn/snippets/payment-saga` — a complete, 
    ./target/debug/faro prove --vacuity --assumption-sensitivity learn/snippets/payment-saga
    ```
 
-   Faro proves `place_order_flow` and automatically tests removing each `A_*` assumption one by one — showing you which assumptions are truly **load-bearing** (e.g., removing `A_idempotent_psp` breaks `no_double_charge` under timeout retries!).
+   Faro proves `place_order_flow` (`vacuity=2/2`, `0` warnings) and automatically tests removing each relaxation one by one — showing which relaxations are truly **load-bearing** (e.g., removing `idempotent_psp` breaks `no_double_charge` under timeout retries!).
 
 4. **Export a compact blueprint for implementation**
 
-   Generate a read-only, 21-line implementation blueprint (~630 tokens) that any Rust, C#, Go, TypeScript, or Python coding agent can follow directly:
+   Generate a read-only, ultra-dense implementation blueprint (~240 tokens) that any Rust, C#, Go, TypeScript, or Python coding agent can follow directly:
 
    ```bash
    ./target/debug/faro packet learn/snippets/payment-saga \
      --target App::Orders::Saga::place_order_flow \
      --kind blueprint \
-     --max-tokens 2500
+     --max-tokens 1200
    ```
 
    Output:
 
    ```text
-   FARO blueprint dom=payment-saga App::Orders::Saga::place_order_flow approved digest=5c21721 lines=21 tok=630/2500 bind=0/7 code_sync=unverified truncated=0
+   FARO blueprint dom=payment-saga App::Orders::Saga::place_order_flow approved digest=8e13872 lines=19 tok=236/1200 bind=0/7 code_sync=unverified truncated=0
    ns App::Orders::Saga
-   flow place_order_flow -> saga_api.placeOrder (k=2,part=order_id,crash=none,live=fair)
-     s1_reserve: _=inventory.reserveStock(order_id: req.order_id) ?fail[AlreadyHeld] ?env[DbUnavailable]
-     s2_charge: _=payment.charge(order_id: req.order_id, amount_cents: req.amount_cents, idem_key: req.charge_idem_key) retry([GatewayTimeout],max_attempts=2) on_fail{CardDeclined=>c2_release} on_env{GatewayTimeout=>c1_refund}
-     s3_commit: _=inventory.commitStock(order_id: req.order_id) retry([DbUnavailable],max_attempts=2) -> ok() on_env{DbUnavailable=>c1_refund}
-     compensate:
-       c1_refund: _=payment.refund(order_id: req.order_id, idem_key: req.refund_idem_key) retry([GatewayTimeout],max_attempts=2) -> c2_release on_env{GatewayTimeout=>c2_release}
-       c2_release: _=inventory.releaseStock(order_id: req.order_id) retry([DbUnavailable],max_attempts=2) -> when c1_refund.outcome == 'GatewayTimeout' => c3_escalate | else => err(OrderAborted) on_env{DbUnavailable=>c3_escalate}
-       c3_escalate: _=reconciler.escalate(order_id: req.order_id) -> env(ReconciliationEscalated)
-   locks: hold_lock(part=order_id,rank=1,reentrant=false)
-   obligations: ChargeObligation(actor_local,cleanup=payment.refund); EscalationPending(actor_local,term_err=true); StockObligation(actor_local,cleanup=inventory.releaseStock)
-   inv no_double_charge [always]: ChargeLifecycle.captures >= 0 && ChargeLifecycle.captures <= 1
-   inv no_leaked_obligations [on terminal_exit]: !obligation.active(StockObligation) && !obligation.active(ChargeObligation)
+   flow place_order_flow -> saga_api.place_order
+     s1_reserve: inventory.reserve_stock
+     s2_charge: payment.charge retry[on: ['GatewayTimeout'], max_attempts: 2]
+     s3_commit: inventory.commit_stock retry[on: ['DbUnavailable'], max_attempts: 2] -> return ok()
+   component inventory
+     port reserve_stock -> void
+     port commit_stock -> void
+     port release_stock -> void
+   component payment
+     port charge -> void
+     port refund -> void
+   component reconciler
+     port escalate -> void
+   component saga_api
+     port place_order -> void
+   invariant no_double_charge: payment.ChargeLifecycle.captures >= 0 && payment.ChargeLifecycle.captures <= 1
+   invariant no_leaked_obligations: !obligation.active(StockObligation) && !obligation.active(ChargeObligation)
+   relaxations: [idempotent_psp, wal]
    ```
 
 </Steps>
@@ -81,4 +87,4 @@ In this tutorial you will inspect `learn/snippets/payment-saga` — a complete, 
 ## Next Steps
 
 - Put this workflow in the hands of a coding agent in [Use Faro with Coding Agents](/faro/tutorials/agent-workflow/).
-- Read the full [Flows, Retries & Compensation](/faro/language/flows-and-compensation/) guide.
+- Read [Transactions, SQL Isolation & Version Stamps](/faro/language/transactions-and-sql/) and [Flows, Retries & Compensation](/faro/language/flows-and-compensation/).

@@ -1,6 +1,6 @@
 ---
 title: Implementation Packets & Blueprints
-description: Choose the right faro packet export format — compact blueprint, work_package, scenarios, checklist, or Postgres DDL — with token budgets and @boundary safety.
+description: Choose the right faro packet export format — compact blueprint, work_package, scenarios, checklist, or native PostgreSQL DDL — with token budgets and @boundary safety.
 ---
 
 Once a `.faro` catalog is `PROVED`, `faro packet` (and MCP `faro_packet`) exports deterministic, contract-complete implementation guidance for coding agents and engineers.
@@ -9,10 +9,10 @@ Once a `.faro` catalog is `PROVED`, `faro packet` (and MCP `faro_packet`) export
 
 | Format (`--kind` / MCP `format`) | Read-Only? | Typical Size | Best Used For |
 | :--- | :---: | :---: | :--- |
-| **`blueprint`** *(Recommended for agents)* | **Yes** (stdout only) | **~600–1,600 tok** (20–37 lines) | **Primary coding-agent input.** Ultra-dense line DSL (or JSON) with every flow step, `retry(...,max_attempts=N)`, `hold_locks`, `on_fail`/`on_env`, `compensate`, locks, obligations, invariants, non-trivial port contracts, and assumptions. Achieved `0/120` bugs at `1.40×` Control tokens in Exp 2D. |
-| **`work_package`** | Writes `.faro/out/*.work_package.json` | ~4k–11k tok | Structured JSON for downstream code generators or test harnesses needing full per-component JSON + top-level deduplicated `flows[]` and `scenarios[]`. |
-| **`scenarios`** | Writes `.faro/out/*.scenarios.json` | ~2k–6k tok | Generating held-out fault-injection test plans (`S1`, `S2`, ...) covering timeout retries, lock races, and obligation cleanup. |
-| **`ddl`** | Writes `.faro/out/*.ddl.sql` | ~300–1.5k tok | Deterministic PostgreSQL `CREATE TABLE` DDL with primary keys, `CHECK` constraints matching `Int(lo..hi)`, and foreign keys. |
+| **`blueprint`** *(Recommended for agents)* | **Yes** (stdout only) | **~340–900 tok** (~20–35 lines) | **Primary coding-agent input.** Ultra-dense line DSL (or JSON) with every flow step, `retry[on: [...], max_attempts: N]`, scoped `transaction(db)` / `lock(l)` blocks, `catch` / `compensate` routes, locks, obligations, invariants, port contracts, and load-bearing `relaxations`. Achieved `0/120` bugs at `1.40×` Control tokens in Exp 2D. |
+| **`work_package`** | Writes `.faro/out/*.work_package.json` | ~2.3k–5.4k tok | Structured JSON for downstream code generators or test harnesses needing full per-component JSON + top-level deduplicated `flows[]` and `scenarios[]`. |
+| **`scenarios`** | Writes `.faro/out/*.scenarios.json` | ~2k–4.6k tok | Generating held-out fault-injection test plans (`S1`, `S2`, ...) covering timeout retries, lock races, and obligation cleanup. |
+| **`ddl`** | Writes `.faro/out/*.ddl.sql` | ~300–1.5k tok | Deterministic native PostgreSQL `CREATE TABLE` DDL with `UUID`, `BIGINT GENERATED ALWAYS AS IDENTITY`, composite `PRIMARY KEY`/`UNIQUE`/`FOREIGN KEY` (`DEFERRABLE INITIALLY DEFERRED`), `Fk<...>`, and `CHECK` constraints matching `Int(lo..hi)`. |
 | **`checklist`** | **Yes** (stdout only) | ~400–1.2k tok | Concise line-item checklist (`[txn]`, `[guard]`, `[idem]`, `[lock]`, `[branch]`) for quick PR review. |
 
 ## Examples
@@ -25,21 +25,21 @@ Once a `.faro` catalog is `PROVED`, `faro packet` (and MCP `faro_packet`) export
   --max-tokens 2500
 
 # 2. Same blueprint in structured JSON
-./target/debug/faro packet examples/acme-platform \
-  --target App::Commerce::Checkout::checkout_flow \
+./target/debug/faro packet examples/iam-showcase \
+  --target App::Security::Iam::rotate_password_flow \
   --kind blueprint \
   --format json \
   --max-tokens 2500
 
-# 3. Export PostgreSQL DDL for relational schemas in a namespace
-./target/debug/faro packet examples/acme-platform \
-  --target App::Commerce::Checkout \
+# 3. Export native PostgreSQL DDL (UUID + Fk<...> + CHECK constraints)
+./target/debug/faro packet examples/iam-showcase \
+  --target App::Security::Iam \
   --kind ddl
 ```
 
 ## Token Budgeting & Priority Truncation
 
-Every packet respects `--max-tokens <N>` deterministically. Under tight budgets, `blueprint` drops lower-priority items first (assumptions → port details → invariants → locks/obligations → flow steps) while **preserving honesty unknowns (`! ...`)** and setting `complete=false` + `truncated=<count>` in the header so an agent always knows if lines were omitted.
+Every packet respects `--max-tokens <N>` deterministically. Under tight budgets, `blueprint` drops lower-priority items first (relaxations → port details → invariants → locks/obligations → flow steps) while **preserving honesty unknowns (`! ...`)** and setting `complete=false` + `truncated=<count>` in the header so an agent always knows if lines were omitted.
 
 ## `@boundary` Redaction Parity
 

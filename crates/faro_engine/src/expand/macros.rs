@@ -1,43 +1,71 @@
-//! Macro signature validation and `std::bus::message!` / `std::http::webhook!` expansion builders.
+//! Core Kernel AST synthesis builders for `v0.2` `@webhook` (`std::http::webhook`) and
+//! `@message` (`std::bus::message`) generator macros (`03` §7.1).
 
-use crate::diag::Span;
-use crate::syntax::ast::{
-    AssumesSpec, AtomicSpec, AttrItem, AttrKey, AttrVal, BaseType, BinaryOp, CompMember,
-    CompMemberKind, DeltaItem, Effect, EnvBranch, Expr, InvariantBody, InvariantDecl, Literal,
-    MachineDecl, MachineKind, MachineMember, MacroBodyItem, MacroCall, OutcomeSpec, Param, Path,
-    PortBodyItem, PortClause, PortDecl, PortTail, RangeSpec, Ref, TopEntry, TopEntryKind,
-    TransitionKind, TransitionRule, TransitionTarget, TypeExpr, UnaryOp, ViaKind, Visibility,
+use faro_syntax::diag::Span;
+use faro_syntax::syntax::ast::{
+    AttrItem, AttrVal, BaseType, BinaryOp, CompMember, CompMemberKind, CounterDecl, CounterOp,
+    CounterUpdate, Expr, FieldPath, InvariantBody, InvariantDecl, Literal, MachineDecl,
+    MachineMember, MachineTail, MacroBodyKind, MacroDecl, OblMod, OkChannel, OutcomeSpec, Param,
+    Path, PortBody, PortDecl, RangeSpec, ReturnsBlock, TopEntry, TopEntryKind, TransitionRhs,
+    TransitionRule, TransitionTarget, TransitionTrigger, TypeExpr, UnaryOp, Visibility,
 };
 
-use super::patterns::{attr_val_as_paths, find_named, simple_path, simple_ref, with_tag};
+use super::patterns::{
+    add_bracket_flag_attr, attr_val_as_field_path, attr_val_as_paths, attr_val_simple_word,
+    find_named, named_attr, simple_field_path, simple_path,
+};
 
-pub(super) const fn synth_entry(
+/// Extracted configuration for a `@webhook` macro call.
+#[derive(Debug, Clone)]
+pub struct HttpWebhookConfig {
+    /// Explicit caller-supplied relaxations (`relaxed_by: [...]`).
+    pub relaxed_by: Vec<Path>,
+    /// Rewritten concurrency `per:` path (`Name::Payload.f` or `global`).
+    pub per: AttrVal,
+    /// Whether `signature` is not `none`.
+    pub has_signature_check: bool,
+    /// Whether `replay_window_ms` is present.
+    pub has_replay_window: bool,
+    /// Payload type from `{ payload: Type }`.
+    pub payload_ty: TypeExpr,
+}
+
+/// Constructs a synthetic [`TopEntry`] with no comments or macro attributes.
+#[must_use]
+pub const fn synth_entry(
+    bracket_attrs: Vec<AttrItem>,
     vis: Option<Visibility>,
     kind: TopEntryKind,
     span: Span,
 ) -> TopEntry {
     TopEntry {
         comments: Vec::new(),
-        attrs: Vec::new(),
+        description: None,
+        macro_attrs: Vec::new(),
+        bracket_attrs,
         vis,
         kind,
         span,
     }
 }
 
-pub(super) fn build_no_silent_drop_entry(
+/// Builds the synthesized `Name::NoSilentDrop` invariant (`[check: on_quiescence]`).
+#[must_use]
+pub fn build_no_silent_drop_entry(
     vis: Option<Visibility>,
     topic_name: &str,
     inv_name: String,
     span: Span,
 ) -> TopEntry {
     synth_entry(
+        vec![named_attr(
+            "check",
+            AttrVal::Expr(Expr::FieldPath(simple_field_path("on_quiescence"))),
+        )],
         vis,
         TopEntryKind::Invariant(InvariantDecl {
             name: inv_name,
-            by: vec![simple_path(topic_name)],
-            scope: crate::syntax::ast::InvScope::OnQuiescence,
-            description: None,
+            body_comments: Vec::new(),
             body: InvariantBody::Expr(Expr::Unary {
                 op: UnaryOp::Not,
                 expr: Box::new(Expr::Obligation {
@@ -47,76 +75,84 @@ pub(super) fn build_no_silent_drop_entry(
                     },
                 }),
             }),
+            trailing_comments: Vec::new(),
+            span,
         }),
         span,
     )
 }
 
-pub(super) struct BusMessageConfig {
-    pub(super) caller_assumes: Vec<Path>,
-    pub(super) partition: AttrVal,
-    pub(super) terminal: bool,
-    pub(super) max_attempts: String,
-    pub(super) payload_ty: TypeExpr,
-    pub(super) desc: Option<String>,
+/// Rewrites `payload.<field>` inside a macro header's `per:` attribute into `Name::Payload.<field>`.
+#[must_use]
+pub fn rewrite_macro_per_attr(mac_name: &str, raw_per: Option<&AttrVal>) -> AttrVal {
+    let Some(val) = raw_per else {
+        return AttrVal::Expr(Expr::FieldPath(simple_field_path("global")));
+    };
+    if let Some(fp) = attr_val_as_field_path(val)
+        && fp.path.segments.len() == 1
+        && fp.path.segments[0] == "payload"
+        && !fp.fields.is_empty()
+    {
+        return AttrVal::Expr(Expr::FieldPath(FieldPath {
+            path: Path {
+                segments: vec![mac_name.to_owned(), "Payload".to_owned()],
+            },
+            fields: fp.fields,
+        }));
+    }
+    val.clone()
 }
 
-pub(super) struct HttpWebhookConfig {
-    pub(super) caller_assumes: Vec<Path>,
-    pub(super) partition: AttrVal,
-    pub(super) has_signature_check: bool,
-    pub(super) has_replay_window: bool,
-    pub(super) payload_ty: TypeExpr,
-    pub(super) desc: Option<String>,
-}
-
-#[allow(clippy::too_many_lines)]
-pub(super) fn extract_http_webhook_config(mac: &MacroCall) -> HttpWebhookConfig {
-    let caller_assumes: Vec<Path> = find_named(&mac.attrs, "assumes")
+/// Extracts [`HttpWebhookConfig`] from a `@webhook` [`MacroDecl`].
+#[must_use]
+pub fn extract_http_webhook_config(mac: &MacroDecl) -> HttpWebhookConfig {
+    let relaxed_by = find_named(&mac.args, "relaxed_by")
         .map(attr_val_as_paths)
         .unwrap_or_default();
-    let partition = find_named(&mac.attrs, "partition")
-        .cloned()
-        .unwrap_or_else(|| AttrVal::Expr(Expr::Ref(simple_ref("id"))));
-    let has_signature_check = find_named(&mac.attrs, "signature")
+    let per = rewrite_macro_per_attr(&mac.name, find_named(&mac.args, "per"));
+    let has_signature_check = find_named(&mac.args, "signature")
         .and_then(attr_val_simple_word)
         .is_some_and(|w| w != "none");
-    let has_replay_window = find_named(&mac.attrs, "replay_window_ms").is_some();
+    let has_replay_window = find_named(&mac.args, "replay_window_ms").is_some();
 
     let mut payload_ty = TypeExpr {
-        base: BaseType::Unit,
+        base: BaseType::Void,
         optional: false,
     };
-    let mut desc = None;
     if let Some(items) = &mac.body {
         for item in items {
-            match item {
-                MacroBodyItem::Description(d) => desc = Some(d.clone()),
-                MacroBodyItem::Field { name, ty } if name == "payload" => {
-                    payload_ty = ty.clone();
-                }
-                _ => {}
+            if item.name == "payload"
+                && let MacroBodyKind::Field(ty) = &item.kind
+            {
+                payload_ty = ty.clone();
             }
         }
     }
     HttpWebhookConfig {
-        caller_assumes,
-        partition,
+        relaxed_by,
+        per,
         has_signature_check,
         has_replay_window,
         payload_ty,
-        desc,
     }
 }
 
-pub(super) fn build_webhook_lifecycle(name: &str, partition: &AttrVal) -> MachineDecl {
+/// Builds the synthesized `machine Lifecycle` member inside a `@webhook` component (`Name.Lifecycle`).
+#[must_use]
+pub fn build_webhook_lifecycle_member(
+    vis: Option<Visibility>,
+    per: &AttrVal,
+    span: Span,
+) -> CompMember {
     let attempts_lt_max = Expr::Binary {
         op: BinaryOp::Lt,
-        left: Box::new(Expr::Ref(simple_ref("delivery_attempts"))),
+        left: Box::new(Expr::FieldPath(simple_field_path("delivery_attempts"))),
         right: Box::new(Expr::Literal(Literal::Int("2".to_owned()))),
     };
     let members = vec![
-        MachineMember::GhostCounter {
+        MachineMember::Counter(CounterDecl {
+            comments: Vec::new(),
+            description: None,
             name: "delivery_attempts".to_owned(),
             ty: TypeExpr {
                 base: BaseType::Int(Some(RangeSpec {
@@ -126,550 +162,343 @@ pub(super) fn build_webhook_lifecycle(name: &str, partition: &AttrVal) -> Machin
                 optional: false,
             },
             init: "0".to_owned(),
-        },
+            span,
+        }),
         MachineMember::Transition(TransitionRule {
+            comments: Vec::new(),
+            description: None,
+            bracket_attrs: Vec::new(),
             name: Some("t_receive".to_owned()),
             from: vec!["'Pending'".to_owned()],
-            kind: TransitionKind::Normal {
+            rhs: TransitionRhs::Normal {
                 to: TransitionTarget::Tag("'Received'".to_owned()),
-                via_kind: ViaKind::Normal,
-                via: simple_ref("receive"),
+                trigger: TransitionTrigger::Port {
+                    port: simple_field_path("receive"),
+                    err: None,
+                },
                 guard: Some(attempts_lt_max),
-                deltas: vec![DeltaItem {
+                updates: vec![CounterUpdate {
                     counter: "delivery_attempts".to_owned(),
-                    sign: '+',
+                    op: CounterOp::AddAssign,
                     amount: "1".to_owned(),
                 }],
-                inhibited_under: Vec::new(),
             },
+            span,
         }),
         simple_transition(
             "t_ack",
             &["'Received'", "'Processed'"],
             TransitionTarget::Tag("'Processed'".to_owned()),
-            ViaKind::Normal,
-            simple_ref("ack"),
+            TransitionTrigger::Port {
+                port: simple_field_path("ack"),
+                err: None,
+            },
+            span,
         ),
         simple_transition(
             "t_reject",
             &["'Received'", "'Processed'"],
             TransitionTarget::Tag("'Processed'".to_owned()),
-            ViaKind::Normal,
-            simple_ref("reject"),
+            TransitionTrigger::Port {
+                port: simple_field_path("reject"),
+                err: None,
+            },
+            span,
         ),
     ];
 
-    MachineDecl {
-        name: name.to_owned(),
-        kind: MachineKind::Inline {
-            attrs: vec![
-                named_attr("partition", partition.clone()),
-                named_attr(
-                    "states",
-                    AttrVal::List {
-                        items: ["'Pending'", "'Received'", "'Processed'"]
-                            .into_iter()
-                            .map(|t| AttrVal::Expr(Expr::Literal(Literal::Tag(t.to_owned()))))
-                            .collect(),
-                        suffix: None,
-                    },
-                ),
-                named_attr(
-                    "initial",
-                    AttrVal::Expr(Expr::Literal(Literal::Tag("'Pending'".to_owned()))),
-                ),
-                named_attr(
-                    "instances",
-                    AttrVal::Expr(Expr::Literal(Literal::Int("2".to_owned()))),
-                ),
-            ],
-            members,
-        },
+    CompMember {
+        comments: Vec::new(),
+        description: None,
+        macro_attrs: Vec::new(),
+        bracket_attrs: vec![
+            named_attr("per", per.clone()),
+            named_attr(
+                "states",
+                AttrVal::List {
+                    items: ["'Pending'", "'Received'", "'Processed'"]
+                        .into_iter()
+                        .map(|t| AttrVal::Expr(Expr::Literal(Literal::Tag(t.to_owned()))))
+                        .collect(),
+                    fat_arrow: None,
+                },
+            ),
+            named_attr(
+                "initial",
+                AttrVal::Expr(Expr::Literal(Literal::Tag("'Pending'".to_owned()))),
+            ),
+            named_attr(
+                "instances",
+                AttrVal::Expr(Expr::Literal(Literal::Int("2".to_owned()))),
+            ),
+        ],
+        vis,
+        kind: CompMemberKind::Machine(MachineDecl {
+            name: "Lifecycle".to_owned(),
+            tail: MachineTail::Inline {
+                members,
+                trailing_comments: Vec::new(),
+            },
+            span,
+        }),
+        span,
     }
 }
 
-pub(super) fn build_webhook_ports(
+/// Builds the synthesized ports of a `@webhook` component (`receive`, `verify_signature`, `ack`, `reject`).
+#[must_use]
+pub fn build_webhook_ports(
     name: &str,
     vis: Option<&Visibility>,
-    caller_assumes: &[Path],
+    relaxed_by: &[Path],
     has_signature_check: bool,
     has_replay_window: bool,
+    span: Span,
 ) -> Vec<CompMember> {
     let payload_ref_ty = TypeExpr {
-        base: BaseType::Named {
+        base: BaseType::Named(FieldPath {
             path: Path {
                 segments: vec![name.to_owned(), "Payload".to_owned()],
             },
-            projection: None,
-        },
+            fields: Vec::new(),
+        }),
         optional: false,
     };
-    let unit_ty = Some(TypeExpr {
-        base: BaseType::Unit,
+    let void_ty = TypeExpr {
+        base: BaseType::Void,
         optional: false,
-    });
+    };
     let pending_path = || Path {
         segments: vec![name.to_owned(), "Pending".to_owned()],
     };
-    let assumes_item = PortBodyItem::Assumes(AssumesSpec::List(caller_assumes.to_vec()));
 
-    let mut ports = vec![make_bus_port(BusPortSpec {
+    let mut ports = vec![make_macro_port(MacroPortSpec {
         vis: vis.cloned(),
         compensation: false,
+        pure: false,
+        reads: vec![simple_field_path(name)],
+        external: Vec::new(),
+        relaxed_by: relaxed_by.to_vec(),
         name: "receive",
-        params: vec![],
-        ret: Some(payload_ref_ty.clone()),
-        fails: vec!["'NoPendingWebhook'"],
-        env: None,
-        effects: vec![Effect::Reads(simple_path(name))],
-        body: vec![
-            assumes_item.clone(),
-            PortBodyItem::CreatesOnOk(vec![pending_path()]),
-        ],
+        params: Vec::new(),
+        ok_ty: payload_ref_ty.clone(),
+        ok_mods: vec![OblMod::Creates(vec![pending_path()])],
+        logic_err: vec!["'NoPendingWebhook'"],
+        env_err: None,
+        span,
     })];
 
     if has_signature_check || has_replay_window {
-        let mut verify_fails = Vec::new();
+        let mut verify_errs = Vec::new();
         if has_signature_check {
-            verify_fails.push("'InvalidSignature'");
+            verify_errs.push("'InvalidSignature'");
         }
         if has_replay_window {
-            verify_fails.push("'ReplayWindowExpired'");
+            verify_errs.push("'ReplayWindowExpired'");
         }
-        ports.push(make_bus_port(BusPortSpec {
+        ports.push(make_macro_port(MacroPortSpec {
             vis: vis.cloned(),
             compensation: false,
+            pure: true,
+            reads: Vec::new(),
+            external: Vec::new(),
+            relaxed_by: relaxed_by.to_vec(),
             name: "verify_signature",
-            params: vec![Param::Named {
+            params: vec![Param {
                 name: "payload".to_owned(),
                 ty: Some(payload_ref_ty),
+                span,
             }],
-            ret: unit_ty.clone(),
-            fails: verify_fails,
-            env: None,
-            effects: vec![Effect::Pure],
-            body: vec![assumes_item.clone()],
+            ok_ty: void_ty.clone(),
+            ok_mods: Vec::new(),
+            logic_err: verify_errs,
+            env_err: None,
+            span,
         }));
     }
 
-    ports.push(make_bus_port(BusPortSpec {
-        vis: vis.cloned(),
-        compensation: false,
-        name: "ack",
-        params: vec![],
-        ret: unit_ty.clone(),
-        fails: vec![],
-        env: Some(vec!["'ClientDisconnected'".to_owned()]),
-        effects: vec![Effect::External(simple_path("http_response"))],
-        body: vec![
-            assumes_item.clone(),
-            PortBodyItem::DischargesIfActiveOnOk(vec![pending_path()]),
-        ],
-    }));
-    ports.push(make_bus_port(BusPortSpec {
-        vis: vis.cloned(),
-        compensation: false,
-        name: "reject",
-        params: vec![],
-        ret: unit_ty,
-        fails: vec![],
-        env: Some(vec!["'ClientDisconnected'".to_owned()]),
-        effects: vec![Effect::External(simple_path("http_response"))],
-        body: vec![
-            assumes_item,
-            PortBodyItem::DischargesIfActiveOnOk(vec![pending_path()]),
-        ],
-    }));
+    for port_name in ["ack", "reject"] {
+        ports.push(make_macro_port(MacroPortSpec {
+            vis: vis.cloned(),
+            compensation: false,
+            pure: false,
+            reads: Vec::new(),
+            external: vec![simple_path("http_response")],
+            relaxed_by: relaxed_by.to_vec(),
+            name: port_name,
+            params: Vec::new(),
+            ok_ty: void_ty.clone(),
+            ok_mods: vec![OblMod::DischargesIfActive(vec![pending_path()])],
+            logic_err: Vec::new(),
+            env_err: Some(vec!["'ClientDisconnected'"]),
+            span,
+        }));
+    }
 
     ports
 }
 
-pub(super) fn attr_val_simple_word(val: &AttrVal) -> Option<&str> {
-    if let AttrVal::Expr(Expr::Ref(r)) = val
-        && r.tag.is_none()
-        && r.field_path.fields.is_empty()
-        && r.field_path.path.segments.len() == 1
-    {
-        return Some(r.field_path.path.segments[0].as_str());
-    }
-    None
-}
-
-pub(super) fn extract_bus_message_config(mac: &MacroCall) -> BusMessageConfig {
-    let caller_assumes: Vec<Path> = find_named(&mac.attrs, "assumes")
-        .map(attr_val_as_paths)
-        .unwrap_or_default();
-    let partition = find_named(&mac.attrs, "partition")
-        .cloned()
-        .unwrap_or_else(|| AttrVal::Expr(Expr::Ref(simple_ref("id"))));
-    let terminal = find_named(&mac.attrs, "terminal")
-        .and_then(|v| match v {
-            AttrVal::Expr(Expr::Literal(Literal::Bool(b))) => Some(*b),
-            _ => None,
-        })
-        .unwrap_or(false);
-    let max_attempts = find_named(&mac.attrs, "max_attempts")
-        .and_then(|v| match v {
-            AttrVal::Expr(Expr::Literal(Literal::Int(s))) => Some(s.clone()),
-            _ => None,
-        })
-        .unwrap_or_else(|| "1".to_owned());
-
-    let mut payload_ty = TypeExpr {
-        base: BaseType::Unit,
-        optional: false,
-    };
-    let mut desc = None;
-    if let Some(items) = &mac.body {
-        for item in items {
-            match item {
-                MacroBodyItem::Description(d) => desc = Some(d.clone()),
-                MacroBodyItem::Field { name, ty } if name == "payload" => {
-                    payload_ty = ty.clone();
-                }
-                _ => {}
-            }
-        }
-    }
-    BusMessageConfig {
-        caller_assumes,
-        partition,
-        terminal,
-        max_attempts,
-        payload_ty,
-        desc,
-    }
-}
-
-pub(super) fn named_attr(key: &str, value: AttrVal) -> AttrItem {
-    AttrItem::Named {
-        key: AttrKey::Word(key.to_owned()),
-        value,
-    }
-}
-
-pub(super) fn build_bus_ports(
-    name: &str,
-    vis: Option<&Visibility>,
-    caller_assumes: &[Path],
-    terminal: bool,
-) -> Vec<CompMember> {
-    let payload_ref_ty = TypeExpr {
-        base: BaseType::Named {
-            path: Path {
-                segments: vec![name.to_owned(), "Payload".to_owned()],
-            },
-            projection: None,
-        },
-        optional: false,
-    };
-    let unit_ty = Some(TypeExpr {
-        base: BaseType::Unit,
-        optional: false,
-    });
-    let pending_path = || Path {
-        segments: vec![name.to_owned(), "Pending".to_owned()],
-    };
-    let assumes_item = PortBodyItem::Assumes(AssumesSpec::List(caller_assumes.to_vec()));
-
-    let mut consume_body = vec![assumes_item.clone()];
-    if !terminal {
-        consume_body.push(PortBodyItem::CreatesOnOk(vec![pending_path()]));
-    }
-    let mut ack_body = vec![assumes_item.clone()];
-    if !terminal {
-        ack_body.push(PortBodyItem::DischargesIfActiveOnOk(vec![pending_path()]));
-    }
-
-    let mut ports = vec![
-        make_bus_port(BusPortSpec {
-            vis: vis.cloned(),
-            compensation: false,
-            name: "publish",
-            params: vec![Param::Named {
-                name: "msg".to_owned(),
-                ty: Some(payload_ref_ty.clone()),
-            }],
-            ret: unit_ty.clone(),
-            fails: vec![],
-            env: Some(vec!["'BrokerUnavailable'".to_owned()]),
-            effects: vec![Effect::External(simple_path("message_broker"))],
-            body: vec![assumes_item.clone()],
-        }),
-        make_bus_port(BusPortSpec {
-            vis: vis.cloned(),
-            compensation: false,
-            name: "consume",
-            params: vec![],
-            ret: Some(payload_ref_ty),
-            fails: vec!["'NoQueuedMessage'"],
-            env: None,
-            effects: vec![Effect::Reads(simple_path(name))],
-            body: consume_body,
-        }),
-        make_bus_port(BusPortSpec {
-            vis: vis.cloned(),
-            compensation: false,
-            name: "ack",
-            params: vec![],
-            ret: unit_ty.clone(),
-            fails: vec![],
-            env: Some(vec!["'BrokerUnavailable'".to_owned()]),
-            effects: vec![Effect::External(simple_path("message_broker"))],
-            body: ack_body,
-        }),
-    ];
-
-    if !terminal {
-        ports.push(make_bus_port(BusPortSpec {
-            vis: vis.cloned(),
-            compensation: false,
-            name: "nack",
-            params: vec![],
-            ret: unit_ty.clone(),
-            fails: vec!["'MaxRetriesExhausted'"],
-            env: Some(vec!["'BrokerUnavailable'".to_owned()]),
-            effects: vec![Effect::External(simple_path("message_broker"))],
-            body: vec![assumes_item.clone()],
-        }));
-        ports.push(make_bus_port(BusPortSpec {
-            vis: vis.cloned(),
-            compensation: true,
-            name: "dead_letter",
-            params: vec![],
-            ret: unit_ty,
-            fails: vec![],
-            env: Some(vec![]),
-            effects: vec![Effect::External(simple_path("message_dlq"))],
-            body: vec![
-                assumes_item,
-                PortBodyItem::DischargesIfActiveOnOk(vec![pending_path()]),
-            ],
-        }));
-    }
-    ports
-}
-
-pub(super) fn simple_transition(
+/// Builds a simple unguarded [`MachineMember::Transition`] with no counter updates.
+#[must_use]
+pub fn simple_transition(
     name: &str,
     from: &[&str],
     to: TransitionTarget,
-    via_kind: ViaKind,
-    via: Ref,
+    trigger: TransitionTrigger,
+    span: Span,
 ) -> MachineMember {
     MachineMember::Transition(TransitionRule {
+        comments: Vec::new(),
+        description: None,
+        bracket_attrs: Vec::new(),
         name: Some(name.to_owned()),
         from: from.iter().map(|s| (*s).to_owned()).collect(),
-        kind: TransitionKind::Normal {
+        rhs: TransitionRhs::Normal {
             to,
-            via_kind,
-            via,
+            trigger,
             guard: None,
-            deltas: Vec::new(),
-            inhibited_under: Vec::new(),
+            updates: Vec::new(),
         },
+        span,
     })
 }
 
-pub(super) fn build_bus_lifecycle(
-    name: &str,
-    partition: &AttrVal,
-    max_attempts: &str,
-    terminal: bool,
-) -> MachineDecl {
-    let states = if terminal {
-        vec!["'Idle'", "'Queued'", "'Delivering'", "'Acked'"]
-    } else {
-        vec![
-            "'Idle'",
-            "'Queued'",
-            "'Delivering'",
-            "'Acked'",
-            "'DeadLettered'",
-        ]
-    };
-    let mut members = vec![MachineMember::GhostCounter {
-        name: "delivery_attempts".to_owned(),
-        ty: TypeExpr {
-            base: BaseType::Int(Some(RangeSpec {
-                lo: Some("0".to_owned()),
-                hi: Some(max_attempts.to_owned()),
-            })),
-            optional: false,
-        },
-        init: "0".to_owned(),
-    }];
-    members.extend(build_bus_transitions(max_attempts, terminal));
-
-    MachineDecl {
-        name: name.to_owned(),
-        kind: MachineKind::Inline {
-            attrs: vec![
-                named_attr("partition", partition.clone()),
-                named_attr(
-                    "states",
-                    AttrVal::List {
-                        items: states
-                            .into_iter()
-                            .map(|t| AttrVal::Expr(Expr::Literal(Literal::Tag(t.to_owned()))))
-                            .collect(),
-                        suffix: None,
-                    },
-                ),
-                named_attr(
-                    "initial",
-                    AttrVal::Expr(Expr::Literal(Literal::Tag("'Idle'".to_owned()))),
-                ),
-                named_attr(
-                    "instances",
-                    AttrVal::Expr(Expr::Literal(Literal::Int("2".to_owned()))),
-                ),
-            ],
-            members,
-        },
-    }
+pub(super) struct MacroPortSpec<'a> {
+    pub(super) vis: Option<Visibility>,
+    pub(super) compensation: bool,
+    pub(super) pure: bool,
+    pub(super) reads: Vec<FieldPath>,
+    pub(super) external: Vec<Path>,
+    pub(super) relaxed_by: Vec<Path>,
+    pub(super) name: &'a str,
+    pub(super) params: Vec<Param>,
+    pub(super) ok_ty: TypeExpr,
+    pub(super) ok_mods: Vec<OblMod>,
+    pub(super) logic_err: Vec<&'a str>,
+    pub(super) env_err: Option<Vec<&'a str>>,
+    pub(super) span: Span,
 }
 
-pub(super) fn build_bus_transitions(max_attempts: &str, terminal: bool) -> Vec<MachineMember> {
-    let attempts_lt_max = Expr::Binary {
-        op: BinaryOp::Lt,
-        left: Box::new(Expr::Ref(simple_ref("delivery_attempts"))),
-        right: Box::new(Expr::Literal(Literal::Int(max_attempts.to_owned()))),
-    };
-    let attempts_eq_max = Expr::Binary {
-        op: BinaryOp::Eq,
-        left: Box::new(Expr::Ref(simple_ref("delivery_attempts"))),
-        right: Box::new(Expr::Literal(Literal::Int(max_attempts.to_owned()))),
-    };
-    let mut members = vec![
-        simple_transition(
-            "t_publish",
-            &["'Idle'", "'Queued'"],
-            TransitionTarget::Tag("'Queued'".to_owned()),
-            ViaKind::Normal,
-            simple_ref("publish"),
-        ),
-        MachineMember::Transition(TransitionRule {
-            name: Some("t_publish_env".to_owned()),
-            from: vec!["'Idle'".to_owned(), "'Queued'".to_owned()],
-            kind: TransitionKind::Env {
-                branches: vec![
-                    EnvBranch {
-                        name: "not_applied".to_owned(),
-                        observable: Some(false),
-                    },
-                    EnvBranch {
-                        name: "applied".to_owned(),
-                        observable: Some(false),
-                    },
-                ],
-                via: with_tag(&simple_ref("publish"), "'BrokerUnavailable'"),
+#[allow(clippy::too_many_lines)]
+pub(super) fn make_macro_port(spec: MacroPortSpec<'_>) -> CompMember {
+    let mut bracket_attrs = Vec::new();
+    if spec.compensation {
+        add_bracket_flag_attr(&mut bracket_attrs, "compensation");
+    }
+    if spec.pure {
+        add_bracket_flag_attr(&mut bracket_attrs, "pure");
+    }
+    if !spec.reads.is_empty() {
+        bracket_attrs.push(named_attr(
+            "reads",
+            AttrVal::List {
+                items: spec
+                    .reads
+                    .into_iter()
+                    .map(|fp| AttrVal::Expr(Expr::FieldPath(fp)))
+                    .collect(),
+                fat_arrow: None,
             },
-        }),
-        MachineMember::Transition(TransitionRule {
-            name: Some("t_consume".to_owned()),
-            from: vec!["'Queued'".to_owned()],
-            kind: TransitionKind::Normal {
-                to: TransitionTarget::Tag("'Delivering'".to_owned()),
-                via_kind: ViaKind::Normal,
-                via: simple_ref("consume"),
-                guard: Some(attempts_lt_max.clone()),
-                deltas: vec![DeltaItem {
-                    counter: "delivery_attempts".to_owned(),
-                    sign: '+',
-                    amount: "1".to_owned(),
-                }],
-                inhibited_under: Vec::new(),
-            },
-        }),
-        simple_transition(
-            "t_ack",
-            &["'Delivering'", "'Acked'"],
-            TransitionTarget::Tag("'Acked'".to_owned()),
-            ViaKind::Normal,
-            simple_ref("ack"),
-        ),
-    ];
-    if !terminal {
-        members.push(MachineMember::Transition(TransitionRule {
-            name: Some("t_nack".to_owned()),
-            from: vec!["'Delivering'".to_owned()],
-            kind: TransitionKind::Normal {
-                to: TransitionTarget::Tag("'Queued'".to_owned()),
-                via_kind: ViaKind::Normal,
-                via: simple_ref("nack"),
-                guard: Some(attempts_lt_max),
-                deltas: Vec::new(),
-                inhibited_under: Vec::new(),
-            },
-        }));
-        members.push(MachineMember::Transition(TransitionRule {
-            name: Some("t_nack_cap".to_owned()),
-            from: vec!["'Delivering'".to_owned()],
-            kind: TransitionKind::Normal {
-                to: TransitionTarget::SelfState,
-                via_kind: ViaKind::Err,
-                via: with_tag(&simple_ref("nack"), "'MaxRetriesExhausted'"),
-                guard: Some(attempts_eq_max),
-                deltas: Vec::new(),
-                inhibited_under: Vec::new(),
-            },
-        }));
-        members.push(simple_transition(
-            "t_dead_letter",
-            &["'Delivering'", "'DeadLettered'"],
-            TransitionTarget::Tag("'DeadLettered'".to_owned()),
-            ViaKind::Normal,
-            simple_ref("dead_letter"),
         ));
     }
-    members
-}
-
-pub(super) struct BusPortSpec<'a> {
-    vis: Option<Visibility>,
-    compensation: bool,
-    name: &'a str,
-    params: Vec<Param>,
-    ret: Option<TypeExpr>,
-    fails: Vec<&'a str>,
-    env: Option<Vec<String>>,
-    effects: Vec<Effect>,
-    body: Vec<PortBodyItem>,
-}
-
-pub(super) fn make_bus_port(spec: BusPortSpec<'_>) -> CompMember {
-    let mut clauses = Vec::new();
-    if !spec.fails.is_empty() {
-        clauses.push(PortClause::Fails(
-            spec.fails
+    if !spec.external.is_empty() {
+        bracket_attrs.push(named_attr(
+            "external",
+            AttrVal::List {
+                items: spec
+                    .external
+                    .into_iter()
+                    .map(|p| {
+                        AttrVal::Expr(Expr::FieldPath(FieldPath {
+                            path: p,
+                            fields: Vec::new(),
+                        }))
+                    })
+                    .collect(),
+                fat_arrow: None,
+            },
+        ));
+    }
+    if !spec.relaxed_by.is_empty() {
+        bracket_attrs.push(named_attr(
+            "relaxed_by",
+            AttrVal::List {
+                items: spec
+                    .relaxed_by
+                    .into_iter()
+                    .map(|p| {
+                        AttrVal::Expr(Expr::FieldPath(FieldPath {
+                            path: p,
+                            fields: Vec::new(),
+                        }))
+                    })
+                    .collect(),
+                fat_arrow: None,
+            },
+        ));
+    }
+    let span = spec.span;
+    let logic_err = if spec.logic_err.is_empty() {
+        None
+    } else {
+        Some(
+            spec.logic_err
                 .into_iter()
                 .map(|t| OutcomeSpec {
                     tag: t.to_owned(),
                     guard: None,
+                    obl_mods: Vec::new(),
+                    span,
                 })
                 .collect(),
-        ));
-    }
-    if let Some(env) = spec.env {
-        clauses.push(PortClause::Env(env));
-    }
-    clauses.push(PortClause::Effects(spec.effects));
-    clauses.push(PortClause::Atomic(AtomicSpec::None));
+        )
+    };
+    let env_err = spec.env_err.map(|tags| {
+        tags.into_iter()
+            .map(|t| OutcomeSpec {
+                tag: t.to_owned(),
+                guard: None,
+                obl_mods: Vec::new(),
+                span,
+            })
+            .collect()
+    });
+
     CompMember {
         comments: Vec::new(),
-        attrs: Vec::new(),
+        description: None,
+        macro_attrs: Vec::new(),
+        bracket_attrs,
         vis: spec.vis,
-        kind: CompMemberKind::Port(PortDecl {
-            compensation: spec.compensation,
+        kind: CompMemberKind::Port(Box::new(PortDecl {
             name: spec.name.to_owned(),
-            tail: PortTail {
-                params: spec.params,
-                ret: spec.ret,
-                clauses,
-                body: Some(spec.body),
-            },
-        }),
-        span: crate::diag::Span::default(),
+            params: spec.params,
+            body: Some(PortBody {
+                requires_comments: Vec::new(),
+                requires: None,
+                returns_comments: Vec::new(),
+                returns: Some(ReturnsBlock {
+                    ok_comments: Vec::new(),
+                    ok: Some(OkChannel {
+                        ty: spec.ok_ty,
+                        guard: None,
+                        obl_mods: spec.ok_mods,
+                        span,
+                    }),
+                    logic_err_comments: Vec::new(),
+                    logic_err,
+                    env_err_comments: Vec::new(),
+                    env_err,
+                    trailing_comments: Vec::new(),
+                    span,
+                }),
+                ensures_comments: Vec::new(),
+                ensures: None,
+                trailing_comments: Vec::new(),
+                span,
+            }),
+            span,
+        })),
+        span,
     }
 }

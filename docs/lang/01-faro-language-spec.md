@@ -1,6 +1,8 @@
-# `.faro` Language Specification (v0.1 — Revised)
+# `.faro` Language Specification (v0.1 — Superseded Archive)
 
-> **Status:** Revised v0.1 (Post-Critique Lock) — Core Language, Semantics & Op-Line Specification  
+> **Superseded by `v0.2`:** The active `.faro 0.2` syntax, EBNF grammar, real-world defaults, `what-if` op-line specification, and Deep `E3` SQL semantics live in [`03-faro-v0.2-syntax-spec.md`](./03-faro-v0.2-syntax-spec.md). This document is preserved as the historical `v0.1` architecture and decidability-boundary baseline.
+>
+> **Status:** Archived v0.1 (Superseded by `03-faro-v0.2-syntax-spec.md`)  
 > **Owner:** `@lang-core` (PL & Type-System Architect)  
 > **Foundations:** Phase 1 Guardrails [`00`](../phase1/00-paradigms-and-phase2-guardrails.md) (`G1`–`G16`), Decisions [`03`](../phase1/03-critical-review-and-decisions.md), Agent-First Notes [`04`](../phase1/04-notes-and-agent-first-ideas.md), MCP Contract [`05`](../phase1/05-agent-mcp-contract.md), DSL Benchmark [`06`](../phase1/06-dsl-and-abstraction-benchmark.md).  
 > **Companion Docs:** [`02-multi-domain-validation.md`](./02-multi-domain-validation.md) (3-domain stress test) · [`03-language-review-and-prototype-plan.md`](./03-language-review-and-prototype-plan.md) (audit & Rust prototype blueprint).

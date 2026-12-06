@@ -1,5 +1,5 @@
 //! Pure, synchronous, deterministic lexer, parser, AST, diagnostic spans, and lossless canonical
-//! formatter for the `.faro` architecture, schema, contract, and flow specification language.
+//! formatter for the `.faro` v0.2 architecture, schema, contract, and flow specification language.
 
 pub mod diag;
 pub mod fmt;
@@ -7,10 +7,11 @@ pub mod syntax;
 
 use crate::diag::Diagnostic;
 use crate::syntax::ParseResult;
-use crate::syntax::ast::{File, OpLine};
+use crate::syntax::ast::File;
+use crate::syntax::opline::OpLine;
 
 /// Supported `.faro` specification language version.
-pub const LANGUAGE_VERSION: &str = "0.1";
+pub const LANGUAGE_VERSION: &str = "0.2";
 
 /// Returns a formatted version banner for the `.faro` toolchain.
 #[must_use]
@@ -33,7 +34,7 @@ pub fn parse_opline(line: &str) -> ParseResult<OpLine> {
     syntax::parse_opline(line)
 }
 
-/// Parses and formats a `.faro` source string into its canonical representation.
+/// Parses and formats a `.faro` source string into its canonical lossless representation.
 ///
 /// # Errors
 ///

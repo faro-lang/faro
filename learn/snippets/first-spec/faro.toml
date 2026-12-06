@@ -1,10 +1,7 @@
 [catalog]
-name = "first-spec"
-faro = "0.1"
+name = "coupons"
+faro = "0.2"
 root = ".faro"
 
 [libs]
-std = "0.1"
-
-[layout]
-style = "hierarchical"
+std = "0.2"
