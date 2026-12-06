@@ -39,8 +39,8 @@ bench: ## Run workspace benchmarks
 
 ci: fmt-check lint coverage ## Run full local CI quality gates (fmt, clippy, coverage)
 
-verify-gates: ci build ## Run make ci, .faro fmt-check, strict parser, and 3-catalog vacuity (+ live z3 if installed)
-	./target/debug/faro fmt --check examples/acme-platform/.faro examples/faro-self/.faro examples/webhook-showcase/.faro
+verify-gates: ci build ## Run make ci, .faro fmt-check, strict parser, and 4-catalog vacuity (+ live z3 if installed)
+	./target/debug/faro fmt --check examples/acme-platform/.faro examples/faro-self/.faro examples/iam-showcase/.faro examples/webhook-showcase/.faro
 	python3 tools/faro_ref/faro_strict_parse.py .
 	find examples -type f -name '*.faro' | sort | xargs python3 tools/faro_ref/faro_strict_parse.py --files
 	@if command -v z3 >/dev/null 2>&1; then \

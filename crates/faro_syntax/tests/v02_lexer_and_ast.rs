@@ -239,7 +239,7 @@ fn punctuation_literals_and_string_unescaping() {
 
 #[test]
 fn lex_settlement_prototype_cleanly() {
-    let src = include_str!("../../../docs/lang/prototypes/settlement.faro");
+    let src = include_str!("../../../examples/webhook-showcase/.faro/app/payments/settlement.faro");
     let lexed = lex(src);
     assert!(
         lexed.diagnostics.is_empty(),

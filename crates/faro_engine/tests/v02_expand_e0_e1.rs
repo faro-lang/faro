@@ -43,7 +43,8 @@ pub @webhook PspSettlementWebhook(
 }
 "#;
 
-const SETTLEMENT_V02: &str = include_str!("../../../docs/lang/prototypes/settlement.faro");
+const SETTLEMENT_V02: &str =
+    include_str!("../../../examples/webhook-showcase/.faro/app/payments/settlement.faro");
 
 fn diag_codes(diags: &[(String, faro_syntax::diag::Diagnostic)]) -> BTreeSet<&'static str> {
     diags.iter().map(|(_, d)| d.code).collect()

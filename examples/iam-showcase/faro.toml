@@ -1,0 +1,10 @@
+[catalog]
+name = "iam-showcase"
+faro = "0.2"
+root = ".faro"
+
+[libs]
+std = "0.2"
+
+[layout]
+style = "hierarchical"

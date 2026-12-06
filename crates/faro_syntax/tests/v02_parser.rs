@@ -367,7 +367,7 @@ fn assert_settlement_components_and_flow(file: &faro_syntax::syntax::ast::File) 
 
 #[test]
 fn parses_settlement_prototype_with_exact_ast_and_spans() {
-    let src = include_str!("../../../docs/lang/prototypes/settlement.faro");
+    let src = include_str!("../../../examples/webhook-showcase/.faro/app/payments/settlement.faro");
     let parsed = parse_file(src);
     assert!(
         parsed.is_ok(),

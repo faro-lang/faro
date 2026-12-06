@@ -161,7 +161,7 @@ fn parses_additional_opline_variants_and_errors() {
 
 #[test]
 fn formats_settlement_prototype_exact_match_and_idempotent() {
-    let src = include_str!("../../../docs/lang/prototypes/settlement.faro");
+    let src = include_str!("../../../examples/webhook-showcase/.faro/app/payments/settlement.faro");
     let formatted = format_source(src).expect("format settlement.faro");
     assert_eq!(
         formatted, src,

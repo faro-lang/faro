@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | v1.1 (2026-12-05) — unified `v0.2` language & engine rewrite roadmap (`M0`–`M5`) plus post-`v0.2` diff/scenarios & Phase-2 code-drift horizon (`M6`–`M7`), hardened with all 10 `plan-critic` findings; `M1` detailed in [`milestones/m1.md`](milestones/m1.md); `M2`–`M5` sliced and gated; `M6`–`M7` high-level outlines to expand before starting; history in [Changelog](#changelog) |
 | **Date** | 2026-12-05 |
-| **Based on** | [`.faro` v0.2 Language Specification](../lang/03-faro-v0.2-syntax-spec.md), [Reference Prototype `settlement.faro`](../lang/prototypes/settlement.faro), [v0.1 Language Spec](../lang/01-faro-language-spec.md), [MCP Contract](../phase1/05-agent-mcp-contract.md), [`AGENTS.md`](../../AGENTS.md), and sibling [`faro-studio/AGENTS.md`](../../../faro-studio/AGENTS.md) |
+| **Based on** | [`.faro` v0.2 Language Specification](../lang/03-faro-v0.2-syntax-spec.md), [Reference Catalog `settlement.faro`](../../examples/webhook-showcase/.faro/app/payments/settlement.faro), [v0.1 Language Spec](../lang/01-faro-language-spec.md), [MCP Contract](../phase1/05-agent-mcp-contract.md), [`AGENTS.md`](../../AGENTS.md), and sibling [`faro-studio/AGENTS.md`](../../../faro-studio/AGENTS.md) |
 
 This roadmap turns the locked **`.faro` v0.2 specification**—C#/Rust/SQL/TypeScript-intuitive syntax, zero-duplication contracts, real-world out-of-the-box defaults, multi-step `transaction(db) { ... }` rollback, RAII scoped `lock(l) { ... }`, realistic PostgreSQL isolation & implicit row write-locks in `E3`, bounded version-stamp tokens, and clean `what-if` op-lines—into an ordered series of gated milestones (`M1`–`M5`), followed by post-`v0.2` catalog diffing/scenarios (`M6`) and Phase-2 polyglot code-drift conformance (`M7`). Milestones are sized relatively (**S** ≈ small, **M** ≈ medium, **L** ≈ large) rather than with fixed dates.
 
@@ -21,7 +21,7 @@ Every milestone is validated against four concrete `.faro` specification benchma
 
 1. **`webhook-showcase` (`examples/webhook-showcase/`) — Idempotent PSP Webhook Consumer:**
    - Exercises `@webhook` generator macro, `///` Markdown doc comments, `relaxations`, `pub struct` (with unreserved `description:` field), nested `datastore.schema`, `[pk, auto_increment]`, `@tx_rw`, void port shorthand, `counter`, `source`, `retry` + `catch`, and `if / else` compensation.
-   - Reference prototype staged at [`docs/lang/prototypes/settlement.faro`](../lang/prototypes/settlement.faro) (outside `examples/*/.faro/` until `M2d` so `v0.1` `Catalog::load` stays clean during `M1`–`M2c`).
+   - Canonical v0.2 catalog at [`examples/webhook-showcase/.faro/app/payments/settlement.faro`](../../examples/webhook-showcase/.faro/app/payments/settlement.faro) (initially staged at `docs/lang/prototypes/settlement.faro` during `M1`–`M2c` and retired in `M4a`).
 2. **`acme-platform` (`examples/acme-platform/`) — 9-File Multi-Domain Enterprise Architecture:**
    - Exercises hierarchical namespaces (`App::Security::*`, `App::Commerce::*`, `App::Pipeline::*`), `pub(parent)` / `pub import` facades, Go-style cross-file qualification, `extern fn` PKCE (`oauth.faro`), `Uuid` + `Fk<...>` + `Pick<...>` (`checkout.faro`), `two_phase_lease`, `@idempotent_external`, `@reconcile_outbox`, `@message` (`events.faro`), scoped `lock(...) { ... }` (`refresh_session_flow`), `conservation_table`, and unified `port.requires` (retiring all 10 `on invoke` invariants).
 3. **`faro-self` (`examples/faro-self/`) — 5-File Self-Model of Faro's Own Toolchain:**
@@ -48,7 +48,7 @@ flowchart LR
 
 | Milestone | Outcome | Size | Key risk checks |
 |---|---|---|---|
-| **M0** `v0.1` baseline & `v0.2` spec lock | Shipped `v0.1.1` toolchain + LSP/Rider (`73483fb`); locked [`03-faro-v0.2-syntax-spec.md`](../lang/03-faro-v0.2-syntax-spec.md) & [`prototypes/settlement.faro`](../lang/prototypes/settlement.faro) | M | LL(2) grammar ambiguity & `plan-critic` audit |
+| **M0** `v0.1` baseline & `v0.2` spec lock | Shipped `v0.1.1` toolchain + LSP/Rider (`73483fb`); locked [`03-faro-v0.2-syntax-spec.md`](../lang/03-faro-v0.2-syntax-spec.md) & [`settlement.faro`](../../examples/webhook-showcase/.faro/app/payments/settlement.faro) | M | LL(2) grammar ambiguity & `plan-critic` audit |
 | **M1** `faro_syntax` `v0.2` rewrite | Zero-dep MIT `v0.2` lexer (`///`), AST, left-factored LL(2) + Pratt parser, `opline` parser, and lossless idempotent `faro fmt` (`pub mod v02` keeping workspace `make ci` green) | M | `.logic_err` `FieldPath` split, `@Path` disambiguation, `41` reserved keywords + `Word`, `faro fmt` idempotence |
 | **M2** `faro_engine` core, 3 catalogs & CLI cutover | `std::*` expanders, Go-style `E0`, `E1`, `E2` + unified `port.requires` (`bool_const` + `InputBoolFact` + `E_REQUIRES_VIOLATED`), `E3` core + RAII scoped `lock` + `TrustedContract`, `query`/`ddl`/`ide`, atomic cutover of 3 catalogs + `faro_cli` + curated tests/benches, and `v0.1` deletion | L | Pre-splitting 9 near-1,000-LOC engine files, vacuity non-blocking `port.requires`, native `UUID`/`IDENTITY` DDL |
 | **M3** Deep `E3` SQL semantics | Multi-step `transaction(db) { ... }` rollback, post-tx crash `scope: flow` obligation checks, commit-boundary `unknown_on_err`, reentrant implicit row write-locks, `read_committed` vs. `snapshot` isolation, `E_PORT_NON_TOTAL` on unguarded SQL writes, and bounded version-stamp `let` tokens | M | Sound post-tx crash & `unknown_on_err` semantics, `canonicalize` lock safety, `< 200 ms` warm state budget |
@@ -83,7 +83,7 @@ Every slice and milestone must satisfy the repository quality gates from [`AGENT
 
 **Goal:** Ship the complete `v0.1` formal verification engine, MCP/CLI workbench, static HTML/Mermaid renderer, LSP, and JetBrains Rider plugin, then design and consistency-audit the `.faro` `v0.2` specification and roadmap before touching compiler code.
 
-**Scope:** Shipped `crates/{faro_syntax, faro_engine, faro_cli}` (`73483fb`); locked [`docs/lang/03-faro-v0.2-syntax-spec.md`](../lang/03-faro-v0.2-syntax-spec.md) and reference prototype [`docs/lang/prototypes/settlement.faro`](../lang/prototypes/settlement.faro); audited roadmap with adversarial `plan-critic`.
+**Scope:** Shipped `crates/{faro_syntax, faro_engine, faro_cli}` (`73483fb`); locked [`docs/lang/03-faro-v0.2-syntax-spec.md`](../lang/03-faro-v0.2-syntax-spec.md) and reference prototype (now [`examples/webhook-showcase/.faro/app/payments/settlement.faro`](../../examples/webhook-showcase/.faro/app/payments/settlement.faro)); audited roadmap with adversarial `plan-critic`.
 
 **Done when:** `03-faro-v0.2-syntax-spec.md`, `prototypes/settlement.faro`, and `docs/roadmap/` pass end-to-end LL(2) grammar, `E3` soundness, and green-CI sequencing review while `make ci` remains green.
 
