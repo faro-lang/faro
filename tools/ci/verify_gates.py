@@ -68,6 +68,14 @@ def check_examples(faro_bin: Path, repo_root: Path, require_z3: bool) -> None:
         smt = payload.get("smt_solver")
         if require_z3 and smt != "z3":
             sys.exit(f"FAIL: {rel} expected smt_solver='z3', got {smt!r}")
+        if rel == "examples/faro-self":
+            bindings = payload.get("bindings") or {}
+            bp = int(bindings.get("bound_ports", 0))
+            bi = int(bindings.get("bound_invariants", 0))
+            if bp <= 0 or bi != 8:
+                sys.exit(
+                    f"FAIL: {rel} expected bindings.bound_ports>0 and bound_invariants==8, got {bindings!r}"
+                )
         print(f"OK {rel}: smt={smt} vacuity={killed}/{total} errors=0 warnings=0")
 
     if require_z3:
@@ -134,6 +142,73 @@ def emit_determinism_manifest(faro_bin: Path, repo_root: Path, out_path: Path) -
         forbidden_tokens = {str(tmp_root), str(tmp_root.resolve()), tmp_root.name}
         for rel in EXAMPLES:
             shutil.copytree(repo_root / rel, tmp_root / rel)
+
+        # Inline deterministic FactsBundle fixture for `examples/faro-self` (`conformance:faro-self`).
+        facts_fixture = tmp_root / "faro_self_facts.json"
+        facts_fixture.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "extractor": {
+                        "lang": "rust",
+                        "tool": "ci-fixture",
+                        "version": "0.2.0",
+                    },
+                    "file_unknowns": {},
+                    "symbols": [
+                        {
+                            "symbol": "faro_syntax::parse_file",
+                            "file": "crates/faro_syntax/src/lib.rs",
+                            "kind": "fn",
+                            "outcomes_complete": True,
+                        },
+                        {
+                            "symbol": "faro_engine::catalog::Catalog::load",
+                            "file": "crates/faro_engine/src/catalog/mod.rs",
+                            "kind": "method",
+                            "outcomes_complete": False,
+                        },
+                        {
+                            "symbol": "faro_engine::check::check_catalog",
+                            "file": "crates/faro_engine/src/check/mod.rs",
+                            "kind": "fn",
+                            "outcomes_complete": True,
+                        },
+                        {
+                            "symbol": "faro_engine::query::diff::diff_catalogs",
+                            "file": "crates/faro_engine/src/query/diff/mod.rs",
+                            "kind": "fn",
+                            "outcomes_complete": True,
+                        },
+                        {
+                            "symbol": "faro_engine::conformance::run_conformance",
+                            "file": "crates/faro_engine/src/conformance/mod.rs",
+                            "kind": "fn",
+                            "outcomes_complete": True,
+                        },
+                    ],
+                    "tests": [
+                        {
+                            "symbol": "disk_faro_self_proves_all_eight_flows_zero_vacuous_and_catches_self_mutants",
+                            "file": "crates/faro_engine/tests/prove_and_mutants.rs",
+                            "kind": "test",
+                        },
+                        {
+                            "symbol": "what_if_variants_scoped_lock_unwrap_pattern_owned_and_determinism",
+                            "file": "crates/faro_engine/tests/query_and_what_if.rs",
+                            "kind": "test",
+                        },
+                        {
+                            "symbol": "propose_cas_evidence_approve_reject_tamper_and_session_refresh",
+                            "file": "crates/faro_engine/tests/propose_and_packet.rs",
+                            "kind": "test",
+                        },
+                    ],
+                },
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
 
         commands: list[tuple[str, list[str]]] = [
             (
@@ -247,6 +322,17 @@ def emit_determinism_manifest(faro_bin: Path, repo_root: Path, out_path: Path) -
                     "App::Security::Iam",
                     "--kind",
                     "ddl",
+                    "--format",
+                    "json",
+                ],
+            ),
+            (
+                "conformance:faro-self",
+                [
+                    "conformance",
+                    str(tmp_root / "examples/faro-self"),
+                    "--facts",
+                    str(facts_fixture),
                     "--format",
                     "json",
                 ],

@@ -2,6 +2,7 @@
 //! read-only `checklist` & `blueprint`, plus atomic disk-writing `scenarios`, `work_package`,
 //! and native `PostgreSQL` `ddl`.
 
+mod bindings;
 mod blueprint;
 mod checklist;
 mod ddl;
@@ -175,7 +176,7 @@ pub struct PacketItem {
     pub text: String,
     /// Referenced catalog FQNs.
     pub src: Vec<String>,
-    /// Binding anchor status (`"unbound"`).
+    /// Binding anchor status (`"unbound"` or sorted `"<lang>:<symbol>"` references).
     pub anchor: String,
     /// Optional linked scenario ID (`"S1"`, ...).
     pub test: Option<String>,

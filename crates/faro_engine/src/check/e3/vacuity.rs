@@ -49,6 +49,7 @@ pub fn check_vacuity(
         check_vacuity: false,
         exhaustive_reachability: false,
         max_post_violation_states: 0,
+        validate_bindings: false,
     };
 
     for (inv_fqn, enforcing) in inv_models {

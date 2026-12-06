@@ -1,5 +1,5 @@
-//! Strict JSON-RPC argument parsers for all 7 MCP tools (`faro_guide`, `faro_catalogs`,
-//! `faro_slice`, `faro_what_if`, `faro_propose`, `faro_packet`, `faro_diff`).
+//! Strict JSON-RPC argument parsers for all 8 MCP tools (`faro_guide`, `faro_catalogs`,
+//! `faro_slice`, `faro_what_if`, `faro_propose`, `faro_packet`, `faro_diff`, `faro_conformance`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -689,4 +689,81 @@ pub fn parse_diff_request(
         req.format = parse_output_format(v, "format")?;
     }
     Ok((catalog_a, catalog_b, req))
+}
+
+/// Parsed MCP `faro_conformance` request parameters (never includes executable commands).
+pub struct ParsedMcpConformance {
+    pub catalog: Option<String>,
+    pub repo_root: Option<String>,
+    pub facts_files: Vec<String>,
+    pub max_tokens: usize,
+    pub format: OutputFormat,
+}
+
+pub fn parse_conformance_request(args: Option<&JsonValue>) -> Result<ParsedMcpConformance, String> {
+    let mut out = ParsedMcpConformance {
+        catalog: None,
+        repo_root: None,
+        facts_files: Vec::new(),
+        max_tokens: faro_engine::conformance::DEFAULT_CONFORMANCE_TOKENS,
+        format: OutputFormat::Line,
+    };
+    let Some(a) = args.filter(|v| !matches!(v, JsonValue::Null)) else {
+        return Ok(out);
+    };
+    let Some(obj) = a.as_object() else {
+        return Err("`arguments` must be a JSON object".to_owned());
+    };
+    reject_unknown_keys(
+        obj,
+        &[
+            "catalog",
+            "repo_root",
+            "facts_files",
+            "max_tokens",
+            "format",
+        ],
+        "faro_conformance.arguments",
+    )?;
+    out.catalog = parse_optional_catalog(a)?;
+    if let Some(v) = a.get("repo_root")
+        && !matches!(v, JsonValue::Null)
+    {
+        let raw = v
+            .as_str()
+            .ok_or_else(|| "`repo_root` must be a string".to_owned())?;
+        if raw.trim().is_empty() {
+            return Err("`repo_root` must be a non-empty string".to_owned());
+        }
+        out.repo_root = Some(raw.to_owned());
+    }
+    if let Some(v) = a.get("facts_files")
+        && !matches!(v, JsonValue::Null)
+    {
+        let arr = v
+            .as_array()
+            .ok_or_else(|| "`facts_files` must be an array of relative file paths".to_owned())?;
+        for item in arr {
+            let s = item
+                .as_str()
+                .ok_or_else(|| "`facts_files` entries must be strings".to_owned())?;
+            if s.trim().is_empty() {
+                return Err("`facts_files` entries must be non-empty strings".to_owned());
+            }
+            out.facts_files.push(s.to_owned());
+        }
+    }
+    if let Some(v) = a.get("max_tokens")
+        && !matches!(v, JsonValue::Null)
+    {
+        out.max_tokens = v
+            .as_usize()
+            .ok_or_else(|| "`max_tokens` must be a non-negative integer".to_owned())?;
+    }
+    if let Some(v) = a.get("format")
+        && !matches!(v, JsonValue::Null)
+    {
+        out.format = parse_output_format(v, "format")?;
+    }
+    Ok(out)
 }

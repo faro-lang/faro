@@ -6,6 +6,7 @@ pub mod mcp;
 pub mod uri;
 
 mod cmd_bench;
+mod cmd_conformance;
 mod cmd_core;
 mod cmd_diff;
 mod cmd_guide;
@@ -19,6 +20,7 @@ use std::process::ExitCode;
 use faro_engine::query::OutputFormat;
 
 use cmd_bench::run_bench_cmd;
+use cmd_conformance::run_conformance_cmd;
 use cmd_core::{run_check, run_expand, run_fmt, run_parse, run_prove};
 use cmd_diff::run_diff_cmd;
 use cmd_guide::run_guide_cmd;
@@ -55,6 +57,7 @@ where
         Some("prove") => run_prove(&collected[1..], stdout, stderr),
         Some("expand") => run_expand(&collected[1..], stdout, stderr),
         Some("diff") => run_diff_cmd(&collected[1..], stdout, stderr),
+        Some("conformance") => run_conformance_cmd(&collected[1..], stdout, stderr),
         Some("slice") => run_slice_cmd(&collected[1..], stdout, stderr),
         Some("what-if") => run_what_if_cmd(&collected[1..], stdout, stderr),
         Some("propose") => run_propose_cmd(&collected[1..], stdout, stderr),
@@ -100,6 +103,10 @@ fn print_help<W: Write>(out: &mut W) {
     let _ = writeln!(
         out,
         "  diff <dir_a> <dir_b> [flags]   Compare two catalogs (structural, verdicts, relaxations, trust anchors)"
+    );
+    let _ = writeln!(
+        out,
+        "  conformance [dir] [flags]      Check Phase-2 code-drift conformance over .faro/bindings/*.yaml"
     );
     let _ = writeln!(
         out,
@@ -595,7 +602,7 @@ mod tests {
             .and_then(|v| v.get("tools"))
             .and_then(json::JsonValue::as_array)
             .expect("tools array");
-        assert_eq!(tools.len(), 7);
+        assert_eq!(tools.len(), 8);
         let r5 = json::parse_json(&out_lines[4]).expect("what_if reply");
         let content_txt = r5
             .get("result")
@@ -1430,7 +1437,7 @@ mod tests {
             .and_then(|r| r.get("tools"))
             .and_then(json::JsonValue::as_array)
             .expect("tools array");
-        assert_eq!(tools.len(), 7);
+        assert_eq!(tools.len(), 8);
 
         // faro_what_if -> extract evidence ID -> faro_propose -> approve -> faro_packet
         let wi_req = format!(

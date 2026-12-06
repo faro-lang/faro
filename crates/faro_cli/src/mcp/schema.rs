@@ -1,4 +1,4 @@
-//! MCP JSON-RPC 2.0 `initialize` payload and 7-tool JSON Schema definitions.
+//! MCP JSON-RPC 2.0 `initialize` payload and 8-tool JSON Schema definitions.
 
 use std::collections::BTreeMap;
 
@@ -32,7 +32,7 @@ pub fn initialize_result() -> JsonValue {
     JsonValue::Object(res)
 }
 
-/// Builds the MCP `tools/list` result payload covering all 7 tools.
+/// Builds the MCP `tools/list` result payload covering all 8 tools.
 #[must_use]
 pub fn tools_list_result() -> JsonValue {
     let guide_schema = parse_json(
@@ -70,6 +70,11 @@ pub fn tools_list_result() -> JsonValue {
     )
     .expect("valid diff schema JSON");
 
+    let conformance_schema = parse_json(
+        r#"{"type":"object","properties":{"catalog":{"type":"string","description":"Optional path to a catalog directory, faro.toml, or any file/subdir inside an open workspace root."},"repo_root":{"type":"string","description":"Optional repository root directory confined to open workspace roots (defaults to resolved catalog directory)."},"facts_files":{"type":"array","items":{"type":"string"},"description":"Optional repo-root-relative paths to pre-extracted ConformanceFacts schema_version=1 JSON files."},"max_tokens":{"type":"integer","minimum":80},"format":{"type":"string","enum":["line","json"]}}}"#,
+    )
+    .expect("valid conformance schema JSON");
+
     let tools = vec![
         make_tool(
             "faro_guide",
@@ -105,6 +110,11 @@ pub fn tools_list_result() -> JsonValue {
             "faro_diff",
             "Compares two catalogs across structural, normative verification verdict, relaxation, and trust-anchor deltas (confined to open workspace roots).",
             diff_schema,
+        ),
+        make_tool(
+            "faro_conformance",
+            "Evaluates Phase-2 code-drift conformance over .faro/bindings/*.yaml sidecars and root-confined ConformanceFacts bundles or host-configured extractors.",
+            conformance_schema,
         ),
     ];
 

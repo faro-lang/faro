@@ -13,6 +13,7 @@ use crate::expand::patterns::find_named;
 use crate::query::propose::ProposalRecord;
 use crate::query::slice::ScopedSliceSelection;
 
+use super::bindings::PacketBindingView;
 use super::helpers::{
     collect_wired_relaxations_from_attrs, fmt_simple_expr, resolved_port_int_guards,
 };
@@ -29,6 +30,7 @@ pub(super) fn build_checklist_items(
     honesty_unknowns: &[String],
     trusted_contracts: &[(String, String, String, Vec<String>)],
     smt_no_solver_scoped: bool,
+    binding_view: &PacketBindingView,
 ) -> Vec<PacketItem> {
     let mut raw: Vec<(PacketItemKind, String, Vec<String>, Option<String>)> = Vec::new();
     let find_test_any = |target: &str, cats: &[&str]| -> Option<String> {
@@ -257,13 +259,16 @@ pub(super) fn build_checklist_items(
 
     raw.into_iter()
         .enumerate()
-        .map(|(i, (kind, text, src, test))| PacketItem {
-            id: format!("K{}", i + 1),
-            kind,
-            text: truncate_to_tokens(&text, MAX_ITEM_TOKENS),
-            src,
-            anchor: "unbound".to_owned(),
-            test,
+        .map(|(i, (kind, text, src, test))| {
+            let anchor = binding_view.anchor_for_src(&src);
+            PacketItem {
+                id: format!("K{}", i + 1),
+                kind,
+                text: truncate_to_tokens(&text, MAX_ITEM_TOKENS),
+                src,
+                anchor,
+                test,
+            }
         })
         .collect()
 }

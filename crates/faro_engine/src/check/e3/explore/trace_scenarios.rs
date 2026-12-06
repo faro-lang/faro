@@ -118,6 +118,7 @@ fn synthesize_from_vacuity_mutants(
             check_vacuity: false,
             exhaustive_reachability: false,
             max_post_violation_states: 0,
+            validate_bindings: false,
         };
         let (verdict, cexes) = explore_model_with_provenance(&mutant_model, mutant_opts, None);
         remaining_states = remaining_states.saturating_sub(verdict.states_explored.max(1));

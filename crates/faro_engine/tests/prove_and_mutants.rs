@@ -113,7 +113,12 @@ fn disk_faro_self_proves_all_eight_flows_zero_vacuous_and_catches_self_mutants()
         "{:?}",
         report.diagnostics
     );
-    assert_eq!(report.e3.flow_verdicts.len(), 9);
+    assert_eq!(report.e3.flow_verdicts.len(), 10);
+    let bind = report.bindings.as_ref().expect("faro-self bindings report");
+    assert!(bind.coverage.bound_ports >= 5);
+    assert_eq!(bind.coverage.total_ports, 37);
+    assert_eq!(bind.coverage.bound_invariants, 8);
+    assert_eq!(bind.coverage.total_invariants, 8);
     for (fqn, fv) in &report.e3.flow_verdicts {
         assert_eq!(fv.status, VerdictStatus::Proved, "{fqn} failed: {fv:?}");
     }

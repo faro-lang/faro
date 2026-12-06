@@ -1,6 +1,6 @@
 ---
 title: MCP Tool Schema Reference
-description: Exact JSON-RPC 2.0 input schemas, multi-root workspace negotiation, and parameters for all seven faro mcp tools (faro_guide, faro_catalogs, faro_slice, faro_what_if, faro_propose, faro_packet, faro_diff).
+description: Exact JSON-RPC 2.0 input schemas, multi-root workspace negotiation, and parameters for all eight faro mcp tools (faro_guide, faro_catalogs, faro_slice, faro_what_if, faro_propose, faro_packet, faro_diff, faro_conformance).
 ---
 
 `faro mcp [dir] [--root <dir>]... [--max-sessions N]` implements JSON-RPC 2.0 over newline-delimited stdio (`protocolVersion: "2024-11-05"`), supporting `initialize` (with server `instructions`), `ping`, `tools/list`, `tools/call`, and non-blocking MCP `roots/list` + `notifications/roots/list_changed` negotiation.
@@ -174,6 +174,23 @@ Compares two catalog directories across structural, normative verification verdi
     "max_states": { "type": "integer", "minimum": 1 },
     "max_tokens": { "type": "integer", "minimum": 80 },
     "include_unified_diffs": { "type": "boolean" },
+    "format": { "type": "string", "enum": ["line", "json"] }
+  }
+}
+```
+
+## 8. `faro_conformance`
+
+Evaluates Phase-2 code-drift conformance against `.faro/bindings/*.yaml` and root-confined pre-extracted `ConformanceFacts` v1 JSON files (never executes client-supplied shell commands over MCP).
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "catalog": { "type": "string" },
+    "repo_root": { "type": "string" },
+    "facts_files": { "type": "array", "items": { "type": "string" } },
+    "max_tokens": { "type": "integer", "minimum": 80 },
     "format": { "type": "string", "enum": ["line", "json"] }
   }
 }

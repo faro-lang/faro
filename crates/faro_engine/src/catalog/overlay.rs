@@ -168,6 +168,7 @@ impl Catalog {
         let canon_root = normalize_existing_ancestor(&root_dir);
         let canon_proposals = canon_cat.join(".faro").join("proposals");
         let canon_out = canon_cat.join(".faro").join("out");
+        let canon_bindings = canon_cat.join(".faro").join("bindings");
 
         let mut norm_overlays: BTreeMap<PathBuf, &str> = BTreeMap::new();
         for (path, text) in overlays {
@@ -205,6 +206,7 @@ impl Catalog {
             if !norm_path.starts_with(&canon_root)
                 || norm_path.starts_with(&canon_proposals)
                 || norm_path.starts_with(&canon_out)
+                || norm_path.starts_with(&canon_bindings)
             {
                 continue;
             }

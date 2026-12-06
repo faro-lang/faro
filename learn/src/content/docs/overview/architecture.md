@@ -35,7 +35,7 @@ Faro strictly separates its **MIT syntax core** (`crates/faro_syntax`) and **pur
   5. Deterministic Outputs & IDE/Agent Surfaces
      ├─ Human views        Counterexamples, `faro render` (self-contained HTML + Mermaid)
      ├─ IDE / LSP          `faro lsp` + JetBrains Rider plugin (diagnostics, hover, completion, go-to-def, fmt)
-     └─ Agent workbench    `faro guide`, `faro diff`, `faro slice`, `faro what-if`, `faro propose`, `faro packet`
+     └─ Agent workbench    `faro guide`, `faro diff`, `faro slice`, `faro what-if`, `faro propose`, `faro packet`, `faro conformance`
 ```
 
 ## Two-Layer Architecture
@@ -46,8 +46,8 @@ Faro strictly separates its **MIT syntax core** (`crates/faro_syntax`) and **pur
 - **In-memory `WorkbenchSession` & `IdeWorkspace`:** Powers stateless speculative `what-if` checks, compare-and-swap (CAS) proposals, and live LSP editing without mutating disk until a human approves.
 
 ### 2. Thin Host (`crates/faro_cli`)
-- **CLI (`faro`):** 16 operational subcommands (`parse`, `fmt`, `check`, `prove`, `expand`, `diff`, `slice`, `what-if`, `propose`, `proposal`, `packet`, `render`, `guide`, `mcp`, `lsp`, `bench`) plus `version` and `help`.
-- **Stdio MCP Server (`faro mcp`):** Exposes 7 token-budgeted tools (`faro_guide`, `faro_catalogs`, `faro_slice`, `faro_what_if`, `faro_propose`, `faro_packet`, `faro_diff`) over JSON-RPC 2.0 with multi-root workspace discovery and byte-identical parity to the CLI.
+- **CLI (`faro`):** 17 operational subcommands (`parse`, `fmt`, `check`, `prove`, `expand`, `diff`, `conformance`, `slice`, `what-if`, `propose`, `proposal`, `packet`, `render`, `guide`, `mcp`, `lsp`, `bench`) plus `version` and `help`.
+- **Stdio MCP Server (`faro mcp`):** Exposes 8 token-budgeted tools (`faro_guide`, `faro_catalogs`, `faro_slice`, `faro_what_if`, `faro_propose`, `faro_packet`, `faro_diff`, `faro_conformance`) over JSON-RPC 2.0 with multi-root workspace discovery and byte-identical parity to the CLI.
 - **Stdio LSP Server (`faro lsp`):** Powers the MIT-licensed JetBrains Rider plugin (`editors/jetbrains/`) with live `E0`–`E2a` diagnostics, semantic tokens (including `///` doc comments), visibility-aware completions, hover, go-to-definition, document symbols, and `faro fmt`.
 
 ## Why Formal Verification Stays Fast (< 150 ms)

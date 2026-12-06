@@ -18,6 +18,7 @@ struct BlueprintLine {
 pub(super) fn render_blueprint_result(
     catalog_name: &str,
     subject: &ResolvedSubject,
+    bound_ports: usize,
     total_ports: usize,
     wp_json: &JsonValue,
     scenarios: Vec<PacketScenario>,
@@ -51,7 +52,7 @@ pub(super) fn render_blueprint_result(
                 let mut out = String::new();
                 for _ in 0..3 {
                     out = format!(
-                        "FARO blueprint dom={dom_shown} {subj_shown} {status_lbl} digest={short_dig} lines={} tok={est}/{max_tokens} bind=0/{total_ports} code_sync=unverified{complete_flag} truncated={truncated}\n{body}",
+                        "FARO blueprint dom={dom_shown} {subj_shown} {status_lbl} digest={short_dig} lines={} tok={est}/{max_tokens} bind={bound_ports}/{total_ports} code_sync=unverified{complete_flag} truncated={truncated}\n{body}",
                         lines.len()
                     );
                     let next = estimate_tokens(&out);
@@ -68,7 +69,7 @@ pub(super) fn render_blueprint_result(
                 let mut out = String::new();
                 for _ in 0..3 {
                     out = format!(
-                        "{{\"hdr\":{{\"dom\":{},\"subject\":{},\"approved\":{},\"digest\":{},\"tok\":[{est},{max_tokens}],\"bind\":[0,{total_ports}],\"code_sync\":\"unverified\",\"complete\":{complete},\"truncated\":{truncated}}},\"lines\":[{}]}}",
+                        "{{\"hdr\":{{\"dom\":{},\"subject\":{},\"approved\":{},\"digest\":{},\"tok\":[{est},{max_tokens}],\"bind\":[{bound_ports},{total_ports}],\"code_sync\":\"unverified\",\"complete\":{complete},\"truncated\":{truncated}}},\"lines\":[{}]}}",
                         json_str(&dom_shown),
                         json_str(&subj_shown),
                         subject.approved,
@@ -312,6 +313,7 @@ mod tests {
         let res = render_blueprint_result(
             &long_dom,
             &subj,
+            0,
             2,
             &wp_json,
             Vec::new(),

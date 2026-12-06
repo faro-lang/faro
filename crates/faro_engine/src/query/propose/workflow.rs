@@ -385,7 +385,13 @@ pub fn run_propose(session: &mut WorkbenchSession, req: &ProposeRequest) -> Prop
         );
     }
 
-    let base_proof = session.baseline_proof(req.max_states).clone();
+    let base_proof = session
+        .baseline_proof_with_options(crate::check::e3::ProofOptions {
+            max_states: req.max_states,
+            validate_bindings: false,
+            ..crate::check::e3::ProofOptions::default()
+        })
+        .clone();
     let base_diag_keys = diag_multiset(&base_proof.diagnostics);
     let raw_catalog = session.catalog().clone();
 

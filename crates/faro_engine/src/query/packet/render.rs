@@ -101,6 +101,7 @@ pub(super) fn scenarios_pack_to_json(
 pub(super) fn render_checklist_result(
     catalog_name: &str,
     subject: &ResolvedSubject,
+    bound_ports: usize,
     total_ports: usize,
     mut items: Vec<PacketItem>,
     scenarios: Vec<PacketScenario>,
@@ -132,6 +133,7 @@ pub(super) fn render_checklist_result(
     let mut dom_shown = catalog_name.to_owned();
 
     loop {
+        let anchors_lbl = compute_anchors_status(&items);
         let rendered = match format {
             OutputFormat::Line => {
                 let mut body = String::new();
@@ -145,9 +147,14 @@ pub(super) fn render_checklist_result(
                     } else {
                         format!(" <{}>", it.src[0])
                     };
+                    let anchor_sfx = if it.anchor == "unbound" {
+                        String::new()
+                    } else {
+                        format!(" [anchor:{}]", it.anchor)
+                    };
                     let _ = writeln!(
                         body,
-                        "{:<3} [{:<6}] {}{src_sfx}{test_sfx}",
+                        "{:<3} [{:<6}] {}{src_sfx}{anchor_sfx}{test_sfx}",
                         it.id,
                         it.kind.as_str(),
                         it.text
@@ -157,7 +164,7 @@ pub(super) fn render_checklist_result(
                 let mut out = String::new();
                 for _ in 0..3 {
                     out = format!(
-                        "FARO packet dom={dom_shown} {subj_shown} {status_lbl} digest={short_dig} items={} tok={est}/{max_tokens} bind=0/{total_ports} code_sync=unverified anchors=unbound truncated={truncated}\n{body}",
+                        "FARO packet dom={dom_shown} {subj_shown} {status_lbl} digest={short_dig} items={} tok={est}/{max_tokens} bind={bound_ports}/{total_ports} code_sync=unverified anchors={anchors_lbl} truncated={truncated}\n{body}",
                         items.len()
                     );
                     let next = estimate_tokens(&out);
@@ -191,11 +198,12 @@ pub(super) fn render_checklist_result(
                 let mut out = String::new();
                 for _ in 0..3 {
                     out = format!(
-                        "{{\"hdr\":{{\"dom\":{},\"subject\":{},\"approved\":{},\"digest\":{},\"tok\":[{est},{max_tokens}],\"bind\":[0,{total_ports}],\"code_sync\":\"unverified\",\"anchors\":\"unbound\",\"truncated\":{truncated}}},\"items\":[{}]}}",
+                        "{{\"hdr\":{{\"dom\":{},\"subject\":{},\"approved\":{},\"digest\":{},\"tok\":[{est},{max_tokens}],\"bind\":[{bound_ports},{total_ports}],\"code_sync\":\"unverified\",\"anchors\":{},\"truncated\":{truncated}}},\"items\":[{}]}}",
                         json_str(&dom_shown),
                         json_str(&subj_shown),
                         subject.approved,
                         json_str(&short_dig),
+                        json_str(anchors_lbl),
                         items_js.join(",")
                     );
                     let next = estimate_tokens(&out);
@@ -264,6 +272,26 @@ pub(super) fn truncate_chars_packet(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
 }
 
+fn compute_anchors_status(items: &[PacketItem]) -> &'static str {
+    let mut with_src = 0usize;
+    let mut anchored = 0usize;
+    for it in items {
+        if !it.src.is_empty() {
+            with_src += 1;
+            if it.anchor != "unbound" {
+                anchored += 1;
+            }
+        }
+    }
+    if with_src == 0 || anchored == 0 {
+        "unbound"
+    } else if anchored == with_src {
+        "bound"
+    } else {
+        "partial"
+    }
+}
+
 pub(super) fn shrink_header_label(label: &mut String) -> bool {
     let len = label.chars().count();
     if len > 1 {
@@ -281,6 +309,7 @@ pub(super) fn shrink_header_label(label: &mut String) -> bool {
 pub(super) fn render_artifact_summary_result(
     catalog_name: &str,
     subject: &ResolvedSubject,
+    bound_ports: usize,
     total_ports: usize,
     artifact: PacketArtifact,
     scenarios: Vec<PacketScenario>,
@@ -323,7 +352,7 @@ pub(super) fn render_artifact_summary_result(
                 let mut s = String::new();
                 for _ in 0..3 {
                     s = format!(
-                        "FARO packet dom={dom_shown} {subj_shown} {status_lbl} digest={short_dig} tok={est}/{cap} bind=0/{total_ports} code_sync=unverified{complete_flag} truncated={truncated_unknowns}\nartifact {} path={} digest={} count={}\n{unk_line}",
+                        "FARO packet dom={dom_shown} {subj_shown} {status_lbl} digest={short_dig} tok={est}/{cap} bind={bound_ports}/{total_ports} code_sync=unverified{complete_flag} truncated={truncated_unknowns}\nartifact {} path={} digest={} count={}\n{unk_line}",
                         artifact.format, artifact.path, artifact.digest, artifact.count
                     );
                     let next = estimate_tokens(&s);
@@ -340,7 +369,7 @@ pub(super) fn render_artifact_summary_result(
                 let mut s = String::new();
                 for _ in 0..3 {
                     s = format!(
-                        "{{\"hdr\":{{\"dom\":{},\"subject\":{},\"approved\":{},\"digest\":{},\"tok\":[{est},{cap}],\"bind\":[0,{total_ports}],\"code_sync\":\"unverified\",\"complete\":{complete},\"truncated\":{truncated_unknowns}}},\"artifact\":{{\"format\":{},\"path\":{},\"digest\":{},\"count\":{}}},\"unknowns\":[{}]}}",
+                        "{{\"hdr\":{{\"dom\":{},\"subject\":{},\"approved\":{},\"digest\":{},\"tok\":[{est},{cap}],\"bind\":[{bound_ports},{total_ports}],\"code_sync\":\"unverified\",\"complete\":{complete},\"truncated\":{truncated_unknowns}}},\"artifact\":{{\"format\":{},\"path\":{},\"digest\":{},\"count\":{}}},\"unknowns\":[{}]}}",
                         json_str(&dom_shown),
                         json_str(&subj_shown),
                         subject.approved,
@@ -699,6 +728,7 @@ mod tests {
             let art_res = render_artifact_summary_result(
                 &long_dom,
                 &subj,
+                0,
                 2,
                 art,
                 Vec::new(),

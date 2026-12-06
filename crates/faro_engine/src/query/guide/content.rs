@@ -251,11 +251,12 @@ Example op-lines:
   set App::Billing::settle_flow.charge.catch += { 'ChargeExpired' => rethrow }";
 
 const MCP: &str = "\
-Agent MCP Tool Loop (Faro v0.2 — 7 tools):
+Agent MCP Tool Loop (Faro v0.2 — 8 tools):
   1. `faro_guide(topic)`          — fetch concise v0.2 syntax/op-line reference on demand.
   2. `faro_catalogs()`            — discover open workspace roots and faro.toml catalogs.
   3. `faro_slice(target, r)`      — inspect bounded neighborhood within strict token cap.
   4. `faro_what_if(variants)`     — compare candidate op-line deltas (`depth: impact|prove`, `check_repairs`, `assume_rank`).
   5. `faro_propose(ops, base)`    — stage, diff, and approve verified proposals via CAS lockfile.
-  6. `faro_packet(format)`        — generate `blueprint`, `work_package`, `ddl`, trace-driven `scenarios`, or `checklist` packets.
-  7. `faro_diff(cat_a, cat_b)`    — compare structural, verdict, relaxation, and trust-anchor deltas across two catalogs.";
+  6. `faro_packet(format)`        — generate `blueprint`, `work_package`, `ddl`, trace-driven `scenarios`, or `checklist` packets (`bind > 0` when `.faro/bindings/*.yaml` exists).
+  7. `faro_diff(cat_a, cat_b)`    — compare structural, verdict, relaxation, and trust-anchor deltas across two catalogs.
+  8. `faro_conformance(...)`      — evaluate Phase-2 code-drift conformance over `.faro/bindings/*.yaml` and root-confined ConformanceFacts bundles.";

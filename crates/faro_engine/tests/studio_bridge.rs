@@ -199,6 +199,7 @@ fn baseline_proof_cache_keys_on_all_proof_options() {
             check_vacuity: false,
             exhaustive_reachability: false,
             max_post_violation_states: 0,
+            validate_bindings: true,
         })
         .e3
         .flow_verdicts
@@ -212,6 +213,7 @@ fn baseline_proof_cache_keys_on_all_proof_options() {
             check_vacuity: false,
             exhaustive_reachability: true,
             max_post_violation_states: 0,
+            validate_bindings: true,
         })
         .e3
         .flow_verdicts
@@ -225,6 +227,7 @@ fn baseline_proof_cache_keys_on_all_proof_options() {
             check_vacuity: false,
             exhaustive_reachability: false,
             max_post_violation_states: 64,
+            validate_bindings: true,
         })
         .e3
         .flow_verdicts

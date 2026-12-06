@@ -232,7 +232,7 @@ Every slice and milestone must satisfy the repository quality gates from [`AGENT
 
 **Done when:** Mutating a bound C# or Rust handler to drop a transaction scope, write an unauthorized table, or remove a bound race test fails `faro conformance` deterministically in CI.
 
-*Status: ⬜ **Outline only** — expand `milestones/m7.md` after `M6`.*
+*Status: ✅ **Done** ([`milestones/m7.md`](milestones/m7.md)).*
 
 ---
 

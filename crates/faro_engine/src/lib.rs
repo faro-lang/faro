@@ -5,8 +5,10 @@ pub use faro_syntax::{
     LANGUAGE_VERSION, diag, fmt, format_source, parse_file, parse_opline, syntax, version_banner,
 };
 
+pub mod bindings;
 pub mod catalog;
 pub mod check;
+pub mod conformance;
 pub mod expand;
 pub mod ide;
 pub mod json;

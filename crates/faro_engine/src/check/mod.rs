@@ -11,6 +11,7 @@ pub mod smt_solver;
 
 use faro_syntax::diag::{Diagnostic, Severity};
 
+use crate::bindings::{BindingReport, load_catalog_bindings, validate_bindings};
 use crate::catalog::Catalog;
 use crate::expand::{self, ExpandedCatalog};
 
@@ -96,7 +97,9 @@ pub struct FullProofReport {
     pub smt: e2_smt::SmtReport,
     /// `E3` bounded concurrency proof and vacuity report.
     pub e3: e3::ProofReport,
-    /// All diagnostics emitted across expand, `E0`, `E1`, `E2a`, `E2b`, and `E3`.
+    /// Optional structural `.faro/bindings/*.yaml` report when sidecar bindings exist on disk.
+    pub bindings: Option<BindingReport>,
+    /// All diagnostics emitted across expand, `E0`, `E1`, `E2a`, `E2b`, `E3`, and bindings.
     pub diagnostics: Vec<(String, Diagnostic)>,
 }
 
@@ -207,10 +210,28 @@ pub fn prove_catalog_with_solver(
     let e2 = e2_interval::check_e2a(&expanded.catalog, &resolved);
     diagnostics.extend(e2.diagnostics.clone());
 
+    let (bindings_report, binding_diags) = if options.validate_bindings
+        && catalog
+            .bindings_dir()
+            .as_deref()
+            .is_some_and(std::path::Path::exists)
+    {
+        let mut bset = load_catalog_bindings(catalog);
+        let coverage = validate_bindings(&expanded.catalog, &resolved, &mut bset);
+        let rep = BindingReport {
+            files: bset.files,
+            coverage,
+        };
+        (Some(rep), bset.diagnostics)
+    } else {
+        (None, Vec::new())
+    };
+
     let has_static_errors = diagnostics
         .iter()
         .any(|(_, d)| d.severity == Severity::Error);
     if has_static_errors {
+        diagnostics.extend(binding_diags);
         return FullProofReport {
             semantic_digest,
             expanded,
@@ -224,6 +245,7 @@ pub fn prove_catalog_with_solver(
                 vacuity: Vec::new(),
                 diagnostics: Vec::new(),
             },
+            bindings: bindings_report,
             diagnostics,
         };
     }
@@ -271,6 +293,7 @@ pub fn prove_catalog_with_solver(
 
     let e3_report = e3::prove_catalog(&expanded.catalog, &resolved, options);
     diagnostics.extend(e3_report.diagnostics.clone());
+    diagnostics.extend(binding_diags);
 
     FullProofReport {
         semantic_digest,
@@ -278,6 +301,7 @@ pub fn prove_catalog_with_solver(
         e2,
         smt,
         e3: e3_report,
+        bindings: bindings_report,
         diagnostics,
     }
 }

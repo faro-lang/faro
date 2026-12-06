@@ -18,6 +18,7 @@ use crate::query::propose::{
 use crate::query::slice::resolve_scoped_targets;
 use crate::query::{OutputFormat, WorkbenchSession, short_digest};
 
+use super::bindings::PacketBindingView;
 use super::blueprint::render_blueprint_result;
 use super::checklist::build_checklist_items;
 use super::ddl::build_postgres_ddl;
@@ -284,6 +285,16 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
             2
         }
     };
+    let binding_view = PacketBindingView::build(
+        session.workspace_dir(),
+        &check.expanded.catalog,
+        &check.resolved,
+        &selection,
+        unrestricted_scope,
+    );
+    if let Some(unk) = &binding_view.invalid_unknown {
+        honesty_unknowns.push(unk.clone());
+    }
     honesty_unknowns.sort_by(|a, b| honesty_rank(a).cmp(&honesty_rank(b)).then_with(|| a.cmp(b)));
     honesty_unknowns.dedup();
 
@@ -299,10 +310,12 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
                 &honesty_unknowns,
                 &trusted_contracts,
                 smt_no_solver_scoped,
+                &binding_view,
             );
             render_checklist_result(
                 &catalog_name,
                 &resolved_subject,
+                binding_view.bound_ports,
                 selection.total_ports,
                 items,
                 scenarios,
@@ -367,6 +380,7 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
             render_artifact_summary_result(
                 &catalog_name,
                 &resolved_subject,
+                binding_view.bound_ports,
                 selection.total_ports,
                 artifact,
                 scenarios,
@@ -447,6 +461,7 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
             render_artifact_summary_result(
                 &catalog_name,
                 &resolved_subject,
+                binding_view.bound_ports,
                 selection.total_ports,
                 artifact,
                 scenarios,
@@ -525,6 +540,7 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
             render_artifact_summary_result(
                 &catalog_name,
                 &resolved_subject,
+                binding_view.bound_ports,
                 selection.total_ports,
                 artifact,
                 scenarios,
@@ -566,6 +582,7 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
             render_blueprint_result(
                 &catalog_name,
                 &resolved_subject,
+                binding_view.bound_ports,
                 selection.total_ports,
                 &built.json,
                 scenarios,

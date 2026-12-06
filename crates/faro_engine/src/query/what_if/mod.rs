@@ -476,6 +476,7 @@ pub fn run_what_if_session(session: &mut WorkbenchSession, req: &WhatIfRequest) 
                 max_states: req.max_states,
                 max_trace_steps: 8,
                 check_vacuity: req.check_vacuity,
+                validate_bindings: false,
                 ..crate::check::e3::ProofOptions::default()
             });
             (rep.diagnostics.clone(), rep.expanded.clone())
@@ -508,6 +509,7 @@ pub fn run_what_if_catalog(catalog: &Catalog, req: &WhatIfRequest) -> WhatIfResu
                     max_states: req.max_states,
                     max_trace_steps: 8,
                     check_vacuity: req.check_vacuity,
+                    validate_bindings: false,
                     ..crate::check::e3::ProofOptions::default()
                 },
             );

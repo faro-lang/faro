@@ -78,6 +78,43 @@ fn check_namespace_import_cycles(catalog: &Catalog, diags: &mut Vec<(String, Dia
     }
 }
 
+/// Collects declared `[deps: [...]]` and `[async_deps: [...]]` component FQNs per component FQN.
+#[must_use]
+pub(crate) fn collect_component_deps(
+    catalog: &Catalog,
+    resolved: &ResolvedCatalog,
+) -> (
+    BTreeMap<String, BTreeSet<String>>,
+    BTreeMap<String, BTreeSet<String>>,
+) {
+    let mut deps: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut async_deps: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (ns, cf) in &catalog.files {
+        for entry in &cf.file.entries {
+            if let TopEntryKind::Component(comp) = &entry.kind {
+                let src = format!("{ns}::{}", comp.name);
+                let sync_set = deps.entry(src.clone()).or_default();
+                if let Some(deps_val) = find_named(&entry.bracket_attrs, "deps") {
+                    for dep in attr_val_as_paths(deps_val) {
+                        if let Some((dns, dname)) = resolved.resolve_item(ns, &dep) {
+                            sync_set.insert(format!("{dns}::{dname}"));
+                        }
+                    }
+                }
+                let async_set = async_deps.entry(src).or_default();
+                if let Some(adeps_val) = find_named(&entry.bracket_attrs, "async_deps") {
+                    for adep in attr_val_as_paths(adeps_val) {
+                        if let Some((dns, dname)) = resolved.resolve_item(ns, &adep) {
+                            async_set.insert(format!("{dns}::{dname}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (deps, async_deps)
+}
+
 /// 2. `E_COMPONENT_CYCLE`: `[deps]`, sync flow calls, and async `source` edges (`[async_deps]` opt-in).
 fn check_component_cycles(
     catalog: &Catalog,
@@ -85,7 +122,7 @@ fn check_component_cycles(
     diags: &mut Vec<(String, Diagnostic)>,
 ) {
     let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut async_exempt: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let (declared_deps, async_exempt) = collect_component_deps(catalog, resolved);
     let mut comp_rel: BTreeMap<String, String> = BTreeMap::new();
     let consumed_topics = collect_source_bindings(catalog, resolved);
 
@@ -97,21 +134,10 @@ fn check_component_cycles(
                     comp_rel.insert(src.clone(), cf.rel_path.clone());
                     let adj = edges.entry(src.clone()).or_default();
                     let consumed = consumed_topics.get(&src);
-                    if let Some(deps_val) = find_named(&entry.bracket_attrs, "deps") {
-                        for dep in attr_val_as_paths(deps_val) {
-                            if let Some((dns, dname)) = resolved.resolve_item(ns, &dep) {
-                                let target = format!("{dns}::{dname}");
-                                if !consumed.is_some_and(|set| set.contains(&target)) {
-                                    adj.insert(target);
-                                }
-                            }
-                        }
-                    }
-                    let exempt = async_exempt.entry(src).or_default();
-                    if let Some(adeps_val) = find_named(&entry.bracket_attrs, "async_deps") {
-                        for adep in attr_val_as_paths(adeps_val) {
-                            if let Some((dns, dname)) = resolved.resolve_item(ns, &adep) {
-                                exempt.insert(format!("{dns}::{dname}"));
+                    if let Some(dset) = declared_deps.get(&src) {
+                        for target in dset {
+                            if !consumed.is_some_and(|set| set.contains(target)) {
+                                adj.insert(target.clone());
                             }
                         }
                     }

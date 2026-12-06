@@ -1,17 +1,23 @@
 //! Thin stdio JSON-RPC 2.0 MCP server (`faro mcp`) with multi-root workspace pooling.
 //!
-//! Exposes all 7 tools (`faro_guide`, `faro_catalogs`, `faro_slice`, `faro_what_if`,
-//! `faro_propose`, `faro_packet`, `faro_diff`) and non-blocking MCP `roots/list` negotiation.
+//! Exposes all 8 tools (`faro_guide`, `faro_catalogs`, `faro_slice`, `faro_what_if`,
+//! `faro_propose`, `faro_packet`, `faro_diff`, `faro_conformance`) and non-blocking MCP
+//! `roots/list` negotiation.
 
 mod parse;
 mod schema;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
+use faro_engine::bindings::{is_valid_lang_id, load_catalog_bindings};
 use faro_engine::catalog::Catalog;
+use faro_engine::conformance::{
+    ConformanceRequest, DEFAULT_EXTRACTOR_TIMEOUT_SECS, collect_bound_langs, resolve_confined_file,
+    run_conformance,
+};
 use faro_engine::query::diff::diff_catalogs;
 use faro_engine::query::guide::run_guide;
 use faro_engine::query::pool::{PoolError, WorkbenchPool, render_single_catalog};
@@ -20,8 +26,9 @@ use faro_engine::query::{OutputFormat, WorkbenchSession};
 use crate::json::{JsonValue, parse_json};
 use crate::uri::parse_file_uri;
 use parse::{
-    parse_catalogs_request, parse_diff_request, parse_guide_request, parse_packet_request,
-    parse_propose_request, parse_slice_request, parse_what_if_request,
+    ParsedMcpConformance, parse_catalogs_request, parse_conformance_request, parse_diff_request,
+    parse_guide_request, parse_packet_request, parse_propose_request, parse_slice_request,
+    parse_what_if_request,
 };
 use schema::{initialize_result, tools_list_result};
 
@@ -337,6 +344,7 @@ impl<'a> McpServer<'a> {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn handle_tool_call(&mut self, req_id: JsonValue, params: Option<&JsonValue>) -> JsonValue {
         let Some(params) = params.filter(|p| p.as_object().is_some()) else {
             return jsonrpc_error(req_id, -32602, "missing or non-object `params`");
@@ -437,8 +445,115 @@ impl<'a> McpServer<'a> {
                 },
                 Err(msg) => jsonrpc_error(req_id, -32602, &msg),
             },
+            "faro_conformance" => match parse_conformance_request(args) {
+                Ok(parsed) => self.run_mcp_conformance(req_id, &parsed),
+                Err(msg) => jsonrpc_error(req_id, -32602, &msg),
+            },
             other => jsonrpc_error(req_id, -32602, &format!("unknown tool `{other}`")),
         }
+    }
+
+    fn run_mcp_conformance(
+        &mut self,
+        req_id: JsonValue,
+        parsed: &ParsedMcpConformance,
+    ) -> JsonValue {
+        let allowed_roots: Vec<PathBuf> = match &self.backend {
+            McpBackend::Pool(pool) => {
+                if self.roots_state == RootsState::Pending {
+                    let err = PoolError::new(
+                        "E_ROOTS_PENDING",
+                        "waiting for client roots/list response; retry shortly",
+                    );
+                    return jsonrpc_ok(req_id, tool_text_result(&err.render(parsed.format), true));
+                }
+                pool.effective_roots()
+            }
+            McpBackend::Single(session) => session
+                .catalog()
+                .catalog_dir
+                .as_deref()
+                .and_then(|d| fs::canonicalize(d).ok())
+                .into_iter()
+                .collect(),
+        };
+
+        let catalog = match self.resolve_session_for_call(parsed.catalog.as_deref()) {
+            Ok(session) => {
+                if let Err(msg) = session.refresh_from_disk() {
+                    let err = PoolError::new("E_CATALOG_LOAD", msg);
+                    return jsonrpc_ok(req_id, tool_text_result(&err.render(parsed.format), true));
+                }
+                session.catalog().clone()
+            }
+            Err(pool_err) => {
+                return jsonrpc_ok(
+                    req_id,
+                    tool_text_result(&pool_err.render(parsed.format), true),
+                );
+            }
+        };
+
+        let canon_repo_root = match &parsed.repo_root {
+            Some(raw_rr) => match resolve_dir_within_roots(raw_rr, &allowed_roots) {
+                Ok(dir) => dir,
+                Err(pool_err) => {
+                    return jsonrpc_ok(
+                        req_id,
+                        tool_text_result(&pool_err.render(parsed.format), true),
+                    );
+                }
+            },
+            None => {
+                if let Some(Ok(dir)) = catalog.catalog_dir.as_deref().map(fs::canonicalize) {
+                    dir
+                } else {
+                    let err = PoolError::new(
+                        "E_OUTSIDE_ROOTS",
+                        "conformance requires a disk-backed catalog or root-confined `repo_root`",
+                    );
+                    return jsonrpc_ok(req_id, tool_text_result(&err.render(parsed.format), true));
+                }
+            }
+        };
+
+        let mut facts_files = Vec::with_capacity(parsed.facts_files.len());
+        for rel in &parsed.facts_files {
+            match resolve_confined_file(&canon_repo_root, rel) {
+                Ok(abs) => facts_files.push(abs),
+                Err(msg) => {
+                    let err = PoolError::new("E_OUTSIDE_ROOTS", msg);
+                    return jsonrpc_ok(req_id, tool_text_result(&err.render(parsed.format), true));
+                }
+            }
+        }
+
+        // MCP never executes client-supplied commands; only host-configured env extractors are permitted.
+        let mut extractors = BTreeMap::new();
+        let bset = load_catalog_bindings(&catalog);
+        for lang in collect_bound_langs(&bset) {
+            if is_valid_lang_id(&lang) {
+                let env_key = format!("FARO_EXTRACTOR_{}", lang.to_ascii_uppercase());
+                if let Ok(cmd) = std::env::var(&env_key)
+                    && !cmd.trim().is_empty()
+                {
+                    extractors.insert(lang, cmd);
+                }
+            }
+        }
+
+        let req = ConformanceRequest {
+            repo_root: canon_repo_root,
+            facts_files,
+            extractors,
+            preloaded_bundles: BTreeMap::new(),
+            timeout_secs: DEFAULT_EXTRACTOR_TIMEOUT_SECS,
+            output_format: parsed.format,
+            max_tokens: parsed.max_tokens,
+        };
+        let res = run_conformance(&catalog, &req);
+        let is_err = res.budget_error || res.error_code.is_some();
+        jsonrpc_ok(req_id, tool_text_result(&res.rendered, is_err))
     }
 
     fn run_with_session<F>(
@@ -529,6 +644,84 @@ fn jsonrpc_ok(id: JsonValue, result: JsonValue) -> JsonValue {
     map.insert("id".to_owned(), id);
     map.insert("result".to_owned(), result);
     JsonValue::Object(map)
+}
+
+fn resolve_dir_within_roots(raw: &str, allowed_roots: &[PathBuf]) -> Result<PathBuf, PoolError> {
+    if allowed_roots.is_empty() {
+        return Err(PoolError::new(
+            "E_OUTSIDE_ROOTS",
+            "no workspace roots available to confine `repo_root`",
+        ));
+    }
+    let raw_path = Path::new(raw);
+    if !raw_path.is_relative() {
+        let canon = fs::canonicalize(raw_path).map_err(|_| {
+            PoolError::new(
+                "E_PATH_NOT_FOUND",
+                format!("`repo_root` `{raw}` does not exist"),
+            )
+        })?;
+        if !allowed_roots.iter().any(|root| canon.starts_with(root)) {
+            return Err(PoolError::new(
+                "E_OUTSIDE_ROOTS",
+                format!("`repo_root` `{raw}` escapes configured workspace roots"),
+            ));
+        }
+        if !canon.is_dir() {
+            return Err(PoolError::new(
+                "E_PATH_NOT_FOUND",
+                format!("`repo_root` `{raw}` is not a directory"),
+            ));
+        }
+        return Ok(canon);
+    }
+
+    let mut matches = BTreeSet::new();
+    let mut saw_outside = false;
+    let mut saw_non_dir = false;
+    for root in allowed_roots {
+        let Ok(canon) = fs::canonicalize(root.join(raw_path)) else {
+            continue;
+        };
+        if !allowed_roots
+            .iter()
+            .any(|allowed| canon.starts_with(allowed))
+        {
+            saw_outside = true;
+            continue;
+        }
+        if !canon.is_dir() {
+            saw_non_dir = true;
+            continue;
+        }
+        matches.insert(canon);
+    }
+
+    if matches.len() == 1 {
+        return Ok(matches.into_iter().next().unwrap_or_default());
+    }
+    if matches.len() > 1 {
+        return Err(PoolError::new(
+            "E_AMBIGUOUS_REPO_ROOT",
+            format!("`repo_root` `{raw}` matches multiple workspace roots; pass an absolute path"),
+        ));
+    }
+    if saw_outside {
+        return Err(PoolError::new(
+            "E_OUTSIDE_ROOTS",
+            format!("`repo_root` `{raw}` escapes configured workspace roots"),
+        ));
+    }
+    if saw_non_dir {
+        return Err(PoolError::new(
+            "E_PATH_NOT_FOUND",
+            format!("`repo_root` `{raw}` is not a directory"),
+        ));
+    }
+    Err(PoolError::new(
+        "E_PATH_NOT_FOUND",
+        format!("`repo_root` `{raw}` does not exist"),
+    ))
 }
 
 fn jsonrpc_error(id: JsonValue, code: i32, message: &str) -> JsonValue {

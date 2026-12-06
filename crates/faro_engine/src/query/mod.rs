@@ -172,7 +172,8 @@ pub fn collect_disk_fingerprint(
     }
     let proposals_dir = catalog_dir.join(".faro").join("proposals");
     let out_dir = catalog_dir.join(".faro").join("out");
-    collect_faro_metadata(root_dir, &proposals_dir, &out_dir, &mut fp);
+    let bindings_dir = catalog_dir.join(".faro").join("bindings");
+    collect_faro_metadata(root_dir, &proposals_dir, &out_dir, &bindings_dir, &mut fp);
     fp
 }
 
@@ -180,6 +181,7 @@ fn collect_faro_metadata(
     dir: &Path,
     proposals_dir: &Path,
     out_dir: &Path,
+    bindings_dir: &Path,
     out: &mut BTreeMap<PathBuf, DiskFileStat>,
 ) {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -188,10 +190,10 @@ fn collect_faro_metadata(
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            if path == proposals_dir || path == out_dir {
+            if path == proposals_dir || path == out_dir || path == bindings_dir {
                 continue;
             }
-            collect_faro_metadata(&path, proposals_dir, out_dir, out);
+            collect_faro_metadata(&path, proposals_dir, out_dir, bindings_dir, out);
         } else if path.extension().and_then(|s| s.to_str()) == Some("faro")
             && let Ok(meta) = fs::metadata(&path)
         {

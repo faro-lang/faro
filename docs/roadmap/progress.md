@@ -16,14 +16,14 @@ Rules:
 
 | | |
 |---|---|
-| **Updated** | 2026-12-06 (Completed **`M6` (`M6a`–`M6b`) ✅ — Standalone `faro diff`, Trace-Driven `scenarios` & `what-if --save-proposal`** — zero `.faro` syntax changes: shipped zero-dep `faro_engine::query::diff` bridge + `faro diff <a_dir> <b_dir>` CLI (`--fail-on-regression`, `--unified`) + 7th MCP tool `faro_diff` (`WorkbenchPool::resolve_catalog_pair{,_with_cwd}`, fail-closed root confinement) + thin `../faro-studio` Rust API `POST /api/diff` (`resolve_allowed_catalog_dir` `E_PATH_DENIED` `403`); shipped trace-driven `faro packet scenarios` (`schema_version: 1`, additive `origin`/`mutant`/`violated_invariant`/`defense`, concrete `counterexample`/`stale_stamp`/`crash_window`/`concurrency_race` synthesis from `E3` CEX & single-pass vacuity mutants with fail-closed `@boundary` redaction, verified on `iam-showcase` & `acme-platform`) + CLI-only `faro what-if --save-proposal` (`VariantOutcome.effective_ops` supporting implicit `"base"`, `--ns`, and promoted `<V>+R1` repairs via CAS `run_propose`); synced `examples/faro-self` (`9` flows, `8/8` vacuity), `faro_guide`, `tools/ci/verify_gates.py`, and `learn/` (`cli.md`, `mcp-tools.md`, `mcp-integration.md`, `architecture.md`, `agent-workflow.mdx`); cleared 2-round fresh-context review [`verdict: clear`; all `3` High + `4` Medium + `2` Low fixed with regression tests] and passed all cross-repo gates) |
-| **Branch** | `main` (`faro-lang` at `e3e6078` / `v0.2.0` + uncommitted `M6`; sibling `../faro-studio` on `main` at `953a085` + uncommitted `M6a` diff API) |
+| **Updated** | 2026-12-06 (Completed **`M7` (`M7a`–`M7b`) ✅ — Phase-2 Polyglot Code-Drift Conformance (C# Roslyn / Rust `syn`) & Test Bindings (`bind > 0`)** — zero `.faro` syntax changes & zero external deps in `faro-lang`: shipped zero-dep strict YAML 1.2 subset loader & validator (`faro_engine::bindings`), `G7`-invariant digests, `FullProofReport.bindings`, `@boundary`-safe `bind > 0` / `[anchor:...]` / `anchors=bound\|partial\|unbound` in `faro packet`, language-neutral Conformance Fact IR (`schema_version: 1`) + hardened 6-check evaluator (`faro_engine::conformance`), `faro conformance` CLI (`--timeout`), 8th MCP tool `faro_conformance` (fail-closed root & `facts_files` confinement, zero client cmd exec), and `examples/faro-self` self-dogfooding (`37` ports, `10` flows, `8/8` enforced invariants bound); shipped commercial `../faro-studio` Rust `syn` v2 extractor (`crates/faro_conformance_rust`), C# Roslyn extractor (`tools/faro-conformance-csharp/`, `net8.0` + `RollForward=Major` + `Microsoft.CodeAnalysis.CSharp 4.14.0`, `14/14` live Roslyn checks), non-blocking Studio API `POST /api/conformance` (`resolve_allowed_dir` `E_PATH_DENIED` `403`, `spawn_blocking`), and canonical C#/Rust `iam-showcase` fixtures with 5 negative drift mutations + live `faro-self` dogfooding; synced `faro_guide`, `verify_gates.py` (`17/17` determinism manifest), and `learn/`; cleared 2-round dual-lens fresh-context review [`0 Critical / 0 High` on both Lens A & Lens B] and passed all cross-repo gates) |
+| **Branch** | `main` (`faro-lang` at `e3e6078` / `v0.2.0` + uncommitted `M6`–`M7a`; sibling `../faro-studio` on `main` at `953a085` + uncommitted `M6a` + `M7b`) |
 | **Last commit** | `e3e6078` (`v0.2.0` on `faro-lang` `main`); `953a085` (`../faro-studio` `main`) |
-| **Uncommitted** | Completed **`M6`** (`faro-lang` `main`) and **`M6a`** Studio diff bridge (`../faro-studio` `main`) — ready to commit when user asks. |
-| **Current milestone** | **M6** ✅ Done ([`milestones/m6.md`](milestones/m6.md)); next milestone: **M7 — Phase-2 C# (Roslyn) / Rust Code-Drift Conformance & Test Bindings (`bind > 0`)**. |
-| **Next step** | Commit `M6` in `faro-lang` and `M6a` in `../faro-studio` when ready, then create `docs/roadmap/milestones/m7.md` and plan `M7`. |
-| **Tests** | `faro-lang`: `224` passing Rust tests (`91.98%` line coverage, max `930` non-test LOC), `22/22` 4-catalog live-`z3` vacuity, `17/17` formatted `.faro` files, `46/46` doc items + `18/18` op-lines + `191/191` example items (`0` errors), `4/4` Learn snippets & `24` Starlight pages, `4/4` catalog benchmarks (`< 200 ms`). `../faro-studio`: `18` Rust tests (`91.60%` line coverage, max `865` non-test LOC) + `5/5` Vitest tests + clean `tsc --noEmit` & production Vite build. |
-| **Quality gate** | **All M6 cross-repo gates green:** `make verify-gates` (`make ci` + fmt + strict parse + `22/22` live-`z3` vacuity), `make docs`, `make bench`, and `make -C ../faro-studio ci-all`. |
+| **Uncommitted** | Completed **`M6` + `M7a`** (`faro-lang` `main`) and **`M6a` + `M7b`** (`../faro-studio` `main`) — ready to commit when user asks. |
+| **Current milestone** | **M0–M7** ✅ All roadmap milestones complete ([`milestones/m7.md`](milestones/m7.md)). |
+| **Next step** | Commit `M6`–`M7` changes across `faro-lang` and `../faro-studio` when ready, and plan post-M7 priorities (e.g. Studio Conformance UI panel, additional language extractors, or Trial 1 human review completion). |
+| **Tests** | `faro-lang`: `231` passing Rust tests (`90.56%` line coverage, max `969` non-test LOC), `22/22` 4-catalog live-`z3` vacuity (`faro-self` `bound_invariants=8/8`), `17/17` formatted `.faro` files, `17/17` identical determinism manifest SHA-256 entries, `46/46` doc items + `18/18` op-lines + `193/193` example items (`0` errors), `4/4` Learn snippets & `25` Starlight pages, `4/4` catalog benchmarks (`< 200 ms`). `../faro-studio`: `27` Rust tests (`90.46%` line coverage, max `901` non-test LOC) + `5/5` Vitest tests + clean `tsc --noEmit` & production Vite build + `14/14` live C# Roslyn conformance checks. |
+| **Quality gate** | **All M7 cross-repo gates green:** `make verify-gates` (`make ci` + fmt + strict parse + `22/22` live-`z3` vacuity + `bind > 0`), `17/17` determinism manifest parity, `make docs`, `make bench`, `make -C ../faro-studio ci-all`, and `make -C ../faro-studio test-conformance-csharp`. |
 
 ## 2. Milestones
 
@@ -36,7 +36,7 @@ Rules:
 | **M4** `iam-showcase`, `faro_strict_parse.py`, `verify-gates` & sibling `faro-studio` `v0.2` sync | ✅ Done — [details](milestones/m4.md) (`M4a` ✅ → `M4b` ✅ + cross-repo fresh-context review clear, `make verify-gates` `91.77%` / `22/22` vacuity, `make verify-determinism` `15/15`, `../faro-studio` `ci-all` `91.43%` + `5/5` Vitest + Vite build) |
 | **M5** Offline eval replay (`verify-eval`), shared grammars, Learn portal (`make docs`), Rider & `v0.2.0` | ✅ Done — [details](milestones/m5.md) (`M5a` ✅ → `M5b` ✅ + fresh-context review clear, `make verify-gates` `91.76%`, `make verify-eval`, `make bench`, `make docs`, `make jetbrains-plugin`, `../faro-studio` `ci-all` all green on `v0.2.0`) |
 | **M6** Post-`v0.2` `faro diff`, counterexample-driven `scenarios` & `what-if --save-proposal` | ✅ Done — [details](milestones/m6.md) (`M6a` ✅ → `M6b` ✅ + 2-round fresh-context review `clear`, `make verify-gates` `91.98%` / `224` tests / `22/22` vacuity, `make docs`, `make bench`, `../faro-studio` `ci-all` `91.60%` / `18` Rust tests + `5/5` Vitest) |
-| **M7** Phase-2 C# (Roslyn) / Rust code-drift conformance & test bindings (`bind > 0`) | ⬜ Outline only — needs `milestones/m7.md` before starting |
+| **M7** Phase-2 C# (Roslyn) / Rust code-drift conformance & test bindings (`bind > 0`) | ✅ Done — [details](milestones/m7.md) (`M7a` ✅ → `M7b` ✅ + 2-round dual-lens fresh-context review clear [`0 Critical / 0 High`], `make verify-gates` `90.56%` / `231` tests / `22/22` vacuity / `17/17` determinism, `make docs`, `make bench`, `../faro-studio` `ci-all` `90.46%` / `27` Rust tests + `5/5` Vitest + `14/14` live C# Roslyn checks) |
 
 Milestone scope and "done when": [`docs/roadmap/roadmap.md`](roadmap.md).
 
@@ -80,12 +80,18 @@ Milestone scope and "done when": [`docs/roadmap/roadmap.md`](roadmap.md).
 - [x] Shipped trace-driven `faro packet scenarios` (`schema_version: 1`, additive `origin`/`mutant`/`violated_invariant`/`defense`, live `E3` CEX + single-pass vacuity-mutant `stale_stamp`/`crash_window`/`concurrency_race` traces with strict fail-closed `@boundary` redaction, verified on `examples/iam-showcase` & `examples/acme-platform`) and CLI-only `faro what-if --save-proposal` (`VariantOutcome.effective_ops` supporting implicit `"base"`, named `--variant`, `--ns`, and `--check-repairs` promoted `<V>+R1` variants via CAS `run_propose`)
 - [x] Synced `examples/faro-self` (`CatalogDiffSummary`, `diffCatalogs`, `handleDiff`, `mcp_diff_flow`; `9` flows, `8/8` vacuity), `faro_guide`, `tools/ci/verify_gates.py` (`diff:iam-vs-webhook`), and `learn/` (`cli.md`, `mcp-tools.md`, `mcp-integration.md`, `architecture.md`, `agent-workflow.mdx`); cleared 2-round fresh-context review (`verdict: clear`; all `3` High + `4` Medium + `2` Low fixed with regression tests in `v02_diff.rs`)
 
+### Phase-2 Polyglot Code-Drift Conformance & Test Bindings (`M7` ✅)
+
+- [x] Shipped `M7a` in `faro-lang` (zero `.faro` syntax changes, zero external deps): strict zero-dep YAML 1.2 subset loader & validator (`crates/faro_engine/src/bindings/{mod,yaml,schema,validate}.rs`), `G7`-invariant digests (`Catalog::bindings_dir()`), `ProofOptions::validate_bindings` & `FullProofReport.bindings`, `@boundary`-safe `bind > 0` / conditional `[anchor:...]` / `anchors=bound|partial|unbound` (`query/packet/bindings.rs`), language-neutral Conformance Fact IR (`schema_version: 1`) + hardened 6-check deterministic evaluator (`crates/faro_engine/src/conformance/{mod,facts,eval,eval_flow,render}.rs`, `16 MiB` stdout cap, `30 s` `G13` timeout, `G14` tx scope & non-PK `WHERE` guard & bound-component `deps` & `error_map` checks, 4-state `code_sync`), `faro conformance` CLI (`cmd_conformance.rs`), 8th MCP tool `faro_conformance` (fail-closed root & `facts_files` confinement, zero client cmd exec), and `examples/faro-self/.faro/bindings/rust.yaml` (`37` ports, `10` flows, `8/8` enforced invariants bound)
+- [x] Shipped `M7b` in `../faro-studio`: commercial Rust `syn` v2 static extractor (`crates/faro_conformance_rust/`), commercial C# Roslyn static extractor (`tools/faro-conformance-csharp/`, `net8.0` + `RollForward=Major` + `Microsoft.CodeAnalysis.CSharp 4.14.0`, `14/14` live Roslyn checks), thin Studio orchestrator & non-blocking `POST /api/conformance` (`resolve_allowed_dir` `E_PATH_DENIED` `403`, `spawn_blocking` outside workspace mutex), and canonical C#/Rust `iam-showcase` reference fixtures (`10` ports, `2` flows, `3` enforced invariants) with deterministic negative drift-mutation suites + live `faro-self` dogfooding
+- [x] Updated `faro_guide`, `tools/ci/verify_gates.py` (`prove:faro-self` `bind > 0` assertion + `conformance:faro-self` in `17/17` determinism manifest), and `learn/` (`cli.md`, `mcp-tools.md`, `architecture.md`, `packets-and-blueprints.md`); cleared 2-round dual-lens fresh-context review (`0 Critical / 0 High` on both Lens A & Lens B after delta verification) and passed all cross-repo gates
+
 ## 4. Next
 
 The active milestone's remaining steps live in its progress file; this list holds only the next one or two concrete steps.
 
-- [ ] **Commit `M6`** in `faro-lang` and `M6a` diff API in `../faro-studio` when the user asks.
-- [ ] **Plan & start `M7`** (create `docs/roadmap/milestones/m7.md` and run `/plan-critique-loop` for Phase-2 `.faro/bindings/*.yaml` sidecar loader, `bind > 0` invariant-to-test verification, and C# Roslyn / Rust static code-drift conformance).
+- [ ] **Commit `M6`–`M7`** across `faro-lang` and `../faro-studio` when the user asks.
+- [ ] **Plan post-M7 priorities** (e.g. Faro Studio interactive Conformance UI panel, additional language extractors, or completing Trial 1 human review in Studio UI).
 
 ## 5. Known issues and open points
 
@@ -93,22 +99,30 @@ Issues that affect day-to-day work now. Cross-milestone items deferred to `M7` l
 
 | Item | Notes |
 |---|---|
-| Uncommitted `M6` changes across both repos | `M6` (`faro-lang`) and `M6a` Studio diff API (`../faro-studio`) are complete and verified across all cross-repo gates; awaiting user instruction to commit/push. |
+| Uncommitted `M6`–`M7` changes across both repos | `M6` + `M7a` (`faro-lang`) and `M6a` + `M7b` (`../faro-studio`) are complete and verified across all cross-repo gates; awaiting user instruction to commit/push. |
 
 ## 6. Working locally
 
 Standard commands from `/Users/pawelr/work/faro-studio/code/faro-lang` (`make help` lists every target):
 
 - `make ci` — full Rust gate (`fmt-check`, `clippy` pedantic + nursery `-D warnings`, `cargo llvm-cov` **≥ 90%** line coverage)
-- `make verify-gates` — `make ci` + `faro fmt --check` + `faro_strict_parse.py` + 4-catalog `22/22` vacuity & live `z3` probe
-- `make verify-determinism` — macOS host vs. Linux `amd64` Docker SHA-256 parity (`15/15` entries)
+- `make verify-gates` — `make ci` + `faro fmt --check` + `faro_strict_parse.py` + 4-catalog `22/22` vacuity (`faro-self` `bind > 0`) & live `z3` probe
+- `make verify-determinism` — macOS host vs. Linux `amd64` Docker SHA-256 parity (`17/17` entries)
 - `make verify-eval` — Release build + deterministic offline replay of Trial 1 (`v0.2`) & Trial 2A–2D (`96/96` trajectories)
 - `make bench` — 4-catalog warm latency benchmarks (`< 200 ms` warm targets)
-- `make docs` — verify all `4` tutorial `.faro` snippet catalogs (`--vacuity` + JSON checks) and build Astro Starlight `learn/` site (`24` pages)
+- `make docs` — verify all `4` tutorial `.faro` snippet catalogs (`--vacuity` + JSON checks) and build Astro Starlight `learn/` site (`25` pages)
 - `make jetbrains-plugin` — build & test JetBrains Rider `0.2.0` plugin
-- `make -C ../faro-studio ci-all` — sibling Faro Studio Rust (`≥ 90%` cov) + TypeScript/Vitest + production UI build gate
+- `make -C ../faro-studio ci-all` — sibling Faro Studio Rust (`≥ 90%` cov, incl. `faro_conformance_rust`) + TypeScript/Vitest + production UI build gate
+- `make -C ../faro-studio test-conformance-csharp` — build & run live C# Roslyn conformance extractor (`14/14` checks; requires `.NET SDK`)
 
 ## 7. Session log
+
+### 2026-12-06 — Shipped `M7` (`M7a` Sidecar Bindings, `bind > 0` & Conformance IR/CLI/MCP + `M7b` Commercial Rust `syn` & C# Roslyn Extractors, Studio API & `iam-showcase` Fixtures) ✅
+
+- Locked Path A (`R1`–`R6`) via `/plan-critique-loop` + `/implementation-readiness-check` (`GO`) in [`docs/plans/m7-conformance-and-bindings.plan.md`](../plans/m7-conformance-and-bindings.plan.md), [`m7-conformance-and-bindings.review.md`](../plans/m7-conformance-and-bindings.review.md), and [`docs/roadmap/milestones/m7.md`](milestones/m7.md).
+- Completed `M7a` (`faro-lang`, zero `.faro` syntax changes, zero external deps): built strict zero-dep YAML 1.2 subset parser & validator (`faro_engine::bindings`, symlink & depth containment, `G7`-invariant digests), engine-owned `FullProofReport.bindings` (`ProofOptions::validate_bindings`), `@boundary`-safe `bind > 0` / conditional `[anchor:...]` / `anchors=bound|partial|unbound` (`query/packet/bindings.rs`), Conformance Fact IR (`schema_version: 1`) & hardened 6-check deterministic evaluator (`faro_engine::conformance/{mod,facts,eval,eval_flow,render}.rs`), `faro conformance` CLI, 8th MCP tool `faro_conformance` (fail-closed root & `facts_files` confinement), and `examples/faro-self/.faro/bindings/rust.yaml` (`37` ports, `10` flows, `8/8` enforced invariants bound).
+- Completed `M7b` (`../faro-studio`): built `crates/faro_conformance_rust` (`syn = "2"`), `tools/faro-conformance-csharp/` (`net8.0` + `RollForward=Major` + `Microsoft.CodeAnalysis.CSharp 4.14.0`, `14/14` live Roslyn checks), `faro_studio_core::conformance` (`resolve_allowed_dir` `E_PATH_DENIED` `403`, injectable C# probe) + non-blocking `POST /api/conformance` (`spawn_blocking` outside workspace mutex), and canonical C#/Rust `iam-showcase` reference fixtures (`10` ports, `2` flows, `3` enforced invariants) with 5 drift-mutation tests + live `faro-self` dogfooding.
+- Cleared 2-round dual-lens `fresh-context-review-loop` (`0 Critical / 0 High` on both Lens A and Lens B after delta verification; fixed symlink/depth confinement, violation-masking prevention, single-port split-tx atomicity, concrete DB tx-type whitelists, SQL literal masking before `WHERE`, Rust `Expr::Let`/wrapper/block-tx walking, C# direct-commit/delegate/nested-symlink handling, `(file, symbol)` bundle keying, and `@boundary` invalid-bindings redaction) and passed all cross-repo gates: `make verify-gates` (`90.56%` cov / `231` tests / `22/22` live-`z3` vacuity / `faro-self` `bound_invariants=8/8`), `17/17` determinism manifest parity, `make docs` (`4/4` snippets + `25` pages), `make bench` (`< 200 ms`), `make -C ../faro-studio ci-all` (`90.46%` cov / `27` Rust tests + `5/5` Vitest + Vite build), and `make -C ../faro-studio test-conformance-csharp` (`14/14` live Roslyn checks).
 
 ### 2026-12-06 — Shipped `M6` (`M6a` Standalone `faro diff` CLI/MCP/Studio API + `M6b` Trace-Driven `scenarios` & `what-if --save-proposal`) ✅
 
@@ -137,11 +151,6 @@ Standard commands from `/Users/pawelr/work/faro-studio/code/faro-lang` (`make he
 - Implemented full Deep `E3` SQL Semantics across `M3a`–`M3c`: staged multi-step `transaction(db)` writes + ordered `(set, clear)` obligation buffering with atomic rollback, separate `tx_attempt`, commit-boundary `unknown_on_err`, post-tx crash `E_OBLIGATION_LEAK`, actor-reentrant implicit row write-locks (`row_lock:<schema_fqn>`) + `canonicalize` guard, `read_committed`/`repeatable_read`/`snapshot`/`serializable` isolation with `TxReadSnapshot` + FCW/SSI `'SerializationConflict'` + `E0` mandatory conflict handling + `isolation` sensitivity lifting, dynamic reachable-state `E_PORT_NON_TOTAL` on `writes` ports, CFG-dominated bounded version-stamp registers, and SQL vacuity mutants (`drop_tx_scope`, `relax_isolation`, `drop_version_check`).
 - Completed 2-round dual-lens `fresh-context-review-loop` (`Critical: 0, High: 0`) and passed final `make ci` (`91.76%` coverage, `210` tests, `19/19` 3-catalog vacuity, `smt=z3`).
 
-### 2026-12-05 — Shipped `M2d` & Completed `M2` (Atomic `v0.2` Cutover, 3 Disk Catalogs, `faro_cli`, `v0.1` Deletion & Dual-Lens Review) ✅
-
-- Migrated all 3 disk catalogs (`examples/webhook-showcase`, `examples/acme-platform` [9 files, carrying `F5`], `examples/faro-self` [5 files]) to `v0.2` (`faro = "0.2"`), promoted `faro_syntax::v02` & `faro_engine::v02` to crate roots (`LANGUAGE_VERSION = "0.2"`), deleted all `v0.1` syntax/fmt/engine code, and cut over `faro_cli`, `benches/latency.rs`, and all 9 curated behavioral `faro_engine` test suites.
-- Cleared 2-round dual-lens `fresh-context-review-loop` (`Critical: 0, High: 0, Medium: 0, Low: 0`) and verified final `make ci` green at **`92.00%`** coverage (`198` tests, `19/19` 3-catalog vacuity).
-
 ## 8. Prompt for the next session
 
 Copy everything inside the block into a new chat in this repository.
@@ -151,20 +160,20 @@ You are continuing Faro development in `/Users/pawelr/work/faro-studio/code/faro
 
 Start by reading, in this order:
 1. AGENTS.md (in both `faro-lang` and `../faro-studio`: 3-crate MIT/BSL boundary, engine-vs-Studio split, zero unsafe, zero #[allow(dead_code)], <= 1,000 non-test LOC, BTreeMap determinism, >= 90% coverage)
-2. docs/roadmap/progress.md (live snapshot, completed M0–M6 baseline, known issues)
-3. docs/roadmap/roadmap.md (§M7 Phase-2 C#/Rust code-drift conformance & test bindings)
-4. docs/roadmap/known-issues-later.md (deferred items relevant to M7)
-5. ../faro-studio/docs/phase1/00-paradigms-and-phase2-guardrails.md (G7 Phase-2 polyglot guardrails)
+2. docs/roadmap/progress.md (live snapshot, completed M0–M7 baseline, known issues)
+3. docs/roadmap/roadmap.md (M0–M7 complete)
+4. docs/roadmap/milestones/m7.md (Phase-2 conformance & bindings close-out)
 
 State:
-- `M0`–`M6` are complete (`faro-lang` on `main` from `v0.2.0`/`e3e6078` + `M6`; `../faro-studio` on `main` from `953a085` + `M6a` diff API) with all cross-repo gates green:
-  - `make verify-gates`: `91.98%` line coverage (`224` tests, `0` warnings, max `930` non-test LOC), `17/17` formatted `.faro` files, `46/46` doc items + `18/18` op-lines + `191/191` example items (`0` errors), `22/22` 4-catalog live-`z3` vacuity (`0` warnings).
-  - `make docs`: `4/4` snippet catalogs (`--vacuity` + JSON checks) & `24` Astro Starlight pages built cleanly.
+- `M0`–`M7` are complete (`faro-lang` on `main` from `v0.2.0`/`e3e6078` + uncommitted `M6`–`M7a`; `../faro-studio` on `main` from `953a085` + uncommitted `M6a` + `M7b`) with all cross-repo gates green:
+  - `make verify-gates`: `90.56%` line coverage (`231` tests, `0` warnings, max `969` non-test LOC), `17/17` formatted `.faro` files, `46/46` doc items + `18/18` op-lines + `193/193` example items (`0` errors), `22/22` 4-catalog live-`z3` vacuity (`faro-self` `bound_invariants=8/8`, `0` warnings), `17/17` identical determinism manifest SHA-256 entries.
+  - `make docs`: `4/4` snippet catalogs (`--vacuity` + JSON checks) & `25` Astro Starlight pages built cleanly.
   - `make bench`: all `4` catalogs `< 200 ms` warm.
-  - `make -C ../faro-studio ci-all`: `91.60%` Rust line coverage (`18` tests, max `865` non-test LOC), `5/5` Vitest, clean `tsc --noEmit` & Vite build.
+  - `make -C ../faro-studio ci-all`: `90.46%` Rust line coverage (`27` tests, max `901` non-test LOC), `5/5` Vitest, clean `tsc --noEmit` & Vite build.
+  - `make -C ../faro-studio test-conformance-csharp`: `14/14` live C# Roslyn conformance checks passed.
 
 Next task:
-- Create `docs/roadmap/milestones/m7.md` and run `/plan-critique-loop` to plan and implement **`M7` (`M7a` `.faro/bindings/*.yaml` sidecar loader & `bind > 0` invariant-to-test verification + `M7b` static C# Roslyn / Rust code-drift conformance `faro conformance`)**.
+- Commit `M6`–`M7` across `faro-lang` and `../faro-studio` if requested, and plan post-M7 work (e.g., Faro Studio interactive Conformance UI panel, additional language extractors, or completing Trial 1 human review in the Studio UI).
 
-Rules: follow all AGENTS.md invariants in both repos (zero `#[allow(dead_code)]`, zero `unsafe`, `<= 1,000` non-test LOC, `BTreeMap` determinism, `make verify-gates` / `make -C ../faro-studio ci-all` green with `>= 90%` coverage); run fresh-context review before closing; update `docs/roadmap/milestones/m7.md`, `docs/roadmap/roadmap.md`, and `docs/roadmap/progress.md` when complete; do not commit or push in either repo unless I ask.
+Rules: follow all AGENTS.md invariants in both repos (zero `#[allow(dead_code)]`, zero `unsafe`, `<= 1,000` non-test LOC, `BTreeMap` determinism, `make verify-gates` / `make -C ../faro-studio ci-all` green with `>= 90%` coverage); do not commit or push in either repo unless I ask.
 ```

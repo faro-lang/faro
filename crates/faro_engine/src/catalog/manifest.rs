@@ -132,8 +132,8 @@ pub fn validate_root_dir(
     Ok((root_dir, canon_cat))
 }
 
-/// Deterministically collects all `.faro` source paths under `dir`, excluding `proposals_dir`
-/// and `out_dir` while enforcing canonical containment inside `canon_cat`.
+/// Deterministically collects all `.faro` source paths under `dir`, excluding `proposals_dir`,
+/// `out_dir`, and `bindings_dir` while enforcing canonical containment inside `canon_cat`.
 ///
 /// # Errors
 ///
@@ -146,6 +146,7 @@ pub fn collect_faro_paths(
     visited: &mut BTreeSet<PathBuf>,
     out: &mut Vec<PathBuf>,
 ) -> Result<(), String> {
+    let bindings_dir = canon_cat.join(".faro").join("bindings");
     let canon_dir = fs::canonicalize(dir)
         .map_err(|e| format!("failed to canonicalize {}: {e}", dir.display()))?;
     if !canon_dir.starts_with(canon_cat) {
@@ -168,7 +169,10 @@ pub fn collect_faro_paths(
     children.sort();
     for path in children {
         if path.is_dir() {
-            if path == proposals_dir || path == out_dir {
+            if path == proposals_dir
+                || path == out_dir
+                || fs::canonicalize(&path).is_ok_and(|c| c == bindings_dir)
+            {
                 continue;
             }
             collect_faro_paths(&path, canon_cat, proposals_dir, out_dir, visited, out)?;

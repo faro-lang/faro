@@ -58,6 +58,7 @@ pub(super) fn build_scenarios(
                     check_vacuity: false,
                     exhaustive_reachability: false,
                     max_post_violation_states: 0,
+                    validate_bindings: false,
                 },
             );
             match verdict.status {
@@ -98,6 +99,7 @@ pub(super) fn build_scenarios(
                 check_vacuity: false,
                 exhaustive_reachability: true,
                 max_post_violation_states: 0,
+                validate_bindings: false,
             },
             include_mutant_traces,
             |fqn| selection.is_ref_visible(&fm.flow_fqn, flow_ns, fqn),

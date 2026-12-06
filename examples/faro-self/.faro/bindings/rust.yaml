@@ -1,0 +1,74 @@
+# Phase-2 Rust self-dogfooding sidecar bindings for `examples/faro-self`.
+# File paths are relative to the `faro-lang` repository root (`--repo-root .`).
+schema_version: 1
+bindings:
+  - ir: Faro::Syntax::parser.parseFile
+    impls:
+      - lang: rust
+        file: crates/faro_syntax/src/lib.rs
+        symbol: faro_syntax::parse_file
+        error_style: report
+  - ir: Faro::Catalog::catalog_loader.loadCatalog
+    impls:
+      - lang: rust
+        file: crates/faro_engine/src/catalog/mod.rs
+        symbol: faro_engine::catalog::Catalog::load
+        error_style: result
+  - ir: Faro::Engine::static_checker.runE0E1E2a
+    impls:
+      - lang: rust
+        file: crates/faro_engine/src/check/mod.rs
+        symbol: faro_engine::check::check_catalog
+        error_style: report
+  - ir: Faro::Query::query_engine.diffCatalogs
+    impls:
+      - lang: rust
+        file: crates/faro_engine/src/query/diff/mod.rs
+        symbol: faro_engine::query::diff::diff_catalogs
+        error_style: report
+  - ir: Faro::Query::query_engine.checkConformance
+    impls:
+      - lang: rust
+        file: crates/faro_engine/src/conformance/mod.rs
+        symbol: faro_engine::conformance::run_conformance
+        error_style: report
+  - ir: Faro::Engine::no_leaked_solver_frames
+    tests:
+      - lang: rust
+        file: crates/faro_engine/tests/prove_and_mutants.rs
+        symbol: disk_faro_self_proves_all_eight_flows_zero_vacuous_and_catches_self_mutants
+  - ir: Faro::Engine::bounded_solver_depth
+    tests:
+      - lang: rust
+        file: crates/faro_engine/tests/prove_and_mutants.rs
+        symbol: disk_faro_self_proves_all_eight_flows_zero_vacuous_and_catches_self_mutants
+  - ir: Faro::Engine::solver_stack_conservation
+    tests:
+      - lang: rust
+        file: crates/faro_engine/tests/prove_and_mutants.rs
+        symbol: disk_faro_self_proves_all_eight_flows_zero_vacuous_and_catches_self_mutants
+  - ir: Faro::Query::stateless_what_if_isolation
+    tests:
+      - lang: rust
+        file: crates/faro_engine/tests/query_and_what_if.rs
+        symbol: what_if_variants_scoped_lock_unwrap_pattern_owned_and_determinism
+  - ir: Faro::Host::single_cache_commit_per_digest
+    tests:
+      - lang: rust
+        file: crates/faro_engine/tests/prove_and_mutants.rs
+        symbol: disk_faro_self_proves_all_eight_flows_zero_vacuous_and_catches_self_mutants
+  - ir: Faro::Host::cache_conservation
+    tests:
+      - lang: rust
+        file: crates/faro_engine/tests/prove_and_mutants.rs
+        symbol: disk_faro_self_proves_all_eight_flows_zero_vacuous_and_catches_self_mutants
+  - ir: Faro::Host::single_proposal_decision
+    tests:
+      - lang: rust
+        file: crates/faro_engine/tests/propose_and_packet.rs
+        symbol: propose_cas_evidence_approve_reject_tamper_and_session_refresh
+  - ir: Faro::Host::proposal_decision_conservation
+    tests:
+      - lang: rust
+        file: crates/faro_engine/tests/propose_and_packet.rs
+        symbol: propose_cas_evidence_approve_reject_tamper_and_session_refresh

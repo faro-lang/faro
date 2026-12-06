@@ -46,6 +46,12 @@ pub struct CatalogDiffSummary {
   has_regression: Bool
 }
 
+pub struct ConformanceSummary {
+  checked_count: Int(0..10_000)
+  violated_count: Int(0..10_000)
+  unknown_count: Int(0..10_000)
+}
+
 [cleanup_via: query_engine.discardScratch]
 pub obligation ScratchPatchObligation
 
@@ -132,5 +138,14 @@ pub component query_engine {
       ok: CatalogDiffSummary,
     }
     ensures: result.normative_changes >= 0
+  }
+
+  pub port checkConformance(catalog: Catalog::CatalogHandle) {
+    requires: input.catalog.expanded == true
+    returns {
+      ok: ConformanceSummary,
+      logic_err: ['InvalidBindings'],
+    }
+    ensures: result.checked_count >= 0 && result.violated_count >= 0 && result.unknown_count >= 0
   }
 }

@@ -337,6 +337,25 @@ pub component mcp_server {
       env_err: ['FsReadFailed'],
     }
   }
+
+  [relaxed_by: [Catalog::fs_read_consistent, Catalog::builtin_libs_pure]]
+  pub port handleConformance(root_path: Text(1..4096, bytes)) {
+    returns {
+      ok: Query::ConformanceSummary,
+      logic_err: [
+        'ManifestMissing',
+        'NamespacePathMismatch',
+        'DuplicateNamespace',
+        'SyntaxError',
+        'HiddenLibAssumption',
+        'UnknownMacro',
+        'UnknownPattern',
+        'MalformedPatternArgs',
+        'InvalidBindings',
+      ],
+      env_err: ['FsReadFailed'],
+    }
+  }
 }
 
 [enforces: [Engine::no_leaked_solver_frames, Engine::bounded_solver_depth, Engine::solver_stack_conservation]]
@@ -828,6 +847,34 @@ flow mcp_diff_flow for mcp_server.handleDiff {
       before_catalog: exp_a,
       after_catalog: exp_b,
     )
+      return ok(summary)
+  }
+}
+
+flow mcp_conformance_flow for mcp_server.handleConformance {
+  concurrency {
+    per: global,
+    conflicts: [mcp_conformance_flow],
+    max_actors: 1,
+    crash_model: none(relaxed_by: host_no_crash),
+  }
+
+  steps {
+    cf1_load: let raw_cat = Catalog::catalog_loader.loadCatalog(root_path: input.root_path)
+      catch {
+        'ManifestMissing' | 'NamespacePathMismatch' | 'DuplicateNamespace' | 'SyntaxError' => rethrow
+        'FsReadFailed' => rethrow
+      }
+
+    cf2_expand: let exp_cat = Catalog::catalog_loader.expandLibraries(catalog: raw_cat)
+      catch {
+        'HiddenLibAssumption' | 'UnknownMacro' | 'UnknownPattern' | 'MalformedPatternArgs' => rethrow
+      }
+
+    cf3_check: let summary = Query::query_engine.checkConformance(catalog: exp_cat)
+      catch {
+        'InvalidBindings' => rethrow
+      }
       return ok(summary)
   }
 }

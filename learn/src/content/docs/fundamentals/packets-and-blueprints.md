@@ -46,3 +46,9 @@ Every packet respects `--max-tokens <N>` deterministically. Under tight budgets,
 Requesting `App::Commerce::Checkout@boundary` with `--kind blueprint`, `--kind work_package`, or `--kind ddl` enforces strict visibility redaction:
 - Internal flow bodies, private components, and internal datastore names are stripped.
 - Scopes with zero public components (e.g., `App::Security::Tokens@boundary`) honestly return `UNKNOWN(no_components_in_scope)` without leaking any private symbol names.
+
+## Code Bindings (`bind > 0`) & Phase-2 Conformance
+
+When a catalog includes `.faro/bindings/*.yaml` sidecars (validated automatically by `faro prove` without changing the catalog `semantic_digest`):
+- `faro packet` reports `bind=<bound_ports>/<total_ports>` in the header and attaches `[anchor:<lang>:<symbol>]` tags to bound checklist items (`anchors=bound|partial|unbound`), redacting anchors for non-public items under `@boundary`.
+- `faro conformance` evaluates 6 deterministic static code-drift checks (symbol existence, component `[deps]`, `[writes]`/`writable_by_components`, `transaction(db)` boundaries, guarded write predicates, declared error outcomes, and bound invariant tests) against `ConformanceFacts` v1 bundles or pluggable extractors with an honest 4-state `code_sync` rollup (`unverified`, `partial`, `verified`, `drifted`).

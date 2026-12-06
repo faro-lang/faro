@@ -282,6 +282,14 @@ impl Catalog {
             .map(|dir| dir.join(".faro").join("out"))
     }
 
+    /// Returns `<catalog_dir>/.faro/bindings` when loaded from disk.
+    #[must_use]
+    pub fn bindings_dir(&self) -> Option<PathBuf> {
+        self.catalog_dir
+            .as_ref()
+            .map(|dir| dir.join(".faro").join("bindings"))
+    }
+
     /// Computes a deterministic SHA-256 semantic digest over all files in this catalog,
     /// stripping non-semantic `///` `description`, comments, and `RelaxationEntry.text` prose.
     #[must_use]

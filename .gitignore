@@ -10,7 +10,7 @@ target/
 **/mutants.out*/
 
 # Faro derived caches
-.faro/cache/
+**/.faro/cache/
 
 # Faro Learn (Astro Starlight) build & dependency artifacts
 learn/node_modules/

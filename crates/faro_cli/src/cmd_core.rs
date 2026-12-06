@@ -217,6 +217,19 @@ pub fn run_prove<Out: Write, Err: Write>(
                 );
             }
 
+            if let Some(bind) = &report.bindings {
+                let c = bind.coverage;
+                let _ = writeln!(
+                    stdout,
+                    "bindings: ports={}/{}, invariants={}/{}, tests={} (code_sync=unverified)",
+                    c.bound_ports,
+                    c.total_ports,
+                    c.bound_invariants,
+                    c.total_invariants,
+                    c.bound_tests
+                );
+            }
+
             let _ = writeln!(
                 stdout,
                 "prove `{}`: {} flow(s), smt={}, digest={}, {} error(s), {} warning(s)",
@@ -387,6 +400,44 @@ pub fn run_prove<Out: Write, Err: Write>(
                 vac_obj.insert("killed".to_owned(), JsonValue::Number(killed as f64));
                 vac_obj.insert("entries".to_owned(), JsonValue::Array(entries));
                 root.insert("vacuity".to_owned(), JsonValue::Object(vac_obj));
+            }
+
+            if let Some(bind) = &report.bindings {
+                let c = bind.coverage;
+                let mut b_obj = BTreeMap::new();
+                b_obj.insert(
+                    "files".to_owned(),
+                    JsonValue::Array(bind.files.iter().cloned().map(JsonValue::Str).collect()),
+                );
+                b_obj.insert(
+                    "bound_ports".to_owned(),
+                    JsonValue::Number(c.bound_ports as f64),
+                );
+                b_obj.insert(
+                    "total_ports".to_owned(),
+                    JsonValue::Number(c.total_ports as f64),
+                );
+                b_obj.insert(
+                    "bound_invariants".to_owned(),
+                    JsonValue::Number(c.bound_invariants as f64),
+                );
+                b_obj.insert(
+                    "total_invariants".to_owned(),
+                    JsonValue::Number(c.total_invariants as f64),
+                );
+                b_obj.insert(
+                    "design_only_invariants".to_owned(),
+                    JsonValue::Number(c.design_only_invariants as f64),
+                );
+                b_obj.insert(
+                    "bound_tests".to_owned(),
+                    JsonValue::Number(c.bound_tests as f64),
+                );
+                b_obj.insert(
+                    "code_sync".to_owned(),
+                    JsonValue::Str("unverified".to_owned()),
+                );
+                root.insert("bindings".to_owned(), JsonValue::Object(b_obj));
             }
 
             if let Some(sens) = &sens_report {

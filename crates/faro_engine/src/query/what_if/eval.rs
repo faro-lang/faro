@@ -500,6 +500,7 @@ pub fn run_verification_with_vacuity(
                     max_trace_steps: 8,
                     check_vacuity,
                     exhaustive_reachability: false,
+                    validate_bindings: false,
                     ..ProofOptions::default()
                 },
             );

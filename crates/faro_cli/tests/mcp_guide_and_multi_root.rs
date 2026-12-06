@@ -109,13 +109,13 @@ fn mcp_starts_without_faro_toml_and_serves_guide() {
             .is_some_and(|s| s.contains("faro_guide") && s.contains("faro_catalogs"))
     );
 
-    // tools/list returns all 7 tools.
+    // tools/list returns all 8 tools.
     let tools = replies[1]
         .get("result")
         .and_then(|r| r.get("tools"))
         .and_then(JsonValue::as_array)
         .expect("tools array");
-    assert_eq!(tools.len(), 7);
+    assert_eq!(tools.len(), 8);
 
     // faro_guide succeeds without faro.toml.
     assert!(!is_tool_error(&replies[2]));
@@ -536,6 +536,228 @@ fn mcp_faro_diff_enforces_root_confinement_and_is_error_semantics() {
     );
     assert!(is_tool_error(&replies[5]));
     assert!(tool_text(&replies[5]).contains("E_BUDGET"));
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn mcp_faro_conformance_enforces_roots_facts_confinement_and_cli_parity() {
+    let base = fresh_temp_dir("mcp_conformance");
+    let root = base.join("workspace");
+    let cat_dir = root.join("svc");
+    let outside = base.join("outside");
+    fs::create_dir_all(cat_dir.join(".faro/app")).expect("mkdir");
+    fs::write(
+        cat_dir.join("faro.toml"),
+        "[catalog]\nname = \"svc\"\nfaro = \"0.2\"\nroot = \".faro\"\n",
+    )
+    .expect("manifest");
+    fs::write(
+        cat_dir.join(".faro/app/svc.faro"),
+        "faro 0.2\nnamespace App::Svc\npub component api {\n  pub port ping()\n}\n",
+    )
+    .expect("faro");
+    fs::create_dir_all(cat_dir.join(".faro/bindings")).expect("mkdir bindings");
+    fs::create_dir_all(&outside).expect("mkdir outside");
+    fs::write(
+        cat_dir.join(".faro/bindings/rust.yaml"),
+        "schema_version: 1\nbindings:\n  - ir: App::Svc::api.ping\n    impls:\n      - lang: rust\n        file: src/api.rs\n        symbol: api::ping\n",
+    )
+    .expect("write bindings");
+    let facts_json = r#"{"schema_version":1,"extractor":{"lang":"rust","tool":"test","version":"0.2.0"},"file_unknowns":{},"symbols":[{"symbol":"api::ping","file":"src/api.rs","kind":"fn","deps":[],"tx_scopes":[],"outside_tx_calls":[],"outside_tx_writes":[],"writes":[],"dynamic_writes":false,"error_outcomes":[],"outcomes_complete":true,"unknowns":[]}],"tests":[]}"#;
+    fs::write(root.join("facts.json"), facts_json).expect("write facts");
+    fs::write(outside.join("secret.json"), facts_json).expect("write outside facts");
+
+    let root_canon = fs::canonicalize(&root).expect("canon root");
+    let cat_str = fs::canonicalize(&cat_dir)
+        .expect("canon cat")
+        .display()
+        .to_string();
+    let root_str = root_canon.display().to_string();
+    let outside_str = fs::canonicalize(&outside)
+        .expect("canon outside")
+        .display()
+        .to_string();
+    let root_uri = format!("file://{}", root_canon.display());
+
+    // CLI `faro prove --format json` reports bindings + `faro conformance --facts` reaches verified.
+    let mut cli_out = Vec::new();
+    let mut cli_err = Vec::new();
+    let prove_code = faro_cli::run(
+        ["faro", "prove", "--format", "json", &cat_str],
+        &mut cli_out,
+        &mut cli_err,
+    );
+    assert_eq!(prove_code, std::process::ExitCode::SUCCESS);
+    let prove_js = parse_json(&String::from_utf8(cli_out).expect("utf8")).expect("prove json");
+    assert_eq!(
+        prove_js
+            .get("bindings")
+            .and_then(|b| b.get("bound_ports"))
+            .and_then(JsonValue::as_usize),
+        Some(1)
+    );
+
+    let mut conf_out = Vec::new();
+    let mut conf_err = Vec::new();
+    let facts_path_s = root_canon.join("facts.json").display().to_string();
+    let conf_code = faro_cli::run(
+        [
+            "faro",
+            "conformance",
+            &cat_str,
+            "--repo-root",
+            &root_str,
+            "--facts",
+            &facts_path_s,
+            "--format",
+            "json",
+        ],
+        &mut conf_out,
+        &mut conf_err,
+    );
+    assert_eq!(conf_code, std::process::ExitCode::SUCCESS);
+    let conf_js = parse_json(&String::from_utf8(conf_out).expect("utf8")).expect("conf json");
+    assert_eq!(
+        conf_js
+            .get("hdr")
+            .and_then(|h| h.get("code_sync"))
+            .and_then(JsonValue::as_str),
+        Some("verified")
+    );
+
+    // MCP `faro_conformance`: E_ROOTS_PENDING -> E_OUTSIDE_ROOTS (repo_root & ../facts) -> OK verified -> E_BUDGET.
+    let mut pool = WorkbenchPool::new(&PoolConfig {
+        cli_roots: vec![root],
+        ..PoolConfig::default()
+    });
+    let lines = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"roots":{"listChanged":true}}}}"#.to_owned(),
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_owned(),
+        format!(r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"faro_conformance","arguments":{{"catalog":"{cat_str}"}}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":"faro-roots-1","result":{{"roots":[{{"uri":"{root_uri}"}}]}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"faro_conformance","arguments":{{"catalog":"{cat_str}","repo_root":"{outside_str}"}}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"faro_conformance","arguments":{{"catalog":"{cat_str}","repo_root":"{root_str}","facts_files":["../outside/secret.json"]}}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{{"name":"faro_conformance","arguments":{{"catalog":"{cat_str}","repo_root":"{root_str}","facts_files":["facts.json"],"format":"json"}}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{{"name":"faro_conformance","arguments":{{"catalog":"{cat_str}","max_tokens":10}}}}}}"#),
+    ]
+    .join("\n");
+
+    let mut out = Vec::new();
+    mcp::serve_mcp_pool(&mut pool, io::Cursor::new(lines.as_bytes()), &mut out);
+    let replies: Vec<JsonValue> = String::from_utf8(out)
+        .expect("utf8")
+        .lines()
+        .map(|l| parse_json(l).expect("valid json"))
+        .collect();
+    assert_eq!(replies.len(), 7, "replies: {replies:?}");
+    assert!(is_tool_error(&replies[2]));
+    assert!(tool_text(&replies[2]).contains("E_ROOTS_PENDING"));
+    assert!(is_tool_error(&replies[3]));
+    assert!(tool_text(&replies[3]).contains("E_OUTSIDE_ROOTS"));
+    assert!(is_tool_error(&replies[4]));
+    assert!(tool_text(&replies[4]).contains("E_OUTSIDE_ROOTS"));
+    assert!(!is_tool_error(&replies[5]));
+    let mcp_conf_js = parse_json(tool_text(&replies[5])).expect("mcp conf json");
+    assert_eq!(
+        mcp_conf_js
+            .get("hdr")
+            .and_then(|h| h.get("code_sync"))
+            .and_then(JsonValue::as_str),
+        Some("verified")
+    );
+    assert!(is_tool_error(&replies[6]));
+    assert!(tool_text(&replies[6]).contains("E_BUDGET"));
+
+    // CLI `--timeout` rejects overflow/out-of-range values cleanly without panicking.
+    let mut bad_to_out = Vec::new();
+    let mut bad_to_err = Vec::new();
+    let bad_to_code = faro_cli::run(
+        [
+            "faro",
+            "conformance",
+            &cat_str,
+            "--timeout",
+            "18446744073709551615",
+        ],
+        &mut bad_to_out,
+        &mut bad_to_err,
+    );
+    assert_eq!(bad_to_code, ExitCode::FAILURE);
+    assert!(
+        String::from_utf8(bad_to_err)
+            .expect("utf8")
+            .contains("invalid `--timeout`")
+    );
+
+    // Multi-root MCP pool resolves relative `repo_root` against non-first workspace root,
+    // rejects ambiguous relative `repo_root` matching multiple roots, and blocks `..` escapes.
+    let root_a = base.join("ws_a");
+    let root_b = base.join("ws_b");
+    let sub_b = root_b.join("sub_b");
+    let cat_b = sub_b.join("svc_b");
+    fs::create_dir_all(&root_a).expect("mkdir root_a");
+    fs::create_dir_all(cat_b.join(".faro/app")).expect("mkdir cat_b");
+    fs::create_dir_all(cat_b.join(".faro/bindings")).expect("mkdir bindings_b");
+    fs::write(
+        cat_b.join("faro.toml"),
+        "[catalog]\nname = \"svc_b\"\nfaro = \"0.2\"\nroot = \".faro\"\n",
+    )
+    .expect("manifest b");
+    fs::write(
+        cat_b.join(".faro/app/svc.faro"),
+        "faro 0.2\nnamespace App::Svc\npub component api {\n  pub port ping()\n}\n",
+    )
+    .expect("faro b");
+    fs::write(
+        cat_b.join(".faro/bindings/rust.yaml"),
+        "schema_version: 1\nbindings:\n  - ir: App::Svc::api.ping\n    impls:\n      - lang: rust\n        file: src/api.rs\n        symbol: api::ping\n",
+    )
+    .expect("bindings b");
+    fs::write(sub_b.join("facts.json"), facts_json).expect("facts b");
+    let cat_b_str = fs::canonicalize(&cat_b)
+        .expect("canon cat_b")
+        .display()
+        .to_string();
+
+    let mut multi_pool = WorkbenchPool::new(&PoolConfig {
+        cli_roots: vec![root_a, root_b],
+        ..PoolConfig::default()
+    });
+    let multi_lines = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#.to_owned(),
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_owned(),
+        format!(r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"faro_conformance","arguments":{{"catalog":"{cat_b_str}","repo_root":"sub_b","facts_files":["facts.json"],"format":"json"}}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"faro_conformance","arguments":{{"catalog":"{cat_b_str}","repo_root":"."}}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"faro_conformance","arguments":{{"catalog":"{cat_b_str}","repo_root":"../outside"}}}}}}"#),
+    ]
+    .join("\n");
+    let mut multi_out = Vec::new();
+    mcp::serve_mcp_pool(
+        &mut multi_pool,
+        io::Cursor::new(multi_lines.as_bytes()),
+        &mut multi_out,
+    );
+    let multi_replies: Vec<JsonValue> = String::from_utf8(multi_out)
+        .expect("utf8")
+        .lines()
+        .map(|l| parse_json(l).expect("valid json"))
+        .collect();
+    assert_eq!(multi_replies.len(), 4, "multi_replies: {multi_replies:?}");
+    assert!(!is_tool_error(&multi_replies[1]), "{:?}", multi_replies[1]);
+    let multi_js = parse_json(tool_text(&multi_replies[1])).expect("multi json");
+    assert_eq!(
+        multi_js
+            .get("hdr")
+            .and_then(|h| h.get("code_sync"))
+            .and_then(JsonValue::as_str),
+        Some("verified")
+    );
+    assert!(is_tool_error(&multi_replies[2]));
+    assert!(tool_text(&multi_replies[2]).contains("E_AMBIGUOUS_REPO_ROOT"));
+    assert!(is_tool_error(&multi_replies[3]));
+    assert!(tool_text(&multi_replies[3]).contains("E_OUTSIDE_ROOTS"));
 
     let _ = fs::remove_dir_all(&base);
 }

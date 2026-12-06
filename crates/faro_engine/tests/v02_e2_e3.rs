@@ -5164,6 +5164,7 @@ flow branched_flow for svc.run_branched {
             check_vacuity: false,
             exhaustive_reachability: false,
             max_post_violation_states: 0,
+            validate_bindings: true,
         },
         &mut null_solver,
     );
@@ -5185,6 +5186,7 @@ flow branched_flow for svc.run_branched {
             check_vacuity: false,
             exhaustive_reachability: false,
             max_post_violation_states: 0,
+            validate_bindings: true,
         },
         &mut null_solver,
     );

@@ -32,6 +32,9 @@ pub struct ProofOptions {
     /// Bounded extra states to explore after the first violation (when `!exhaustive_reachability`
     /// and un-violated enforced invariants remain) so one early violation does not mask others.
     pub max_post_violation_states: usize,
+    /// When `true` (default), structurally validate `.faro/bindings/*.yaml` when present on disk.
+    /// Set to `false` on speculative `what_if` / `propose` scratch catalogs.
+    pub validate_bindings: bool,
 }
 
 impl Default for ProofOptions {
@@ -42,6 +45,7 @@ impl Default for ProofOptions {
             check_vacuity: false,
             exhaustive_reachability: false,
             max_post_violation_states: DEFAULT_POST_VIOLATION_STATES,
+            validate_bindings: true,
         }
     }
 }
