@@ -39,7 +39,7 @@ pub(super) fn check_source_dispatch_requires(
             continue;
         }
         if !eval_pred(pred, model, state, None) {
-            let (mut steps, dropped) =
+            let (mut steps, mut provs, dropped) =
                 reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
             steps.push(TraceStep {
                 actor: 0,
@@ -58,6 +58,7 @@ pub(super) fn check_source_dispatch_requires(
                     BTreeMap::new(),
                 )),
             });
+            provs.push(StepProvenance::Source);
             collector.record_bfs(
                 key,
                 None,
@@ -71,6 +72,7 @@ pub(super) fn check_source_dispatch_requires(
                     truncated: dropped > 0,
                     dropped_prefix_steps: dropped,
                 },
+                provs,
                 states_explored,
             );
             if collector.should_stop(states_explored) {
@@ -177,7 +179,7 @@ pub(super) fn append_source_redelivery(
                 if target_inv_fqn.is_none() && out_of_bounds {
                     let key = format!("counter:{}.{}:redelivery", m.fqn, cdef.name);
                     if !collector.has_key(&key) {
-                        let cex = build_source_counter_overflow_cex(
+                        let (cex, provs) = build_source_counter_overflow_cex(
                             model,
                             &next,
                             src,
@@ -185,7 +187,7 @@ pub(super) fn append_source_redelivery(
                             ("redeliver_timeout", "redelivery"),
                             (node_idx, trace_nodes, max_trace),
                         );
-                        collector.record_bfs(key, None, cex, states_explored);
+                        collector.record_bfs(key, None, cex, provs, states_explored);
                     }
                     overflowed = true;
                 }
@@ -231,11 +233,11 @@ pub(super) fn build_source_counter_overflow_cex(
     counter: (&str, &CounterDef, i16),
     phase: (&str, &str),
     trace: (usize, &[Option<ParentLink>], usize),
-) -> Counterexample {
+) -> (Counterexample, Vec<StepProvenance>) {
     let (machine_name, cdef, updated_i16) = counter;
     let (step_name, phase_label) = phase;
     let (node_idx, trace_nodes, max_trace) = trace;
-    let (mut steps, dropped) =
+    let (mut steps, mut provs, dropped) =
         reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
     steps.push(TraceStep {
         actor: 0,
@@ -249,16 +251,20 @@ pub(super) fn build_source_counter_overflow_cex(
         state_summary: summarize_state(model, next),
         snapshot: Some(build_trace_snapshot(model, next, Vec::new(), BTreeMap::new())),
     });
-    Counterexample {
-        code: "E_COUNTER_OVERFLOW",
-        message: format!(
-            "verification counter `{machine_name}.{}` overflowed to {updated_i16} outside declared range {}..{} during source `{}` {phase_label}",
-            cdef.name, cdef.lo, cdef.hi, src.name
-        ),
-        steps,
-        truncated: dropped > 0,
-        dropped_prefix_steps: dropped,
-    }
+    provs.push(StepProvenance::Source);
+    (
+        Counterexample {
+            code: "E_COUNTER_OVERFLOW",
+            message: format!(
+                "verification counter `{machine_name}.{}` overflowed to {updated_i16} outside declared range {}..{} during source `{}` {phase_label}",
+                cdef.name, cdef.lo, cdef.hi, src.name
+            ),
+            steps,
+            truncated: dropped > 0,
+            dropped_prefix_steps: dropped,
+        },
+        provs,
+    )
 }
 
 pub(super) fn append_source_duplicate(

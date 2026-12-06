@@ -2,6 +2,8 @@
 
 use std::fmt::Write as _;
 
+use crate::json::{JsonValue, parse_json};
+use crate::query::propose::{ProposeError, SavedWhatIfProposal};
 use crate::query::sensitivity::entry_to_json;
 use crate::query::{estimate_tokens, json_str, short_digest};
 
@@ -311,6 +313,85 @@ pub(super) fn render_what_if_json(
     out
 }
 
+/// Injects `"saved_proposal"` or `"save_error"` into a rendered `what-if` JSON object.
+///
+/// Recalculates `hdr.tok_used` (and optionally restores `hdr.tok_cap` when the caller reserved
+/// headroom before rendering) so stdout remains a single valid, self-consistent JSON document.
+#[must_use]
+pub fn append_saved_proposal_json(
+    what_if_json: &str,
+    outcome: Result<&SavedWhatIfProposal, &ProposeError>,
+    tok_cap: Option<usize>,
+) -> String {
+    let Ok(mut root) = parse_json(what_if_json) else {
+        return what_if_json.to_owned();
+    };
+    {
+        let JsonValue::Object(ref mut obj) = root else {
+            return what_if_json.to_owned();
+        };
+
+        match outcome {
+            Ok(saved) => {
+                let mut sp = std::collections::BTreeMap::new();
+                sp.insert("id".to_owned(), JsonValue::Str(saved.id.clone()));
+                sp.insert("status".to_owned(), JsonValue::Str(saved.status.clone()));
+                sp.insert("variant".to_owned(), JsonValue::Str(saved.variant.clone()));
+                sp.insert(
+                    "evidence".to_owned(),
+                    JsonValue::Str(saved.evidence_id.clone()),
+                );
+                #[allow(clippy::cast_precision_loss)]
+                sp.insert(
+                    "normative_changes".to_owned(),
+                    JsonValue::Number(saved.normative_changes as f64),
+                );
+                sp.insert(
+                    "html".to_owned(),
+                    JsonValue::Str(saved.html_rel_path.clone()),
+                );
+                obj.insert("saved_proposal".to_owned(), JsonValue::Object(sp));
+            }
+            Err(err) => {
+                let mut se = std::collections::BTreeMap::new();
+                se.insert("code".to_owned(), JsonValue::Str(err.code.to_owned()));
+                se.insert("msg".to_owned(), JsonValue::Str(err.message.clone()));
+                if !err.details.is_empty() {
+                    let mut det = std::collections::BTreeMap::new();
+                    for (k, v) in &err.details {
+                        det.insert(k.clone(), JsonValue::Str(v.clone()));
+                    }
+                    se.insert("details".to_owned(), JsonValue::Object(det));
+                }
+                obj.insert("save_error".to_owned(), JsonValue::Object(se));
+            }
+        }
+    }
+
+    let mut est = 0usize;
+    let mut out = String::new();
+    for _ in 0..3 {
+        if let JsonValue::Object(ref mut obj) = root
+            && let Some(JsonValue::Object(hdr)) = obj.get_mut("hdr")
+        {
+            #[allow(clippy::cast_precision_loss)]
+            {
+                hdr.insert("tok_used".to_owned(), JsonValue::Number(est as f64));
+                if let Some(cap) = tok_cap {
+                    hdr.insert("tok_cap".to_owned(), JsonValue::Number(cap as f64));
+                }
+            }
+        }
+        out = root.to_json_string();
+        let next = estimate_tokens(&out);
+        if next == est {
+            break;
+        }
+        est = next;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,6 +403,7 @@ mod tests {
     fn render_what_if_json_shrinks_cex_nearest_callsite_repairs_findings_and_compare() {
         let v1 = VariantOutcome {
             name: "v1".to_owned(),
+            effective_ops: Vec::new(),
             verdict: "VIOLATED(2)".to_owned(),
             digest_after: "1234567890abcdef".to_owned(),
             evidence_id: Some("wi-abcdef0-12345678".to_owned()),

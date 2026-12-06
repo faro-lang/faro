@@ -85,7 +85,7 @@ pub fn check_vacuity(
     (results, diags)
 }
 
-fn generate_mutants(base: &FlowModel) -> Vec<(String, FlowModel)> {
+pub(crate) fn generate_mutants(base: &FlowModel) -> Vec<(String, FlowModel)> {
     let mut mutants = Vec::new();
 
     // 1. Drop RAII scoped `lock(l) { ... }` guards.

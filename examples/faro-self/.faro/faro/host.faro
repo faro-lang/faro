@@ -319,6 +319,24 @@ pub component mcp_server {
       env_err: ['FsReadFailed'],
     }
   }
+
+  [relaxed_by: [Catalog::fs_read_consistent, Catalog::builtin_libs_pure]]
+  pub port handleDiff(path_a: Text(1..4096, bytes), path_b: Text(1..4096, bytes)) {
+    returns {
+      ok: Query::CatalogDiffSummary,
+      logic_err: [
+        'ManifestMissing',
+        'NamespacePathMismatch',
+        'DuplicateNamespace',
+        'SyntaxError',
+        'HiddenLibAssumption',
+        'UnknownMacro',
+        'UnknownPattern',
+        'MalformedPatternArgs',
+      ],
+      env_err: ['FsReadFailed'],
+    }
+  }
 }
 
 [enforces: [Engine::no_leaked_solver_frames, Engine::bounded_solver_depth, Engine::solver_stack_conservation]]
@@ -772,5 +790,44 @@ flow render_catalog_flow for cli_host.runRender {
         'TargetNotFound' => rethrow
       }
       return ok(artifact)
+  }
+}
+
+flow mcp_diff_flow for mcp_server.handleDiff {
+  concurrency {
+    per: global,
+    conflicts: [mcp_diff_flow],
+    max_actors: 1,
+    crash_model: none(relaxed_by: host_no_crash),
+  }
+
+  steps {
+    df1_load_a: let raw_a = Catalog::catalog_loader.loadCatalog(root_path: input.path_a)
+      catch {
+        'ManifestMissing' | 'NamespacePathMismatch' | 'DuplicateNamespace' | 'SyntaxError' => rethrow
+        'FsReadFailed' => rethrow
+      }
+
+    df2_expand_a: let exp_a = Catalog::catalog_loader.expandLibraries(catalog: raw_a)
+      catch {
+        'HiddenLibAssumption' | 'UnknownMacro' | 'UnknownPattern' | 'MalformedPatternArgs' => rethrow
+      }
+
+    df3_load_b: let raw_b = Catalog::catalog_loader.loadCatalog(root_path: input.path_b)
+      catch {
+        'ManifestMissing' | 'NamespacePathMismatch' | 'DuplicateNamespace' | 'SyntaxError' => rethrow
+        'FsReadFailed' => rethrow
+      }
+
+    df4_expand_b: let exp_b = Catalog::catalog_loader.expandLibraries(catalog: raw_b)
+      catch {
+        'HiddenLibAssumption' | 'UnknownMacro' | 'UnknownPattern' | 'MalformedPatternArgs' => rethrow
+      }
+
+    df5_diff: let summary = Query::query_engine.diffCatalogs(
+      before_catalog: exp_a,
+      after_catalog: exp_b,
+    )
+      return ok(summary)
   }
 }

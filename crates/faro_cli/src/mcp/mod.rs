@@ -1,7 +1,7 @@
 //! Thin stdio JSON-RPC 2.0 MCP server (`faro mcp`) with multi-root workspace pooling.
 //!
-//! Exposes all 6 tools (`faro_guide`, `faro_catalogs`, `faro_slice`, `faro_what_if`,
-//! `faro_propose`, `faro_packet`) and non-blocking MCP `roots/list` negotiation.
+//! Exposes all 7 tools (`faro_guide`, `faro_catalogs`, `faro_slice`, `faro_what_if`,
+//! `faro_propose`, `faro_packet`, `faro_diff`) and non-blocking MCP `roots/list` negotiation.
 
 mod parse;
 mod schema;
@@ -12,6 +12,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use faro_engine::catalog::Catalog;
+use faro_engine::query::diff::diff_catalogs;
 use faro_engine::query::guide::run_guide;
 use faro_engine::query::pool::{PoolError, WorkbenchPool, render_single_catalog};
 use faro_engine::query::{OutputFormat, WorkbenchSession};
@@ -19,8 +20,8 @@ use faro_engine::query::{OutputFormat, WorkbenchSession};
 use crate::json::{JsonValue, parse_json};
 use crate::uri::parse_file_uri;
 use parse::{
-    parse_catalogs_request, parse_guide_request, parse_packet_request, parse_propose_request,
-    parse_slice_request, parse_what_if_request,
+    parse_catalogs_request, parse_diff_request, parse_guide_request, parse_packet_request,
+    parse_propose_request, parse_slice_request, parse_what_if_request,
 };
 use schema::{initialize_result, tools_list_result};
 
@@ -303,6 +304,39 @@ impl<'a> McpServer<'a> {
         }
     }
 
+    fn resolve_catalog_pair(
+        &mut self,
+        catalog_a: &str,
+        catalog_b: &str,
+    ) -> Result<(Catalog, Catalog), PoolError> {
+        match &mut self.backend {
+            McpBackend::Single(_) => {
+                let a = {
+                    let s = self.resolve_session_for_call(Some(catalog_a))?;
+                    s.refresh_from_disk()
+                        .map_err(|msg| PoolError::new("E_CATALOG_LOAD", msg))?;
+                    s.catalog().clone()
+                };
+                let b = {
+                    let s = self.resolve_session_for_call(Some(catalog_b))?;
+                    s.refresh_from_disk()
+                        .map_err(|msg| PoolError::new("E_CATALOG_LOAD", msg))?;
+                    s.catalog().clone()
+                };
+                Ok((a, b))
+            }
+            McpBackend::Pool(pool) => {
+                if self.roots_state == RootsState::Pending {
+                    return Err(PoolError::new(
+                        "E_ROOTS_PENDING",
+                        "waiting for client roots/list response; retry shortly",
+                    ));
+                }
+                pool.resolve_catalog_pair(catalog_a, catalog_b)
+            }
+        }
+    }
+
     fn handle_tool_call(&mut self, req_id: JsonValue, params: Option<&JsonValue>) -> JsonValue {
         let Some(params) = params.filter(|p| p.as_object().is_some()) else {
             return jsonrpc_error(req_id, -32602, "missing or non-object `params`");
@@ -388,6 +422,19 @@ impl<'a> McpServer<'a> {
                         (res.rendered, is_err)
                     },
                 ),
+                Err(msg) => jsonrpc_error(req_id, -32602, &msg),
+            },
+            "faro_diff" => match parse_diff_request(args) {
+                Ok((cat_a, cat_b, req)) => match self.resolve_catalog_pair(&cat_a, &cat_b) {
+                    Ok((a, b)) => {
+                        let res = diff_catalogs(&a, &b, &req);
+                        jsonrpc_ok(req_id, tool_text_result(&res.rendered, res.budget_error))
+                    }
+                    Err(pool_err) => {
+                        let rendered = pool_err.render(req.format);
+                        jsonrpc_ok(req_id, tool_text_result(&rendered, true))
+                    }
+                },
                 Err(msg) => jsonrpc_error(req_id, -32602, &msg),
             },
             other => jsonrpc_error(req_id, -32602, &format!("unknown tool `{other}`")),

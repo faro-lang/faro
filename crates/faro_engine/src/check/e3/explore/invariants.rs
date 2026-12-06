@@ -13,7 +13,9 @@ use super::actor_tx_iso::{release_actor_implicit_row_locks, release_step_implici
 use super::eval_pred::{eval_pred, is_obl_active};
 use super::scenarios::reconstruct_trace_with_snapshots;
 use super::trace_snapshot::{build_trace_snapshot, port_lock_fqns, summarize_state};
-use super::{ActorPc, ExitKind, ParentLink, State, ViolationCollector, fqn_owner_ns};
+use super::{
+    ActorPc, ExitKind, ParentLink, State, StepProvenance, ViolationCollector, fqn_owner_ns,
+};
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn finish_transition(
@@ -116,6 +118,7 @@ pub(super) fn finish_transition(
             }
 
             let step_locks = port_lock_fqns(model, port);
+            let flow_idx = usize::from(next.actors[actor_idx].flow_idx);
             check_terminal_exit(
                 model,
                 &next,
@@ -124,6 +127,10 @@ pub(super) fn finish_transition(
                 &action,
                 flow,
                 &step.name,
+                StepProvenance::FlowPort {
+                    flow_idx,
+                    port_idx: step.callee_port,
+                },
                 &step_locks,
                 node_idx,
                 trace_nodes,
@@ -159,6 +166,7 @@ pub(super) fn check_terminal_exit(
     action: &str,
     flow: &CompiledFlow,
     step_name: &str,
+    terminal_prov: StepProvenance,
     step_locks: &[String],
     node_idx: usize,
     trace_nodes: &[Option<ParentLink>],
@@ -181,7 +189,7 @@ pub(super) fn check_terminal_exit(
             continue;
         }
         if !eval_pred(&inv.pred, model, state, Some(actor_idx)) {
-            let (mut steps, dropped) =
+            let (mut steps, mut provs, dropped) =
                 reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
             steps.push(TraceStep {
                 actor: actor_idx,
@@ -197,6 +205,7 @@ pub(super) fn check_terminal_exit(
                     BTreeMap::new(),
                 )),
             });
+            provs.push(terminal_prov);
             collector.record_bfs(
                 key,
                 Some(&inv.fqn),
@@ -207,6 +216,7 @@ pub(super) fn check_terminal_exit(
                     truncated: dropped > 0,
                     dropped_prefix_steps: dropped,
                 },
+                provs,
                 states_explored,
             );
             if collector.should_stop(states_explored) {
@@ -225,7 +235,7 @@ pub(super) fn check_terminal_exit(
                     if collector.has_key(&key) {
                         continue;
                     }
-                    let (mut steps, dropped) =
+                    let (mut steps, mut provs, dropped) =
                         reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
                     steps.push(TraceStep {
                         actor: actor_idx,
@@ -241,6 +251,7 @@ pub(super) fn check_terminal_exit(
                             BTreeMap::new(),
                         )),
                     });
+                    provs.push(terminal_prov);
                     collector.record_bfs(
                         key,
                         None,
@@ -254,6 +265,7 @@ pub(super) fn check_terminal_exit(
                             truncated: dropped > 0,
                             dropped_prefix_steps: dropped,
                         },
+                        provs,
                         states_explored,
                     );
                     if collector.should_stop(states_explored) {
@@ -290,7 +302,7 @@ pub(super) fn check_always_invariants(
             continue;
         }
         if !eval_pred(&inv.pred, model, state, None) {
-            let (steps, dropped) =
+            let (steps, provs, dropped) =
                 reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
             collector.record_bfs(
                 key,
@@ -302,6 +314,7 @@ pub(super) fn check_always_invariants(
                     truncated: dropped > 0,
                     dropped_prefix_steps: dropped,
                 },
+                provs,
                 states_explored,
             );
             if collector.should_stop(states_explored) {
@@ -336,7 +349,7 @@ pub(super) fn check_quiescence(
             continue;
         }
         if !eval_pred(&inv.pred, model, state, None) {
-            let (steps, dropped) =
+            let (steps, provs, dropped) =
                 reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
             collector.record_bfs(
                 key,
@@ -348,6 +361,7 @@ pub(super) fn check_quiescence(
                     truncated: dropped > 0,
                     dropped_prefix_steps: dropped,
                 },
+                provs,
                 states_explored,
             );
             if collector.should_stop(states_explored) {
@@ -365,7 +379,7 @@ pub(super) fn check_quiescence(
                 if collector.has_key(&key) {
                     continue;
                 }
-                let (steps, dropped) =
+                let (steps, provs, dropped) =
                     reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
                 collector.record_bfs(
                     key,
@@ -380,6 +394,7 @@ pub(super) fn check_quiescence(
                         truncated: dropped > 0,
                         dropped_prefix_steps: dropped,
                     },
+                    provs,
                     states_explored,
                 );
                 if collector.should_stop(states_explored) {
@@ -405,7 +420,7 @@ pub(super) fn apply_deltas(
     trace_nodes: &[Option<ParentLink>],
     max_trace: usize,
     target_inv_fqn: Option<&str>,
-) -> Option<Counterexample> {
+) -> Option<(Counterexample, Vec<StepProvenance>)> {
     for &(c_idx, delta) in deltas {
         let cdef = &model.machines[m_idx].counters[c_idx];
         let cur = if stage_to_tx {
@@ -423,13 +438,14 @@ pub(super) fn apply_deltas(
             next.machine_counters[m_idx][inst][c_idx] = clamped;
         }
         if target_inv_fqn.is_none() && out_of_bounds {
-            let (mut steps, dropped) =
+            let (mut steps, mut provs, dropped) =
                 reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
             let step_locks = model
                 .ports
                 .get(step.callee_port)
                 .map(|p| port_lock_fqns(model, p))
                 .unwrap_or_default();
+            let flow_idx = usize::from(next.actors[actor_idx].flow_idx);
             steps.push(TraceStep {
                 actor: actor_idx,
                 owner_ns: fqn_owner_ns(&flow.fqn),
@@ -447,16 +463,23 @@ pub(super) fn apply_deltas(
                     BTreeMap::new(),
                 )),
             });
-            return Some(Counterexample {
-                code: "E_COUNTER_OVERFLOW",
-                message: format!(
-                    "verification counter `{}.{}` reached {next_i16} outside {}..{}",
-                    model.machines[m_idx].name, cdef.name, cdef.lo, cdef.hi
-                ),
-                steps,
-                truncated: dropped > 0,
-                dropped_prefix_steps: dropped,
+            provs.push(StepProvenance::FlowPort {
+                flow_idx,
+                port_idx: step.callee_port,
             });
+            return Some((
+                Counterexample {
+                    code: "E_COUNTER_OVERFLOW",
+                    message: format!(
+                        "verification counter `{}.{}` reached {next_i16} outside {}..{}",
+                        model.machines[m_idx].name, cdef.name, cdef.lo, cdef.hi
+                    ),
+                    steps,
+                    truncated: dropped > 0,
+                    dropped_prefix_steps: dropped,
+                },
+                provs,
+            ));
         }
     }
     None

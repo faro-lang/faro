@@ -1,9 +1,10 @@
-//! Strict JSON-RPC argument parsers for all 6 MCP tools (`faro_guide`, `faro_catalogs`,
-//! `faro_slice`, `faro_what_if`, `faro_propose`, `faro_packet`).
+//! Strict JSON-RPC argument parsers for all 7 MCP tools (`faro_guide`, `faro_catalogs`,
+//! `faro_slice`, `faro_what_if`, `faro_propose`, `faro_packet`, `faro_diff`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use faro_engine::query::OutputFormat;
+use faro_engine::query::diff::DiffRequest;
 use faro_engine::query::guide::{GuideRequest, GuideTopic};
 use faro_engine::query::packet::{PacketFormat, PacketRequest};
 use faro_engine::query::pool::DEFAULT_CATALOGS_TOKENS;
@@ -614,4 +615,78 @@ pub fn parse_packet_request(
             .ok_or_else(|| "`max_tokens` must be a non-negative integer".to_owned())?;
     }
     Ok((catalog, req))
+}
+
+pub fn parse_diff_request(
+    args: Option<&JsonValue>,
+) -> Result<(String, String, DiffRequest), String> {
+    let Some(a) = args.filter(|v| !matches!(v, JsonValue::Null)) else {
+        return Err("missing required `catalog_a` and `catalog_b`".to_owned());
+    };
+    let Some(obj) = a.as_object() else {
+        return Err("`arguments` must be a JSON object".to_owned());
+    };
+    reject_unknown_keys(
+        obj,
+        &[
+            "catalog_a",
+            "catalog_b",
+            "depth",
+            "max_states",
+            "max_tokens",
+            "include_unified_diffs",
+            "format",
+        ],
+        "faro_diff.arguments",
+    )?;
+    let parse_req_path = |field: &str| -> Result<String, String> {
+        let raw = a
+            .get(field)
+            .and_then(JsonValue::as_str)
+            .ok_or_else(|| format!("missing or non-string required `{field}`"))?;
+        if raw.trim().is_empty() {
+            return Err(format!("`{field}` must be a non-empty string"));
+        }
+        Ok(raw.to_owned())
+    };
+    let catalog_a = parse_req_path("catalog_a")?;
+    let catalog_b = parse_req_path("catalog_b")?;
+    let mut req = DiffRequest::default();
+    if let Some(v) = a.get("depth")
+        && !matches!(v, JsonValue::Null)
+    {
+        req.depth = match v.as_str() {
+            Some("impact") => WhatIfDepth::Impact,
+            Some("prove") => WhatIfDepth::Prove,
+            _ => return Err("`depth` must be \"impact\" or \"prove\"".to_owned()),
+        };
+    }
+    if let Some(v) = a.get("max_states")
+        && !matches!(v, JsonValue::Null)
+    {
+        req.max_states = v
+            .as_usize()
+            .filter(|&n| n >= 1)
+            .ok_or_else(|| "`max_states` must be a positive integer".to_owned())?;
+    }
+    if let Some(v) = a.get("max_tokens")
+        && !matches!(v, JsonValue::Null)
+    {
+        req.max_tokens = v
+            .as_usize()
+            .ok_or_else(|| "`max_tokens` must be a non-negative integer".to_owned())?;
+    }
+    if let Some(v) = a.get("include_unified_diffs")
+        && !matches!(v, JsonValue::Null)
+    {
+        req.include_unified_diffs = v
+            .as_bool()
+            .ok_or_else(|| "`include_unified_diffs` must be a boolean".to_owned())?;
+    }
+    if let Some(v) = a.get("format")
+        && !matches!(v, JsonValue::Null)
+    {
+        req.format = parse_output_format(v, "format")?;
+    }
+    Ok((catalog_a, catalog_b, req))
 }

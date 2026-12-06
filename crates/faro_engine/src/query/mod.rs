@@ -2,6 +2,7 @@
 //! `faro_packet`/DDL, `faro_render`, `faro_guide`, op-line patcher, and in-memory proof cache)
 //! for `.faro` v0.2.
 
+pub mod diff;
 pub mod guide;
 pub mod packet;
 pub mod patch;

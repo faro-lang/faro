@@ -186,8 +186,10 @@ pub struct PacketItem {
 pub struct PacketScenario {
     /// Sequential identifier (`"S1"`, `"S2"`, ...).
     pub id: String,
-    /// Scenario category label.
+    /// Scenario category label (`counterexample`, `stale_stamp`, `crash_window`, `concurrency_race`, ...).
     pub category: String,
+    /// Provenance origin (`counterexample`, `vacuity_mutant`, `bfs`, or `static_contract`).
+    pub origin: String,
     /// Target flow/port/schema FQN.
     pub target: String,
     /// Concise scenario title.
@@ -198,6 +200,12 @@ pub struct PacketScenario {
     pub source_refs: Vec<String>,
     /// Ordered observable execution steps.
     pub steps: Vec<String>,
+    /// Optional vacuity mutant label when `origin == "vacuity_mutant"`.
+    pub mutant: Option<String>,
+    /// Optional violated invariant FQN (redacted to `<internal>` when outside viewer visibility).
+    pub violated_invariant: Option<String>,
+    /// Optional verified defense description for vacuity-mutant witnesses.
+    pub defense: Option<String>,
 }
 
 /// Metadata pointer to a generated on-disk packet artifact.

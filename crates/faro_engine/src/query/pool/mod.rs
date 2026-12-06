@@ -395,6 +395,47 @@ impl WorkbenchPool {
         self.resolve_session_with_cwd(catalog_arg, &cwd)
     }
 
+    /// Resolves and refreshes a pair of catalogs `(catalog_a, catalog_b)` under canonical
+    /// workspace-root confinement (used by MCP `faro_diff`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PoolError`] if either catalog escapes workspace roots, is missing, or fails to reload.
+    pub fn resolve_catalog_pair(
+        &mut self,
+        catalog_a: &str,
+        catalog_b: &str,
+    ) -> Result<(Catalog, Catalog), PoolError> {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        self.resolve_catalog_pair_with_cwd(catalog_a, catalog_b, &cwd)
+    }
+
+    /// Resolves and refreshes a pair of catalogs `(catalog_a, catalog_b)` using explicit `cwd`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PoolError`] if either catalog escapes workspace roots, is missing, or fails to reload.
+    pub fn resolve_catalog_pair_with_cwd(
+        &mut self,
+        catalog_a: &str,
+        catalog_b: &str,
+        cwd: &Path,
+    ) -> Result<(Catalog, Catalog), PoolError> {
+        let cat_a = {
+            let sess = self.resolve_session_with_cwd(Some(catalog_a), cwd)?;
+            sess.refresh_from_disk()
+                .map_err(|msg| PoolError::new("E_CATALOG_LOAD", msg))?;
+            sess.catalog().clone()
+        };
+        let cat_b = {
+            let sess = self.resolve_session_with_cwd(Some(catalog_b), cwd)?;
+            sess.refresh_from_disk()
+                .map_err(|msg| PoolError::new("E_CATALOG_LOAD", msg))?;
+            sess.catalog().clone()
+        };
+        Ok((cat_a, cat_b))
+    }
+
     /// Resolves a session using explicit `cwd`.
     ///
     /// # Errors

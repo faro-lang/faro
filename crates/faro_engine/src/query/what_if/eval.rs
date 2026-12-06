@@ -247,15 +247,15 @@ pub(super) fn evaluate_variant_core(
         (Vec::new(), Vec::new())
     };
 
+    let effective_ops: Vec<String> = all_op_strs.iter().map(|s| (*s).to_owned()).collect();
     let evidence_id = if req.depth == WhatIfDepth::Prove
         && req.assume_lift.is_empty()
         && req.assume_add.is_empty()
     {
-        let owned_ops: Vec<String> = all_op_strs.iter().map(|s| (*s).to_owned()).collect();
         Some(compute_evidence_id(
             &raw_catalog.semantic_digest(),
             req.default_ns.as_deref(),
-            &owned_ops,
+            &effective_ops,
             req.depth,
             &req.assume_lift,
             &req.assume_add,
@@ -267,6 +267,7 @@ pub(super) fn evaluate_variant_core(
 
     VariantOutcome {
         name: name.to_owned(),
+        effective_ops,
         verdict: verification.verdict,
         digest_after,
         evidence_id,
@@ -330,6 +331,7 @@ pub(super) fn error_variant_outcome(
         .collect();
     VariantOutcome {
         name: name.to_owned(),
+        effective_ops: Vec::new(),
         verdict: "VIOLATED".to_owned(),
         digest_after: digest.to_owned(),
         evidence_id: None,
@@ -368,6 +370,7 @@ pub(super) fn internal_panic_outcome(name: &str, digest: &str) -> VariantOutcome
     };
     VariantOutcome {
         name: name.to_owned(),
+        effective_ops: Vec::new(),
         verdict: "UNKNOWN(internal_panic)".to_owned(),
         digest_after: digest.to_owned(),
         evidence_id: None,

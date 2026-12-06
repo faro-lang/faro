@@ -1,4 +1,4 @@
-//! MCP JSON-RPC 2.0 `initialize` payload and 6-tool JSON Schema definitions.
+//! MCP JSON-RPC 2.0 `initialize` payload and 7-tool JSON Schema definitions.
 
 use std::collections::BTreeMap;
 
@@ -32,7 +32,7 @@ pub fn initialize_result() -> JsonValue {
     JsonValue::Object(res)
 }
 
-/// Builds the MCP `tools/list` result payload covering all 6 tools.
+/// Builds the MCP `tools/list` result payload covering all 7 tools.
 #[must_use]
 pub fn tools_list_result() -> JsonValue {
     let guide_schema = parse_json(
@@ -65,6 +65,11 @@ pub fn tools_list_result() -> JsonValue {
     )
     .expect("valid packet schema JSON");
 
+    let diff_schema = parse_json(
+        r#"{"type":"object","required":["catalog_a","catalog_b"],"properties":{"catalog_a":{"type":"string","description":"Path to baseline catalog directory, faro.toml, or any file/subdir inside an open workspace root."},"catalog_b":{"type":"string","description":"Path to target catalog directory, faro.toml, or any file/subdir inside an open workspace root."},"depth":{"type":"string","enum":["impact","prove"]},"max_states":{"type":"integer","minimum":1},"max_tokens":{"type":"integer","minimum":80},"include_unified_diffs":{"type":"boolean"},"format":{"type":"string","enum":["line","json"]}}}"#,
+    )
+    .expect("valid diff schema JSON");
+
     let tools = vec![
         make_tool(
             "faro_guide",
@@ -95,6 +100,11 @@ pub fn tools_list_result() -> JsonValue {
             "faro_packet",
             "Exports an approved or draft proposal (or existing target) as a read-only checklist or deterministic scenario pack, work package, blueprint, or PostgreSQL DDL artifact.",
             packet_schema,
+        ),
+        make_tool(
+            "faro_diff",
+            "Compares two catalogs across structural, normative verification verdict, relaxation, and trust-anchor deltas (confined to open workspace roots).",
+            diff_schema,
         ),
     ];
 

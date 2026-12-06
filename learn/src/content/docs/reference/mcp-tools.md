@@ -1,6 +1,6 @@
 ---
 title: MCP Tool Schema Reference
-description: Exact JSON-RPC 2.0 input schemas, multi-root workspace negotiation, and parameters for all six faro mcp tools (faro_guide, faro_catalogs, faro_slice, faro_what_if, faro_propose, faro_packet).
+description: Exact JSON-RPC 2.0 input schemas, multi-root workspace negotiation, and parameters for all seven faro mcp tools (faro_guide, faro_catalogs, faro_slice, faro_what_if, faro_propose, faro_packet, faro_diff).
 ---
 
 `faro mcp [dir] [--root <dir>]... [--max-sessions N]` implements JSON-RPC 2.0 over newline-delimited stdio (`protocolVersion: "2024-11-05"`), supporting `initialize` (with server `instructions`), `ping`, `tools/list`, `tools/call`, and non-blocking MCP `roots/list` + `notifications/roots/list_changed` negotiation.
@@ -9,7 +9,7 @@ It starts cleanly even when no `faro.toml` exists yet, allowing coding agents to
 
 ## Multi-Root Selection (`catalog` parameter)
 
-- Pass optional `"catalog": "<path>"` (a repo root, `faro.toml`, or any file/subdirectory inside a repo) on `faro_slice`, `faro_what_if`, `faro_propose`, or `faro_packet`.
+- Pass optional `"catalog": "<path>"` (a repo root, `faro.toml`, or any file/subdirectory inside a repo) on `faro_slice`, `faro_what_if`, `faro_propose`, or `faro_packet` (and required `"catalog_a"` + `"catalog_b"` on `faro_diff`).
 - When `"catalog"` is omitted: if exactly **1** catalog exists across the open roots, it is auto-selected; if **>1** exist, the server returns `E_AMBIGUOUS_CATALOG` listing all candidate paths; if **0** exist, it returns `E_NO_CATALOG` with a `faro_guide` onboarding hint.
 - While awaiting a client `roots/list` reply (`Pending`), catalog tools fail closed with retryable `E_ROOTS_PENDING` while `faro_guide` remains immediately available.
 
@@ -155,6 +155,26 @@ Exports verified implementation blueprints, checklists, scenarios, work packages
     "render": { "type": "string", "enum": ["line", "json"] },
     "max_states": { "type": "integer", "minimum": 1 },
     "max_tokens": { "type": "integer", "minimum": 80 }
+  }
+}
+```
+
+## 7. `faro_diff`
+
+Compares two catalog directories across structural, normative verification verdict, relaxation, and trust-anchor deltas (both paths confined to open workspace roots).
+
+```json
+{
+  "type": "object",
+  "required": ["catalog_a", "catalog_b"],
+  "properties": {
+    "catalog_a": { "type": "string" },
+    "catalog_b": { "type": "string" },
+    "depth": { "type": "string", "enum": ["impact", "prove"] },
+    "max_states": { "type": "integer", "minimum": 1 },
+    "max_tokens": { "type": "integer", "minimum": 80 },
+    "include_unified_diffs": { "type": "boolean" },
+    "format": { "type": "string", "enum": ["line", "json"] }
   }
 }
 ```

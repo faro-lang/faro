@@ -248,7 +248,12 @@ pub fn run_packet(session: &mut WorkbenchSession, req: &PacketRequest) -> Packet
                 SmtResult::Unsat { .. } => {}
             }
         }
-        build_scenarios(&check.expanded.catalog, &selection, req.max_states)
+        build_scenarios(
+            &check.expanded.catalog,
+            &selection,
+            req.max_states,
+            req.packet_format != PacketFormat::Ddl,
+        )
     } else {
         (Vec::new(), Vec::new(), Vec::new())
     };

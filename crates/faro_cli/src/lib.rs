@@ -7,6 +7,7 @@ pub mod uri;
 
 mod cmd_bench;
 mod cmd_core;
+mod cmd_diff;
 mod cmd_guide;
 mod cmd_proposal;
 mod cmd_query;
@@ -19,6 +20,7 @@ use faro_engine::query::OutputFormat;
 
 use cmd_bench::run_bench_cmd;
 use cmd_core::{run_check, run_expand, run_fmt, run_parse, run_prove};
+use cmd_diff::run_diff_cmd;
 use cmd_guide::run_guide_cmd;
 use cmd_proposal::run_proposal_cmd;
 use cmd_query::{run_mcp_cmd, run_packet_cmd, run_propose_cmd, run_slice_cmd, run_what_if_cmd};
@@ -52,6 +54,7 @@ where
         Some("check") => run_check(&collected[1..], stdout, stderr),
         Some("prove") => run_prove(&collected[1..], stdout, stderr),
         Some("expand") => run_expand(&collected[1..], stdout, stderr),
+        Some("diff") => run_diff_cmd(&collected[1..], stdout, stderr),
         Some("slice") => run_slice_cmd(&collected[1..], stdout, stderr),
         Some("what-if") => run_what_if_cmd(&collected[1..], stdout, stderr),
         Some("propose") => run_propose_cmd(&collected[1..], stdout, stderr),
@@ -93,6 +96,10 @@ fn print_help<W: Write>(out: &mut W) {
     let _ = writeln!(
         out,
         "  expand [catalog_dir] [ns]      Print library-expanded Core Kernel .faro"
+    );
+    let _ = writeln!(
+        out,
+        "  diff <dir_a> <dir_b> [flags]   Compare two catalogs (structural, verdicts, relaxations, trust anchors)"
     );
     let _ = writeln!(
         out,
@@ -588,7 +595,7 @@ mod tests {
             .and_then(|v| v.get("tools"))
             .and_then(json::JsonValue::as_array)
             .expect("tools array");
-        assert_eq!(tools.len(), 6);
+        assert_eq!(tools.len(), 7);
         let r5 = json::parse_json(&out_lines[4]).expect("what_if reply");
         let content_txt = r5
             .get("result")
@@ -1423,7 +1430,7 @@ mod tests {
             .and_then(|r| r.get("tools"))
             .and_then(json::JsonValue::as_array)
             .expect("tools array");
-        assert_eq!(tools.len(), 6);
+        assert_eq!(tools.len(), 7);
 
         // faro_what_if -> extract evidence ID -> faro_propose -> approve -> faro_packet
         let wi_req = format!(
@@ -2381,6 +2388,341 @@ flow f for api.trip {
             steps[0].get("step").and_then(json::JsonValue::as_str),
             Some("s1")
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_diff_supports_flags_regression_gate_and_errors() {
+        let iam = repo_root().join("examples/iam-showcase");
+        let wh = repo_root().join("examples/webhook-showcase");
+
+        // 1. Valid diff (default exit 0) with --unified & --format json.
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            [
+                "faro",
+                "diff",
+                iam.to_str().unwrap(),
+                wh.to_str().unwrap(),
+                "--unified",
+                "--format",
+                "json",
+                "--max-tokens",
+                "4000",
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(
+            code,
+            ExitCode::SUCCESS,
+            "stderr: {}",
+            String::from_utf8_lossy(&err)
+        );
+        let parsed = json::parse_json(&String::from_utf8(out).expect("utf8")).expect("json");
+        assert_eq!(
+            parsed
+                .get("has_regression")
+                .and_then(json::JsonValue::as_bool),
+            Some(true)
+        );
+
+        // 2. --fail-on-regression exits 1 when webhook adds wired relaxations relative to iam.
+        let mut out2 = Vec::new();
+        let mut err2 = Vec::new();
+        let code2 = run(
+            [
+                "faro",
+                "diff",
+                iam.to_str().unwrap(),
+                wh.to_str().unwrap(),
+                "--fail-on-regression",
+                "--depth",
+                "impact",
+                "--format",
+                "line",
+            ],
+            &mut out2,
+            &mut err2,
+        );
+        assert_eq!(code2, ExitCode::FAILURE);
+        let line_txt = String::from_utf8(out2).expect("utf8");
+        assert!(line_txt.contains("FARO diff "));
+        assert!(line_txt.contains("REGRESSION "));
+
+        // 3. Identical catalog with --fail-on-regression exits 0.
+        let mut out3 = Vec::new();
+        let mut err3 = Vec::new();
+        let code3 = run(
+            [
+                "faro",
+                "diff",
+                iam.to_str().unwrap(),
+                iam.to_str().unwrap(),
+                "--fail-on-regression",
+            ],
+            &mut out3,
+            &mut err3,
+        );
+        assert_eq!(code3, ExitCode::SUCCESS);
+
+        // 4. Error paths: missing args, --max-states 0, invalid depth, budget error.
+        for bad_args in [
+            vec!["faro", "diff", iam.to_str().unwrap()],
+            vec![
+                "faro",
+                "diff",
+                iam.to_str().unwrap(),
+                wh.to_str().unwrap(),
+                "--max-states",
+                "0",
+            ],
+            vec![
+                "faro",
+                "diff",
+                iam.to_str().unwrap(),
+                wh.to_str().unwrap(),
+                "--depth",
+                "bogus",
+            ],
+            vec![
+                "faro",
+                "diff",
+                iam.to_str().unwrap(),
+                wh.to_str().unwrap(),
+                "--max-tokens",
+                "10",
+            ],
+        ] {
+            let mut o = Vec::new();
+            let mut e = Vec::new();
+            assert_eq!(run(bad_args, &mut o, &mut e), ExitCode::FAILURE);
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn cli_what_if_save_proposal_persists_clean_variant_and_enforces_gates() {
+        let dir = temp_dir("what_if_save_prop");
+        fs::create_dir_all(dir.join(".faro/app")).expect("mkdir");
+        fs::write(
+            dir.join("faro.toml"),
+            "[catalog]\nname = \"ws\"\nfaro = \"0.2\"\nroot = \".faro\"\n",
+        )
+        .expect("manifest");
+        fs::write(
+            dir.join(".faro/app/svc.faro"),
+            "faro 0.2\nnamespace App::Svc\npub component api {\n  pub port ping(x: Int(1..10)) {\n    returns {\n      ok: void,\n      logic_err: ['Bad'],\n    }\n  }\n}\n",
+        )
+        .expect("svc.faro");
+
+        // Multi-variant: `bad` is VIOLATED, `good` is BOUNDED_OK -> --save-proposal auto-picks
+        // winning `good` variant, persists P-0001, emits single valid JSON, and exits SUCCESS.
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run(
+            [
+                "faro",
+                "what-if",
+                dir.to_str().unwrap(),
+                "--ns",
+                "App::Svc",
+                "--variant",
+                "bad",
+                "--op",
+                "del api.nonexistent",
+                "--variant",
+                "good",
+                "--op",
+                "set api.ping.description = Updated ping docs.",
+                "--save-proposal",
+                "--title",
+                "Document ping port",
+                "--rationale",
+                "Keep docs crisp",
+                "--question",
+                "OK?",
+                "--max-states",
+                "5000",
+                "--format",
+                "json",
+            ],
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(
+            code,
+            ExitCode::SUCCESS,
+            "stderr: {}",
+            String::from_utf8_lossy(&err)
+        );
+        let parsed = json::parse_json(&String::from_utf8(out).expect("utf8")).expect("single json");
+        assert_eq!(
+            parsed
+                .get("saved_proposal")
+                .and_then(|s| s.get("id"))
+                .and_then(json::JsonValue::as_str),
+            Some("P-0001")
+        );
+        assert_eq!(
+            parsed
+                .get("saved_proposal")
+                .and_then(|s| s.get("variant"))
+                .and_then(json::JsonValue::as_str),
+            Some("good")
+        );
+
+        // Line format + approve roundtrip.
+        let mut out_l = Vec::new();
+        let mut err_l = Vec::new();
+        let code_l = run(
+            [
+                "faro",
+                "what-if",
+                dir.to_str().unwrap(),
+                "--ns",
+                "App::Svc",
+                "--op",
+                "set api.ping.description = Line format doc.",
+                "--save-proposal",
+                "--title",
+                "Line format doc",
+            ],
+            &mut out_l,
+            &mut err_l,
+        );
+        assert_eq!(code_l, ExitCode::SUCCESS);
+        let ltxt = String::from_utf8(out_l).expect("utf8");
+        assert!(ltxt.contains("saved_proposal id=P-0002 status=pending"));
+        let app = approve_proposal(&dir, "P-0002", &ApproveOptions::default()).expect("approve");
+        assert_eq!(app.record.status.as_str(), "approved");
+
+        // Reject --title without --save-proposal, missing --title with --save-proposal, and --depth impact.
+        for bad in [
+            vec![
+                "faro",
+                "what-if",
+                dir.to_str().unwrap(),
+                "--title",
+                "Orphan title",
+            ],
+            vec!["faro", "what-if", dir.to_str().unwrap(), "--save-proposal"],
+            vec![
+                "faro",
+                "what-if",
+                dir.to_str().unwrap(),
+                "--ns",
+                "App::Svc",
+                "--depth",
+                "impact",
+                "--op",
+                "set api.ping.description = Nope.",
+                "--save-proposal",
+                "--title",
+                "Impact fail",
+            ],
+        ] {
+            let mut o = Vec::new();
+            let mut e = Vec::new();
+            assert_eq!(run(bad, &mut o, &mut e), ExitCode::FAILURE);
+        }
+
+        // Tight `--max-tokens` budget with `--save-proposal` (JSON & Line): reserved headroom keeps
+        // final rendered output within `tok_cap` and preserves caller `tok_cap` in header.
+        let mut out_tj = Vec::new();
+        let mut err_tj = Vec::new();
+        let code_tj = run(
+            [
+                "faro",
+                "what-if",
+                dir.to_str().unwrap(),
+                "--ns",
+                "App::Svc",
+                "--variant",
+                "bad",
+                "--op",
+                "del api.nonexistent",
+                "--variant",
+                "good",
+                "--op",
+                "set api.ping.description = Tight budget JSON doc.",
+                "--max-tokens",
+                "260",
+                "--save-proposal",
+                "--title",
+                "Tight budget JSON",
+                "--format",
+                "json",
+            ],
+            &mut out_tj,
+            &mut err_tj,
+        );
+        assert_eq!(
+            code_tj,
+            ExitCode::SUCCESS,
+            "stderr: {}",
+            String::from_utf8_lossy(&err_tj)
+        );
+        let tj_str = String::from_utf8(out_tj).expect("utf8");
+        let tj_val = json::parse_json(&tj_str).expect("tight json");
+        let tj_used = tj_val
+            .get("hdr")
+            .and_then(|h| h.get("tok_used"))
+            .and_then(json::JsonValue::as_i64)
+            .expect("hdr.tok_used");
+        let tj_cap = tj_val
+            .get("hdr")
+            .and_then(|h| h.get("tok_cap"))
+            .and_then(json::JsonValue::as_i64)
+            .expect("hdr.tok_cap");
+        assert_eq!(tj_cap, 260);
+        assert!(
+            tj_used <= 260,
+            "saved-proposal JSON exceeded --max-tokens: tok_used={tj_used}, json={tj_str}"
+        );
+        assert!(tj_val.get("saved_proposal").is_some());
+
+        let mut budget_line_out = Vec::new();
+        let mut budget_line_err = Vec::new();
+        let budget_line_code = run(
+            [
+                "faro",
+                "what-if",
+                dir.to_str().unwrap(),
+                "--ns",
+                "App::Svc",
+                "--variant",
+                "bad",
+                "--op",
+                "del api.nonexistent",
+                "--variant",
+                "good",
+                "--op",
+                "set api.ping.description = Tight budget line doc.",
+                "--max-tokens",
+                "220",
+                "--save-proposal",
+                "--title",
+                "Tight budget line",
+                "--format",
+                "line",
+            ],
+            &mut budget_line_out,
+            &mut budget_line_err,
+        );
+        assert_eq!(budget_line_code, ExitCode::SUCCESS);
+        let budget_line_txt = String::from_utf8(budget_line_out).expect("utf8");
+        assert!(
+            budget_line_txt.contains("/220")
+                && budget_line_txt.contains("saved_proposal id=P-0004"),
+            "expected updated tok cap and saved_proposal line: {budget_line_txt}"
+        );
+        assert!(
+            faro_engine::query::estimate_tokens(&budget_line_txt) <= 220,
+            "saved-proposal line output exceeded 220 tokens: {budget_line_txt}"
+        );
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

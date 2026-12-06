@@ -31,15 +31,25 @@ pub(super) fn build_checklist_items(
     smt_no_solver_scoped: bool,
 ) -> Vec<PacketItem> {
     let mut raw: Vec<(PacketItemKind, String, Vec<String>, Option<String>)> = Vec::new();
-    let find_test = |target: &str, cat: Option<&str>| -> Option<String> {
+    let find_test_any = |target: &str, cats: &[&str]| -> Option<String> {
+        for &cat in cats {
+            if let Some(s) = scenarios.iter().find(|s| {
+                (s.target == target || s.source_refs.iter().any(|r| r == target))
+                    && s.category == cat
+            }) {
+                return Some(s.id.clone());
+            }
+        }
         scenarios
             .iter()
-            .find(|s| {
-                (s.target == target || s.source_refs.iter().any(|r| r == target))
-                    && cat.is_none_or(|c| s.category == c)
-            })
-            .or_else(|| scenarios.iter().find(|s| s.target == target))
+            .find(|s| s.target == target)
             .map(|s| s.id.clone())
+    };
+    let find_test = |target: &str, cat: Option<&str>| -> Option<String> {
+        cat.map_or_else(
+            || find_test_any(target, &[]),
+            |c| find_test_any(target, &[c]),
+        )
     };
 
     let resolved = e0_resolve::resolve_catalog(expanded);
@@ -77,11 +87,13 @@ pub(super) fn build_checklist_items(
                                         comp.name, port.name
                                     ),
                                     vec![port_fqn.clone()],
-                                    find_test(&port_fqn, None),
+                                    find_test(&port_fqn, Some("crash_window")),
                                 ));
                             }
                         }
-                        if let Some(idem_val) = find_named(&member.bracket_attrs, "idempotent") {
+                        if let Some(idem_val) = find_named(&member.bracket_attrs, "idempotent")
+                            .or_else(|| find_named(&member.bracket_attrs, "idempotent_by"))
+                        {
                             let key_s = extract_idempotent_key(idem_val);
                             raw.push((
                                 PacketItemKind::Idem,
@@ -90,7 +102,7 @@ pub(super) fn build_checklist_items(
                                     comp.name, port.name
                                 ),
                                 vec![port_fqn.clone()],
-                                find_test(&port_fqn, Some("concurrency_race")),
+                                find_test_any(&port_fqn, &["stale_stamp", "concurrency_race"]),
                             ));
                         }
                         let (guards, _) = resolved_port_int_guards(&type_idx, ns, port);
@@ -271,7 +283,7 @@ fn collect_flow_checklist_items(
                     PacketItemKind::Txn,
                     format!("{flow_name}: wrap steps in transaction({target})"),
                     vec![flow_fqn.to_owned()],
-                    find_test(flow_fqn, None),
+                    find_test(flow_fqn, Some("crash_window")),
                 ));
                 collect_flow_checklist_items(flow_name, flow_fqn, &b.items, find_test, raw);
             }
@@ -329,5 +341,10 @@ fn extract_idempotent_key(val: &AttrVal) -> String {
             }
         }
     }
-    "idem_key".to_owned()
+    let rendered = render_attr_val(val);
+    if rendered.is_empty() {
+        "idem_key".to_owned()
+    } else {
+        rendered
+    }
 }

@@ -99,7 +99,7 @@ pub(super) fn apply_port_env_err(
             target_inv_fqn,
         ) {
             EnvCommitResult::Skip => false,
-            EnvCommitResult::Violation(_) => true,
+            EnvCommitResult::Violation(..) => true,
             EnvCommitResult::Applied => {
                 probe.machine_states != base.machine_states
                     || probe.machine_counters != base.machine_counters
@@ -147,9 +147,9 @@ pub(super) fn apply_port_env_err(
                 target_inv_fqn,
             ) {
                 EnvCommitResult::Skip => continue,
-                EnvCommitResult::Violation(cex) => {
+                EnvCommitResult::Violation(cex, provs) => {
                     let key = format!("counter:env:{}", cex.message);
-                    collector.record_bfs(key, None, cex, states_explored);
+                    collector.record_bfs(key, None, cex, provs, states_explored);
                     if collector.should_stop(states_explored) {
                         return results;
                     }
@@ -301,7 +301,7 @@ pub(super) fn apply_port_env_err(
 enum EnvCommitResult {
     Applied,
     Skip,
-    Violation(Counterexample),
+    Violation(Counterexample, Vec<super::StepProvenance>),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -339,7 +339,7 @@ fn apply_env_secret_commit(
                 if let Some(st) = to_st {
                     next.machine_states[m_idx][inst] = st;
                 }
-                if let Some(cex) = apply_deltas(
+                if let Some((cex, provs)) = apply_deltas(
                     model,
                     next,
                     m_idx,
@@ -354,7 +354,7 @@ fn apply_env_secret_commit(
                     max_trace,
                     target_inv_fqn,
                 ) {
-                    return EnvCommitResult::Violation(cex);
+                    return EnvCommitResult::Violation(cex, provs);
                 }
             }
         }

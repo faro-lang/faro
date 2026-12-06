@@ -5,14 +5,20 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use faro_engine::catalog::Catalog;
-use faro_engine::query::WorkbenchSession;
 use faro_engine::query::packet::{PacketFormat, PacketRequest};
 use faro_engine::query::pool::{PoolConfig, WorkbenchPool};
-use faro_engine::query::propose::{ApprovalMode, ProposalEvidence, ProposeRequest};
+use faro_engine::query::propose::{
+    ApprovalMode, ProposalEvidence, ProposeRequest, SaveWhatIfRequest, save_what_if_proposal,
+};
 use faro_engine::query::slice::{SliceRequest, SliceView};
-use faro_engine::query::what_if::{CheckRepairsMode, WhatIfDepth, WhatIfRequest};
+use faro_engine::query::what_if::{
+    CheckRepairsMode, MIN_WHAT_IF_TOKENS, WhatIfDepth, WhatIfRequest, append_saved_proposal_json,
+};
+use faro_engine::query::{OutputFormat, WorkbenchSession, estimate_tokens};
 
 use crate::{mcp, parse_output_format, take_flag_value};
+
+const SAVE_PROPOSAL_BUDGET_RESERVE: usize = 64;
 
 /// Runs `faro slice`, extracting a token-budgeted architectural neighborhood slice.
 pub fn run_slice_cmd<Out: Write, Err: Write>(
@@ -143,6 +149,9 @@ pub fn run_what_if_cmd<Out: Write, Err: Write>(
     let mut dir_set = false;
     let mut req = WhatIfRequest::default();
     let mut active_variant: Option<String> = None;
+    let mut save_proposal = false;
+    let mut save_req = SaveWhatIfRequest::default();
+    let mut save_flag_used = false;
     let mut i = 0;
     while i < args.len() {
         let parsed: Result<usize, String> = match args[i].as_str() {
@@ -189,12 +198,44 @@ pub fn run_what_if_cmd<Out: Write, Err: Write>(
                 req.assume_lift.push(v.to_owned());
                 2
             }),
+            "--max-states" => take_flag_value(args, i, "--max-states").and_then(|v| {
+                let ms: usize =
+                    v.parse().ok().filter(|&n| n >= 1).ok_or_else(|| {
+                        format!("invalid `--max-states` value `{v}` (expected >= 1)")
+                    })?;
+                req.max_states = ms;
+                Ok(2)
+            }),
             "--max-tokens" => take_flag_value(args, i, "--max-tokens").and_then(|v| {
                 let mt: usize = v
                     .parse()
                     .map_err(|_| format!("invalid `--max-tokens` value `{v}`"))?;
                 req.max_tokens = mt;
                 Ok(2)
+            }),
+            "--save-proposal" => {
+                save_proposal = true;
+                Ok(1)
+            }
+            "--title" => take_flag_value(args, i, "--title").map(|v| {
+                v.clone_into(&mut save_req.title);
+                save_flag_used = true;
+                2
+            }),
+            "--rationale" => take_flag_value(args, i, "--rationale").map(|v| {
+                v.clone_into(&mut save_req.rationale);
+                save_flag_used = true;
+                2
+            }),
+            "--question" => take_flag_value(args, i, "--question").map(|v| {
+                save_req.open_questions.push(v.to_owned());
+                save_flag_used = true;
+                2
+            }),
+            "--save-variant" => take_flag_value(args, i, "--save-variant").map(|v| {
+                save_req.variant_name = Some(v.to_owned());
+                save_flag_used = true;
+                2
             }),
             "--rank-assumptions" => {
                 req.assume_rank = true;
@@ -252,6 +293,20 @@ pub fn run_what_if_cmd<Out: Write, Err: Write>(
             }
         }
     }
+    if save_flag_used && !save_proposal {
+        let _ = writeln!(
+            stderr,
+            "error: `--title`, `--rationale`, `--question`, and `--save-variant` require `--save-proposal`"
+        );
+        return ExitCode::FAILURE;
+    }
+    if save_proposal && save_req.title.trim().is_empty() {
+        let _ = writeln!(
+            stderr,
+            "error: `--save-proposal` requires a non-empty `--title <text>`"
+        );
+        return ExitCode::FAILURE;
+    }
     if req.is_empty_audit() {
         req.include_preexisting = true;
     }
@@ -262,15 +317,61 @@ pub fn run_what_if_cmd<Out: Write, Err: Write>(
             return ExitCode::FAILURE;
         }
     };
+    let orig_max_tokens = req.max_tokens;
+    if save_proposal && orig_max_tokens >= MIN_WHAT_IF_TOKENS {
+        req.max_tokens = orig_max_tokens
+            .saturating_sub(SAVE_PROPOSAL_BUDGET_RESERVE)
+            .max(MIN_WHAT_IF_TOKENS);
+    }
+
     let mut session = WorkbenchSession::new(catalog);
     let res = session.what_if(&req);
+
+    let what_if_fatal =
+        res.stale_base.is_some() || res.catalog_load_error.is_some() || res.budget_error;
+    if save_proposal && !what_if_fatal {
+        let saved_outcome = save_what_if_proposal(&mut session, &req, &res, &save_req);
+        match req.format {
+            OutputFormat::Json => {
+                let merged = append_saved_proposal_json(
+                    &res.rendered,
+                    saved_outcome.as_ref(),
+                    Some(orig_max_tokens),
+                );
+                let _ = writeln!(stdout, "{merged}");
+            }
+            OutputFormat::Line => {
+                let suffix = saved_outcome.as_ref().ok().map(|saved| {
+                    format!(
+                        "saved_proposal id={} status={} variant={} norm={} evidence={} html={}\n",
+                        saved.id,
+                        saved.status,
+                        saved.variant,
+                        saved.normative_changes,
+                        saved.evidence_id,
+                        saved.html_rel_path
+                    )
+                });
+                let rendered_line =
+                    append_saved_proposal_line(&res.rendered, suffix.as_deref(), orig_max_tokens);
+                let _ = write!(stdout, "{rendered_line}");
+                if let Err(err) = &saved_outcome {
+                    let _ = writeln!(stderr, "error: {} {}", err.code, err.message);
+                }
+            }
+        }
+        return if saved_outcome.is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+
     let _ = write!(stdout, "{}", res.rendered);
     if !res.rendered.ends_with('\n') {
         let _ = writeln!(stdout);
     }
-    let failed = res.stale_base.is_some()
-        || res.catalog_load_error.is_some()
-        || res.budget_error
+    let failed = what_if_fatal
         || res.variants.iter().any(|v| {
             v.block_count > 0
                 || !v.patch_errors.is_empty()
@@ -282,6 +383,40 @@ pub fn run_what_if_cmd<Out: Write, Err: Write>(
     } else {
         ExitCode::SUCCESS
     }
+}
+
+fn append_saved_proposal_line(rendered: &str, suffix: Option<&str>, tok_cap: usize) -> String {
+    let mut body = rendered.to_owned();
+    if !body.ends_with('\n') {
+        body.push('\n');
+    }
+    if let Some(sfx) = suffix {
+        body.push_str(sfx);
+    }
+    let Some(nl) = body.find('\n') else {
+        return body;
+    };
+    let first_line = &body[..nl];
+    let rest = &body[nl..];
+    let Some(tok_pos) = first_line.find(" tok=") else {
+        return body;
+    };
+    let after_tok = &first_line[tok_pos + " tok=".len()..];
+    let end_rel = after_tok.find(' ').unwrap_or(after_tok.len());
+    let prefix = &first_line[..tok_pos];
+    let line_tail = &after_tok[end_rel..];
+
+    let mut est = 0usize;
+    let mut out = String::new();
+    for _ in 0..3 {
+        out = format!("{prefix} tok={est}/{tok_cap}{line_tail}{rest}");
+        let next = estimate_tokens(&out);
+        if next == est {
+            break;
+        }
+        est = next;
+    }
+    out
 }
 
 /// Runs `faro mcp`, serving the stdio JSON-RPC 2.0 MCP workbench server across zero, one, or

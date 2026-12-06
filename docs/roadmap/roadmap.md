@@ -216,7 +216,7 @@ Every slice and milestone must satisfy the repository quality gates from [`AGENT
 
 **Done when:** `faro diff` compares two catalogs in line and JSON formats, `faro packet scenarios` emits trace-backed concurrency race tests on `iam-showcase` and `acme-platform`, and `make verify-gates` passes.
 
-*Status: ⬜ **Outline only** — expand `milestones/m6.md` after `M5`.*
+*Status: ✅ **Done** ([`milestones/m6.md`](milestones/m6.md)).*
 
 ---
 

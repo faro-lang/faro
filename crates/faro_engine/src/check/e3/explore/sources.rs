@@ -344,7 +344,7 @@ pub(super) fn generate_successors(
         && blocked_count == active_count
         && !collector.has_key("lock_cycle")
     {
-        let (mut steps, dropped) =
+        let (mut steps, mut provs, dropped) =
             reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
         steps.push(TraceStep {
             actor: 0,
@@ -355,6 +355,7 @@ pub(super) fn generate_successors(
             state_summary: summarize_state(model, state),
             snapshot: Some(build_trace_snapshot(model, state, Vec::new(), waiting_on)),
         });
+        provs.push(StepProvenance::FlowCrash { flow_idx: 0 });
         let cex = Counterexample {
             code: "E_LOCK_ORDER_CYCLE",
             message: format!(
@@ -364,7 +365,7 @@ pub(super) fn generate_successors(
             truncated: dropped > 0,
             dropped_prefix_steps: dropped,
         };
-        collector.record_bfs("lock_cycle".to_owned(), None, cex, states_explored);
+        collector.record_bfs("lock_cycle".to_owned(), None, cex, provs, states_explored);
     }
 
     out
@@ -440,7 +441,7 @@ fn append_source_transitions(
             if target_inv_fqn.is_none() && out_of_bounds {
                 let key = format!("counter:{}.{}:dispatch", m.fqn, cdef.name);
                 if !collector.has_key(&key) {
-                    let cex = build_source_counter_overflow_cex(
+                    let (cex, provs) = build_source_counter_overflow_cex(
                         model,
                         &next,
                         src,
@@ -448,7 +449,7 @@ fn append_source_transitions(
                         ("dispatch", "dispatch"),
                         (node_idx, trace_nodes, max_trace),
                     );
-                    collector.record_bfs(key, None, cex, states_explored);
+                    collector.record_bfs(key, None, cex, provs, states_explored);
                 }
                 overflowed = true;
                 break;

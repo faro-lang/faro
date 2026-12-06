@@ -1,6 +1,6 @@
 ---
 title: Use Faro with Coding Agents
-description: Learn the 4-step human-and-agent loop using slice, what-if, propose/approve, and compact blueprint packets via CLI or the 6-tool MCP server.
+description: Learn the 4-step human-and-agent loop using slice, what-if, propose/approve, and compact blueprint packets via CLI or the 7-tool MCP server.
 ---
 
 import { Steps } from '@astrojs/starlight/components';
@@ -88,6 +88,7 @@ Every step above — plus self-contained onboarding and multi-repo discovery —
 | `faro_slice` | Token-budgeted architectural slice (`line` or `json`, supports `@boundary`) |
 | `faro_what_if` | Stateless speculative op-line verification, variant comparison, and empty-ops audit mode |
 | `faro_propose` | File a governed pending proposal with CAS `base_digest` verification |
-| `faro_packet` | Export `blueprint`, `work_package`, `scenarios`, `ddl`, or `checklist` implementation packets |
+| `faro_packet` | Export `blueprint`, `work_package`, trace-driven `scenarios`, `ddl`, or `checklist` implementation packets |
+| `faro_diff` | Compare two catalogs across structural, normative verdict, relaxation, and trust-anchor deltas |
 
 See [MCP Server Setup](/faro/fundamentals/mcp-integration/) and [MCP Tool Schema Reference](/faro/reference/mcp-tools/) for full configuration details.

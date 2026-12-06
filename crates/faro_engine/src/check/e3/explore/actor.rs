@@ -59,10 +59,11 @@ pub(super) fn step_actor(
             if target_inv_fqn.is_none() {
                 let key = format!("self_deadlock:{}", model.locks[l_idx].fqn);
                 if !collector.has_key(&key) {
-                    let (mut steps, dropped) =
+                    let (mut steps, mut provs, dropped) =
                         reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
                     let mut waiting_on = BTreeMap::new();
                     waiting_on.insert(actor_idx, model.locks[l_idx].fqn.clone());
+                    let flow_idx = usize::from(state.actors[actor_idx].flow_idx);
                     steps.push(TraceStep {
                         actor: actor_idx,
                         owner_ns: fqn_owner_ns(&flow.fqn),
@@ -75,6 +76,10 @@ pub(super) fn step_actor(
                         state_summary: summarize_state(model, state),
                         snapshot: Some(build_trace_snapshot(model, state, Vec::new(), waiting_on)),
                     });
+                    provs.push(StepProvenance::FlowPort {
+                        flow_idx,
+                        port_idx: step.callee_port,
+                    });
                     let cex = Counterexample {
                         code: "E_SELF_DEADLOCK",
                         message: format!(
@@ -85,7 +90,7 @@ pub(super) fn step_actor(
                         truncated: dropped > 0,
                         dropped_prefix_steps: dropped,
                     };
-                    collector.record_bfs(key, None, cex, states_explored);
+                    collector.record_bfs(key, None, cex, provs, states_explored);
                 }
             }
             return;
@@ -215,6 +220,7 @@ fn push_crash_transition(
     } else {
         "actor crashed before step"
     };
+    let flow_idx = usize::from(base_state.actors[actor_idx].flow_idx);
     check_terminal_exit(
         model,
         &crashed,
@@ -223,6 +229,7 @@ fn push_crash_transition(
         action,
         flow,
         &step.name,
+        StepProvenance::FlowCrash { flow_idx },
         &[],
         node_idx,
         trace_nodes,
@@ -231,7 +238,6 @@ fn push_crash_transition(
         states_explored,
         collector,
     );
-    let flow_idx = usize::from(base_state.actors[actor_idx].flow_idx);
     let summary = summarize_state(model, &crashed);
     out.push(SuccEdge::adversarial(
         crashed,
@@ -275,8 +281,9 @@ fn check_port_requires(
         .iter()
         .all(|pred| eval_pred(pred, model, base_state, Some(actor_idx)));
     if !all_hold {
-        let (mut steps, dropped) =
+        let (mut steps, mut provs, dropped) =
             reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
+        let flow_idx = usize::from(base_state.actors[actor_idx].flow_idx);
         steps.push(TraceStep {
             actor: actor_idx,
             owner_ns: fqn_owner_ns(&flow.fqn),
@@ -294,6 +301,10 @@ fn check_port_requires(
                 BTreeMap::new(),
             )),
         });
+        provs.push(StepProvenance::FlowPort {
+            flow_idx,
+            port_idx: step.callee_port,
+        });
         collector.record_bfs(
             key,
             None,
@@ -307,6 +318,7 @@ fn check_port_requires(
                 truncated: dropped > 0,
                 dropped_prefix_steps: dropped,
             },
+            provs,
             states_explored,
         );
     }

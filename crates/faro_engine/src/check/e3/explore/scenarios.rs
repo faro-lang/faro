@@ -12,23 +12,59 @@ use super::sources::{
     can_source_dispatch_mandatory, can_source_duplicate, check_inescapable_env_quiescence,
     generate_successors, is_quiescent,
 };
+use super::trace_scenarios::collect_trace_driven_scenarios_scoped;
 use super::trace_snapshot::build_trace_snapshot;
 use super::{
     ActorPc, ExitKind, ParentLink, State, StepProvenance, ViolationCollector, build_initial_states,
     canonicalize,
 };
 
+/// Provenance origin of a deterministic test scenario emitted for `faro_packet`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ScenarioOrigin {
+    /// Synthesized from a live `E3` violation counterexample trace.
+    Counterexample,
+    /// Synthesized from a killing `E3` vacuity-mutant counterexample trace.
+    VacuityMutant,
+    /// Extracted from reachable `E3` BFS execution on the flow.
+    Bfs,
+    /// Derived statically from `E2` boundaries or partial-port trusted contracts.
+    StaticContract,
+}
+
+impl ScenarioOrigin {
+    /// Returns the canonical lowercase origin label.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Counterexample => "counterexample",
+            Self::VacuityMutant => "vacuity_mutant",
+            Self::Bfs => "bfs",
+            Self::StaticContract => "static_contract",
+        }
+    }
+}
+
 /// Category of a deterministic test scenario extracted for `faro_packet`.
+///
+/// Ordered so high-signal trace-driven regression tests precede general coverage witnesses
+/// before packet truncation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ScenarioCategory {
+    /// Live `E3` counterexample reproduction trace on a failing flow.
+    Counterexample,
+    /// Optimistic-concurrency stale-version / security-stamp race witness.
+    StaleStamp,
+    /// Mid-flow crash, transaction rollback, or fault-compensation window witness.
+    CrashWindow,
+    /// Multi-actor or duplicate-delivery interleaving race under concurrency.
+    ConcurrencyRace,
     /// Successful `ok` completion path.
     HappyPath,
     /// Domain failure (`logic_err`) path with cleanup.
     FailBranch,
     /// Environment fault (`env_err`) recovery or escalation path.
     EnvRecovery,
-    /// Multi-actor or duplicate-delivery interleaving under concurrency.
-    ConcurrencyRace,
     /// Data/guard boundary witness.
     GuardBoundary,
     /// Derived partial-port trusted contract witness.
@@ -40,10 +76,13 @@ impl ScenarioCategory {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Counterexample => "counterexample",
+            Self::StaleStamp => "stale_stamp",
+            Self::CrashWindow => "crash_window",
+            Self::ConcurrencyRace => "concurrency_race",
             Self::HappyPath => "happy_path",
             Self::FailBranch => "fail_branch",
             Self::EnvRecovery => "env_recovery",
-            Self::ConcurrencyRace => "concurrency_race",
             Self::GuardBoundary => "guard_boundary",
             Self::TrustedContract => "trusted_contract",
         }
@@ -55,6 +94,8 @@ impl ScenarioCategory {
 pub struct FlowScenario {
     /// Scenario classification.
     pub category: ScenarioCategory,
+    /// Provenance origin (`counterexample`, `vacuity_mutant`, `bfs`, or `static_contract`).
+    pub origin: ScenarioOrigin,
     /// Canonical flow FQN.
     pub flow_fqn: String,
     /// Short human-readable title.
@@ -65,6 +106,12 @@ pub struct FlowScenario {
     pub source_refs: Vec<String>,
     /// Ordered observable trace steps.
     pub steps: Vec<String>,
+    /// Vacuity mutant label when `origin == ScenarioOrigin::VacuityMutant`.
+    pub mutant: Option<String>,
+    /// Violated invariant FQN when synthesized from an `E3` counterexample or vacuity mutant.
+    pub violated_invariant: Option<String>,
+    /// Verified defense that prevents this trace in production (for vacuity-mutant witnesses).
+    pub defense: Option<String>,
 }
 
 /// Structured outcome of [`collect_flow_scenarios`], preserving honesty signals (`hit_state_cap`,
@@ -90,10 +137,22 @@ pub fn collect_flow_scenarios(model: &FlowModel, options: ProofOptions) -> Scena
 /// Like [`collect_flow_scenarios`], redacting any flow, port, machine, or source symbol that
 /// fails `is_visible(fqn)` to `<internal>` in emitted scenario steps.
 #[must_use]
-#[allow(clippy::too_many_lines)]
 pub fn collect_flow_scenarios_scoped(
     model: &FlowModel,
     options: ProofOptions,
+    is_visible: impl Fn(&str) -> bool,
+) -> ScenarioCollection {
+    collect_flow_scenarios_scoped_with_options(model, options, true, is_visible)
+}
+
+/// Like [`collect_flow_scenarios_scoped`], allowing callers (such as `PacketFormat::Ddl`) to skip
+/// vacuity-mutant trace synthesis when scenarios are not emitted.
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn collect_flow_scenarios_scoped_with_options(
+    model: &FlowModel,
+    options: ProofOptions,
+    include_mutant_traces: bool,
     is_visible: impl Fn(&str) -> bool,
 ) -> ScenarioCollection {
     if let Some(reason) = &model.unsupported_reason {
@@ -158,7 +217,7 @@ pub fn collect_flow_scenarios_scoped(
             break;
         }
 
-        if collector.counterexamples.is_empty() {
+        if collector.counterexamples.len() < 4 {
             check_always_invariants(
                 model,
                 &state,
@@ -293,6 +352,7 @@ pub fn collect_flow_scenarios_scoped(
                         };
                         concurrency = Some(FlowScenario {
                             category: ScenarioCategory::ConcurrencyRace,
+                            origin: ScenarioOrigin::Bfs,
                             flow_fqn: model.flow_fqn.clone(),
                             title: format!(
                                 "{}: concurrent multi-actor / duplicate interleaving",
@@ -301,6 +361,9 @@ pub fn collect_flow_scenarios_scoped(
                             expected_outcome: "invariants hold under concurrency".to_owned(),
                             source_refs: scenario_refs.clone(),
                             steps: conc_steps,
+                            mutant: None,
+                            violated_invariant: None,
+                            defense: None,
                         });
                     }
                 }
@@ -314,11 +377,15 @@ pub fn collect_flow_scenarios_scoped(
                             ExitKind::Ok if happy.is_none() => {
                                 happy = Some(FlowScenario {
                                     category: ScenarioCategory::HappyPath,
+                                    origin: ScenarioOrigin::Bfs,
                                     flow_fqn: model.flow_fqn.clone(),
                                     title: format!("{}: happy path completion", model.flow_fqn),
                                     expected_outcome: "ok".to_owned(),
                                     source_refs: scenario_refs.clone(),
                                     steps: formatted_steps.clone(),
+                                    mutant: None,
+                                    violated_invariant: None,
+                                    defense: None,
                                 });
                             }
                             ExitKind::LogicErr(tag)
@@ -328,6 +395,7 @@ pub fn collect_flow_scenarios_scoped(
                                     tag.clone(),
                                     FlowScenario {
                                         category: ScenarioCategory::FailBranch,
+                                        origin: ScenarioOrigin::Bfs,
                                         flow_fqn: model.flow_fqn.clone(),
                                         title: format!(
                                             "{}: failure path `{tag}` with cleanup",
@@ -336,6 +404,9 @@ pub fn collect_flow_scenarios_scoped(
                                         expected_outcome: format!("logic_err({tag})"),
                                         source_refs: scenario_refs.clone(),
                                         steps: formatted_steps.clone(),
+                                        mutant: None,
+                                        violated_invariant: None,
+                                        defense: None,
                                     },
                                 );
                             }
@@ -346,6 +417,7 @@ pub fn collect_flow_scenarios_scoped(
                                     tag.clone(),
                                     FlowScenario {
                                         category: ScenarioCategory::EnvRecovery,
+                                        origin: ScenarioOrigin::Bfs,
                                         flow_fqn: model.flow_fqn.clone(),
                                         title: format!(
                                             "{}: environment fault `{tag}` recovery/escalation",
@@ -354,6 +426,9 @@ pub fn collect_flow_scenarios_scoped(
                                         expected_outcome: format!("env_err({tag})"),
                                         source_refs: scenario_refs.clone(),
                                         steps: formatted_steps.clone(),
+                                        mutant: None,
+                                        violated_invariant: None,
+                                        defense: None,
                                     },
                                 );
                             }
@@ -368,7 +443,7 @@ pub fn collect_flow_scenarios_scoped(
             if track_source_graph {
                 quiescent_nodes[node_idx] = true;
             }
-            if collector.counterexamples.is_empty() {
+            if collector.counterexamples.len() < 4 {
                 check_quiescence(
                     model,
                     &state,
@@ -461,14 +536,25 @@ pub fn collect_flow_scenarios_scoped(
         );
     }
     let had_violation = !collector.counterexamples.is_empty();
+    let live_cexes = collector.into_provenanced();
+    let trace_driven = collect_trace_driven_scenarios_scoped(
+        model,
+        options,
+        &live_cexes,
+        include_mutant_traces,
+        &is_visible,
+    );
+    let has_trace_race = trace_driven
+        .iter()
+        .any(|s| s.category == ScenarioCategory::ConcurrencyRace);
 
-    let mut scenarios = Vec::new();
+    let mut scenarios = trace_driven;
     if let Some(h) = happy {
         scenarios.push(h);
     }
     scenarios.extend(fail_by_tag.into_values());
     scenarios.extend(env_by_tag.into_values());
-    if let Some(c) = concurrency {
+    if !has_trace_race && let Some(c) = concurrency {
         scenarios.push(c);
     }
 
@@ -485,7 +571,7 @@ pub(super) fn reconstruct_trace_with_snapshots(
     mut node_idx: usize,
     nodes: &[Option<ParentLink>],
     max_trace: usize,
-) -> (Vec<TraceStep>, usize) {
+) -> (Vec<TraceStep>, Vec<StepProvenance>, usize) {
     let mut rev = Vec::new();
     while let Some(Some(link)) = nodes.get(node_idx) {
         rev.push(link);
@@ -496,37 +582,37 @@ pub(super) fn reconstruct_trace_with_snapshots(
     if dropped > 0 {
         rev.drain(..dropped);
     }
-    let steps = rev
-        .into_iter()
-        .map(|link| {
-            let mut step = link.step.clone();
-            if step.snapshot.is_none() {
-                let step_locks = match link.provenance {
-                    StepProvenance::FlowPort { port_idx, .. } => model
-                        .ports
-                        .get(port_idx)
-                        .map(|p| {
-                            p.acquires_locks
-                                .iter()
-                                .filter_map(|&l| model.locks.get(l).map(|ld| ld.fqn.clone()))
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    StepProvenance::FlowCrash { .. }
-                    | StepProvenance::Source
-                    | StepProvenance::Timer { .. } => Vec::new(),
-                };
-                step.snapshot = Some(build_trace_snapshot(
-                    model,
-                    &link.state,
-                    step_locks,
-                    BTreeMap::new(),
-                ));
-            }
-            step
-        })
-        .collect();
-    (steps, dropped)
+    let mut steps = Vec::with_capacity(rev.len());
+    let mut provs = Vec::with_capacity(rev.len());
+    for link in rev {
+        let mut step = link.step.clone();
+        if step.snapshot.is_none() {
+            let step_locks = match link.provenance {
+                StepProvenance::FlowPort { port_idx, .. } => model
+                    .ports
+                    .get(port_idx)
+                    .map(|p| {
+                        p.acquires_locks
+                            .iter()
+                            .filter_map(|&l| model.locks.get(l).map(|ld| ld.fqn.clone()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                StepProvenance::FlowCrash { .. }
+                | StepProvenance::Source
+                | StepProvenance::Timer { .. } => Vec::new(),
+            };
+            step.snapshot = Some(build_trace_snapshot(
+                model,
+                &link.state,
+                step_locks,
+                BTreeMap::new(),
+            ));
+        }
+        steps.push(step);
+        provs.push(link.provenance);
+    }
+    (steps, provs, dropped)
 }
 
 pub(super) fn reconstruct_trace_with_prov(
@@ -564,15 +650,16 @@ pub(super) fn format_scenario_step(
                 .get(port_idx)
                 .is_some_and(|p| is_visible(&p.fqn));
             if flow_vis && port_vis {
-                format!("A{} {} {}", ts.actor, ts.step, ts.action)
+                let sanitized_action = sanitize_action_backticks(model, &ts.action, is_visible);
+                format!("A{} {} {sanitized_action}", ts.actor, ts.step)
             } else {
                 let step_label = if flow_vis {
                     ts.step.as_str()
                 } else {
                     "<internal>"
                 };
-                let outcome = ts.action.find(" -> ").map_or("", |idx| &ts.action[idx..]);
-                format!("A{} {step_label} <internal>{outcome}", ts.actor)
+                let outcome_clean = redact_hidden_port_outcome(model, &ts.action, is_visible);
+                format!("A{} {step_label} <internal>{outcome_clean}", ts.actor)
             }
         }
         StepProvenance::FlowCrash { flow_idx } => {
@@ -580,17 +667,31 @@ pub(super) fn format_scenario_step(
                 .flows
                 .get(flow_idx)
                 .is_some_and(|f| is_visible(&f.fqn));
-            let step_label = if flow_vis {
-                ts.step.as_str()
+            if flow_vis {
+                let sanitized_action = sanitize_action_backticks(model, &ts.action, is_visible);
+                format!("A{} {} {sanitized_action}", ts.actor, ts.step)
             } else {
-                "<internal>"
-            };
-            format!("A{} {step_label} {}", ts.actor, ts.action)
+                format!("A{} <internal> crash", ts.actor)
+            }
         }
         StepProvenance::Source => {
             let src_vis = model.source.as_ref().is_some_and(|s| is_visible(&s.fqn));
             if src_vis {
-                format!("A{} {} {}", ts.actor, ts.step, ts.action)
+                if ts.action.starts_with("dispatch ") {
+                    let port_vis = model
+                        .source
+                        .as_ref()
+                        .and_then(|s| model.ports.get(s.dispatch_port_idx))
+                        .is_some_and(|p| is_visible(&p.fqn));
+                    if !port_vis {
+                        return format!(
+                            "A{} {} dispatch <internal> violated port.requires",
+                            ts.actor, ts.step
+                        );
+                    }
+                }
+                let sanitized_action = sanitize_action_backticks(model, &ts.action, is_visible);
+                format!("A{} {} {sanitized_action}", ts.actor, ts.step)
             } else {
                 let redacted_action = match ts.step.as_str() {
                     "dispatch" => "source `<internal>` dispatched slot 0",
@@ -613,4 +714,125 @@ pub(super) fn format_scenario_step(
             }
         }
     }
+}
+
+fn redact_hidden_port_outcome(
+    model: &FlowModel,
+    action: &str,
+    is_visible: &dyn Fn(&str) -> bool,
+) -> String {
+    let Some(idx) = action.find(" -> ") else {
+        return String::new();
+    };
+    let suffix = &action[idx..];
+    if suffix.starts_with(" -> logic_err ") {
+        " -> logic_err <internal>".to_owned()
+    } else if suffix.starts_with(" -> env_err ") {
+        " -> env_err <internal>".to_owned()
+    } else {
+        sanitize_action_backticks(model, suffix, is_visible)
+    }
+}
+
+fn sanitize_action_backticks(
+    model: &FlowModel,
+    action: &str,
+    is_visible: &dyn Fn(&str) -> bool,
+) -> String {
+    if !action.contains('`') {
+        return action.to_owned();
+    }
+    let mut out = String::with_capacity(action.len());
+    let mut rest = action;
+    while let Some(start) = rest.find('`') {
+        out.push_str(&rest[..start]);
+        let after_start = &rest[start + 1..];
+        let Some(end) = after_start.find('`') else {
+            out.push('`');
+            out.push_str(after_start);
+            return out;
+        };
+        let tok = &after_start[..end];
+        let keep = is_backtick_token_visible(model, tok, is_visible);
+        out.push('`');
+        if keep {
+            out.push_str(tok);
+        } else {
+            out.push_str("<internal>");
+        }
+        out.push('`');
+        rest = &after_start[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn is_backtick_token_visible(
+    model: &FlowModel,
+    tok: &str,
+    is_visible: &dyn Fn(&str) -> bool,
+) -> bool {
+    if tok == "requires" {
+        return true;
+    }
+    if tok.contains("::") {
+        return is_visible(tok);
+    }
+    if let Some(inv) = model
+        .invariants
+        .iter()
+        .find(|i| i.name == tok || i.fqn == tok)
+    {
+        return is_visible(&inv.fqn);
+    }
+    if let Some(obl) = model
+        .obligations
+        .iter()
+        .find(|o| o.name == tok || o.fqn == tok)
+    {
+        return is_visible(&obl.fqn);
+    }
+    if let Some(lk) = model.locks.iter().find(|l| l.name == tok || l.fqn == tok) {
+        return is_visible(&lk.fqn);
+    }
+    if let Some(src) = &model.source
+        && (src.name == tok || src.fqn == tok)
+    {
+        return is_visible(&src.fqn);
+    }
+    if let Some((head, tail)) = tok.split_once('.') {
+        if let Some(m) = model.machines.iter().find(|m| m.name == head) {
+            return is_visible(&m.fqn);
+        }
+        if let Some(p) = model
+            .ports
+            .iter()
+            .find(|p| p.comp == head && p.name == tail)
+        {
+            return is_visible(&p.fqn);
+        }
+    } else if let Some(m) = model.machines.iter().find(|m| m.name == tok) {
+        return is_visible(&m.fqn);
+    }
+    if model
+        .flows
+        .iter()
+        .any(|f| f.tx_blocks.iter().any(|t| t.label == tok))
+    {
+        return model
+            .flows
+            .iter()
+            .any(|f| is_visible(&f.fqn) && f.tx_blocks.iter().any(|t| t.label == tok));
+    }
+    if model
+        .flows
+        .iter()
+        .any(|f| f.steps.iter().any(|s| s.name == tok))
+    {
+        return model
+            .flows
+            .iter()
+            .any(|f| is_visible(&f.fqn) && f.steps.iter().any(|s| s.name == tok));
+    }
+    false
 }

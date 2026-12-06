@@ -8,7 +8,9 @@ use crate::catalog::Catalog;
 use crate::check::e0_resolve;
 use crate::check::e2_interval;
 use crate::check::e3::explore::explore_model;
-use crate::check::e3::explore::scenarios::{ScenarioCategory, collect_flow_scenarios_scoped};
+use crate::check::e3::explore::scenarios::{
+    ScenarioCategory, ScenarioOrigin, collect_flow_scenarios_scoped_with_options,
+};
 use crate::check::e3::{ProofOptions, VerdictStatus, model};
 use crate::query::slice::ScopedSliceSelection;
 
@@ -17,25 +19,30 @@ use super::{MAX_SCENARIOS_PER_PACKET, PacketScenario};
 
 pub(super) type TrustedContractTuple = (String, String, String, Vec<String>);
 
-type RawScenarioTuple = (
-    ScenarioCategory,
-    String,
-    String,
-    String,
-    Vec<String>,
-    Vec<String>,
-);
+struct RawScenario {
+    category: ScenarioCategory,
+    origin: ScenarioOrigin,
+    target: String,
+    title: String,
+    expected_outcome: String,
+    source_refs: Vec<String>,
+    steps: Vec<String>,
+    mutant: Option<String>,
+    violated_invariant: Option<String>,
+    defense: Option<String>,
+}
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn build_scenarios(
     expanded: &Catalog,
     selection: &ScopedSliceSelection,
     max_states: usize,
+    include_mutant_traces: bool,
 ) -> (Vec<PacketScenario>, Vec<String>, Vec<TrustedContractTuple>) {
     let resolved = e0_resolve::resolve_catalog(expanded);
     let models = model::compile_catalog_models(expanded, &resolved);
 
-    let mut raw_scenarios: Vec<RawScenarioTuple> = Vec::new();
+    let mut raw_scenarios: Vec<RawScenario> = Vec::new();
     let mut honesty_unknowns = Vec::new();
     let mut trusted_contracts: Vec<TrustedContractTuple> = Vec::new();
     let mut scoped_flow_called_ports: BTreeMap<String, (String, String)> = BTreeMap::new();
@@ -83,7 +90,7 @@ pub(super) fn build_scenarios(
                 }
             }
         }
-        let col = collect_flow_scenarios_scoped(
+        let col = collect_flow_scenarios_scoped_with_options(
             fm,
             ProofOptions {
                 max_states,
@@ -92,6 +99,7 @@ pub(super) fn build_scenarios(
                 exhaustive_reachability: true,
                 max_post_violation_states: 0,
             },
+            include_mutant_traces,
             |fqn| selection.is_ref_visible(&fm.flow_fqn, flow_ns, fqn),
         );
         if let Some(reason) = col.unsupported_reason {
@@ -115,14 +123,18 @@ pub(super) fn build_scenarios(
                 .into_iter()
                 .filter(|r| selection.is_ref_visible(&fm.flow_fqn, flow_ns, r))
                 .collect();
-            raw_scenarios.push((
-                s.category,
-                s.flow_fqn,
-                s.title,
-                s.expected_outcome,
-                visible_refs,
-                s.steps,
-            ));
+            raw_scenarios.push(RawScenario {
+                category: s.category,
+                origin: s.origin,
+                target: s.flow_fqn,
+                title: s.title,
+                expected_outcome: s.expected_outcome,
+                source_refs: visible_refs,
+                steps: s.steps,
+                mutant: s.mutant,
+                violated_invariant: s.violated_invariant,
+                defense: s.defense,
+            });
         }
     }
 
@@ -164,20 +176,24 @@ pub(super) fn build_scenarios(
     trusted_contracts.sort();
     trusted_contracts.dedup();
     for (port_fqn, machine, outcome, omitted) in &trusted_contracts {
-        raw_scenarios.push((
-            ScenarioCategory::TrustedContract,
-            port_fqn.clone(),
-            format!(
+        raw_scenarios.push(RawScenario {
+            category: ScenarioCategory::TrustedContract,
+            origin: ScenarioOrigin::StaticContract,
+            target: port_fqn.clone(),
+            title: format!(
                 "{port_fqn} must not return `{outcome}` when {machine} in [{}]",
                 omitted.join(",")
             ),
-            format!("reject {outcome}"),
-            vec![port_fqn.clone(), machine.clone()],
-            vec![
+            expected_outcome: format!("reject {outcome}"),
+            source_refs: vec![port_fqn.clone(), machine.clone()],
+            steps: vec![
                 format!("precondition {machine} in [{}]", omitted.join(",")),
                 format!("call {port_fqn} -> not {outcome}"),
             ],
-        ));
+            mutant: None,
+            violated_invariant: None,
+            defense: None,
+        });
     }
 
     let type_idx = e2_interval::build_type_index(expanded, &resolved);
@@ -245,14 +261,18 @@ pub(super) fn build_scenarios(
                                         format!("accept [{lo},{hi}], reject out-of-range"),
                                     )
                                 };
-                                raw_scenarios.push((
-                                    ScenarioCategory::GuardBoundary,
-                                    port_fqn.clone(),
+                                raw_scenarios.push(RawScenario {
+                                    category: ScenarioCategory::GuardBoundary,
+                                    origin: ScenarioOrigin::StaticContract,
+                                    target: port_fqn.clone(),
                                     title,
-                                    expected,
-                                    vec![port_fqn.clone()],
+                                    expected_outcome: expected,
+                                    source_refs: vec![port_fqn.clone()],
                                     steps,
-                                ));
+                                    mutant: None,
+                                    violated_invariant: None,
+                                    defense: None,
+                                });
                             }
                             let has_req_or_ok_when = port.body.as_ref().is_some_and(|b| {
                                 b.requires.is_some()
@@ -268,17 +288,25 @@ pub(super) fn build_scenarios(
                                 .and_then(|r| r.logic_err.as_ref())
                                 .is_some_and(|fs| fs.iter().any(|f| f.guard.is_some()));
                             if has_req_or_ok_when || has_guarded_fail {
-                                raw_scenarios.push((
-                                    ScenarioCategory::GuardBoundary,
-                                    port_fqn.clone(),
-                                    format!(
+                                raw_scenarios.push(RawScenario {
+                                    category: ScenarioCategory::GuardBoundary,
+                                    origin: ScenarioOrigin::StaticContract,
+                                    target: port_fqn.clone(),
+                                    title: format!(
                                         "{}.{}: enforce requires/guard contract",
                                         comp.name, port.name
                                     ),
-                                    "reject when precondition or error guard triggers".to_owned(),
-                                    vec![port_fqn.clone()],
-                                    vec![format!("call {port_fqn} with violated guard -> err")],
-                                ));
+                                    expected_outcome:
+                                        "reject when precondition or error guard triggers"
+                                            .to_owned(),
+                                    source_refs: vec![port_fqn.clone()],
+                                    steps: vec![format!(
+                                        "call {port_fqn} with violated guard -> err"
+                                    )],
+                                    mutant: None,
+                                    violated_invariant: None,
+                                    defense: None,
+                                });
                             }
                         }
                     }
@@ -308,17 +336,21 @@ pub(super) fn build_scenarios(
                                         "{}.{}: range invariant {lo}..{hi}",
                                         schema.name, col.name
                                     );
-                                    raw_scenarios.push((
-                                        ScenarioCategory::GuardBoundary,
-                                        schema_fqn.clone(),
+                                    raw_scenarios.push(RawScenario {
+                                        category: ScenarioCategory::GuardBoundary,
+                                        origin: ScenarioOrigin::StaticContract,
+                                        target: schema_fqn.clone(),
                                         title,
-                                        format!("enforce [{lo},{hi}]"),
-                                        vec![schema_fqn.clone()],
-                                        vec![format!(
+                                        expected_outcome: format!("enforce [{lo},{hi}]"),
+                                        source_refs: vec![schema_fqn.clone()],
+                                        steps: vec![format!(
                                             "persist {schema_fqn}.{} within [{lo},{hi}]",
                                             col.name
                                         )],
-                                    ));
+                                        mutant: None,
+                                        violated_invariant: None,
+                                        defense: None,
+                                    });
                                 }
                             }
                         }
@@ -330,28 +362,38 @@ pub(super) fn build_scenarios(
     }
 
     raw_scenarios.sort_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then_with(|| a.1.cmp(&b.1))
-            .then_with(|| a.2.cmp(&b.2))
-            .then_with(|| a.3.cmp(&b.3))
+        a.category
+            .cmp(&b.category)
+            .then_with(|| a.origin.cmp(&b.origin))
+            .then_with(|| a.target.cmp(&b.target))
+            .then_with(|| a.title.cmp(&b.title))
+            .then_with(|| a.expected_outcome.cmp(&b.expected_outcome))
     });
-    raw_scenarios.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3);
+    raw_scenarios.dedup_by(|a, b| {
+        a.category == b.category
+            && a.origin == b.origin
+            && a.target == b.target
+            && a.title == b.title
+            && a.expected_outcome == b.expected_outcome
+    });
     raw_scenarios.truncate(MAX_SCENARIOS_PER_PACKET);
 
     let scenarios: Vec<PacketScenario> = raw_scenarios
         .into_iter()
         .enumerate()
-        .map(
-            |(idx, (cat, target, title, expected, refs, steps))| PacketScenario {
-                id: format!("S{}", idx + 1),
-                category: cat.as_str().to_owned(),
-                target,
-                title,
-                expected_outcome: expected,
-                source_refs: refs,
-                steps,
-            },
-        )
+        .map(|(idx, s)| PacketScenario {
+            id: format!("S{}", idx + 1),
+            category: s.category.as_str().to_owned(),
+            origin: s.origin.as_str().to_owned(),
+            target: s.target,
+            title: s.title,
+            expected_outcome: s.expected_outcome,
+            source_refs: s.source_refs,
+            steps: s.steps,
+            mutant: s.mutant,
+            violated_invariant: s.violated_invariant,
+            defense: s.defense,
+        })
         .collect();
 
     (scenarios, honesty_unknowns, trusted_contracts)

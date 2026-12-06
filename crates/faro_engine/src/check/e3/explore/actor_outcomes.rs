@@ -402,7 +402,7 @@ fn apply_port_ok(
             if !deltas.is_empty() && stage_m {
                 record_tx_written_machine(model, &mut next, actor_idx, m_idx);
             }
-            if let Some(cex) = apply_deltas(
+            if let Some((cex, provs)) = apply_deltas(
                 model,
                 &mut next,
                 m_idx,
@@ -418,7 +418,7 @@ fn apply_port_ok(
                 target_inv_fqn,
             ) {
                 let key = format!("counter:{}:{}", model.machines[m_idx].fqn, cex.message);
-                collector.record_bfs(key, None, cex, states_explored);
+                collector.record_bfs(key, None, cex, provs, states_explored);
                 return PortOkOutcome::CounterViolation;
             }
         }
@@ -609,7 +609,7 @@ fn apply_port_logic_err(
         if !deltas.is_empty() && stage_m {
             record_tx_written_machine(model, &mut next, actor_idx, m_idx);
         }
-        if let Some(cex) = apply_deltas(
+        if let Some((cex, provs)) = apply_deltas(
             model,
             &mut next,
             m_idx,
@@ -625,7 +625,7 @@ fn apply_port_logic_err(
             target_inv_fqn,
         ) {
             let key = format!("counter:{}:{}", model.machines[m_idx].fqn, cex.message);
-            collector.record_bfs(key, None, cex, states_explored);
+            collector.record_bfs(key, None, cex, provs, states_explored);
             return PortLogicErrOutcome::CounterViolation;
         }
     }
@@ -751,8 +751,9 @@ fn record_port_non_total(
         return;
     }
     let summary = summarize_state(model, base_state);
-    let (mut steps, dropped) =
+    let (mut steps, mut provs, dropped) =
         reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
+    let flow_idx = usize::from(base_state.actors[actor_idx].flow_idx);
     steps.push(TraceStep {
         actor: actor_idx,
         owner_ns: fqn_owner_ns(&flow.fqn),
@@ -770,6 +771,10 @@ fn record_port_non_total(
             BTreeMap::new(),
         )),
     });
+    provs.push(StepProvenance::FlowPort {
+        flow_idx,
+        port_idx: step.callee_port,
+    });
     collector.record_bfs(
         key,
         None,
@@ -783,6 +788,7 @@ fn record_port_non_total(
             truncated: dropped > 0,
             dropped_prefix_steps: dropped,
         },
+        provs,
         states_explored,
     );
 }

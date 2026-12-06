@@ -31,10 +31,13 @@ use crate::query::{OutputFormat, WorkbenchSession, estimate_tokens, json_str, sh
 
 pub use assumptions::{discover_bench_targets, lift_catalog_assumptions};
 pub(crate) use core_extract::populate_finding_cores;
-pub(crate) use eval::{VerificationOutput, build_findings, run_verification};
+pub(crate) use eval::{
+    VerificationOutput, build_findings, build_findings_with_maps, run_verification,
+};
 use eval::{compare_variants, evaluate_variant_core, internal_panic_outcome};
 pub(crate) use render::{diag_multiset, extract_cycle_set};
 use render::{render_budget_error, render_stale_base, render_what_if, truncate_chars};
+pub use render_json::append_saved_proposal_json;
 
 /// Minimum token budget required for `faro_what_if`.
 pub const MIN_WHAT_IF_TOKENS: usize = 80;
@@ -280,6 +283,8 @@ pub fn compute_evidence_id(
 pub struct VariantOutcome {
     /// Variant name.
     pub name: String,
+    /// Full effective op-lines applied for this variant (`shared + variant_ops`, including promoted repairs).
+    pub effective_ops: Vec<String>,
     /// Aggregated verdict label.
     pub verdict: String,
     /// Full semantic digest after applying variant ops.

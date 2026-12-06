@@ -11,6 +11,7 @@ pub mod invariants;
 pub mod scenarios;
 pub mod sources;
 pub mod sources_redeliver;
+mod trace_scenarios;
 pub mod trace_snapshot;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -20,8 +21,8 @@ use crate::check::e3::{Counterexample, FlowVerdict, ProofOptions, TraceStep, Ver
 
 use invariants::{check_always_invariants, check_deterministic_escalation, check_quiescence};
 pub use scenarios::{
-    FlowScenario, ScenarioCategory, ScenarioCollection, collect_flow_scenarios,
-    collect_flow_scenarios_scoped,
+    FlowScenario, ScenarioCategory, ScenarioCollection, ScenarioOrigin, collect_flow_scenarios,
+    collect_flow_scenarios_scoped, collect_flow_scenarios_scoped_with_options,
 };
 use sources::{
     can_source_dispatch_mandatory, can_source_duplicate, check_inescapable_env_quiescence,
@@ -147,8 +148,16 @@ pub(super) struct ParentLink {
     pub(super) state: State,
 }
 
+pub(super) struct ProvenancedCounterexample {
+    pub(super) code: &'static str,
+    pub(super) violated_invariant: Option<String>,
+    pub(super) steps: Vec<(TraceStep, StepProvenance)>,
+}
+
 pub(super) struct ViolationCollector {
     pub(super) counterexamples: Vec<Counterexample>,
+    pub(super) counterexample_inv_fqns: Vec<Option<String>>,
+    pub(super) counterexample_provs: Vec<Vec<StepProvenance>>,
     seen_keys: BTreeSet<String>,
     violated_invariants: BTreeSet<String>,
     total_enforced_invariants: usize,
@@ -175,6 +184,8 @@ impl ViolationCollector {
         };
         Self {
             counterexamples: Vec::new(),
+            counterexample_inv_fqns: Vec::new(),
+            counterexample_provs: Vec::new(),
             seen_keys: BTreeSet::new(),
             violated_invariants: BTreeSet::new(),
             total_enforced_invariants,
@@ -192,6 +203,8 @@ impl ViolationCollector {
     pub(super) fn record_static(&mut self, key: String, cex: Counterexample) {
         if self.seen_keys.insert(key) {
             self.counterexamples.push(cex);
+            self.counterexample_inv_fqns.push(None);
+            self.counterexample_provs.push(Vec::new());
         }
     }
 
@@ -200,16 +213,36 @@ impl ViolationCollector {
         key: String,
         inv_fqn: Option<&str>,
         cex: Counterexample,
+        provs: Vec<StepProvenance>,
         states_explored: usize,
     ) {
         if self.seen_keys.insert(key) {
             self.counterexamples.push(cex);
+            self.counterexample_inv_fqns
+                .push(inv_fqn.map(str::to_owned));
+            self.counterexample_provs.push(provs);
             if let Some(fqn) = inv_fqn {
                 self.violated_invariants.insert(fqn.to_owned());
             }
             self.first_bfs_violation_state
                 .get_or_insert(states_explored);
         }
+    }
+
+    pub(super) fn into_provenanced(self) -> Vec<ProvenancedCounterexample> {
+        self.counterexamples
+            .into_iter()
+            .zip(self.counterexample_inv_fqns)
+            .zip(self.counterexample_provs)
+            .map(|((cex, violated_invariant), provs)| {
+                let steps = cex.steps.into_iter().zip(provs).collect();
+                ProvenancedCounterexample {
+                    code: cex.code,
+                    violated_invariant,
+                    steps,
+                }
+            })
+            .collect()
     }
 
     pub(super) fn should_stop(&self, states_explored: usize) -> bool {
@@ -239,14 +272,25 @@ pub fn explore_model(model: &FlowModel, options: ProofOptions) -> FlowVerdict {
 
 /// Runs exploration, optionally recording only violations matching `target_inv_fqn` (for vacuity).
 #[must_use]
-#[allow(clippy::too_many_lines)]
 pub fn explore_model_filtered(
     model: &FlowModel,
     options: ProofOptions,
     target_inv_fqn: Option<&str>,
 ) -> FlowVerdict {
+    explore_model_with_provenance(model, options, target_inv_fqn).0
+}
+
+/// Runs exploration and returns both the [`FlowVerdict`] and provenanced counterexamples
+/// carrying exact [`StepProvenance`] and violated invariant FQNs for visibility-safe scenario extraction.
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub(super) fn explore_model_with_provenance(
+    model: &FlowModel,
+    options: ProofOptions,
+    target_inv_fqn: Option<&str>,
+) -> (FlowVerdict, Vec<ProvenancedCounterexample>) {
     if let Some(reason) = &model.unsupported_reason {
-        return unknown_verdict(model, reason);
+        return (unknown_verdict(model, reason), Vec::new());
     }
 
     let mut collector = ViolationCollector::new(model, options, target_inv_fqn);
@@ -403,7 +447,27 @@ pub fn explore_model_filtered(
         );
     }
 
-    finalize_verdict(
+    let provenanced: Vec<ProvenancedCounterexample> = collector
+        .counterexamples
+        .iter()
+        .zip(collector.counterexample_inv_fqns.iter())
+        .zip(collector.counterexample_provs.iter())
+        .map(|((cex, inv_fqn), provs)| {
+            let steps = cex
+                .steps
+                .iter()
+                .cloned()
+                .zip(provs.iter().copied())
+                .collect();
+            ProvenancedCounterexample {
+                code: cex.code,
+                violated_invariant: inv_fqn.clone(),
+                steps,
+            }
+        })
+        .collect();
+
+    let verdict = finalize_verdict(
         model,
         collector.counterexamples,
         hit_cap,
@@ -411,7 +475,8 @@ pub fn explore_model_filtered(
         terminal_exits,
         escalated_exits,
         exercised_opt_out_sites,
-    )
+    );
+    (verdict, provenanced)
 }
 
 fn pred_touches_machine(pred: &SigmaPred, want_m: usize) -> bool {

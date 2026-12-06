@@ -16,14 +16,14 @@ Rules:
 
 | | |
 |---|---|
-| **Updated** | 2026-12-06 (Completed **`M5` (`M5a`–`M5b`) ✅ — `v0.2.0` Release Ready** — migrated `tools/v01_eval/authoring/specs/` [`3/3` blind recall, `flow2` `0.67x` all-tokens / `0.62x` normative synced to `../faro-studio`, `///` stripping in `common.py`, regenerated `authoring/review/*.html`, fixed `AB-05` `tasks_manifest.json` & `build_ab_prompts.py`, `make verify-eval` `PROVISIONAL_GO_PENDING_HUMAN_REVIEW`], extended `benches/latency.rs` to all `4` catalogs + fixed cross-namespace `default_ns: None` in `benches/latency.rs` & `cmd_bench.rs` [`make bench` `< 200 ms` warm across all `4` catalogs], updated shared `editors/grammars/faro.tmLanguage.json` & Rider `0.2.0` plugin [`DOC_COMMENT`, `FaroLspServerDescriptorTest.kt`, `FaroTextMateBundleTest.kt`, `make jetbrains-plugin` green], migrated all `4` `learn/snippets/` [`iam-race-buggy` added, `verify_snippets.py` `--vacuity` + JSON checks] + `24` Astro Starlight pages [`language/transactions-and-sql.md` added, `make docs` green], hardened `.github/workflows/{docs,verify-snippets}.yml`, added `01-faro-language-spec.md` supersession banner, updated `README.md`, bumped workspace to `0.2.0` [`faro 0.2.0 (faro language 0.2)`], cleared fresh-context review [`Critical: 0, High: 0`; all `2` Medium + `3` Low fixed], and passed every cross-repo gate) |
-| **Branch** | `v0.2` (`faro-lang` at `d81bfcd` + uncommitted `M5`; sibling `../faro-studio` on branch `v0.2` from `1ec908c` + uncommitted `M4b`+`M5` sync) |
-| **Last commit** | `d81bfcd` (`M4` on `faro-lang` `v0.2`); `1ec908c` (base of `../faro-studio` `v0.2`) |
-| **Uncommitted** | Completed **`M5`** (`faro-lang` `v0.2`) and **`M4b`+`M5`** sync (`../faro-studio` `v0.2`) — ready for commit, merge `v0.2` → `main`, and `v0.2.0` tag when user asks. |
-| **Current milestone** | **M5** ✅ Done ([`milestones/m5.md`](milestones/m5.md)); next milestone: **M6 — Standalone `faro diff`, Trace-Driven `scenarios` & `what-if --save-proposal`** (after committing/merging `v0.2.0`). |
-| **Next step** | Commit `M5` in `faro-lang` and `M4b`+`M5` in `../faro-studio`, merge `v0.2` → `main` & tag `v0.2.0` when ready, then create `docs/roadmap/milestones/m6.md` and plan `M6`. |
-| **Tests** | `faro-lang`: `211` passing Rust tests (`91.76%` line coverage, max `819` non-test LOC), `22/22` 4-catalog live-`z3` vacuity, `4/4` Learn snippets (`vacuity` + JSON checks) & `24` Starlight pages, `3/3` Trial 1 + `96/96` Trial 2A–2D eval replay, `4/4` catalog benchmarks (`< 200 ms`), Rider `0.2.0` Gradle tests. `../faro-studio`: `16` Rust tests (`91.43%` line coverage, max `857` non-test LOC) + `5/5` Vitest tests + clean `tsc --noEmit` & production Vite build. |
-| **Quality gate** | **ALL 6 gates green on `v0.2.0`:** `make verify-gates` (`make ci` + fmt + strict parse + `22/22` vacuity), `make verify-eval`, `make bench`, `make docs`, `make jetbrains-plugin`, and `make -C ../faro-studio ci-all`. |
+| **Updated** | 2026-12-06 (Completed **`M6` (`M6a`–`M6b`) ✅ — Standalone `faro diff`, Trace-Driven `scenarios` & `what-if --save-proposal`** — zero `.faro` syntax changes: shipped zero-dep `faro_engine::query::diff` bridge + `faro diff <a_dir> <b_dir>` CLI (`--fail-on-regression`, `--unified`) + 7th MCP tool `faro_diff` (`WorkbenchPool::resolve_catalog_pair{,_with_cwd}`, fail-closed root confinement) + thin `../faro-studio` Rust API `POST /api/diff` (`resolve_allowed_catalog_dir` `E_PATH_DENIED` `403`); shipped trace-driven `faro packet scenarios` (`schema_version: 1`, additive `origin`/`mutant`/`violated_invariant`/`defense`, concrete `counterexample`/`stale_stamp`/`crash_window`/`concurrency_race` synthesis from `E3` CEX & single-pass vacuity mutants with fail-closed `@boundary` redaction, verified on `iam-showcase` & `acme-platform`) + CLI-only `faro what-if --save-proposal` (`VariantOutcome.effective_ops` supporting implicit `"base"`, `--ns`, and promoted `<V>+R1` repairs via CAS `run_propose`); synced `examples/faro-self` (`9` flows, `8/8` vacuity), `faro_guide`, `tools/ci/verify_gates.py`, and `learn/` (`cli.md`, `mcp-tools.md`, `mcp-integration.md`, `architecture.md`, `agent-workflow.mdx`); cleared 2-round fresh-context review [`verdict: clear`; all `3` High + `4` Medium + `2` Low fixed with regression tests] and passed all cross-repo gates) |
+| **Branch** | `main` (`faro-lang` at `e3e6078` / `v0.2.0` + uncommitted `M6`; sibling `../faro-studio` on `main` at `953a085` + uncommitted `M6a` diff API) |
+| **Last commit** | `e3e6078` (`v0.2.0` on `faro-lang` `main`); `953a085` (`../faro-studio` `main`) |
+| **Uncommitted** | Completed **`M6`** (`faro-lang` `main`) and **`M6a`** Studio diff bridge (`../faro-studio` `main`) — ready to commit when user asks. |
+| **Current milestone** | **M6** ✅ Done ([`milestones/m6.md`](milestones/m6.md)); next milestone: **M7 — Phase-2 C# (Roslyn) / Rust Code-Drift Conformance & Test Bindings (`bind > 0`)**. |
+| **Next step** | Commit `M6` in `faro-lang` and `M6a` in `../faro-studio` when ready, then create `docs/roadmap/milestones/m7.md` and plan `M7`. |
+| **Tests** | `faro-lang`: `224` passing Rust tests (`91.98%` line coverage, max `930` non-test LOC), `22/22` 4-catalog live-`z3` vacuity, `17/17` formatted `.faro` files, `46/46` doc items + `18/18` op-lines + `191/191` example items (`0` errors), `4/4` Learn snippets & `24` Starlight pages, `4/4` catalog benchmarks (`< 200 ms`). `../faro-studio`: `18` Rust tests (`91.60%` line coverage, max `865` non-test LOC) + `5/5` Vitest tests + clean `tsc --noEmit` & production Vite build. |
+| **Quality gate** | **All M6 cross-repo gates green:** `make verify-gates` (`make ci` + fmt + strict parse + `22/22` live-`z3` vacuity), `make docs`, `make bench`, and `make -C ../faro-studio ci-all`. |
 
 ## 2. Milestones
 
@@ -35,7 +35,7 @@ Rules:
 | **M3** Deep `E3` SQL semantics (`transaction(db)` rollback, implicit row write-locks, isolation & version stamps) | ✅ Done — [details](milestones/m3.md) (`M3a` ✅ → `M3b` ✅ → `M3c` ✅ + 2-round dual-lens review clear, `make ci` `91.76%`, 3-catalog `prove --vacuity` `19/19`) |
 | **M4** `iam-showcase`, `faro_strict_parse.py`, `verify-gates` & sibling `faro-studio` `v0.2` sync | ✅ Done — [details](milestones/m4.md) (`M4a` ✅ → `M4b` ✅ + cross-repo fresh-context review clear, `make verify-gates` `91.77%` / `22/22` vacuity, `make verify-determinism` `15/15`, `../faro-studio` `ci-all` `91.43%` + `5/5` Vitest + Vite build) |
 | **M5** Offline eval replay (`verify-eval`), shared grammars, Learn portal (`make docs`), Rider & `v0.2.0` | ✅ Done — [details](milestones/m5.md) (`M5a` ✅ → `M5b` ✅ + fresh-context review clear, `make verify-gates` `91.76%`, `make verify-eval`, `make bench`, `make docs`, `make jetbrains-plugin`, `../faro-studio` `ci-all` all green on `v0.2.0`) |
-| **M6** Post-`v0.2` `faro diff`, counterexample-driven `scenarios` & `what-if --save-proposal` | ⬜ Outline only — needs `milestones/m6.md` before starting |
+| **M6** Post-`v0.2` `faro diff`, counterexample-driven `scenarios` & `what-if --save-proposal` | ✅ Done — [details](milestones/m6.md) (`M6a` ✅ → `M6b` ✅ + 2-round fresh-context review `clear`, `make verify-gates` `91.98%` / `224` tests / `22/22` vacuity, `make docs`, `make bench`, `../faro-studio` `ci-all` `91.60%` / `18` Rust tests + `5/5` Vitest) |
 | **M7** Phase-2 C# (Roslyn) / Rust code-drift conformance & test bindings (`bind > 0`) | ⬜ Outline only — needs `milestones/m7.md` before starting |
 
 Milestone scope and "done when": [`docs/roadmap/roadmap.md`](roadmap.md).
@@ -74,20 +74,26 @@ Milestone scope and "done when": [`docs/roadmap/roadmap.md`](roadmap.md).
 - [x] Added `// #region` markers to `examples/iam-showcase/.faro/app/security/iam.faro`, migrated all `3` existing `learn/snippets/` catalogs + added `learn/snippets/iam-race-buggy/`, upgraded `learn/scripts/verify_snippets.py` (`--vacuity` positive + fail-closed JSON-checked negative, tested with and without `z3`), authored `learn/src/content/docs/language/transactions-and-sql.md`, migrated all `23` existing Learn pages (`24` total, `17/17` embeds, `89/89` live `v0.2` diagnostics), and passed `make docs`
 - [x] Hardened `.github/workflows/docs.yml` (`1.95.0` + `verify_snippets.py` + `tools/faro_ref/**`), added `.github/workflows/verify-snippets.yml`, added supersession banner to `docs/lang/01-faro-language-spec.md`, refreshed `README.md`, bumped workspace crates to `0.2.0` (`Cargo.toml`, `Cargo.lock`, `learn/package.json`, Rider plugin, plus `../faro-studio` tag comments), cleared fresh-context review (`Critical: 0, High: 0`; all `2` Medium + `3` Low fixed), and verified all 6 cross-repo gates green
 
+### Standalone `faro diff`, Trace-Driven `scenarios` & `what-if --save-proposal` (`M6` ✅)
+
+- [x] Shipped zero-dep `faro_engine::query::diff` (`{mod,compare,render}.rs`), `WorkbenchPool::resolve_catalog_pair{,_with_cwd}`, `faro diff <a_dir> <b_dir>` CLI (`--depth`, `--max-states`, `--max-tokens`, `--unified`, `--format`, `--fail-on-regression`), 7th MCP tool `faro_diff` (fail-closed root confinement, `isError = res.budget_error`), and thin `../faro-studio` Rust API `POST /api/diff` (`resolve_allowed_catalog_dir` `E_PATH_DENIED` `403`, `StudioWorkspace::diff_catalogs`, `serde` DTOs, zero engine duplication)
+- [x] Shipped trace-driven `faro packet scenarios` (`schema_version: 1`, additive `origin`/`mutant`/`violated_invariant`/`defense`, live `E3` CEX + single-pass vacuity-mutant `stale_stamp`/`crash_window`/`concurrency_race` traces with strict fail-closed `@boundary` redaction, verified on `examples/iam-showcase` & `examples/acme-platform`) and CLI-only `faro what-if --save-proposal` (`VariantOutcome.effective_ops` supporting implicit `"base"`, named `--variant`, `--ns`, and `--check-repairs` promoted `<V>+R1` variants via CAS `run_propose`)
+- [x] Synced `examples/faro-self` (`CatalogDiffSummary`, `diffCatalogs`, `handleDiff`, `mcp_diff_flow`; `9` flows, `8/8` vacuity), `faro_guide`, `tools/ci/verify_gates.py` (`diff:iam-vs-webhook`), and `learn/` (`cli.md`, `mcp-tools.md`, `mcp-integration.md`, `architecture.md`, `agent-workflow.mdx`); cleared 2-round fresh-context review (`verdict: clear`; all `3` High + `4` Medium + `2` Low fixed with regression tests in `v02_diff.rs`)
+
 ## 4. Next
 
 The active milestone's remaining steps live in its progress file; this list holds only the next one or two concrete steps.
 
-- [ ] **Commit, merge `v0.2` → `main` & tag `v0.2.0`** (when user asks — both `faro-lang` and `../faro-studio` are green and ready for `v0.2.0` cutover; `.github/workflows/docs.yml` and `.github/workflows/verify-snippets.yml` are now `v0.2`-ready).
-- [ ] **Plan & start `M6`** (create `docs/roadmap/milestones/m6.md` and lock the plan for standalone `faro diff <a_dir> <b_dir>`, trace-driven `faro packet scenarios`, and `faro what-if --save-proposal`).
+- [ ] **Commit `M6`** in `faro-lang` and `M6a` diff API in `../faro-studio` when the user asks.
+- [ ] **Plan & start `M7`** (create `docs/roadmap/milestones/m7.md` and run `/plan-critique-loop` for Phase-2 `.faro/bindings/*.yaml` sidecar loader, `bind > 0` invariant-to-test verification, and C# Roslyn / Rust static code-drift conformance).
 
 ## 5. Known issues and open points
 
-Issues that affect day-to-day work now. Cross-milestone items deferred to `M6`–`M7` live in [`known-issues-later.md`](known-issues-later.md).
+Issues that affect day-to-day work now. Cross-milestone items deferred to `M7` live in [`known-issues-later.md`](known-issues-later.md).
 
 | Item | Notes |
 |---|---|
-| `v0.2` branch ready to merge to `main` | `M1`–`M5` are complete and all 6 gates (`verify-gates`, `verify-eval`, `bench`, `docs`, `jetbrains-plugin`, `../faro-studio ci-all`) are green on `0.2.0`. Once committed and merged to `main`, `docs.yml` will verify snippets and deploy the `v0.2.0` Learn site to GitHub Pages cleanly. |
+| Uncommitted `M6` changes across both repos | `M6` (`faro-lang`) and `M6a` Studio diff API (`../faro-studio`) are complete and verified across all cross-repo gates; awaiting user instruction to commit/push. |
 
 ## 6. Working locally
 
@@ -103,6 +109,13 @@ Standard commands from `/Users/pawelr/work/faro-studio/code/faro-lang` (`make he
 - `make -C ../faro-studio ci-all` — sibling Faro Studio Rust (`≥ 90%` cov) + TypeScript/Vitest + production UI build gate
 
 ## 7. Session log
+
+### 2026-12-06 — Shipped `M6` (`M6a` Standalone `faro diff` CLI/MCP/Studio API + `M6b` Trace-Driven `scenarios` & `what-if --save-proposal`) ✅
+
+- Locked Path A (`R1`–`R7`) via `/plan-critique-loop` (`plan-critic` caught `diagnostic_sources` union, `Impact` static `design_only_invariants`, `VariantOutcome.effective_ops` + `--ns` + promoted repairs, `Ddl` mutant-BFS skip, `resolve_allowed_catalog_dir` `E_PATH_DENIED`, and `faro_self` `8 -> 9` + MCP `6 -> 7` test updates) in [`docs/plans/m6-diff-scenarios-save-proposal.plan.md`](../plans/m6-diff-scenarios-save-proposal.plan.md), [`m6-diff-scenarios-save-proposal.review.md`](../plans/m6-diff-scenarios-save-proposal.review.md), and [`docs/roadmap/milestones/m6.md`](milestones/m6.md).
+- Completed `M6a`: implemented zero-dep `faro_engine::query::diff` (`{mod,compare,render}.rs` with 11-tier budgeted JSON + `E_BUDGET` guard, structural/verdict/relaxation/trust-anchor deltas, `diagnostic_sources` union, `W_UNKNOWN_VERDICT` regression tracking), `WorkbenchPool::resolve_catalog_pair{,_with_cwd}`, CLI `faro diff` (`crates/faro_cli/src/cmd_diff.rs`), 7th MCP tool `faro_diff` (fail-closed root confinement), and thin `../faro-studio` Rust API `POST /api/diff` (`resolve_allowed_catalog_dir` `E_PATH_DENIED`, `StudioWorkspace::diff_catalogs`, `serde` DTOs).
+- Completed `M6b`: exposed `vacuity::generate_mutants`, added `explore_model_with_provenance` and `check/e3/explore/trace_scenarios.rs` emitting fail-closed `@boundary`-redacted `counterexample`, `stale_stamp`, `crash_window`, and `concurrency_race` scenarios (`schema_version: 1`, additive `origin`/`mutant`/`violated_invariant`/`defense`, verified on `iam-showcase` and `acme-platform`), fixed `checklist.rs` priority lookup (`stale_stamp` → `concurrency_race`) + `idempotent_by`, and added CLI-only `faro what-if --save-proposal` (`VariantOutcome.effective_ops`, `save_what_if_proposal`, `append_saved_proposal_json`).
+- Synced `examples/faro-self` (`9` flows, `8/8` vacuity), `faro_guide`, `tools/ci/verify_gates.py`, and `learn/` (`cli.md`, `mcp-tools.md`, `mcp-integration.md`, `architecture.md`, `agent-workflow.mdx`). Cleared 2-round fresh-context review (`verdict: clear`; fixed all `3` High + `4` Medium + `2` Low findings with 3 targeted regression tests in `v02_diff.rs`) and passed all cross-repo gates: `make verify-gates` (`91.98%` cov / `224` tests / `22/22` live-`z3` vacuity), `make docs` (`4/4` snippets + `24` pages), `make bench` (`< 200 ms` warm), and `make -C ../faro-studio ci-all` (`91.60%` Rust cov / `18` tests, `5/5` Vitest, Vite build).
 
 ### 2026-12-06 — Shipped `M5` (`M5a` Offline Eval & 4-Catalog Bench + `M5b` Shared Grammars, Learn Portal, Rider `0.2.0` Plugin & `v0.2.0` Release Prep) ✅
 
@@ -129,10 +142,6 @@ Standard commands from `/Users/pawelr/work/faro-studio/code/faro-lang` (`make he
 - Migrated all 3 disk catalogs (`examples/webhook-showcase`, `examples/acme-platform` [9 files, carrying `F5`], `examples/faro-self` [5 files]) to `v0.2` (`faro = "0.2"`), promoted `faro_syntax::v02` & `faro_engine::v02` to crate roots (`LANGUAGE_VERSION = "0.2"`), deleted all `v0.1` syntax/fmt/engine code, and cut over `faro_cli`, `benches/latency.rs`, and all 9 curated behavioral `faro_engine` test suites.
 - Cleared 2-round dual-lens `fresh-context-review-loop` (`Critical: 0, High: 0, Medium: 0, Low: 0`) and verified final `make ci` green at **`92.00%`** coverage (`198` tests, `19/19` 3-catalog vacuity).
 
-### 2026-12-05 — Shipped `M2c` (`v02` `catalog/overlay`, `query/*`, Native SQL DDL, Studio Bridge, `guide` & `ide/*` LSP) ✅
-
-- Implemented `crates/faro_engine/src/v02/{catalog/overlay.rs, query/*, ide/*}` (`89` new modules, all 7 `M2c` pre-splits), native PostgreSQL DDL (`UUID`/`IDENTITY`/`Fk` `DEFERRABLE INITIALLY DEFERRED`), Studio bridge (`FlowBlockGroup`/`active_blocks`), `v0.2` `guide`, CAS `propose`, `pool`, and LSP `IdeWorkspace`; passed `92.11%` line coverage on `faro_engine/src/v02/*` and green `make ci` (`91.34%`, `361` tests).
-
 ## 8. Prompt for the next session
 
 Copy everything inside the block into a new chat in this repository.
@@ -142,21 +151,20 @@ You are continuing Faro development in `/Users/pawelr/work/faro-studio/code/faro
 
 Start by reading, in this order:
 1. AGENTS.md (in both `faro-lang` and `../faro-studio`: 3-crate MIT/BSL boundary, engine-vs-Studio split, zero unsafe, zero #[allow(dead_code)], <= 1,000 non-test LOC, BTreeMap determinism, >= 90% coverage)
-2. docs/roadmap/progress.md (live snapshot, next step, known issues)
-3. docs/roadmap/roadmap.md (§M6 Post-v0.2 `faro diff`, trace-driven `scenarios` & `what-if --save-proposal`)
-4. docs/roadmap/milestones/m5.md (completed M5 & v0.2.0 release readiness)
+2. docs/roadmap/progress.md (live snapshot, completed M0–M6 baseline, known issues)
+3. docs/roadmap/roadmap.md (§M7 Phase-2 C#/Rust code-drift conformance & test bindings)
+4. docs/roadmap/known-issues-later.md (deferred items relevant to M7)
+5. ../faro-studio/docs/phase1/00-paradigms-and-phase2-guardrails.md (G7 Phase-2 polyglot guardrails)
 
 State:
-- `M0`–`M5` (the entire `.faro 0.2` rewrite, Deep `E3` SQL semantics, `examples/iam-showcase`, sibling `../faro-studio` `v0.2` sync, offline Trial 1/2 eval replay, 4-catalog latency benchmarks, shared TextMate grammar, Starlight `learn/` portal, JetBrains Rider `0.2.0` plugin, CI workflows, and `0.2.0` version bump) are complete with all 6 cross-repo gates green:
-  - `make verify-gates`: `91.76%` line coverage (`211` tests, `0` warnings), `17/17` formatted `.faro` files, `46/46` doc items + `18/18` op-lines + `189/189` example items (`0` errors), `22/22` 4-catalog live-`z3` vacuity (`0` warnings).
-  - `make verify-eval`: Trial 1 `3/3` blind recall (`flow2` `0.67x`, `flow3` `0.60x`), Trial 2A–2D `96/96` SHA-256 replay + `6/6` oracles (`PROVISIONAL_GO_PENDING_HUMAN_REVIEW`).
-  - `make bench`: all `4` catalogs `< 200 ms` warm (`iam-showcase` `1.89 ms`, `webhook-showcase` `5.59 ms`, `faro-self` `≤ 13.08 ms`, `acme-platform` `≤ 124.96 ms`).
+- `M0`–`M6` are complete (`faro-lang` on `main` from `v0.2.0`/`e3e6078` + `M6`; `../faro-studio` on `main` from `953a085` + `M6a` diff API) with all cross-repo gates green:
+  - `make verify-gates`: `91.98%` line coverage (`224` tests, `0` warnings, max `930` non-test LOC), `17/17` formatted `.faro` files, `46/46` doc items + `18/18` op-lines + `191/191` example items (`0` errors), `22/22` 4-catalog live-`z3` vacuity (`0` warnings).
   - `make docs`: `4/4` snippet catalogs (`--vacuity` + JSON checks) & `24` Astro Starlight pages built cleanly.
-  - `make jetbrains-plugin`: Rider `0.2.0` plugin `BUILD SUCCESSFUL`.
-  - `make -C ../faro-studio ci-all`: `91.43%` Rust line coverage (`16` tests), `5/5` Vitest, clean `tsc --noEmit` & Vite build.
+  - `make bench`: all `4` catalogs `< 200 ms` warm.
+  - `make -C ../faro-studio ci-all`: `91.60%` Rust line coverage (`18` tests, max `865` non-test LOC), `5/5` Vitest, clean `tsc --noEmit` & Vite build.
 
 Next task:
-- After `v0.2.0` commit/merge/tag (if not already done), create `docs/roadmap/milestones/m6.md` and run `/plan-critique-loop` to plan and implement **`M6` (`M6a` standalone `faro diff <catalog_a> <catalog_b>` CLI/MCP/Studio JSON + `M6b` trace-driven `faro packet scenarios` & `faro what-if --save-proposal`)**.
+- Create `docs/roadmap/milestones/m7.md` and run `/plan-critique-loop` to plan and implement **`M7` (`M7a` `.faro/bindings/*.yaml` sidecar loader & `bind > 0` invariant-to-test verification + `M7b` static C# Roslyn / Rust code-drift conformance `faro conformance`)**.
 
-Rules: follow all AGENTS.md invariants in both repos (zero `#[allow(dead_code)]`, zero `unsafe`, `<= 1,000` non-test LOC, `BTreeMap` determinism, `make verify-gates` / `make -C ../faro-studio ci-all` green with `>= 90%` coverage); update `docs/roadmap/milestones/m6.md` and `docs/roadmap/progress.md` when complete; do not commit or push in either repo unless I ask.
+Rules: follow all AGENTS.md invariants in both repos (zero `#[allow(dead_code)]`, zero `unsafe`, `<= 1,000` non-test LOC, `BTreeMap` determinism, `make verify-gates` / `make -C ../faro-studio ci-all` green with `>= 90%` coverage); run fresh-context review before closing; update `docs/roadmap/milestones/m7.md`, `docs/roadmap/roadmap.md`, and `docs/roadmap/progress.md` when complete; do not commit or push in either repo unless I ask.
 ```

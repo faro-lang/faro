@@ -57,6 +57,7 @@ pub(super) fn scenarios_pack_to_json(
             let mut m = BTreeMap::new();
             m.insert("id".to_owned(), JsonValue::Str(s.id.clone()));
             m.insert("category".to_owned(), JsonValue::Str(s.category.clone()));
+            m.insert("origin".to_owned(), JsonValue::Str(s.origin.clone()));
             m.insert("target".to_owned(), JsonValue::Str(s.target.clone()));
             m.insert("title".to_owned(), JsonValue::Str(s.title.clone()));
             m.insert(
@@ -70,6 +71,24 @@ pub(super) fn scenarios_pack_to_json(
             m.insert(
                 "steps".to_owned(),
                 JsonValue::Array(s.steps.iter().cloned().map(JsonValue::Str).collect()),
+            );
+            m.insert(
+                "mutant".to_owned(),
+                s.mutant
+                    .as_ref()
+                    .map_or(JsonValue::Null, |v| JsonValue::Str(v.clone())),
+            );
+            m.insert(
+                "violated_invariant".to_owned(),
+                s.violated_invariant
+                    .as_ref()
+                    .map_or(JsonValue::Null, |v| JsonValue::Str(v.clone())),
+            );
+            m.insert(
+                "defense".to_owned(),
+                s.defense
+                    .as_ref()
+                    .map_or(JsonValue::Null, |v| JsonValue::Str(v.clone())),
             );
             JsonValue::Object(m)
         })

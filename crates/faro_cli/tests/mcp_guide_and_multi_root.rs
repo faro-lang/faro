@@ -109,13 +109,13 @@ fn mcp_starts_without_faro_toml_and_serves_guide() {
             .is_some_and(|s| s.contains("faro_guide") && s.contains("faro_catalogs"))
     );
 
-    // tools/list returns all 6 tools.
+    // tools/list returns all 7 tools.
     let tools = replies[1]
         .get("result")
         .and_then(|r| r.get("tools"))
         .and_then(JsonValue::as_array)
         .expect("tools array");
-    assert_eq!(tools.len(), 6);
+    assert_eq!(tools.len(), 7);
 
     // faro_guide succeeds without faro.toml.
     assert!(!is_tool_error(&replies[2]));
@@ -463,6 +463,79 @@ fn cli_guide_and_single_mode_and_roots_error_fallback() {
     assert_eq!(err_msgs.len(), 3);
     assert!(!is_tool_error(&err_msgs[2]));
     assert!(tool_text(&err_msgs[2]).contains("App::A"));
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn mcp_faro_diff_enforces_root_confinement_and_is_error_semantics() {
+    let base = fresh_temp_dir("mcp_faro_diff");
+    let root_dir = base.join("ws");
+    let outside = base.join("outside");
+    let cat_a = root_dir.join("cat_a");
+    let cat_b = root_dir.join("cat_b");
+    let write_v02 = |dir: &Path, name: &str, ns: &str, rel: &str| {
+        fs::create_dir_all(dir.join(".faro/app")).expect("mkdir");
+        fs::write(
+            dir.join("faro.toml"),
+            format!("[catalog]\nname = \"{name}\"\nfaro = \"0.2\"\nroot = \".faro\"\n"),
+        )
+        .expect("manifest");
+        fs::write(
+            dir.join(".faro").join(rel),
+            format!("faro 0.2\nnamespace {ns}\npub component api {{\n  pub port ping()\n}}\n"),
+        )
+        .expect("faro");
+    };
+    write_v02(&cat_a, "cat_a", "App::A", "app/a.faro");
+    write_v02(&cat_b, "cat_b", "App::B", "app/b.faro");
+    write_v02(&outside, "outside", "App::Out", "app/out.faro");
+
+    // 1. Roots pending -> E_ROOTS_PENDING; outside root -> E_OUTSIDE_ROOTS; inside root -> isError=false.
+    let mut pool = WorkbenchPool::new(&PoolConfig {
+        cli_roots: vec![root_dir.clone()],
+        ..PoolConfig::default()
+    });
+    let root_uri = format!("file://{}", root_dir.display());
+    let a_str = cat_a.to_string_lossy();
+    let b_str = cat_b.to_string_lossy();
+    let out_str = outside.to_string_lossy();
+    let lines = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"roots":{}}}}"#.to_owned(),
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_owned(),
+        format!(r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"faro_diff","arguments":{{"catalog_a":"{a_str}","catalog_b":"{b_str}"}}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":"faro-roots-1","result":{{"roots":[{{"uri":"{root_uri}"}}]}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"faro_diff","arguments":{{"catalog_a":"{a_str}","catalog_b":"{out_str}"}}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"faro_diff","arguments":{{"catalog_a":"{a_str}","catalog_b":"{b_str}","format":"json","include_unified_diffs":true}}}}}}"#),
+        format!(r#"{{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{{"name":"faro_diff","arguments":{{"catalog_a":"{a_str}","catalog_b":"{b_str}","max_tokens":10}}}}}}"#),
+    ]
+    .join("\n");
+
+    let mut out = Vec::new();
+    mcp::serve_mcp_pool(&mut pool, io::Cursor::new(lines.as_bytes()), &mut out);
+    let replies: Vec<JsonValue> = String::from_utf8(out)
+        .expect("utf8")
+        .lines()
+        .map(|l| parse_json(l).expect("valid json"))
+        .collect();
+    // 0: init, 1: roots/list request, 2: id=2 (pending), 3: id=3 (outside), 4: id=4 (ok), 5: id=5 (budget)
+    assert_eq!(replies.len(), 6, "replies: {replies:?}");
+    assert!(is_tool_error(&replies[2]));
+    assert!(tool_text(&replies[2]).contains("E_ROOTS_PENDING"));
+    assert!(is_tool_error(&replies[3]));
+    assert!(tool_text(&replies[3]).contains("E_OUTSIDE_ROOTS"));
+    assert!(!is_tool_error(&replies[4]));
+    let diff_json = parse_json(tool_text(&replies[4])).expect("valid diff json");
+    assert_eq!(
+        diff_json
+            .get("hdr")
+            .and_then(|h| h.get("a"))
+            .and_then(|a| a.get("name"))
+            .and_then(JsonValue::as_str),
+        Some("cat_a")
+    );
+    assert!(is_tool_error(&replies[5]));
+    assert!(tool_text(&replies[5]).contains("E_BUDGET"));
 
     let _ = fs::remove_dir_all(&base);
 }

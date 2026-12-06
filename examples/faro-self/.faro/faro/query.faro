@@ -41,6 +41,11 @@ pub struct RenderArtifact {
   truncated: Bool
 }
 
+pub struct CatalogDiffSummary {
+  normative_changes: Int(0..10_000)
+  has_regression: Bool
+}
+
 [cleanup_via: query_engine.discardScratch]
 pub obligation ScratchPatchObligation
 
@@ -116,5 +121,16 @@ pub component query_engine {
       logic_err: ['TargetNotFound'],
     }
     ensures: result.byte_count >= 1 && result.lens_count in 1..3
+  }
+
+  pub port diffCatalogs(
+    before_catalog: Catalog::CatalogHandle,
+    after_catalog: Catalog::CatalogHandle,
+  ) {
+    requires: input.before_catalog.expanded == true && input.after_catalog.expanded == true
+    returns {
+      ok: CatalogDiffSummary,
+    }
+    ensures: result.normative_changes >= 0
   }
 }

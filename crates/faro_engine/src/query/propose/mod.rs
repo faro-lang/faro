@@ -4,6 +4,7 @@
 mod decide;
 mod diff;
 mod render;
+mod save_what_if;
 mod store;
 mod workflow;
 
@@ -20,6 +21,7 @@ pub use decide::{approve_proposal, reject_proposal};
 pub(crate) use diff::{collect_structural_items, compute_reapplied_after_source_digest};
 pub use diff::{compute_structural_diff, validate_proposal_id};
 pub(crate) use render::render_unified_diff;
+pub use save_what_if::{SaveWhatIfRequest, SavedWhatIfProposal, save_what_if_proposal};
 pub use store::{
     atomic_write_non_faro_tmp, ensure_contained_artifact_dir, ensure_non_symlink_file,
     load_proposal_by_id, proposal_html_path,

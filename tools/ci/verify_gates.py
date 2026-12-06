@@ -166,6 +166,16 @@ def emit_determinism_manifest(faro_bin: Path, repo_root: Path, out_path: Path) -
                 ],
             ),
             (
+                "diff:iam-vs-webhook",
+                [
+                    "diff",
+                    str(tmp_root / "examples/iam-showcase"),
+                    str(tmp_root / "examples/webhook-showcase"),
+                    "--format",
+                    "json",
+                ],
+            ),
+            (
                 "what-if:acme-prove",
                 [
                     "what-if",

@@ -529,6 +529,7 @@ mod tests {
 
         let rich_v = VariantOutcome {
             name: "v1".to_owned(),
+            effective_ops: Vec::new(),
             digest_after: "1234567890abcdef".to_owned(),
             evidence_id: Some("wi-abcdef0-12345678".to_owned()),
             verdict: "VIOLATED(1)".to_owned(),

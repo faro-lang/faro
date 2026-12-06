@@ -547,12 +547,13 @@ pub(super) fn verify_and_promote_repairs(
                 }
             }
             rep_out.name = final_name;
+            let mut full_ops = req.shared.clone();
+            full_ops.extend(job.combined_variant_ops.iter().cloned());
+            rep_out.effective_ops.clone_from(&full_ops);
             rep_out.evidence_id = if req.depth == WhatIfDepth::Prove
                 && req.assume_lift.is_empty()
                 && req.assume_add.is_empty()
             {
-                let mut full_ops = req.shared.clone();
-                full_ops.extend(job.combined_variant_ops.iter().cloned());
                 Some(compute_evidence_id(
                     &base_digest,
                     req.default_ns.as_deref(),

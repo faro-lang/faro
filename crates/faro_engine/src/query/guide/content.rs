@@ -113,9 +113,9 @@ const OVERVIEW: &str = "\
 Faro v0.2 is a verified architecture, schema, contract, and flow specification language.
 Core workflow:
   1. Orient with `faro_slice` (default_ns, radius, format: line|json).
-  2. Test design deltas statelessly with `faro_what_if` (depth: impact|prove, op-lines).
-  3. Stage and approve verified changes with `faro_propose` (CAS digest + evidence token).
-  4. Hand off implementation packets with `faro_packet` (blueprint, work_package, ddl, scenarios, checklist).
+  2. Test design deltas statelessly with `faro_what_if` (depth: impact|prove, op-lines; CLI supports `--save-proposal`).
+  3. Stage and approve verified changes with `faro_propose` (CAS digest + evidence token) or compare catalogs with `faro_diff`.
+  4. Hand off implementation packets with `faro_packet` (blueprint, work_package, ddl, trace-driven scenarios, checklist).
 Key v0.2 pillars:
   - `///` doc comments replace `description: \"...\"`.
   - `[...]` bracket attributes decorate declarations, columns, and transitions.
@@ -251,10 +251,11 @@ Example op-lines:
   set App::Billing::settle_flow.charge.catch += { 'ChargeExpired' => rethrow }";
 
 const MCP: &str = "\
-Agent MCP Tool Loop (Faro v0.2):
-  1. `faro_guide(topic)`      — fetch concise v0.2 syntax/op-line reference on demand.
-  2. `faro_slice(target, r)`  — inspect bounded neighborhood within strict token cap.
-  3. `faro_what_if(variants)` — compare candidate op-line deltas (`depth: impact|prove`, `check_repairs`, `assume_rank`).
-  4. `faro_propose(ops, base)`— stage, diff, and approve verified proposals via CAS lockfile.
-  5. `faro_packet(format)`    — generate `blueprint`, `work_package`, `ddl`, `scenarios`, or `checklist` handoff packets.
-  6. `faro_render(format)`    — generate interactive HTML, Mermaid, SVG, or Studio bridge `RenderDocument`.";
+Agent MCP Tool Loop (Faro v0.2 — 7 tools):
+  1. `faro_guide(topic)`          — fetch concise v0.2 syntax/op-line reference on demand.
+  2. `faro_catalogs()`            — discover open workspace roots and faro.toml catalogs.
+  3. `faro_slice(target, r)`      — inspect bounded neighborhood within strict token cap.
+  4. `faro_what_if(variants)`     — compare candidate op-line deltas (`depth: impact|prove`, `check_repairs`, `assume_rank`).
+  5. `faro_propose(ops, base)`    — stage, diff, and approve verified proposals via CAS lockfile.
+  6. `faro_packet(format)`        — generate `blueprint`, `work_package`, `ddl`, trace-driven `scenarios`, or `checklist` packets.
+  7. `faro_diff(cat_a, cat_b)`    — compare structural, verdict, relaxation, and trust-anchor deltas across two catalogs.";
