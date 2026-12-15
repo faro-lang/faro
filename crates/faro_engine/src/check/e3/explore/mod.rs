@@ -17,7 +17,9 @@ pub mod trace_snapshot;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::check::e3::model::{CompiledTransitionKind, FlowModel, SigmaPred};
-use crate::check::e3::{Counterexample, FlowVerdict, ProofOptions, TraceStep, VerdictStatus};
+use crate::check::e3::{
+    Counterexample, FlowVerdict, ProofOptions, TraceStep, VerdictStatus, WitnessTrace,
+};
 
 use invariants::{check_always_invariants, check_deterministic_escalation, check_quiescence};
 pub use scenarios::{
@@ -327,6 +329,8 @@ pub(super) fn explore_model_with_provenance(
     let mut hit_cap = false;
     let touched_machines = compute_model_touched_machines(model);
     let mut exercised_opt_out_sites: BTreeSet<String> = BTreeSet::new();
+    let mut first_ok_exit: Option<usize> = None;
+    let mut first_any_exit: Option<(usize, String)> = None;
 
     while let Some((state, node_idx)) = queue.pop_front() {
         if states_explored >= options.max_states {
@@ -334,6 +338,27 @@ pub(super) fn explore_model_with_provenance(
             break;
         }
         states_explored += 1;
+
+        if target_inv_fqn.is_none() && first_ok_exit.is_none() && node_idx > 0 {
+            for actor in &state.actors {
+                if usize::from(actor.flow_idx) != model.entry_flow_idx {
+                    continue;
+                }
+                match &actor.pc {
+                    ActorPc::Done(ExitKind::Ok) => {
+                        first_ok_exit = Some(node_idx);
+                        break;
+                    }
+                    ActorPc::Done(ExitKind::LogicErr(tag)) if first_any_exit.is_none() => {
+                        first_any_exit = Some((node_idx, format!("logic_err({tag})")));
+                    }
+                    ActorPc::Done(ExitKind::EnvErr(tag)) if first_any_exit.is_none() => {
+                        first_any_exit = Some((node_idx, format!("env_err({tag})")));
+                    }
+                    _ => {}
+                }
+            }
+        }
 
         check_always_invariants(
             model,
@@ -467,9 +492,32 @@ pub(super) fn explore_model_with_provenance(
         })
         .collect();
 
+    let witness_trace = if target_inv_fqn.is_none() {
+        first_ok_exit
+            .map(|idx| (idx, "ok".to_owned()))
+            .or(first_any_exit)
+            .and_then(|(idx, outcome)| {
+                let (steps, _provs, dropped) = scenarios::reconstruct_trace_with_snapshots(
+                    model,
+                    idx,
+                    &trace_nodes,
+                    options.max_trace_steps,
+                );
+                (!steps.is_empty()).then_some(WitnessTrace {
+                    outcome,
+                    steps,
+                    truncated: dropped > 0,
+                    dropped_prefix_steps: dropped,
+                })
+            })
+    } else {
+        None
+    };
+
     let verdict = finalize_verdict(
         model,
         collector.counterexamples,
+        witness_trace,
         hit_cap,
         states_explored,
         terminal_exits,
@@ -562,6 +610,7 @@ fn unknown_verdict(model: &FlowModel, reason: &str) -> FlowVerdict {
         design_only_invariants,
         trusted_contracts: model.trusted_contracts.clone(),
         counterexamples: Vec::new(),
+        witness_trace: None,
         exercised_opt_out_sites: BTreeSet::new(),
     }
 }
@@ -570,6 +619,7 @@ fn unknown_verdict(model: &FlowModel, reason: &str) -> FlowVerdict {
 fn finalize_verdict(
     model: &FlowModel,
     counterexamples: Vec<Counterexample>,
+    witness_trace: Option<WitnessTrace>,
     hit_cap: bool,
     states_explored: usize,
     terminal_exits: usize,
@@ -608,6 +658,7 @@ fn finalize_verdict(
         design_only_invariants,
         trusted_contracts: model.trusted_contracts.clone(),
         counterexamples,
+        witness_trace,
         exercised_opt_out_sites,
     }
 }

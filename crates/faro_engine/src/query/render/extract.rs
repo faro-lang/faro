@@ -11,7 +11,7 @@ use crate::query::propose::{ProposalRecord, collect_structural_items, render_uni
 use crate::query::what_if::VerificationOutput;
 
 use super::extract_banner::build_verdict_banner;
-use super::extract_cex::extract_counterexamples;
+use super::extract_cex::{extract_counterexamples, extract_witness_traces};
 use super::extract_contracts::extract_contracts;
 use super::extract_flows::extract_flows;
 use super::extract_machines::extract_machines;
@@ -84,6 +84,7 @@ pub(super) fn extract_catalog_document(
     );
     let machines = extract_machines(&expanded.catalog, &resolved, &scope, &diff_map);
     let counterexamples = extract_counterexamples(e3, &resolved, &scope);
+    let witness_traces = extract_witness_traces(e3, &resolved, &scope);
     let diag_views =
         collect_scoped_diagnostics(catalog, &expanded.catalog, &resolved, diagnostics, &scope);
 
@@ -95,6 +96,7 @@ pub(super) fn extract_catalog_document(
         flows,
         machines,
         counterexamples,
+        witness_traces,
         diagnostics: diag_views,
         e3_short_circuited: req.prove && !check.is_ok(),
         truncation_notes: Vec::new(),
@@ -222,6 +224,7 @@ pub(super) fn extract_proposal_render_document(
         );
         let machines = extract_machines(&ver.expanded.catalog, &resolved, &scope, &diff_map);
         let counterexamples = extract_counterexamples(ver.e3.as_ref(), &resolved, &scope);
+        let witness_traces = extract_witness_traces(ver.e3.as_ref(), &resolved, &scope);
         let diag_views = collect_scoped_diagnostics(
             target_cat,
             &ver.expanded.catalog,
@@ -237,6 +240,7 @@ pub(super) fn extract_proposal_render_document(
             flows,
             machines,
             counterexamples,
+            witness_traces,
             diagnostics: diag_views,
             e3_short_circuited: false,
             truncation_notes: Vec::new(),
@@ -269,6 +273,7 @@ pub(super) fn extract_proposal_render_document(
         flows: Vec::new(),
         machines: Vec::new(),
         counterexamples: Vec::new(),
+        witness_traces: Vec::new(),
         diagnostics: Vec::new(),
         e3_short_circuited: false,
         truncation_notes: Vec::new(),

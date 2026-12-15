@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::check::e0_resolve::ResolvedCatalog;
-use crate::check::e3::{ProofReport, TraceMachineState, TraceSnapshot};
+use crate::check::e3::{ProofReport, TraceMachineState, TraceSnapshot, TraceStep, VerdictStatus};
 use crate::query::scoped::is_visible_to;
 use crate::query::sensitivity::is_fqn_visible_to;
 
@@ -14,6 +14,115 @@ use super::extract_scope::RenderScope;
 use super::model::{CexStepView, CexView};
 
 #[allow(clippy::too_many_lines)]
+fn build_sanitized_trace_steps(
+    flow_fqn: &str,
+    flow_ns: &str,
+    eff_viewer: Option<&str>,
+    raw_steps: &[TraceStep],
+    resolved: &ResolvedCatalog,
+    scope: &RenderScope,
+) -> Vec<CexStepView> {
+    let mut actor_ctx: BTreeMap<usize, (&str, bool)> = BTreeMap::new();
+    for st in raw_steps {
+        if st.flow == "env" || actor_ctx.contains_key(&st.actor) {
+            continue;
+        }
+        let a_ns = if st.owner_ns.is_empty() {
+            flow_ns
+        } else {
+            st.owner_ns.as_str()
+        };
+        let a_fqn = if st.flow.contains("::") {
+            st.flow.clone()
+        } else {
+            format!("{a_ns}::{}", st.flow)
+        };
+        let a_viewer = eff_viewer.or_else(|| scope.effective_viewer_for(a_ns, Some(&a_fqn)));
+        let a_vis = is_fqn_visible_to(resolved, &a_fqn, a_viewer);
+        actor_ctx.insert(st.actor, (a_ns, a_vis));
+    }
+    let default_flow_vis = is_fqn_visible_to(resolved, flow_fqn, eff_viewer);
+    raw_steps
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let step_ns = if s.owner_ns.is_empty() {
+                s.flow.rsplit_once("::").map_or(flow_ns, |(n, _)| n)
+            } else {
+                s.owner_ns.as_str()
+            };
+            let qualified_flow = if s.flow != "env" && !s.flow.contains("::") && !step_ns.is_empty()
+            {
+                format!("{step_ns}::{}", s.flow)
+            } else {
+                s.flow.clone()
+            };
+            let step_viewer =
+                eff_viewer.or_else(|| scope.effective_viewer_for(step_ns, Some(&qualified_flow)));
+            let flow_visible =
+                s.flow == "env" || is_fqn_visible_to(resolved, &qualified_flow, step_viewer);
+            let flow_label = if flow_visible {
+                qualified_flow
+            } else {
+                "<internal>".to_owned()
+            };
+            let step_label = if flow_visible {
+                s.step.clone()
+            } else {
+                "<internal>".to_owned()
+            };
+            let action = if !flow_visible {
+                "<internal>".to_owned()
+            } else if step_viewer.is_some()
+                && s.flow == "env"
+                && action_mentions_hidden_machine(resolved, step_ns, &s.action, step_viewer)
+            {
+                "timer <internal>".to_owned()
+            } else {
+                sanitize_text(&s.action, resolved, Some(step_ns), step_viewer)
+            };
+            let snapshot = s.snapshot.as_ref().map(|sn| {
+                sanitize_snapshot(
+                    sn,
+                    resolved,
+                    step_ns,
+                    flow_ns,
+                    default_flow_vis,
+                    &actor_ctx,
+                    step_viewer,
+                )
+            });
+            let state_summary = if step_viewer.is_some() {
+                snapshot.as_ref().map_or_else(
+                    || sanitize_text(&s.state_summary, resolved, Some(step_ns), step_viewer),
+                    |sn| format_filtered_state_summary(&sn.machines),
+                )
+            } else {
+                s.state_summary.clone()
+            };
+            let active_blocks = snapshot
+                .as_ref()
+                .map(|sn| sn.active_blocks.clone())
+                .unwrap_or_default();
+            let held_locks = snapshot
+                .as_ref()
+                .map(|sn| sn.held_locks.clone())
+                .unwrap_or_default();
+            CexStepView {
+                index: i + 1,
+                actor: s.actor,
+                flow: flow_label,
+                step: step_label,
+                action,
+                state_summary,
+                active_blocks,
+                held_locks,
+                snapshot,
+            }
+        })
+        .collect()
+}
+
 pub(super) fn extract_counterexamples(
     e3: Option<&ProofReport>,
     resolved: &ResolvedCatalog,
@@ -33,114 +142,9 @@ pub(super) fn extract_counterexamples(
         let eff_viewer = scope.effective_viewer_for(flow_ns, Some(flow_fqn));
         for cex in &fv.counterexamples {
             seq += 1;
-            let mut actor_ctx: BTreeMap<usize, (&str, bool)> = BTreeMap::new();
-            for st in &cex.steps {
-                if st.flow == "env" || actor_ctx.contains_key(&st.actor) {
-                    continue;
-                }
-                let a_ns = if st.owner_ns.is_empty() {
-                    flow_ns
-                } else {
-                    st.owner_ns.as_str()
-                };
-                let a_fqn = if st.flow.contains("::") {
-                    st.flow.clone()
-                } else {
-                    format!("{a_ns}::{}", st.flow)
-                };
-                let a_viewer =
-                    eff_viewer.or_else(|| scope.effective_viewer_for(a_ns, Some(&a_fqn)));
-                let a_vis = is_fqn_visible_to(resolved, &a_fqn, a_viewer);
-                actor_ctx.insert(st.actor, (a_ns, a_vis));
-            }
-            let default_flow_vis = is_fqn_visible_to(resolved, flow_fqn, eff_viewer);
-            let steps: Vec<CexStepView> = cex
-                .steps
-                .iter()
-                .enumerate()
-                .map(|(i, s)| {
-                    let step_ns = if s.owner_ns.is_empty() {
-                        s.flow.rsplit_once("::").map_or(flow_ns, |(n, _)| n)
-                    } else {
-                        s.owner_ns.as_str()
-                    };
-                    let qualified_flow =
-                        if s.flow != "env" && !s.flow.contains("::") && !step_ns.is_empty() {
-                            format!("{step_ns}::{}", s.flow)
-                        } else {
-                            s.flow.clone()
-                        };
-                    let step_viewer = eff_viewer
-                        .or_else(|| scope.effective_viewer_for(step_ns, Some(&qualified_flow)));
-                    let flow_visible = s.flow == "env"
-                        || is_fqn_visible_to(resolved, &qualified_flow, step_viewer);
-                    let flow_label = if flow_visible {
-                        qualified_flow
-                    } else {
-                        "<internal>".to_owned()
-                    };
-                    let step_label = if flow_visible {
-                        s.step.clone()
-                    } else {
-                        "<internal>".to_owned()
-                    };
-                    let action = if !flow_visible {
-                        "<internal>".to_owned()
-                    } else if step_viewer.is_some()
-                        && s.flow == "env"
-                        && action_mentions_hidden_machine(resolved, step_ns, &s.action, step_viewer)
-                    {
-                        "timer <internal>".to_owned()
-                    } else {
-                        sanitize_text(&s.action, resolved, Some(step_ns), step_viewer)
-                    };
-                    let snapshot = s.snapshot.as_ref().map(|sn| {
-                        sanitize_snapshot(
-                            sn,
-                            resolved,
-                            step_ns,
-                            flow_ns,
-                            default_flow_vis,
-                            &actor_ctx,
-                            step_viewer,
-                        )
-                    });
-                    let state_summary = if step_viewer.is_some() {
-                        snapshot.as_ref().map_or_else(
-                            || {
-                                sanitize_text(
-                                    &s.state_summary,
-                                    resolved,
-                                    Some(step_ns),
-                                    step_viewer,
-                                )
-                            },
-                            |sn| format_filtered_state_summary(&sn.machines),
-                        )
-                    } else {
-                        s.state_summary.clone()
-                    };
-                    let active_blocks = snapshot
-                        .as_ref()
-                        .map(|sn| sn.active_blocks.clone())
-                        .unwrap_or_default();
-                    let held_locks = snapshot
-                        .as_ref()
-                        .map(|sn| sn.held_locks.clone())
-                        .unwrap_or_default();
-                    CexStepView {
-                        index: i + 1,
-                        actor: s.actor,
-                        flow: flow_label,
-                        step: step_label,
-                        action,
-                        state_summary,
-                        active_blocks,
-                        held_locks,
-                        snapshot,
-                    }
-                })
-                .collect();
+            let steps = build_sanitized_trace_steps(
+                flow_fqn, flow_ns, eff_viewer, &cex.steps, resolved, scope,
+            );
             let message = sanitize_text(&cex.message, resolved, Some(flow_ns), eff_viewer);
             out.push(CexView {
                 id: format!("CEX-{seq}"),
@@ -153,6 +157,59 @@ pub(super) fn extract_counterexamples(
                 steps,
             });
         }
+    }
+    out
+}
+
+pub(super) fn extract_witness_traces(
+    e3: Option<&ProofReport>,
+    resolved: &ResolvedCatalog,
+    scope: &RenderScope,
+) -> Vec<CexView> {
+    let Some(proof) = e3 else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seq = 0usize;
+
+    for (flow_fqn, fv) in &proof.flow_verdicts {
+        let Some(wt) = &fv.witness_trace else {
+            continue;
+        };
+        let (code, raw_msg) = match &fv.status {
+            VerdictStatus::Violated => continue,
+            VerdictStatus::Proved => {
+                let msg = if wt.outcome == "ok" {
+                    "Verified terminal outcome: ok".to_owned()
+                } else {
+                    format!("Representative error-path run: {}", wt.outcome)
+                };
+                ("PROVED".to_owned(), msg)
+            }
+            VerdictStatus::Unknown(reason) => (
+                format!("UNKNOWN({reason})"),
+                format!("Explored path before UNKNOWN({reason}): {}", wt.outcome),
+            ),
+        };
+        let flow_ns = flow_fqn.rsplit_once("::").map_or("", |(n, _)| n);
+        if !scope.includes_node(flow_fqn, flow_ns) {
+            continue;
+        }
+        let eff_viewer = scope.effective_viewer_for(flow_ns, Some(flow_fqn));
+        seq += 1;
+        let steps =
+            build_sanitized_trace_steps(flow_fqn, flow_ns, eff_viewer, &wt.steps, resolved, scope);
+        let message = sanitize_text(&raw_msg, resolved, Some(flow_ns), eff_viewer);
+        out.push(CexView {
+            id: format!("TRACE-{seq}"),
+            flow_fqn: flow_fqn.clone(),
+            code,
+            message,
+            core: Vec::new(),
+            truncated: wt.truncated,
+            dropped_prefix_steps: wt.dropped_prefix_steps,
+            steps,
+        });
     }
     out
 }
@@ -327,4 +384,155 @@ fn sanitize_active_block(
         }
     }
     sanitize_text(label, resolved, Some(actor_ns), viewer)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::catalog::Catalog;
+    use crate::query::render::{RenderRequest, extract_catalog_document};
+
+    #[test]
+    fn extract_catalog_document_emits_verified_witness_traces_with_snapshots() {
+        let src = r"
+faro 0.2
+namespace App::Demo
+
+datastore db: relational {
+  schema items {
+    [pk] id: Text(1..32, bytes)
+    status: Enum['Pending', 'Done']
+  }
+}
+
+pub component store {
+  [per: db.items.id, stored_in: db.items.status, absent: 'Pending']
+  machine ItemLifecycle {
+    t_finish: 'Pending' -> 'Done' on finish
+    t_dup: 'Done' -> self on finish.logic_err('AlreadyDone')
+  }
+
+  [writes: [db.items]]
+  pub port finish(id: Text(1..32, bytes)) {
+    returns {
+      ok: void,
+      logic_err: ['AlreadyDone'],
+    }
+  }
+}
+
+[deps: [store]]
+pub component api {
+  pub port run(id: Text(1..32, bytes)) {
+    returns {
+      ok: void,
+      logic_err: ['AlreadyDone'],
+    }
+  }
+}
+
+pub flow run_flow for api.run {
+  steps {
+    s1: store.finish(id: input.id)
+      catch {
+        'AlreadyDone' => rethrow
+      }
+      return ok()
+  }
+}
+";
+        let cat = Catalog::from_sources("witness-demo", &[("app/demo.faro", src)]);
+        assert!(cat.diagnostics.is_empty(), "{:?}", cat.diagnostics);
+        let doc = extract_catalog_document(
+            &cat,
+            None,
+            &RenderRequest {
+                prove: true,
+                ..RenderRequest::default()
+            },
+        )
+        .expect("render doc");
+        assert!(doc.counterexamples.is_empty());
+        assert_eq!(doc.witness_traces.len(), 1);
+        let wt = &doc.witness_traces[0];
+        assert_eq!(wt.id, "TRACE-1");
+        assert_eq!(wt.flow_fqn, "App::Demo::run_flow");
+        assert_eq!(wt.code, "PROVED");
+        assert!(!wt.steps.is_empty());
+        assert!(wt.steps[0].snapshot.is_some());
+    }
+
+    #[test]
+    fn extract_witness_traces_never_masks_unknown_state_cap_as_proved() {
+        // Two concurrent actors with multiple transitions so a witness finishes before hitting a tiny state cap.
+        let src = r"
+faro 0.2
+namespace App::Cap
+
+datastore db: relational {
+  schema items {
+    [pk] id: Text(1..32, bytes)
+    status: Enum['S0', 'S1', 'S2']
+  }
+}
+
+pub component store {
+  [per: db.items.id, stored_in: db.items.status, absent: 'S0']
+  machine Life {
+    t1: 'S0' -> 'S1' on step_a
+    t1b: 'S1' -> 'S1' on step_a
+    t1c: 'S2' -> 'S2' on step_a
+    t2: 'S0' -> 'S2' on step_b
+    t2b: 'S1' -> 'S2' on step_b
+    t2c: 'S2' -> 'S2' on step_b
+  }
+  [writes: [db.items]]
+  pub port step_a(id: Text(1..32, bytes)) { returns { ok: void } }
+  [writes: [db.items]]
+  pub port step_b(id: Text(1..32, bytes)) { returns { ok: void } }
+}
+
+[deps: [store]]
+pub component api {
+  pub port run(id: Text(1..32, bytes)) { returns { ok: void } }
+}
+
+pub flow run_flow for api.run {
+  concurrency {
+    per: input.id,
+    conflicts: [run_flow],
+    max_actors: 2,
+  }
+  steps {
+    s1: store.step_a(id: input.id)
+    s2: store.step_b(id: input.id)
+    return ok()
+  }
+}
+";
+        let cat = Catalog::from_sources("cap-demo", &[("app/cap.faro", src)]);
+        assert!(cat.diagnostics.is_empty(), "{:?}", cat.diagnostics);
+        let doc = extract_catalog_document(
+            &cat,
+            None,
+            &RenderRequest {
+                prove: true,
+                max_states: 4,
+                ..RenderRequest::default()
+            },
+        )
+        .expect("render doc");
+        assert!(
+            doc.flows[0].verdict.starts_with("UNKNOWN("),
+            "expected UNKNOWN verdict under max_states=4, got {}",
+            doc.flows[0].verdict
+        );
+        for wt in &doc.witness_traces {
+            assert!(
+                wt.code.starts_with("UNKNOWN("),
+                "witness trace must never mask UNKNOWN as PROVED, got {}",
+                wt.code
+            );
+            assert_ne!(wt.code, "PROVED");
+        }
+    }
 }

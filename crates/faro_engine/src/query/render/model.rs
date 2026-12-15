@@ -75,6 +75,8 @@ pub struct RenderDocument {
     pub machines: Vec<MachineView>,
     /// Bounded counterexample traces with full `TraceSnapshot` state & `active_blocks`.
     pub counterexamples: Vec<CexView>,
+    /// Bounded verified nominal execution traces with full `TraceSnapshot` state & `active_blocks`.
+    pub witness_traces: Vec<CexView>,
     /// In-scope compiler & verification diagnostics.
     pub diagnostics: Vec<DiagnosticView>,
     /// `true` when `E3` was skipped due to static errors.

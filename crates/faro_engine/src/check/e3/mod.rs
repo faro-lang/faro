@@ -127,6 +127,19 @@ pub struct Counterexample {
     pub dropped_prefix_steps: usize,
 }
 
+/// Shortest verified execution trace witnessing a flow terminal completion (`PROVED` / nominal run).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WitnessTrace {
+    /// Terminal outcome label (`"ok"`, `"logic_err(...)"`, or `"env_err(...)"`).
+    pub outcome: String,
+    /// Ordered witness steps carrying ground-truth `TraceSnapshot`s (clipped to `max_trace_steps`).
+    pub steps: Vec<TraceStep>,
+    /// `true` when `steps` was clipped to [`ProofOptions::max_trace_steps`] by dropping prefix steps.
+    pub truncated: bool,
+    /// Number of leading trace steps dropped when `truncated` is `true`.
+    pub dropped_prefix_steps: usize,
+}
+
 /// A port permission restriction derived from missing machine transitions (Decision 1 / `V1`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustedContract {
@@ -163,6 +176,8 @@ pub struct FlowVerdict {
     pub trusted_contracts: Vec<TrustedContract>,
     /// Shortest counterexamples discovered during exploration.
     pub counterexamples: Vec<Counterexample>,
+    /// Shortest verified terminal execution trace captured during exploration (Faro Studio bridge).
+    pub witness_trace: Option<WitnessTrace>,
     /// Canonical `site_id`s of `E3` runtime relaxation hooks genuinely consulted at reachable states.
     pub exercised_opt_out_sites: BTreeSet<String>,
 }
