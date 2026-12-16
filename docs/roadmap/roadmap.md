@@ -1,14 +1,80 @@
-# Faro — Implementation Roadmap (`v0.2` Rewrite & Phase-2 Horizon)
+# Faro — Implementation roadmap
 
 | | |
 |---|---|
-| **Status** | v1.1 (2026-12-05) — unified `v0.2` language & engine rewrite roadmap (`M0`–`M5`) plus post-`v0.2` diff/scenarios & Phase-2 code-drift horizon (`M6`–`M7`), hardened with all 10 `plan-critic` findings; `M1` detailed in [`milestones/m1.md`](milestones/m1.md); `M2`–`M5` sliced and gated; `M6`–`M7` high-level outlines to expand before starting; history in [Changelog](#changelog) |
-| **Date** | 2026-12-05 |
-| **Based on** | [`.faro` v0.2 Language Specification](../lang/03-faro-v0.2-syntax-spec.md), [Reference Catalog `settlement.faro`](../../examples/webhook-showcase/.faro/app/payments/settlement.faro), [v0.1 Language Spec](../lang/01-faro-language-spec.md), [MCP Contract](../phase1/05-agent-mcp-contract.md), [`AGENTS.md`](../../AGENTS.md), and sibling [`faro-studio/AGENTS.md`](../../../faro-studio/AGENTS.md) |
+| **Updated** | 2026-12-16 · roadmap revision 1.5 |
+| **Current** | M0–M8 complete. See the [locked v0.3 specification](../lang/04-faro-v0.3-syntax-spec.md) and [M8e review](milestones/m8.md#m8e-review-evidence). [Progress and handoff](progress.md) |
+| **Baseline** | [v0.2 language specification](../lang/03-faro-v0.2-syntax-spec.md) · [repository rules](../../AGENTS.md) · [history](#changelog) |
 
-This roadmap turns the locked **`.faro` v0.2 specification**—C#/Rust/SQL/TypeScript-intuitive syntax, zero-duplication contracts, real-world out-of-the-box defaults, multi-step `transaction(db) { ... }` rollback, RAII scoped `lock(l) { ... }`, realistic PostgreSQL isolation & implicit row write-locks in `E3`, bounded version-stamp tokens, and clean `what-if` op-lines—into an ordered series of gated milestones (`M1`–`M5`), followed by post-`v0.2` catalog diffing/scenarios (`M6`) and Phase-2 polyglot code-drift conformance (`M7`). Milestones are sized relatively (**S** ≈ small, **M** ≈ medium, **L** ≈ large) rather than with fixed dates.
+## M8–M20 roadmap
 
-Live status, session hand-over, and per-milestone slice checklists live in [`progress.md`](progress.md) and [`milestones/`](milestones/).
+The next three phases answer different questions. Can authors share policies without losing sight of their effective settings? Can Faro model technology-specific behavior while keeping proofs reproducible? Can it find faults that teams miss in real systems?
+
+Release numbers are candidate boundaries. Sizes (M, L, XL) indicate relative effort. Plan one milestone at a time using the [milestone format](milestones/README.md). See the [M9 implementation plan](milestones/m9.md). M10–M20 remain high level. The [definition of done](#2-definition-of-done-every-milestone) continues to apply to implementation work.
+
+### Design references
+
+Use the [decision index](../architecture/decisions/README.md) for accepted choices, rejected alternatives and supersession. The guides describe direction across releases. Each milestone records open questions and completion evidence.
+
+| Work | Guide | Decisions |
+|---|---|---|
+| M8–M11 · Language and tooling | [Language design principles](../lang/design-principles.md) | [001 · Attribute sets](../architecture/decisions/001-named-attribute-sets.md), [002 · Arguments and attributes](../architecture/decisions/002-arguments-and-attributes.md), [005 · Configuration and guarantees](../architecture/decisions/005-configuration-and-guarantees.md) |
+| M8–M15 · Assumptions, queries and proof reuse | [Current limitations](known-issues-later.md) | [008 · Assumption ownership](../architecture/decisions/008-explicit-assumption-ownership.md), [009 · Semantic identity and edit ownership](../architecture/decisions/009-semantic-identity-and-edit-ownership.md) |
+| M12 and M17 · Proof reporting and evaluation | [Verification philosophy](../architecture/verification-philosophy.md) | [006 · Proof coverage](../architecture/decisions/006-proof-coverage.md) |
+| M13–M16 and M18–M19 · Profile architecture and validation | [Technology profiles](../architecture/technology-profiles.md) | [003 · Profiles](../architecture/decisions/003-technology-profiles.md), [004 · Closed kernel](../architecture/decisions/004-closed-verification-kernel.md), [005 · Configuration and guarantees](../architecture/decisions/005-configuration-and-guarantees.md) |
+| M20 · Production conformance | [Technology profiles](../architecture/technology-profiles.md) | [007 · Extraction and semantics](../architecture/decisions/007-extraction-and-semantics.md) |
+
+### Phase 1 — Language foundations · v0.3 candidate
+
+| Milestone | Size | Outcome and completion evidence |
+|---|---|---|
+| **[M8 — Language specification](milestones/m8.md)** | M | Complete. See [review evidence](milestones/m8.md#m8e-review-evidence). |
+| **M9 — Named attribute sets** | L | Parse, format, resolve and expand typed, composable `attrs` with defaults, aliases, provenance and deterministic diagnostics. Inline and equivalent composed declarations agree on effective behavior. Reject implicit opt-ins and invalid destination values. |
+| **M10 — Standard library migration** | M | Apply the argument and attribute conventions across `std::patterns`, `std::bus`, `std::http` and `std::props`. Stage catalog and fixture migrations, check every audited field and explain verdict changes. Retire superseded forms at the coordinated cutover. |
+| **M11 — Toolchain and ecosystem** | M | Expose effective attributes, visibility-filtered origins, edit ownership and affected consumers in CLI, MCP, LSP, Studio and queries including `what-if`, `slice` and `packet`. Validate editor grammars, Learn examples and migration guidance together. |
+
+**M8 is done when** the reviewed v0.3 specification, attribute audit, reference examples, diagnostics matrix and cutover plan agree, all language forks are resolved, and M9 can be planned without guessing how a declaration expands.
+
+### Coordinated v0.3 cutover
+
+Breaking pre-release syntax is acceptable. Keep the v0.2 baseline usable on `main` while staging M9–M11 on a v0.3 integration branch. Keep each slice buildable. Authors must be able to use shared policies without a technology profile.
+
+1. **M8** defines version compatibility, retirement diagnostics, migration evidence and proposal handling. M9 requires a reviewed implementation plan after the specification lock.
+2. **M9–M10** stage the parser, formatter, library changes, manifests, file headers and fixtures together. Bring forward any M11 dependencies needed to keep the strict parser, examples and snippet checks green. The [strict oracle](../../tools/faro_ref/faro_strict_parse.py#L1810) currently reads the v0.2 spec.
+3. **M11** finishes tool and host integration. Before merging, validate the same release candidate across the four catalogs, self-model, offline eval, Learn, CLI/MCP, editor grammars, Rider and Studio using the [implementation gates](#2-definition-of-done-every-milestone). The [Learn workflow](../../.github/workflows/docs.yml#L5) runs on example changes to `main`. Publish the compatible set together. If any gate fails, retain the last green baseline and correct the candidate before release.
+
+Follow the [migration contract](../lang/04-faro-v0.3-syntax-spec.md#coordinated-cutover). Preserve all 22 named invariant checks and test reviewed outcomes per claim, including scoped unknowns and positive controls. Do not retain permanent dual parsers. Track changes to verification behavior separately from mechanical migrations. Record unresolved defects in the [risk register](known-issues-later.md).
+
+### Phase 2 — Extensible verification · v0.4 candidate
+
+| Milestone | Size | Outcome and completion evidence |
+|---|---|---|
+| **M12 — Verification transparency and soundness** | M | Deepen coverage, vacuity analysis and reporting for effective assumptions, isolation, flow pairs and bounds. The [v0.3 soundness requirements](known-issues-later.md#release-priorities) already apply at cutover. |
+| **M13 — Technology profiles** | L | Define an internal Rust profile registry, validated configuration, supported capabilities, versions and proof identity. Test the design against PostgreSQL, SQLite and Kafka. Profiles lower to a bounded model. The kernel explores it and owns verdicts. |
+| **M14 — Concurrency primitives** | L | Support bounded symbolic resource identities, aliasing and ordering, compatible holders, upgrades and wait dependencies. Distinguish shared access, sorted multi-row acquisition and genuine deadlocks in traces. |
+| **M15 — Generic profile migration** | L | Move existing relational, key-value and messaging behavior behind the profile contract. Demonstrate parity on existing catalogs and document intentional corrections. |
+
+Technology configuration belongs to the profile. Application requirements remain explicit in Faro. Invalid settings receive diagnostics. Unsupported behavior relevant to a proof yields `UNKNOWN(reason)`. Include effective configuration and profile versions in proof and cache identity.
+
+### Phase 3 — Real-world verification · v0.5 candidate
+
+| Milestone | Size | Outcome and completion evidence |
+|---|---|---|
+| **M16 — PostgreSQL** | XL | Compare all 16 row-lock pairs, upgrades, multi-row order, implicit foreign-key locks and unique-index transaction waits against a pinned PostgreSQL version. Publish the supported subset and replayable witnesses. |
+| **M17 — Blind evaluation** | M | Replay IAM cases with old and new writers together. Test both the incomplete assignment-only fix and guarded deletion. Target ≥4/5 blind faults, 0/2 false alarms and median modeling time under 30 minutes. Record misses, unknowns, performance and reproducibility against real database tests and ordinary review. |
+| **M18 — SQLite** | M | Exercise a different concurrency model, including single-writer contention, and check the profile boundary against real SQLite behavior. |
+| **M19 — Messaging and Kafka** | L | Model bounded partitions, consumer positions, acknowledgement, replay and crashes. Check delivery and ordering requirements against the selected configuration. |
+| **M20 — Production conformance** | XL | Extend language-neutral transaction facts in Faro and C#/SQL extraction in Studio. Discover unchanged writers and evaluate mutation detection, CI latency, false failures and added value over existing checks. |
+
+M17 is the investment decision for **provisional M18–M20**. Revisit scope and order using measured results. Keep private customer code, patches and commercial extractor details in Studio. Use portable, anonymized cases in Faro.
+
+**Beyond M20** — Possible follow-ups include MySQL/InnoDB, DynamoDB, Redis, NATS, RabbitMQ, SQS, ZeroMQ, a public profile SDK and distribution, cross-technology comparisons and larger exploration bounds.
+
+---
+
+## Completed baseline — M0–M7
+
+The following v0.2 cutover rules, benchmarks and milestone plans record the completed program. Branch and staging instructions in that history applied to the v0.2 rewrite.
 
 > **Clean cutover, green-CI staging & branch rule:**
 > 1. **Zero long-term dual parsers:** `.faro` v0.2 replaces `v0.1` cleanly.
@@ -33,7 +99,7 @@ Every milestone is validated against four concrete `.faro` specification benchma
 
 ---
 
-## 1. Overview
+## 1. Overview of M0–M7
 
 ```mermaid
 flowchart LR
@@ -77,7 +143,7 @@ Every slice and milestone must satisfy the repository quality gates from [`AGENT
 
 ---
 
-## 3. Milestones
+## 3. Completed milestones
 
 ### M0 — `v0.1` Baseline & `v0.2` Language Specification Lock · M
 
@@ -237,6 +303,12 @@ Every slice and milestone must satisfy the repository quality gates from [`AGENT
 ---
 
 ## Changelog
+
+- **v1.5 (2026-12-16)** — Locked the M8 specification, version rules, cutover checks and soundness priorities.
+
+- **v1.4 (2026-12-16)** — Added ADRs 008–009, the M8 attribute audit, explicit version and edit contracts to settle, and coordinated M9–M11 release checks.
+- **v1.3 (2026-12-16)** — Linked the language and architecture guides and ADRs 001–007 to the relevant milestones.
+- **v1.2 (2026-12-16)** — Added the M8–M20 horizon, candidate release boundaries and the M8 specification handoff.
 
 - **v1.1 (2026-12-05):** Hardened with all 10 adversarial `plan-critic` findings: relocated `settlement.faro` prototype to `docs/lang/prototypes/` so `make ci` stays green today; added `M2a`–`M2c` side-by-side engine staging + `M2d` atomic 3-catalog cutover; locked `.logic_err`/`PatternCall`/`@Path` left-factoring and `41` reserved keywords in `M1`; locked post-tx crash `scope: flow` obligation checks, commit-boundary `unknown_on_err`, reentrant row write-locks, and read-before-write `'SerializationConflict'` in `M3`; pre-scheduled splits for 7 near-1,000-LOC engine files; added shared `editors/grammars/` + `.github/workflows/docs.yml` branch guardrail in `M5b`.
 - **v1.0 (2026-12-05):** Initial unified `v0.2` rewrite & Phase-2 roadmap (`M0`–`M7`) in RaviaUI roadmap/progress format.

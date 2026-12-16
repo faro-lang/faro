@@ -17,22 +17,29 @@ It provides a shared, deterministic medium between humans and coding agents acro
   - `crates/faro_engine` (**BSL 1.1**): Synchronous, zero-async, zero-network resolver, `std::*` expanders, `E0`–`E3` + `z3` formal verifier, and query/blueprint/render engine. Use `BTreeMap` / deterministic ordering everywhere.
   - `crates/faro_cli` (**BSL 1.1**): Thin native CLI + stdio JSON-RPC 2.0 MCP adapter over `faro_engine`.
 - **No Turing-complete algorithms in `.faro`:** Complex algorithms are modeled as contracted black-box `port`s (plus optional `spec fn` symbols); executable code lives in target languages.
-- **Honest verdicts & pessimistic defaults:** Unsupported constructs or budget caps emit `UNKNOWN(reason)`, never a silent pass. Optimistic assumptions must be explicitly declared and wired (`A_*`).
-- **Fixed grammar, extensible semantics:** Built-in libraries (`std::props`, `std::patterns`, `std::bus`, `std::http`) expand deterministically into the frozen Core Kernel without inventing custom parser keywords.
+- **Honest verdicts & pessimistic defaults:** Unsupported constructs or budget caps emit `UNKNOWN(reason)`, never a silent pass. Declare optimistic assumptions in `relaxations` and make the effective `relaxed_by` opt-in visible. Shared policies cannot silently grant consent.
+- **Fixed grammar, extensible semantics:** Built-in libraries (`std::props`, `std::patterns`, `std::bus`, `std::http`) expand deterministically into the closed Core Kernel. Keep product names out of the grammar. Language-wide constructs and kernel extensions require an explicit design decision.
 - **Zero `#[allow(dead_code)]`:** Never add `#[allow(dead_code)]` or `#![allow(dead_code)]`. Delete unused code or wire it for real use.
 - **Modular file size (<= 1,000 non-test lines):** Keep non-test source files at or below 1,000 lines.
 - **Boundary with `faro-studio` (engine vs. visual workbench):**
   - **`faro-lang`** owns the `.faro` language (`faro_syntax`), verification/query/proposal semantics (`faro_engine`), native CLI/MCP (`faro_cli`), and **zero-dependency public Rust bridge interfaces** (e.g., `TraceSnapshot`, `query::render::{model, extract_*_document}`, `ApproveOptions::allow_unknown`, `WorkbenchSession::baseline_proof_with_options`) that allow host applications to inspect and manipulate engine state without duplicating or re-simulating engine internals.
   - **`faro-studio`** (separate private repo) owns visualization, interactive UI, plain-English presentation, `serde`/HTTP/web hosting, localhost/web security, and commercial team/enterprise workflows. Never pull HTTP/web/UI/serialization dependencies (`axum`, `tokio`, `serde`, React, etc.) into `faro_syntax` or `faro_engine`.
 
-## Roadmap & Session Handoff (`docs/roadmap/`)
+## Required design context and handoff
 
-Before planning or implementing multi-slice work, read the live roadmap and session tracker:
+Before working on a change, read the rows that apply to the task. Use the [ADR index](docs/architecture/decisions/README.md) to find the relevant architecture decision records. Accepted decisions describe intended behavior. Verify shipping behavior against the versioned specification, source and tests.
 
-- `docs/roadmap/progress.md` — live session snapshot, what is next, known issues, and next-session handoff prompt
-- `docs/roadmap/roadmap.md` — unified `M0`–`M7` milestone scope and definition of done
-- `docs/roadmap/milestones/` — active milestone slice checklists (`m1.md`, …) and locked `§0` rules
-- `docs/lang/03-faro-v0.2-syntax-spec.md` — locked `.faro` `v0.2` language, EBNF, defaults, `what-if`, and `E3` SQL specification
+| Task | Required reading |
+|---|---|
+| Language, libraries, formatting or resolution | [Language design principles](docs/lang/design-principles.md), [current v0.2 specification](docs/lang/03-faro-v0.2-syntax-spec.md), the target version's specification when available and ADRs 001–002, 005, 008–009 |
+| Verification engine, verdicts or proof reporting | [Verification philosophy](docs/architecture/verification-philosophy.md) and ADRs 004, 006, 008–009 |
+| Technology-specific behavior or configuration | [Technology profiles](docs/architecture/technology-profiles.md) and ADRs 003–005 |
+| Editing, source navigation, proof reuse or proposal approval | [ADR 009](docs/architecture/decisions/009-semantic-identity-and-edit-ownership.md) and the existing scope and approval contracts |
+| Implementation extraction or conformance | [Technology profiles](docs/architecture/technology-profiles.md) and ADR 007 |
+| Planning or implementing a milestone | [Progress and next-session handoff](docs/roadmap/progress.md), [M0–M20 roadmap](docs/roadmap/roadmap.md), the [active milestone](docs/roadmap/milestones/) including §0, and relevant ADRs |
+| Architectural changes | Relevant guides above and the accepted decisions covering the affected boundary |
+
+If a proposed change conflicts with an accepted decision, flag the conflict and its consequences before implementing the departure. Follow the [supersession process](docs/architecture/decisions/README.md#changing-a-decision) to record a replacement and preserve the original rationale. Keep open questions in the active milestone and delivery status in progress.
 
 ## Validation & Quality Gates
 
@@ -40,7 +47,7 @@ Feature work is **not done** until all quality gates pass cleanly from the repos
 
 ```bash
 make ci            # fmt-check + clippy (pedantic + nursery, -D warnings) + >=90% line coverage
-make verify-gates  # make ci + .faro fmt-check + strict EBNF parse + 3-catalog vacuity (+ live z3)
+make verify-gates  # make ci + .faro fmt-check + strict EBNF parse + 4-catalog vacuity (+ live z3 if installed)
 make verify-eval   # deterministic offline replay of Trial 1 + Trial 2A/2B/2C/2D
 make docs          # verify tutorial snippets + build Astro Starlight Learn site
 ```
