@@ -11,3 +11,7 @@ description = "MIT-licensed lexer, parser, AST, diagnostics, and lossless canoni
 
 [lints]
 workspace = true
+
+[features]
+default = []
+m9-stage = []

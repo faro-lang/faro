@@ -48,3 +48,7 @@ pub fn format_source(source: &str) -> Result<String, Vec<Diagnostic>> {
         .value
         .map_or_else(|| Err(Vec::new()), |file| Ok(fmt::format_file(&file)))
 }
+
+/// Language selector reserved for explicit M9 tests. Ordinary parsers stay on v0.2.
+#[cfg(feature = "m9-stage")]
+pub const M9_LANGUAGE_VERSION: &str = "0.3";

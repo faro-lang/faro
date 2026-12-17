@@ -202,6 +202,21 @@ pub struct ProofReport {
     pub diagnostics: Vec<(String, Diagnostic)>,
 }
 
+fn explore_entries(models: &[model::FlowModel], options: ProofOptions) -> Vec<FlowVerdict> {
+    #[cfg(test)]
+    let _ = crate::parallel::observer::inventory(models);
+    crate::parallel::map_ordered(crate::parallel::Kind::Flows, models, |ordinal, model| {
+        #[cfg(not(test))]
+        let _ = ordinal;
+        #[cfg(test)]
+        let _scope = crate::parallel::observer::ordinal(ordinal);
+        explore::explore_model(model, options)
+    })
+    .into_iter()
+    .map(|result| result.unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+    .collect()
+}
+
 /// Proves every flow in an expanded `v0.2` [`Catalog`] deterministically under `options`.
 #[must_use]
 pub fn prove_catalog(
@@ -213,8 +228,8 @@ pub fn prove_catalog(
     let mut flow_verdicts = BTreeMap::new();
     let mut diagnostics = Vec::new();
 
-    for flow_model in &models {
-        let verdict = explore::explore_model(flow_model, options);
+    let verdicts = explore_entries(&models, options);
+    for (flow_model, verdict) in models.iter().zip(verdicts) {
         for cex in &verdict.counterexamples {
             diagnostics.push((
                 verdict.rel_path.clone(),
@@ -293,3 +308,6 @@ pub fn prove_catalog(
         diagnostics,
     }
 }
+
+#[cfg(test)]
+mod parallel_tests;

@@ -9,6 +9,8 @@ pub mod graph_cycles;
 pub mod interval;
 pub mod smt_solver;
 
+use std::path::Path;
+
 use faro_syntax::diag::{Diagnostic, Severity};
 
 use crate::bindings::{BindingReport, load_catalog_bindings, validate_bindings};
@@ -188,6 +190,10 @@ fn check_catalog_inner(catalog: &Catalog, semantic_digest: String) -> CheckRepor
 #[must_use]
 pub fn prove_catalog(catalog: &Catalog, options: e3::ProofOptions) -> FullProofReport {
     let mut solver = e2_smt::Z3SubprocessSolver::try_spawn();
+    #[cfg(test)]
+    if crate::parallel::observer::launch(solver.is_available()) {
+        return prove_catalog_with_solver(catalog, options, &mut e2_smt::NullSolver);
+    }
     prove_catalog_with_solver(catalog, options, &mut solver)
 }
 
@@ -198,24 +204,21 @@ pub fn prove_catalog_with_solver(
     solver: &mut dyn e2_smt::SmtSolver,
 ) -> FullProofReport {
     let semantic_digest = catalog.semantic_digest();
+    #[cfg(test)]
+    let _proof = crate::parallel::observer::proof(&semantic_digest, options);
     let expanded = expand::expand_catalog(catalog);
     let mut diagnostics = expanded.diagnostics.clone();
 
     let resolved = e0_resolve::resolve_catalog(&expanded.catalog);
     diagnostics.extend(resolved.diagnostics.clone());
 
-    let graph_diags = e1_graph::check_graphs(&expanded.catalog, &resolved);
-    diagnostics.extend(graph_diags);
+    diagnostics.extend(e1_graph::check_graphs(&expanded.catalog, &resolved));
 
     let e2 = e2_interval::check_e2a(&expanded.catalog, &resolved);
     diagnostics.extend(e2.diagnostics.clone());
 
-    let (bindings_report, binding_diags) = if options.validate_bindings
-        && catalog
-            .bindings_dir()
-            .as_deref()
-            .is_some_and(std::path::Path::exists)
-    {
+    let has_dir = || catalog.bindings_dir().as_deref().is_some_and(Path::exists);
+    let (bindings_report, binding_diags) = if options.validate_bindings && has_dir() {
         let mut bset = load_catalog_bindings(catalog);
         let coverage = validate_bindings(&expanded.catalog, &resolved, &mut bset);
         let rep = BindingReport {
@@ -231,6 +234,8 @@ pub fn prove_catalog_with_solver(
         .iter()
         .any(|(_, d)| d.severity == Severity::Error);
     if has_static_errors {
+        #[cfg(test)]
+        crate::parallel::observer::finish(None);
         diagnostics.extend(binding_diags);
         return FullProofReport {
             semantic_digest,
@@ -295,6 +300,8 @@ pub fn prove_catalog_with_solver(
     diagnostics.extend(e3_report.diagnostics.clone());
     diagnostics.extend(binding_diags);
 
+    #[cfg(test)]
+    crate::parallel::observer::finish(Some(&smt));
     FullProofReport {
         semantic_digest,
         expanded,

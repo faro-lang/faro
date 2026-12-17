@@ -269,7 +269,12 @@ impl ViolationCollector {
 /// Runs deterministic BFS exploration on `model` under `options`.
 #[must_use]
 pub fn explore_model(model: &FlowModel, options: ProofOptions) -> FlowVerdict {
-    explore_model_filtered(model, options, None)
+    #[cfg(test)]
+    let _bfs = crate::parallel::observer::start_bfs(model);
+    let verdict = explore_model_filtered(model, options, None);
+    #[cfg(test)]
+    crate::parallel::observer::completed(&verdict);
+    verdict
 }
 
 /// Runs exploration, optionally recording only violations matching `target_inv_fqn` (for vacuity).

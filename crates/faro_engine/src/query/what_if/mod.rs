@@ -54,7 +54,7 @@ pub const MAX_REPAIRS_PER_FINDING: usize = 3;
 /// Maximum candidate repairs proved per `faro_what_if` call.
 pub const MAX_CHECKED_REPAIRS_PER_CALL: usize = 6;
 
-/// Maximum concurrent worker threads spawned per `faro_what_if` multi-variant batch.
+/// Maximum concurrent jobs per `faro_what_if` multi-variant batch.
 pub(super) const MAX_PARALLEL_VARIANTS: usize = 4;
 
 /// Controls pre-verification and viable-variant promotion of synthesized repairs.
@@ -627,25 +627,16 @@ pub(crate) fn run_what_if_with_baseline(
     let mut outcomes = Vec::with_capacity(variant_entries.len());
     if variant_entries.len() >= 2 {
         for chunk in variant_entries.chunks(MAX_PARALLEL_VARIANTS) {
-            std::thread::scope(|scope| {
-                let handles: Vec<(&str, std::thread::ScopedJoinHandle<'_, VariantOutcome>)> = chunk
-                    .iter()
-                    .map(|(vname, vops)| {
-                        let name = vname.as_str();
-                        let ops = vops.as_slice();
-                        let handle = scope.spawn(|| {
-                            evaluate_variant_core(name, raw_catalog, &base_ctx, req, ops, true)
-                        });
-                        (name, handle)
-                    })
-                    .collect();
-                for (name, handle) in handles {
-                    let outcome = handle
-                        .join()
-                        .unwrap_or_else(|_| internal_panic_outcome(name, base_digest));
-                    outcomes.push(outcome);
-                }
-            });
+            let results = crate::parallel::map_ordered(
+                crate::parallel::Kind::Variants,
+                chunk,
+                |_, (name, ops)| {
+                    evaluate_variant_core(name, raw_catalog, &base_ctx, req, ops, true)
+                },
+            );
+            for ((name, _), result) in chunk.iter().zip(results) {
+                outcomes.push(result.unwrap_or_else(|_| internal_panic_outcome(name, base_digest)));
+            }
         }
     } else if let Some((vname, vops)) = variant_entries.first() {
         outcomes.push(evaluate_variant_core(
@@ -779,3 +770,6 @@ mod tests {
         assert!(bud.budget_error);
     }
 }
+
+#[cfg(test)]
+mod parallel_tests;

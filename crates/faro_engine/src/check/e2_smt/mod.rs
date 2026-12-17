@@ -48,6 +48,8 @@ pub fn run_smt_realizability(
                     build_port_realizability_smt_resolved(ns, &comp.name, port, &type_idx, resolved)
                 {
                     let mut result = solver.check_script(&built.script);
+                    #[cfg(test)]
+                    crate::parallel::observer::query(&built.script, &result);
                     if built.has_int_bound_overflow
                         && !matches!(result, SmtResult::Unknown(ref r) if r == "no_solver")
                     {

@@ -85,3 +85,24 @@ jetbrains-plugin: ## Build and test the JetBrains Rider plugin (uses Rider JBR o
 clean: ## Remove Cargo build, coverage, and Learn site build artifacts
 	env -u CARGO_TARGET_DIR cargo clean
 	rm -rf target *.profraw *.profdata learn/_site learn/.astro
+
+# Keep staged binaries and coverage cleanup outside the shipping target tree.
+.PHONY: m9-check
+m9-check: ## Check the isolated M9 candidate and its evidence inventory
+	set -e; \
+	export CARGO_TARGET_DIR="$(CURDIR)/.m9/target"; \
+	export CARGO_LLVM_COV_TARGET_DIR="$$CARGO_TARGET_DIR/llvm-cov-target"; \
+	cargo clippy --workspace --all-targets --features faro_engine/m9-stage -- -D warnings; \
+	cargo test --workspace --features faro_engine/m9-stage; \
+	cargo llvm-cov --workspace --features faro_engine/m9-stage --ignore-filename-regex '$(COVERAGE_IGNORE)' --summary-only --fail-under-lines $(COVERAGE_MIN); \
+	python3 -B tools/ci/check_m9.py
+
+.PHONY: m9-verify m9-without-solver
+m9-verify: ## Run both local M9 verification passes, with and without Z3
+	z3 --version
+	$(MAKE) verify-gates
+	$(MAKE) m9-check
+	$(MAKE) m9-without-solver
+
+m9-without-solver: ## Test shipping and staged builds with Z3 hidden from PATH
+	python3 -B tools/ci/m9_without_solver.py

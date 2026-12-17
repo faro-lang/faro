@@ -10,7 +10,7 @@ M9 delivers a working, read-only candidate path in the existing crates. A valid 
 
 ## Example usage
 
-Run `make m9-check` on the future integration branch. Its paired fixture uses the [two-file example](../lang/04-faro-v0.3-syntax-spec.md#two-file-example) with the exact [manifest](../lang/04-faro-v0.3-syntax-spec.md#version-acceptance). In Orders replace only the spread in this excerpt with its four written fields for the comparison.
+Run `make m9-check` locally from the Faro repository root on `main`. Its paired fixture uses the [two-file example](../lang/04-faro-v0.3-syntax-spec.md#two-file-example) with the exact [manifest](../lang/04-faro-v0.3-syntax-spec.md#version-acceptance). In Orders replace only the spread in this excerpt with its four written fields for the comparison.
 
 ```faro
 [...events(attempts: 5), relaxed_by: [broker_durable]]
@@ -65,7 +65,7 @@ Implementation inventory. Expand braces within each row. A = add, M = modify, D 
 | Slice | A / M | Paths relative to checkout |
 |---|---|---|
 | a | M | `Makefile`, `{S,E}/Cargo.toml`, `{S,E}/src/lib.rs` |
-| a | A | `.github/workflows/m9.yml`, `tools/ci/check_m9.py`, `tools/faro_ref/m9_cases.json`, `S/tests/m9_oracle.rs`, `E/tests/m9_isolation.rs`, `C/tests/m9_shipping.rs` |
+| a | A | `tools/ci/m9_without_solver.py`, `tools/ci/check_m9.py`, `tools/faro_ref/m9_cases.json`, `S/tests/m9_oracle.rs`, `E/tests/m9_isolation.rs`, `C/tests/m9_shipping.rs` |
 | b | M | `S/src/syntax/{mod,lexer,expr,opline,parser/mod,parser/decls,parser/flows,parser/ports_machines,parser/schemas_types}.rs`, `S/src/fmt/{mod,decls,flows}.rs`, `tools/faro_ref/faro_strict_parse.py`, `tools/faro_ref/m9_cases.json` |
 | b | A | `S/src/syntax/{authored,parser/settings,parser/policy,policy_op}.rs`, `S/src/fmt/authored.rs`, `S/tests/m9_syntax.rs`, `tools/faro_ref/m9_cases.py` |
 | c | M | `E/src/catalog/{mod,manifest,overlay,discover_core}.rs`, `E/src/ide/workspace.rs` |
@@ -107,11 +107,11 @@ Run the default gates separately, with default features and no shared candidate 
 
 ### M9a — Baseline and isolated candidate harness
 
-**Start** after separate authorization, preserving the uncommitted M8 and orchestration work. Anchor the exact locked inputs and independently reproducible shipping pair first. Create the future integration branch only at implementation time, keeping `main` usable. Pair with the same Studio revision. Run R before changing the harness. Preserve evidence outside live catalogs and public fixtures.
+**Start** after separate authorization, preserving the uncommitted M8 and orchestration work. Anchor the exact locked inputs and independently reproducible shipping pair first. The initial M9a baseline was captured on `codex/v0.3-integration`. The current handoff uses `main` with the candidate isolated behind `m9-stage`. Pair with the same Studio revision. Run R before changing the harness. Preserve evidence outside live catalogs and public fixtures.
 
 1. Add empty-default additive `m9-stage` features. E enables `faro_syntax/m9-stage`. C and Studio never request either in their manifests. In a, expose only staged syntax and engine pair constants used by the isolation tests. In b onward, add the entries below. The feature only compiles extra APIs and test support. Ordinary constructors always select shipping productions even when Cargo unifies features. A private parser construction parameter selects the new productions exclusively at the staged entry. Never infer it from input, change `LANGUAGE_VERSION` globally, retry another grammar or provide a CLI/env toggle. No type conversion from candidate to live sessions, writable catalogs or op-lines.
 2. Establish paired positive and rejection controls for shared productions in both oracles and a distinct staging fixture root in temporary directories. Inventory every 04 fence now by stable ID, block digest, file/fragment/wrapper, context, expected syntax status and later semantic status. Register 03 controls and explicit inline cases. Before b run only shared syntactic controls with an explicit remaining inventory, never count pending cases as passed. Exercise the shipping isolation suite in default C and in the unified-feature workspace.
-3. Add a nondeploying workflow on integration branch pushes and pull requests touching these inputs, with manual dispatch, read-only contents, Rust 1.95, Python, Z3 and llvm-tools plus cargo-llvm-cov. Run G and default `make verify-gates`. Exercise a separate no-solver test job. Existing [Learn deployment](../../.github/workflows/docs.yml) and [snippet workflow](../../.github/workflows/verify-snippets.yml) watch main, so they cannot supply this check. Do not deploy from candidate jobs.
+3. Run M9 verification locally with `make m9-verify` (Rust 1.95, Python, Z3, llvm-tools and cargo-llvm-cov). This runs `make verify-gates`, `make m9-check` and an isolated `make m9-without-solver` pass. The local-only decision supersedes the original M9 GitHub Actions proposal. Keep Learn deployment and snippet workflows separate.
 
 **Exit → b.** G and R evidence. Force a missing case, empty suite, overdue assertion and oracle disagreement to fail in harness self-tests. Check shipping syntax/version banner, locked 0.2 manifests, formatting, MCP schema and Studio build under feature unification. Reviewer must try to reach the new path using ordinary constructors. At a **and i**, run unified Studio regression via `cargo test --manifest-path ../faro-studio/Cargo.toml -p faro_studio_core --features faro_engine/m9-stage` in the matching sibling. No new syntax, migration or release job here.
 

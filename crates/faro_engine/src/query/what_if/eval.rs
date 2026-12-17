@@ -118,6 +118,20 @@ pub(super) fn evaluate_variant_core(
     }
 
     let digest_after = scratch.semantic_digest();
+    #[cfg(test)]
+    let _job = crate::parallel::observer::scratch(
+        name,
+        &all_op_strs,
+        &digest_after,
+        &scratch,
+        req,
+        run_rank,
+    );
+    #[cfg(test)]
+    let mut verification = crate::parallel::observer::verify(|| {
+        run_verification_with_vacuity(&scratch, req.depth, req.max_states, req.check_vacuity)
+    });
+    #[cfg(not(test))]
     let mut verification =
         run_verification_with_vacuity(&scratch, req.depth, req.max_states, req.check_vacuity);
     let mut suppressed_unwired = lifted_fqns.clone();
@@ -394,6 +408,7 @@ pub(super) fn internal_panic_outcome(name: &str, digest: &str) -> VariantOutcome
 }
 
 /// Aggregated compiler, type/SMT, and bounded `E3` proof artifacts for a single `v0.2` catalog state.
+#[cfg_attr(test, derive(Clone))]
 pub struct VerificationOutput {
     /// Expanded catalog and macro origin provenance.
     pub expanded: ExpandedCatalog,

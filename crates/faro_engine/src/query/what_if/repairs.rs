@@ -492,24 +492,32 @@ pub(super) fn verify_and_promote_repairs(
     let base_digest = raw_catalog.semantic_digest();
     let mut evaluated: Vec<VariantOutcome> = Vec::with_capacity(jobs.len());
     for chunk in jobs.chunks(MAX_PARALLEL_VARIANTS) {
-        std::thread::scope(|scope| {
-            let handles: Vec<(&str, std::thread::ScopedJoinHandle<'_, VariantOutcome>)> = chunk
-                .iter()
-                .map(|job| {
-                    let pname = job.promoted_name.as_str();
-                    let ops = job.combined_variant_ops.as_slice();
-                    let handle = scope
-                        .spawn(|| evaluate_variant_core(pname, raw_catalog, base, req, ops, false));
-                    (pname, handle)
-                })
-                .collect();
-            for (pname, handle) in handles {
-                let res = handle
-                    .join()
-                    .unwrap_or_else(|_| internal_panic_outcome(pname, &base_digest));
-                evaluated.push(res);
-            }
-        });
+        #[cfg(test)]
+        let offset = evaluated.len();
+        let results =
+            crate::parallel::map_ordered(crate::parallel::Kind::Repairs, chunk, |index, job| {
+                #[cfg(not(test))]
+                let _ = index;
+                #[cfg(test)]
+                let _context = crate::parallel::observer::repair_context(
+                    offset + index,
+                    job.variant_idx,
+                    &job.targets,
+                );
+                evaluate_variant_core(
+                    &job.promoted_name,
+                    raw_catalog,
+                    base,
+                    req,
+                    &job.combined_variant_ops,
+                    false,
+                )
+            });
+        for (job, result) in chunk.iter().zip(results) {
+            evaluated.push(
+                result.unwrap_or_else(|_| internal_panic_outcome(&job.promoted_name, &base_digest)),
+            );
+        }
     }
 
     let mut used_names: BTreeSet<String> = outcomes.iter().map(|o| o.name.clone()).collect();
@@ -601,6 +609,8 @@ pub(super) fn verify_and_promote_repairs(
                         )
                         .is_ok();
                     if lift_ok && add_ok {
+                        #[cfg(test)]
+                        let _promoted = crate::parallel::observer::promoted(&rep_out.name);
                         let sens = run_assumption_sensitivity(
                             &scratch,
                             req.default_ns.as_deref(),

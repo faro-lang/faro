@@ -12,6 +12,7 @@ pub mod conformance;
 pub mod expand;
 pub mod ide;
 pub mod json;
+mod parallel;
 pub mod query;
 
 use crate::catalog::Catalog;
@@ -58,3 +59,7 @@ pub fn prove_catalog_with_solver(
 ) -> FullProofReport {
     check::prove_catalog_with_solver(catalog, options, solver)
 }
+
+/// Language and bundled standard library selectors reserved for explicit M9 tests.
+#[cfg(feature = "m9-stage")]
+pub const M9_PAIR: (&str, &str) = (faro_syntax::M9_LANGUAGE_VERSION, "0.3");

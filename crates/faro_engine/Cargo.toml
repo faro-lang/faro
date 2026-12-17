@@ -18,3 +18,7 @@ harness = false
 
 [lints]
 workspace = true
+
+[features]
+default = []
+m9-stage = ["faro_syntax/m9-stage"]

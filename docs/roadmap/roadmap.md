@@ -37,7 +37,7 @@ Use the [decision index](../architecture/decisions/README.md) for accepted choic
 
 ### Coordinated v0.3 cutover
 
-Breaking pre-release syntax is acceptable. Keep the v0.2 baseline usable on `main` while staging M9–M11 on a v0.3 integration branch. Keep each slice buildable. Authors must be able to use shared policies without a technology profile.
+Breaking pre-release syntax is acceptable. Keep the v0.2 baseline usable on `main`. The completed M9a harness and M9p optimization are on the `main` working tree. The v0.3 integration branch remains planned for coordinated candidate changes across M9–M11. Keep each slice buildable. Authors must be able to use shared policies without a technology profile.
 
 1. **M8** defines version compatibility, retirement diagnostics, migration evidence and proposal handling. M9 requires a reviewed implementation plan after the specification lock.
 2. **M9–M10** stage the parser, formatter, library changes, manifests, file headers and fixtures together. Bring forward any M11 dependencies needed to keep the strict parser, examples and snippet checks green. The [strict oracle](../../tools/faro_ref/faro_strict_parse.py#L1810) currently reads the v0.2 spec.
