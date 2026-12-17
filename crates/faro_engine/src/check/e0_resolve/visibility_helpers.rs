@@ -391,3 +391,49 @@ fn type_has_field_path_depth(
         _ => false,
     }
 }
+
+/// Exact candidate audience. A subtree need not contain the defining file,
+/// which can always see its own item.
+#[cfg(feature = "m9-stage")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Audience {
+    home: Vec<String>,
+    subtree: Option<Vec<String>>,
+}
+
+#[cfg(feature = "m9-stage")]
+impl Audience {
+    /// Normalize public to the universal subtree and internal to home only.
+    pub(crate) fn new(home: &[String], visibility: &Visibility) -> Self {
+        let subtree = match visibility {
+            Visibility::Pub => Some(Vec::new()),
+            Visibility::Internal => None,
+            Visibility::PubParent => Some(match home {
+                [.., _] if home.len() > 1 => home.split_last().map_or(home, |(_, p)| p).to_vec(),
+                _ => home.to_vec(),
+            }),
+            Visibility::PubIn(path) => Some(path.segments.clone()),
+        };
+        Self {
+            home: home.to_vec(),
+            subtree,
+        }
+    }
+    /// Does this audience include the given namespace?
+    pub(crate) fn admits(&self, reader: &[String]) -> bool {
+        self.home == reader || self.subtree.as_ref().is_some_and(|p| reader.starts_with(p))
+    }
+    /// All namespaces, including those absent from the current catalog.
+    pub(crate) fn covers(&self, other: &Self) -> bool {
+        self.admits(&other.home)
+            && other.subtree.as_ref().is_none_or(|needed| {
+                self.subtree
+                    .as_ref()
+                    .is_some_and(|scope| needed.starts_with(scope))
+            })
+    }
+    /// Only this declaration's own namespace.
+    pub(crate) const fn local(&self) -> bool {
+        self.subtree.is_none()
+    }
+}

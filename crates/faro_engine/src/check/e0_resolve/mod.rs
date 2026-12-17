@@ -40,7 +40,7 @@ pub struct SymbolEntry {
 }
 
 /// Top-level symbol classification in `v0.2` `E0`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SymbolKind {
     Datastore,
     Relaxation,

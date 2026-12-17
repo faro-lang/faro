@@ -318,3 +318,41 @@ pub fn expand_catalog(catalog: &Catalog) -> ExpandedCatalog {
         diagnostics,
     }
 }
+
+/// Exact invocation families. The candidate never selects a standard rule
+/// from a suffix or a user namespace.
+#[cfg(feature = "m9-stage")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Hook {
+    /// Built-in generators.
+    Generator(&'static str),
+    /// Port decorator.
+    Decorator(&'static str),
+    /// Machine pattern.
+    Machine(&'static str),
+    /// Invariant or precondition pattern.
+    Property(&'static str),
+}
+
+/// Resolve only full paths. Explicit short names are checked in the source graph.
+#[cfg(feature = "m9-stage")]
+pub(crate) fn registered_hook(path: &[String]) -> Option<Hook> {
+    let [std, family, name] = path else {
+        return None;
+    };
+    if std != "std" {
+        return None;
+    }
+    Some(match (family.as_str(), name.as_str()) {
+        ("patterns", "tx_rw") => Hook::Decorator("tx_rw"),
+        ("patterns", "tx_ro") => Hook::Decorator("tx_ro"),
+        ("patterns", "idempotent_external") => Hook::Decorator("idempotent_external"),
+        ("patterns", "reconcile_outbox") => Hook::Decorator("reconcile_outbox"),
+        ("patterns", "two_phase_lease") => Hook::Machine("two_phase_lease"),
+        ("props", "no_active_obligations") => Hook::Property("no_active_obligations"),
+        ("props", "bounded_counter") => Hook::Property("bounded_counter"),
+        ("props", "require_states") => Hook::Property("require_states"),
+        ("props", "conservation_table") => Hook::Property("conservation_table"),
+        _ => Hook::Generator(macro_library_rule(path)?),
+    })
+}

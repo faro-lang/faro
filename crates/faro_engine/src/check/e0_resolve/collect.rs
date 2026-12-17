@@ -82,27 +82,17 @@ fn collect_file_top_symbols(
 
     for entry in entries {
         let vis = entry.vis.clone().unwrap_or(Visibility::Internal);
+        if let Some((name, kind)) = ordinary_symbol(&entry.kind) {
+            insert_sym(name.to_owned(), kind, vis.clone(), entry.span);
+        }
         match &entry.kind {
-            TopEntryKind::Datastore(d) => {
-                insert_sym(d.name.clone(), SymbolKind::Datastore, vis, entry.span);
-            }
             TopEntryKind::Relaxations(rel) => {
                 for item in &rel.entries {
                     let rvis = item.vis.clone().unwrap_or(Visibility::Internal);
                     insert_sym(item.name.clone(), SymbolKind::Relaxation, rvis, item.span);
                 }
             }
-            TopEntryKind::Struct(s) => {
-                insert_sym(s.name.clone(), SymbolKind::Struct, vis, entry.span);
-            }
-            TopEntryKind::Type(t) => {
-                insert_sym(t.name.clone(), SymbolKind::Type, vis, entry.span);
-            }
-            TopEntryKind::ExternFn(ef) => {
-                insert_sym(ef.name.clone(), SymbolKind::ExternFn, vis, entry.span);
-            }
             TopEntryKind::Lock(l) => {
-                insert_sym(l.name.clone(), SymbolKind::Lock, vis, entry.span);
                 let rank = extract_int_attr(&entry.bracket_attrs, "rank").unwrap_or(1);
                 resolved
                     .lock_ranks
@@ -110,17 +100,7 @@ fn collect_file_top_symbols(
                     .or_default()
                     .insert(l.name.clone(), rank);
             }
-            TopEntryKind::Obligation(o) => {
-                insert_sym(o.name.clone(), SymbolKind::Obligation, vis, entry.span);
-            }
-            TopEntryKind::Source(s) => {
-                insert_sym(s.name.clone(), SymbolKind::Source, vis, entry.span);
-            }
-            TopEntryKind::Invariant(i) => {
-                insert_sym(i.name.clone(), SymbolKind::Invariant, vis, entry.span);
-            }
             TopEntryKind::Machine(m) => {
-                insert_sym(m.name.clone(), SymbolKind::Machine, vis.clone(), entry.span);
                 resolved.machines.entry(ns.to_owned()).or_default().insert(
                     m.name.clone(),
                     MachineSummary {
@@ -132,15 +112,30 @@ fn collect_file_top_symbols(
                     },
                 );
             }
-            TopEntryKind::Component(c) => {
-                insert_sym(c.name.clone(), SymbolKind::Component, vis, entry.span);
-            }
-            TopEntryKind::Flow(f) => {
-                insert_sym(f.name.clone(), SymbolKind::Flow, vis, entry.span);
-            }
-            TopEntryKind::Import(_) | TopEntryKind::Use(_) | TopEntryKind::Macro(_) => {}
+            _ => {}
         }
     }
+}
+
+/// One ordinary declaration in either grammar. Multi-name headers and
+/// generated owners require separate collection by the invoking pipeline.
+pub(crate) fn ordinary_symbol(kind: &TopEntryKind) -> Option<(&str, SymbolKind)> {
+    use TopEntryKind as T;
+    let (name, kind) = match kind {
+        T::Datastore(d) => (&d.name, SymbolKind::Datastore),
+        T::Struct(s) => (&s.name, SymbolKind::Struct),
+        T::Type(t) => (&t.name, SymbolKind::Type),
+        T::ExternFn(f) => (&f.name, SymbolKind::ExternFn),
+        T::Lock(l) => (&l.name, SymbolKind::Lock),
+        T::Obligation(o) => (&o.name, SymbolKind::Obligation),
+        T::Source(s) => (&s.name, SymbolKind::Source),
+        T::Invariant(i) => (&i.name, SymbolKind::Invariant),
+        T::Machine(m) => (&m.name, SymbolKind::Machine),
+        T::Component(c) => (&c.name, SymbolKind::Component),
+        T::Flow(f) => (&f.name, SymbolKind::Flow),
+        T::Import(_) | T::Use(_) | T::Relaxations(_) | T::Macro(_) => return None,
+    };
+    Some((name, kind))
 }
 
 #[allow(clippy::too_many_lines)]

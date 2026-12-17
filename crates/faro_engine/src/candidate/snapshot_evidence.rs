@@ -87,10 +87,19 @@ fn evidence(case: &Case, snapshot: Snapshot) {
         };
         assert_eq!(revision.root, dir.join(root));
     }
+    // Keep the exact pre-binding evidence independent of the longer public prefix.
+    let syntax = crate::catalog::versions::validate(&snapshot);
     let analysis = analyze(snapshot);
     assert_eq!(Ok(analysis.status()), case.status, "{}", case.id);
     match analysis.result {
-        Ok((checked, docs)) => {
+        Ok(((checked, docs), _)) => {
+            let (syntax_revision, syntax_docs) = syntax.unwrap();
+            assert!(Arc::ptr_eq(&syntax_revision, &revision));
+            assert_eq!(syntax_docs.len(), case.files.len());
+            for (name, doc) in syntax_docs {
+                assert_eq!(doc.source.text, case.files[&name]);
+                assert_eq!(doc.entries, docs[&name].entries);
+            }
             assert!(Arc::ptr_eq(&checked, &revision));
             assert_eq!(docs.len(), case.files.len());
             assert!(case.checks.is_empty());
@@ -99,6 +108,7 @@ fn evidence(case: &Case, snapshot: Snapshot) {
             }
         }
         Err(diags) => {
+            assert_eq!(syntax.unwrap_err(), diags);
             assert_eq!(Ok(Status::Invalid(diags.stage)), case.status);
             assert!(diags.issues.iter().all(|i| i.stage == diags.stage));
             let actual: Vec<_> = diags

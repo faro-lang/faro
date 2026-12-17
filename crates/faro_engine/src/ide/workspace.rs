@@ -639,7 +639,7 @@ mod candidate_input {
             buffers: Changes::default(),
             current: None,
         };
-        let success = Ok(Status::Incomplete(Stage::Syntax));
+        let success = Ok(Status::Incomplete(Stage::Binding));
         let bad = Ok(Status::Invalid(Stage::Header));
         let path = ".faro/app.faro";
         let fixed = Change::Put(Source {

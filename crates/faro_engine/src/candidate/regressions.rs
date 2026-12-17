@@ -94,7 +94,10 @@ fn standalone_rechecks_disk_and_authority_on_close() {
         .with_changes(&[Change::Close("app.faro".into())])
         .unwrap();
     assert_eq!(analyze(restored).status(), Status::Invalid(Stage::Header));
-    assert_eq!(analyze(initial).status(), Status::Incomplete(Stage::Syntax));
+    assert_eq!(
+        analyze(initial).status(),
+        Status::Incomplete(Stage::Binding)
+    );
     fs::write(&manifest, "").unwrap();
     assert_eq!(edited.with_changes(&[]).err(), Some(LoadError::Path));
 }
@@ -306,7 +309,7 @@ fn qualified_keys_apply_only_in_selector_contexts() {
     run_manifest(&temp, &base, &text, |input| {
         assert_eq!(
             analyze(input.unwrap()).status(),
-            Status::Incomplete(Stage::Syntax)
+            Status::Incomplete(Stage::Binding)
         );
     });
 }

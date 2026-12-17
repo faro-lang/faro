@@ -1,5 +1,5 @@
 {
-  "slice": "c",
+  "slice": "d",
   "spec_sha256": {
     "03": "cc16228bc98a01d9e77eee34fe1172d6de5340d6442ed26a86713b16e2a4761a",
     "04": "cefa8ff54c6dd0e29204cfcb1843f2a6927cca4af371972b2e99caeab211b8d4"
@@ -1672,7 +1672,7 @@
     ["T9.field-822.omitted", "g", "m9_destinations::field_822", "field-822", "04 receiver domain and companions"],
     ["T9.field-822.effective", "h", "m9_contexts::field_822", "field-822", "04 effective value, origin, generated inputs and claims"],
     ["T9.field-822.default", "h", "m9_contexts::field_822", "field-822", "04 effective value, origin, generated inputs and claims"],
-    ["T9.field-823.inside-set", "d", "m9_binding::field_823", "field-823", "reject as non-shareable, misplaced or retired per 04"],
+    ["T9.field-823.inside-set", "d", "m9_binding::field_823", "field-823", "union_accept with retired port signature"],
     ["T9.field-823.inline", "g", "m9_destinations::field_823", "field-823", "04 signature and placement"],
     ["T9.field-823.invalid", "g", "m9_destinations::field_823", "field-823", "04 signature and placement"],
     ["T9.field-823.omitted", "g", "m9_destinations::field_823", "field-823", "04 signature and placement"],

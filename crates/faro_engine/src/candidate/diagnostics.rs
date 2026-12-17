@@ -42,6 +42,18 @@ pub enum Category {
     Parameter,
     /// A policy attempts to grant or remove permission.
     Ownership,
+    /// Name collection and lookup.
+    Binding,
+    /// Author access or an export audience.
+    Visibility,
+    /// Standard hook resolution.
+    Library,
+    /// Field shape, shareability and domain.
+    Signature,
+    /// Signed literal overflow.
+    Numeric,
+    /// Nonterminating forwarding.
+    Graph,
 }
 
 /// Unrendered repair facts, private even when the status is visible.
@@ -64,6 +76,13 @@ pub enum Remedy {
     Direct(String),
     /// Namespace needing correction.
     Namespace(String),
+    /// Authored reference and the required kind or field contract.
+    Binding {
+        /// Exact authored bytes from the primary location.
+        spelling: String,
+        /// Contract violated at this site.
+        expected: &'static str,
+    },
 }
 
 /// A constant-size handle into a shared preorder traversal. Each row points
@@ -76,6 +95,25 @@ pub struct Occurrence {
     pub sites: Arc<[RecoverySite]>,
 }
 
+/// One predecessor per discovered helper and per leaking edge. The first
+/// entry represents the exposing declaration itself and has no predecessor.
+pub(super) type Predecessors = Arc<[(Option<usize>, Location)]>;
+
+/// One failure's ordered path through the shared predecessor tree.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct ExportTrail {
+    /// Index of the resource reference ending this path.
+    pub leaf: usize,
+    /// Depth-first position in the ordered tree, avoiding repeated comparisons of common prefixes.
+    pub order: usize,
+    /// Source locations and parent indices for this export.
+    pub steps: Predecessors,
+}
+
+/// Each row records the spreads of one failed definition and a link to
+/// their enclosing definition when it too has callers.
+pub(super) type UseSites = Arc<[Vec<(Option<usize>, Location)>]>;
+
 /// Evidence for one occurrence. Related sites preserve their semantic order.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Issue {
@@ -87,10 +125,17 @@ pub struct Issue {
     pub stage: Stage,
     /// Original token or insertion point.
     pub primary: Location,
-    /// Related sites in contract order.
+    /// Immediate related locations between the export path and affected uses.
     pub related: Vec<Location>,
+    /// Predecessor chain for a resource leaked through a public definition.
+    pub(super) export: Option<ExportTrail>,
+    /// Starting row and shared reverse occurrence index, containing only diagnostic sites.
+    pub(super) uses: Option<(usize, UseSites)>,
     /// Authored occurrence including every enclosing site.
     pub occurrence: Option<Occurrence>,
+    /// Competing or wrong-kind routes, preserving owner boundaries even
+    /// when the paths share a display spelling or a library has no span.
+    pub(super) routes: Vec<super::routes::Route>,
     /// Typed information for a repair.
     pub remedy: Remedy,
     namespace: String,
@@ -99,7 +144,58 @@ pub struct Issue {
     witness: Option<(String, String, usize)>,
 }
 
+#[cfg(test)]
+thread_local! {
+    static REVERSE_READS:std::cell::Cell<usize>=const {std::cell::Cell::new(0)};
+}
+
+#[cfg(test)]
+/// Consume the actual number of reverse edges read on this test thread.
+pub(super) fn take_reverse_reads() -> usize {
+    REVERSE_READS.with(|count| count.replace(0))
+}
+
 impl Issue {
+    /// Reconstruct one requested diagnostic, without copying prefixes during
+    /// collection or recursively traversing a potentially cyclic use graph.
+    pub(super) fn related_sites(&self) -> impl Iterator<Item = &Location> {
+        use std::collections::{BTreeSet, VecDeque};
+        let mut path = vec![];
+        if let Some(trail) = &self.export {
+            let mut cursor = trail.leaf;
+            while let Some((Some(parent), location)) = trail.steps.get(cursor) {
+                path.push(location);
+                cursor = *parent;
+            }
+        }
+        // A tie on the primary site usually breaks on the first direct
+        // location. Do not visit callers until the iterator reaches them.
+        let affected = self.uses.iter().flat_map(|(root, rows)| {
+            let mut queue = VecDeque::from([*root]);
+            let mut seen = BTreeSet::from([*root]);
+            let mut cursor = 0;
+            std::iter::from_fn(move || {
+                loop {
+                    let row = rows.get(*queue.front()?)?;
+                    if let Some((parent, site)) = row.get(cursor) {
+                        #[cfg(test)]
+                        REVERSE_READS.with(|count| count.set(count.get() + 1));
+                        cursor += 1;
+                        if let Some(index) = parent
+                            && seen.insert(*index)
+                        {
+                            queue.push_back(*index);
+                        }
+                        return Some(site);
+                    }
+                    queue.pop_front();
+                    cursor = 0;
+                }
+            })
+        });
+        path.into_iter().rev().chain(&self.related).chain(affected)
+    }
+
     fn compare(&self, other: &Self) -> Ordering {
         self.witness
             .cmp(&other.witness)
@@ -107,10 +203,27 @@ impl Issue {
             .then_with(|| self.primary.key().cmp(&other.primary.key()))
             .then_with(|| self.code.cmp(other.code))
             .then_with(|| {
-                self.related
-                    .iter()
+                if let (Some(a), Some(b)) = (&self.export, &other.export)
+                    && Arc::ptr_eq(&a.steps, &b.steps)
+                {
+                    return a.order.cmp(&b.order);
+                }
+                if self.export.is_none()
+                    && other.export.is_none()
+                    && self.related.len() == other.related.len()
+                    && let (Some((a, rows)), Some((b, other_rows))) = (&self.uses, &other.uses)
+                    && a == b
+                    && Arc::ptr_eq(rows, other_rows)
+                {
+                    return self
+                        .related
+                        .iter()
+                        .map(Location::key)
+                        .cmp(other.related.iter().map(Location::key));
+                }
+                self.related_sites()
                     .map(Location::key)
-                    .cmp(other.related.iter().map(Location::key))
+                    .cmp(other.related_sites().map(Location::key))
             })
             .then_with(|| {
                 self.occurrence
@@ -196,6 +309,9 @@ impl Site<'_> {
             occurrence: None,
             remedy,
             namespace: self.namespace.to_owned(),
+            routes: vec![],
+            export: None,
+            uses: None,
             witness: None,
         }
     }
@@ -205,6 +321,39 @@ fn ordered(all: Vec<Issue>, project: impl FnMut(Issue) -> Option<Issue>) -> Vec<
     let mut visible: Vec<_> = all.into_iter().filter_map(project).collect();
     visible.sort_by(Issue::compare);
     visible
+}
+
+impl Issue {
+    /// Build a first-stage source graph diagnostic without publishing a graph.
+    pub(super) fn binding(
+        category: Category,
+        code: &'static str,
+        primary: Location,
+        namespace: String,
+        expected: &'static str,
+    ) -> Self {
+        let spelling = primary
+            .revision
+            .files
+            .get(&primary.path)
+            .and_then(|input| input.text.get(primary.span.start..primary.span.end))
+            .unwrap_or_default()
+            .to_owned();
+        Self {
+            category,
+            code,
+            stage: Stage::Binding,
+            primary,
+            related: vec![],
+            occurrence: None,
+            remedy: Remedy::Binding { spelling, expected },
+            namespace,
+            routes: vec![],
+            export: None,
+            uses: None,
+            witness: None,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -21,7 +21,7 @@ Rules:
 | **Working branch** | Both `faro-lang` and `faro-studio` use `main` for the current handoff. |
 | **Current milestone** | [M9](milestones/m9.md) in progress. M0–M8 complete. [M8](milestones/m8.md) locked the [v0.3 specification](../lang/04-faro-v0.3-syntax-spec.md). v0.2 still ships. |
 | **Design context** | [Principles](../lang/design-principles.md) · [Technology profiles](../architecture/technology-profiles.md) · [Verification philosophy](../architecture/verification-philosophy.md) · [ADRs 001–009](../architecture/decisions/README.md) |
-| **Next step** | Review [M9c evidence](../plans/m9c-implementation.review.md) before authorizing M9d. |
+| **Next step** | Review [M9d evidence](../plans/m9d-implementation.review.md) before authorizing M9e. |
 | **Scope** | Temporary test staging only. No live migration. M10–M20 remain high level. |
 
 **Last recorded M7 validation** (2026-12-06, historical)
@@ -44,7 +44,7 @@ Rules:
 | **M6** Post-`v0.2` `faro diff`, counterexample-driven `scenarios` & `what-if --save-proposal` | ✅ Done — [details](milestones/m6.md) (`M6a` ✅ → `M6b` ✅ + 2-round fresh-context review `clear`, `make verify-gates` `91.98%` / `224` tests / `22/22` vacuity, `make docs`, `make bench`, `../faro-studio` `ci-all` `91.60%` / `18` Rust tests + `5/5` Vitest) |
 | **M7** Phase-2 C# (Roslyn) / Rust code-drift conformance & test bindings (`bind > 0`) | ✅ Done — [details](milestones/m7.md) (`M7a` ✅ → `M7b` ✅ + 2-round dual-lens fresh-context review clear [`0 Critical / 0 High`], `make verify-gates` `90.56%` / `231` tests / `22/22` vacuity / `17/17` determinism, `make docs`, `make bench`, `../faro-studio` `ci-all` `90.46%` / `27` Rust tests + `5/5` Vitest + `14/14` live C# Roslyn checks) |
 | **[M8](milestones/m8.md)** v0.3 language specification | ✅ Specification locked · [review evidence](milestones/m8.md#m8e-review-evidence) |
-| **[M9](milestones/m9.md)** Named attribute sets | ⬜ [Plan](../plans/m9-named-attribute-sets.plan.md) reviewed · M9a complete · M9p adopted · M9b complete · M9c complete · d–i pending |
+| **[M9](milestones/m9.md)** Named attribute sets | ⬜ [Plan](../plans/m9-named-attribute-sets.plan.md) reviewed · M9a complete · M9p adopted · M9b complete · M9c complete · M9d complete · e–i pending |
 | **M10–M11** Migration and tooling | ⬜ v0.3 candidate |
 | **M12–M15** Verification transparency, profiles and concurrency | ⬜ v0.4 candidate |
 | **M16–M17** PostgreSQL and blind evaluation | ⬜ v0.5 candidate · evaluate before expanding scope |
@@ -102,7 +102,7 @@ Milestone scope and "done when": [`docs/roadmap/roadmap.md`](roadmap.md).
 
 The active milestone's remaining steps live in its progress file; this list holds only the next one or two concrete steps.
 
-- [ ] Begin M9d only after separate authorization. Preserve the [locked specification](../lang/04-faro-v0.3-syntax-spec.md), [cutover](roadmap.md#coordinated-v03-cutover) and [soundness priorities](known-issues-later.md#release-priorities).
+- [ ] Begin M9e only after separate authorization. Preserve the [locked specification](../lang/04-faro-v0.3-syntax-spec.md), [cutover](roadmap.md#coordinated-v03-cutover) and [soundness priorities](known-issues-later.md#release-priorities).
 
 ## 5. Known issues and open points
 
@@ -128,6 +128,10 @@ Standard commands from `/Users/pawelr/work/faro-studio/code/faro-lang` (`make he
 - `make -C ../faro-studio test-conformance-csharp` — build & run live C# Roslyn conformance extractor (`14/14` checks; requires `.NET SDK`)
 
 ## 7. Session log
+
+### 2026-12-17 — M9d binding and signatures
+
+- [M9d evidence](../plans/m9d-implementation.review.md) records 514 retained and 275 new observations across 104 new owners. Both reviewers cleared the last fixes. Shipping 269/269 at 90.52% lines and staged 567/567 at 90.96% passed. The candidate stops at binding.
 
 ### 2026-12-17 — M9c exact inputs and versions
 
@@ -161,10 +165,10 @@ Standard commands from `/Users/pawelr/work/faro-studio/code/faro-lang` (`make he
 
 ```text
 Start from main in both repositories. Inspect both trees and preserve local changes.
-Review the M9c implementation evidence and retain the M9b lock correction.
-M9c is complete. Run make m9-check before advancing the schedule.
-Verify CURRENT c, both pins, 514 active observations and 1,737 pending, including 275 due at d.
-Do not start M9d without separate authorization. Retain M9p regressions.
+Review the M9d implementation evidence and retain the M9b lock correction.
+M9d is complete. Run make m9-check before advancing the schedule.
+Verify CURRENT d, both pins, 789 active observations and 1,462 pending, including 67 due at e.
+Do not start M9e without separate authorization. Retain M9p regressions.
 Read both AGENTS files, M8 §5, M9, the roadmap, risk register, ADRs 001–009,
 the language and architecture guides, 03/04 and the reviewed M9 plan.
 Keep the shipping pair on 0.2. Discuss contradictions before changing the contract.
