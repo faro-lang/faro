@@ -736,7 +736,20 @@ attrs reverse(a: Int, b: Int) = [...options(y: a, x: b)]
 [...reverse(b: {}, a: 3), relaxed_by: [], reentrant: false, local_value: f(x: 2)] lock local",
             i128::MAX
         );
-        let (graph, output) = analyze(input(&text)).result.unwrap();
+        let expand = |text: &str| {
+            let source = input(text);
+            crate::candidate::check_destination(
+                &source,
+                &[
+                    "E_ATTR_TARGET",
+                    "E_ATTR_TARGET",
+                    "E_ATTR_TARGET",
+                    "E_UNKNOWN_ATTR",
+                ],
+            );
+            crate::candidate::expanded(&source).unwrap()
+        };
+        let (graph, output) = expand(&text);
         let target = |name: &str| {
             output
                 .targets
@@ -782,9 +795,7 @@ attrs reverse(a: Int, b: Int) = [...options(y: a, x: b)]
         };
         let span = doc.nodes[node.0].span;
         assert_eq!(&doc.text[span.start..span.end], "local_value: f(x: 2)");
-        let edited = analyze(input(&text.replace("a: 3", "a: 4")))
-            .result
-            .unwrap();
+        let edited = expand(&text.replace("a: 3", "a: 4"));
         assert!(!Arc::ptr_eq(&graph.catalog.0, &edited.0.catalog.0));
         assert_ne!(output, edited.1);
     }

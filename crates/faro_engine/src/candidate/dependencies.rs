@@ -118,7 +118,6 @@ mod tests {
     use super::*;
     use crate::{
         candidate::{
-            analyze,
             identity::{Kind, Origin, Top},
             substitute::Contributions,
         },
@@ -133,10 +132,14 @@ mod tests {
                 text: (*text).into(),
             })
             .collect();
-        analyze(Snapshot::synthetic(&sources).unwrap())
-            .result
-            .unwrap()
-            .1
+        let input = Snapshot::synthetic(&sources).unwrap();
+        let expected = if files.iter().any(|(path, _)| *path == "app.faro") {
+            &["E_LIB_HIDDEN_ASSUMPTION"][..]
+        } else {
+            &[]
+        };
+        crate::candidate::check_destination(&input, expected);
+        crate::candidate::expanded(&input).unwrap().1
     }
 
     #[test]

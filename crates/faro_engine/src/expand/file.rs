@@ -11,11 +11,8 @@ use faro_syntax::syntax::ast::{
 };
 
 use super::macro_validate::{validate_m1_relaxations, validate_macro_signature};
-use super::macros::{
-    build_no_silent_drop_entry, build_webhook_lifecycle_member, build_webhook_ports,
-    extract_http_webhook_config, synth_entry,
-};
-use super::macros_bus::{build_bus_lifecycle_member, build_bus_ports, extract_bus_message_config};
+use super::macros::{build_no_silent_drop_entry, extract_http_webhook_config, synth_entry};
+use super::macros_bus::extract_bus_message_config;
 use super::patterns::{
     expand_bounded_counter, expand_conservation_table, expand_no_active_obligations,
     expand_require_states_args, named_attr, simple_field_path,
@@ -469,20 +466,15 @@ impl<'a> FileExpander<'a> {
         self.record_origin(&format!("{}.Lifecycle", mac.name), &origin);
         self.record_origin(&mac.name, &origin);
 
-        let mut comp_members = vec![build_bus_lifecycle_member(
-            vis.clone(),
-            &cfg.per,
-            &cfg.max_attempts,
-            cfg.terminal,
-            entry.span,
-        )];
-        comp_members.extend(build_bus_ports(
+        let comp_members = super::macros_bus::bus_members(
             &mac.name,
             vis.as_ref(),
+            &cfg.per,
             &cfg.relaxed_by,
             cfg.terminal,
+            &cfg.max_attempts,
             entry.span,
-        ));
+        );
         validate_m1_relaxations(
             &cfg.relaxed_by,
             &comp_members,
@@ -560,19 +552,15 @@ impl<'a> FileExpander<'a> {
         self.record_origin(&format!("{}.Lifecycle", mac.name), &origin);
         self.record_origin(&mac.name, &origin);
 
-        let mut comp_members = vec![build_webhook_lifecycle_member(
-            vis.clone(),
-            &cfg.per,
-            entry.span,
-        )];
-        comp_members.extend(build_webhook_ports(
+        let comp_members = super::macros::webhook_members(
             &mac.name,
             vis.as_ref(),
+            &cfg.per,
             &cfg.relaxed_by,
             cfg.has_signature_check,
             cfg.has_replay_window,
             entry.span,
-        ));
+        );
         validate_m1_relaxations(
             &cfg.relaxed_by,
             &comp_members,

@@ -333,9 +333,7 @@ fn build_port_summary(
     let mut has_explicit_env_err = false;
     let mut is_void_ok = true;
 
-    if let Some(body) = &port.body
-        && let Some(ret) = &body.returns
-    {
+    if let Some(ret) = returns(port) {
         if let Some(ok) = &ret.ok {
             is_void_ok = matches!(ok.ty.base, BaseType::Void) && !ok.ty.optional;
         }
@@ -676,4 +674,9 @@ fn extract_port_atomic(attrs: &[AttrItem]) -> PortAtomic {
         }
         _ => PortAtomic::None,
     }
+}
+
+/// Original outcome channels, preserving presence and explicit emptiness.
+pub(crate) fn returns(port: &PortDecl) -> Option<&faro_syntax::syntax::ast::ReturnsBlock> {
+    port.body.as_ref()?.returns.as_ref()
 }

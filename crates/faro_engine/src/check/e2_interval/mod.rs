@@ -16,7 +16,7 @@ pub mod flows;
 pub mod ports;
 pub mod refine;
 pub mod requires;
-mod type_checks;
+pub(crate) mod type_checks;
 
 use std::collections::BTreeMap;
 

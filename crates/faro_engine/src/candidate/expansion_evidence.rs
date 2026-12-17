@@ -108,11 +108,19 @@ fn inspect(case: &Case, input: Snapshot) {
     assert_eq!(substitute::take_starts(), 1);
     assert_eq!(result.status(), case.status(), "{}", case.id);
     if case.code.is_empty() {
-        let (g, c) = result.result.unwrap();
+        let (g, c) = (checked, actual.unwrap());
         assert!(Arc::ptr_eq(&revision, &g.catalog.0));
         assert_eq!(g.budget, probe.totals);
         assert_eq!(g.budget, work.totals);
-        assert_eq!(c, actual.unwrap());
+        match result.result {
+            Ok((_, lowered)) => assert_eq!(c, lowered.expansion),
+            Err(errors) => assert_eq!(
+                errors.issues.iter().map(|i| i.code).collect::<Vec<_>>(),
+                case.destination(),
+                "{}",
+                case.id
+            ),
+        }
         assert_eq!(work.origins, c.arena.fields.len());
         assert_eq!(
             work.bindings,

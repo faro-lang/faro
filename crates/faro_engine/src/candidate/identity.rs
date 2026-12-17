@@ -154,12 +154,17 @@ impl Mark {
     ) -> Issue {
         let category = match code {
             "E_PRIVATE_IN_PUBLIC_SIGNATURE" | "E_VISIBILITY_VIOLATION" => Category::Visibility,
-            "E_UNKNOWN_MACRO" | "E_UNKNOWN_PATTERN" => Category::Library,
+            "E_LIBRARY_SIGNATURE" | "E_UNKNOWN_MACRO" | "E_UNKNOWN_PATTERN" => Category::Library,
             "E_INTEGER_OVERFLOW" => Category::Numeric,
             "E_FACADE_CYCLE" => Category::Graph,
-            "E_HIDDEN_CONSENT" | "E_GATE_REQUIRED" => Category::Ownership,
+            "E_GATE_INVALID"
+            | "E_CONSENT_MISMATCH"
+            | "E_EXTERNAL_WITHOUT_ENV"
+            | "E_LIB_HIDDEN_ASSUMPTION"
+            | "E_HIDDEN_CONSENT"
+            | "E_GATE_REQUIRED" => Category::Ownership,
             "E_UNKNOWN_ATTR" | "E_ATTR_TYPE" | "E_ATTR_RANGE" | "E_RETIRED_FIELD"
-            | "E_ATTR_TARGET" | "E_ATTR_REQUIRED" => Category::Signature,
+            | "E_ATTR_CONFLICT" | "E_ATTR_TARGET" | "E_ATTR_REQUIRED" => Category::Signature,
             "E_DUPLICATE_ATTR" => Category::Composition,
             "E_POLICY_CYCLE"
             | "E_SHAPE_CYCLE"
@@ -167,6 +172,14 @@ impl Mark {
             | "E_POLICY_ROOT_WORK"
             | "E_POLICY_CATALOG_WORK" => Category::Expansion,
             s if s.starts_with("E_POLICY_") || s.starts_with("E_ARGUMENT_") => Category::Parameter,
+            "E_ENV_GUARD"
+            | "E_UNMAPPED_INPUT"
+            | "E_TYPE_MISMATCH"
+            | "E_SCHEMA_WRITE_DENIED"
+            | "E_EFFECT_CONFLICT"
+            | "E_DUPLICATE_OUTCOME_TAG"
+            | "E_NULLABILITY_LEAK"
+            | "E_UNKNOWN_OUTCOME_TAG" => Category::Static,
             _ => Category::Binding,
         };
         let mut issue = Issue::binding(

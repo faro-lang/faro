@@ -89,7 +89,8 @@ fn payload(p: &FieldPath) -> Option<Contextual> {
 fn input(p: &FieldPath) -> Option<Contextual> {
     (p.path.segments == ["input"] && !p.fields.is_empty()).then_some(Contextual::Input)
 }
-fn input_key(p: &FieldPath) -> Option<Contextual> {
+/// Classify a port key without searching file bindings.
+pub(super) fn input_key(p: &FieldPath) -> Option<Contextual> {
     (p.path.segments.len() == 1
         && (p.fields.is_empty() || (p.path.segments == ["input"] && p.fields.len() == 1)))
         .then_some(Contextual::InputKey)
@@ -671,7 +672,11 @@ impl Check<'_> {
         };
         self.parameters.iter().find(|f| f.name == *name)
     }
-    fn validate(&self, row: &Field) -> Result<Vec<(Mark, Atom)>, Failure> {
+    /// Check one exact receiver signature.
+    ///
+    /// # Errors
+    /// Returns the offending operand and code.
+    pub fn validate(&self, row: &Field) -> Result<Vec<(Mark, Atom)>, Failure> {
         let Some(value) = self.value else {
             let at = self.file.key(self.node);
             return if row.shape == Flag {

@@ -172,7 +172,7 @@ pub fn validate_macro_signature(
             }
             match (&item.kind, spec.kind) {
                 (MacroBodyKind::Field(ty), LibraryBodyKind::TypeField) => {
-                    if item.name == "payload" {
+                    if payload_member(&item.name) {
                         payload_ty = Some(ty);
                     }
                 }
@@ -280,4 +280,9 @@ pub fn validate_m1_relaxations(
             }
         }
     }
+}
+
+/// The generator body has a single typed member in both language versions.
+pub(crate) fn payload_member(name: &str) -> bool {
+    name == "payload"
 }

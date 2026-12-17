@@ -177,8 +177,7 @@ pub(super) fn ordinary(
             strip_field(file, n, &mut path, &mut mark);
         }
         if expected == Expected::Item(Kind::Port)
-            && path.path.segments.len() == 1
-            && path.fields.is_empty()
+            && crate::check::e0_resolve::visibility_comp::sibling(&path)
             && bind_sibling(graph, &author, &mark, &path, errors)
         {
             continue;
@@ -191,7 +190,11 @@ pub(super) fn ordinary(
             if types
                 && matches!(
                     author.kind(),
-                    Kind::Top(Top::Type) | Kind::Field | Kind::Column | Kind::CollectionSlot
+                    Kind::Top(Top::Type)
+                        | Kind::Field
+                        | Kind::Column
+                        | Kind::Parameter
+                        | Kind::CollectionSlot
                 )
                 && !matches!(file.generic(parent), Some("Id" | "Fk"))
             {
@@ -418,7 +421,7 @@ fn record_link(
     }
     if matches!(
         author.kind(),
-        Kind::Top(Top::Type) | Kind::Field | Kind::Column | Kind::CollectionSlot
+        Kind::Top(Top::Type) | Kind::Field | Kind::Column | Kind::Parameter | Kind::CollectionSlot
     ) {
         if file.generic(node) == Some("Pick") {
             let mask = file

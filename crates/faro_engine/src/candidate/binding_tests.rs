@@ -32,11 +32,26 @@ fn revision(texts: &[&str]) -> Snapshot {
 }
 
 fn good(texts: &[&str]) -> SourceGraph {
+    checked(texts, &[])
+}
+fn checked(texts: &[&str], codes: &[&str]) -> SourceGraph {
     let input = revision(texts);
-    assert_eq!(
-        analyze(input.clone()).status(),
-        Status::Incomplete(Stage::Expansion)
-    );
+    let status = analyze(input.clone());
+    if codes.is_empty() {
+        assert_eq!(
+            status.status(),
+            Status::Incomplete(Stage::Destination),
+            "{texts:?}"
+        );
+    } else {
+        let errors = status.result.unwrap_err();
+        assert_eq!(errors.stage, Stage::Destination);
+        assert_eq!(
+            errors.issues.iter().map(|i| i.code).collect::<Vec<_>>(),
+            codes,
+            "{texts:?}"
+        );
+    }
     super::binding::collect(&versions::validate(&input).unwrap()).unwrap()
 }
 
@@ -62,7 +77,7 @@ fn same_display_does_not_identify_owners() {
     let nested = "namespace App::Topic\npub obligation Pending";
     let reader = "namespace Reader\nimport App as Owner\nimport App::Topic as Nested\ninvariant i { obligation.active(Owner::Topic::Pending) }\ninvariant j { obligation.active(Nested::Pending) }";
     for texts in [[owner, nested, reader], [reader, nested, owner]] {
-        let graph = good(&texts);
+        let graph = checked(&texts, &["E_LIB_HIDDEN_ASSUMPTION"]);
         let mut refs = graph
             .references
             .values()
@@ -117,11 +132,14 @@ fn provisional_import_and_direct_spread_preserve_sites() {
     }
     let hidden = "namespace App\n@std::bus::message Topic";
     let set = "namespace App::Topic\npub attrs Pending = [rank: 1]";
-    let graph = good(&[
-        hidden,
-        set,
-        "namespace Reader\n[...App::Topic::Pending] lock gate",
-    ]);
+    let graph = checked(
+        &[
+            hidden,
+            set,
+            "namespace Reader\n[...App::Topic::Pending] lock gate",
+        ],
+        &["E_LIB_HIDDEN_ASSUMPTION"],
+    );
     let edge = graph.spreads.values().next().unwrap();
     let route = graph.references[&edge.reference].lookup.settled().unwrap();
     assert_eq!(route.target.kind(), Kind::Set);
@@ -139,7 +157,10 @@ fn successful_groups_publish_together_and_import_cycles_wait() {
         assert_eq!(err.issues.len(), 1);
         assert_eq!(err.issues[0].code, "E_UNRESOLVED_SYMBOL");
         assert!(work.published.iter().all(|id| id.namespace == ["A"]));
-        good(&[origin, &text.replace(", missing", "")]);
+        checked(
+            &[origin, &text.replace(", missing", "")],
+            &["E_ATTR_TARGET"],
+        );
     }
     good(&[origin, "namespace B\nimport A"]);
 }
@@ -310,7 +331,7 @@ fn gates_keep_premise_lookups_separate_from_local_consent() {
 #[test]
 fn ordinary_keys_follow_named_records_but_never_retry_context_as_a_store() {
     let text = "namespace A\nstruct Line { id: Uuid }\nstruct Event { line: Line }\ntype Alias = Event\n@std::bus::message Topic { payload: Alias }\nattrs key = [per: Topic::Payload.line.id]\nattrs other = [per: Alias.line.id]";
-    let graph = good(&[text]);
+    let graph = checked(&[text], &["E_LIB_HIDDEN_ASSUMPTION"]);
     assert_eq!(graph.table.records.len(), 3);
     for (_, r) in graph
         .references
@@ -395,9 +416,12 @@ fn rollback_follows_all_occurrences_of_a_shared_alias() {
 
 #[test]
 fn projected_keys_preserve_all_narrower_ordinary_identities() {
-    good(&[
-        "namespace A\n@std::bus::message Topic { payload: { id: Uuid } }\nattrs key = [per: Topic::Payload.id]",
-    ]);
+    checked(
+        &[
+            "namespace A\n@std::bus::message Topic { payload: { id: Uuid } }\nattrs key = [per: Topic::Payload.id]",
+        ],
+        &["E_LIB_HIDDEN_ASSUMPTION"],
+    );
     let text = "namespace A\npub struct Line { id: Uuid }\ntype Alias = Line\npub attrs key = [per: Alias.id]";
     bad(&[text], &["E_PRIVATE_IN_PUBLIC_SIGNATURE"]);
     good(&[&text.replace("type Alias", "pub type Alias")]);
@@ -467,10 +491,13 @@ fn uses_are_local_only_and_cannot_bind_each_other() {
     let text = "namespace A\nuse std::bus::message as emit\n@A::emit Event";
     bad(&[text], &["E_WRONG_KIND"]);
     assert_eq!(
-        good(&[&text.replace("A::emit", "emit")])
-            .table
-            .generators
-            .len(),
+        checked(
+            &[&text.replace("A::emit", "emit")],
+            &["E_LIB_HIDDEN_ASSUMPTION"]
+        )
+        .table
+        .generators
+        .len(),
         1
     );
     let source = "namespace A\npub attrs p = [rank: 1]";
@@ -515,7 +542,7 @@ fn doc_comments_do_not_become_names() {
         .collect();
     assert_eq!(spans, ["id", "id"]);
     let text = "namespace A\n@std::bus::message Topic {\n/// Body\npayload: { id: Uuid } }\nattrs key = [per: Topic::Payload.id]";
-    good(&[text]);
+    checked(&[text], &["E_LIB_HIDDEN_ASSUMPTION"]);
     let flow = "namespace A\ncomponent c { port p() }\nflow f for c.p { steps {\n/// First\none: c.p()\n/// Second\none: c.p() } }";
     bad(&[flow], &["E_DUPLICATE_NAME"]);
 }
@@ -585,7 +612,7 @@ fn transition_error_port_names_are_not_channel_suffixes() {
 #[test]
 fn operation_slots_belong_to_the_resolved_pattern() {
     let source = "namespace A\nuse std::patterns::two_phase_lease as lease\ncomponent c { port hold() port finish() port undo() machine M = lease(reserve: hold(empty_err: 'Empty'), commit: finish(expired_err: 'Expired'), release: undo, ttl_event: expires) }";
-    let graph = good(&[source]);
+    let graph = checked(&[source], &["E_ATTR_REQUIRED"; 3]);
     let ports: Vec<_> = graph
         .references
         .iter()
@@ -611,7 +638,7 @@ fn operation_slots_belong_to_the_resolved_pattern() {
 #[test]
 fn resolved_hook_operands_are_ordinary_references_at_their_author() {
     let invariant = "namespace A\n@std::bus::message Topic\ninvariant i { std::props::no_active_obligations([Topic::Pending]) }";
-    let graph = good(&[invariant]);
+    let graph = checked(&[invariant], &["E_LIB_HIDDEN_ASSUMPTION"]);
     let pending = graph
         .references
         .iter()
@@ -635,7 +662,7 @@ fn resolved_hook_operands_are_ordinary_references_at_their_author() {
         &["E_UNRESOLVED_SYMBOL"],
     );
     let expression = "namespace A\nuse std::props::require_states as check\ncomponent c { machine M {} port p() { requires: check(c.M: 'Open') } }";
-    let graph = good(&[expression]);
+    let graph = checked(&[expression], &["E_LIBRARY_SIGNATURE"]);
     assert_eq!(graph.references.len(), 2);
     bad(
         &[&expression.replace("c.M:", "c.unknown:")],
@@ -711,7 +738,7 @@ fn export_diagnostics_share_predecessors_and_reverse_applications() {
 fn let_bindings_do_not_hide_an_alias_in_a_later_invariant() {
     let source = "namespace A\npub attrs p = [rank: 1]";
     let text = "namespace B\nuse A::p as imported\ncomponent c { port a() port b(arg: Bool) }\nflow f for c.a { steps { first: let imported = c.a() second: c.b(imported) } }";
-    good(&[source, text]);
+    checked(&[source, text], &["E_TYPE_MISMATCH"]);
     bad(
         &[source, &format!("{text}\ninvariant i {{ imported }}")],
         &["E_WRONG_KIND"],
@@ -911,10 +938,13 @@ fn state_projections_preserve_full_paths_and_resolve_actual_machines() {
     for r in graph.references.values() {
         assert_eq!(r.lookup.settled().unwrap().target.kind(), Kind::Field);
     }
-    let graph = good(&[
-        source,
-        "namespace B\ninvariant i { std::props::conservation_table(cols: [A::c.N.state], rows: [['Open']]) }",
-    ]);
+    let graph = checked(
+        &[
+            source,
+            "namespace B\ninvariant i { std::props::conservation_table(cols: [A::c.N.state], rows: [['Open']]) }",
+        ],
+        &["E_LIBRARY_SIGNATURE"],
+    );
     assert!(
         graph
             .references
@@ -937,7 +967,11 @@ fn step_results_shadow_aliases_after_args_and_catch_only() {
         "first: let imported = c.read() second: let imported = c.read(imported) catch { 'Busy' => return ok(imported) } return ok(imported)",
         "first: let imported = c.read() if imported { return ok(imported) } else { return ok(imported) }",
     ] {
-        good(&[source, &flow(steps)]);
+        if steps.contains("let imported = c.read(imported)") {
+            checked(&[source, &flow(steps)], &["E_ARGUMENT_UNKNOWN"]);
+        } else {
+            good(&[source, &flow(steps)]);
+        }
     }
     for steps in [
         "first: let imported = c.read(imported) return ok(imported)",

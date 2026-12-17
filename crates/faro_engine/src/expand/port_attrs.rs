@@ -41,93 +41,25 @@ impl FileExpander<'_> {
         self.record_origin_rule(machine_name, span, "std::patterns::two_phase_lease");
 
         let absent_tag = attr_val_as_tag(absent).unwrap_or_else(|| "'None'".to_owned());
-        let active_states = ["'Held'", "'Committed'", "'Released'", "'Expired'"];
-        let mut transitions = vec![simple_transition(
-            "t_reserve",
-            &[absent_tag.as_str()],
-            TransitionTarget::Tag("'Held'".to_owned()),
-            TransitionTrigger::Port {
-                port: reserve_fp.clone(),
-                err: None,
-            },
-            span,
-        )];
-        if let Some(empty_tag) = empty_err {
-            transitions.push(simple_transition(
-                "t_reserve_empty",
-                &[absent_tag.as_str()],
-                TransitionTarget::SelfState,
-                TransitionTrigger::Port {
-                    port: reserve_fp.clone(),
-                    err: Some((ErrChannel::LogicErr, empty_tag)),
-                },
-                span,
-            ));
-        }
-        if let Some(dup_tag) = dup_err {
-            transitions.push(simple_transition(
-                "t_reserve_dup",
-                &active_states,
-                TransitionTarget::SelfState,
-                TransitionTrigger::Port {
-                    port: reserve_fp,
-                    err: Some((ErrChannel::LogicErr, dup_tag)),
-                },
-                span,
-            ));
-        }
-        transitions.push(simple_transition(
-            "t_commit",
-            &["'Held'"],
-            TransitionTarget::Tag("'Committed'".to_owned()),
-            TransitionTrigger::Port {
-                port: commit_fp.clone(),
-                err: None,
-            },
-            span,
-        ));
-        if let Some(exp_tag) = expired_err {
-            transitions.push(simple_transition(
-                "t_commit_expired",
-                &["'Held'"],
-                TransitionTarget::Tag("'Expired'".to_owned()),
-                TransitionTrigger::Port {
-                    port: commit_fp,
-                    err: Some((ErrChannel::LogicErr, exp_tag)),
-                },
-                span,
-            ));
-        }
         let ttl_bracket_attrs = match unless_relaxed_by {
             Some(AttrVal::List { items, .. }) if items.is_empty() => Vec::new(),
             Some(val) => vec![named_attr("unless_relaxed_by", val.clone())],
             None => Vec::new(),
         };
-        transitions.push(MachineMember::Transition(TransitionRule {
-            comments: Vec::new(),
-            description: None,
-            bracket_attrs: ttl_bracket_attrs,
-            name: Some("t_ttl_expire".to_owned()),
-            from: vec!["'Held'".to_owned()],
-            rhs: TransitionRhs::Normal {
-                to: TransitionTarget::Tag("'Expired'".to_owned()),
-                trigger: TransitionTrigger::Timer(ttl_ident),
-                guard: None,
-                updates: Vec::new(),
+        let transitions = lease_transitions(
+            &absent_tag,
+            LeaseOperations {
+                reserve_fp,
+                commit_fp,
+                release_fp,
+                empty_err,
+                dup_err,
+                expired_err,
+                ttl_ident,
             },
+            ttl_bracket_attrs,
             span,
-        }));
-        transitions.push(simple_transition(
-            "t_release",
-            &active_states,
-            TransitionTarget::Tag("'Released'".to_owned()),
-            TransitionTrigger::Port {
-                port: release_fp,
-                err: None,
-            },
-            span,
-        ));
-
+        );
         let attrs = vec![
             named_attr("per", per.clone()),
             named_attr("stored_in", stored_in.clone()),
@@ -370,4 +302,122 @@ impl FileExpander<'_> {
             "std::patterns::reconcile_outbox",
         );
     }
+}
+
+/// Fully selected operation operands for a lease machine.
+pub(crate) struct LeaseOperations {
+    /// Reservation operation.
+    pub reserve_fp: FieldPath,
+    /// Commit operation.
+    pub commit_fp: FieldPath,
+    /// Release operation.
+    pub release_fp: FieldPath,
+    /// Empty-reservation logic error.
+    pub empty_err: Option<String>,
+    /// Duplicate-reservation logic error.
+    pub dup_err: Option<String>,
+    /// Expired-commit logic error.
+    pub expired_err: Option<String>,
+    /// Expiration timer.
+    pub ttl_ident: String,
+}
+/// Build lease transitions independently from the invocation grammar.
+pub(crate) fn lease_transitions(
+    absent_tag: &str,
+    ops: LeaseOperations,
+    ttl_bracket_attrs: Vec<AttrItem>,
+    span: Span,
+) -> Vec<MachineMember> {
+    let LeaseOperations {
+        reserve_fp,
+        commit_fp,
+        release_fp,
+        empty_err,
+        dup_err,
+        expired_err,
+        ttl_ident,
+    } = ops;
+    let active_states = ["'Held'", "'Committed'", "'Released'", "'Expired'"];
+    let mut transitions = vec![simple_transition(
+        "t_reserve",
+        &[absent_tag],
+        TransitionTarget::Tag("'Held'".to_owned()),
+        TransitionTrigger::Port {
+            port: reserve_fp.clone(),
+            err: None,
+        },
+        span,
+    )];
+    if let Some(empty_tag) = empty_err {
+        transitions.push(simple_transition(
+            "t_reserve_empty",
+            &[absent_tag],
+            TransitionTarget::SelfState,
+            TransitionTrigger::Port {
+                port: reserve_fp.clone(),
+                err: Some((ErrChannel::LogicErr, empty_tag)),
+            },
+            span,
+        ));
+    }
+    if let Some(dup_tag) = dup_err {
+        transitions.push(simple_transition(
+            "t_reserve_dup",
+            &active_states,
+            TransitionTarget::SelfState,
+            TransitionTrigger::Port {
+                port: reserve_fp,
+                err: Some((ErrChannel::LogicErr, dup_tag)),
+            },
+            span,
+        ));
+    }
+    transitions.push(simple_transition(
+        "t_commit",
+        &["'Held'"],
+        TransitionTarget::Tag("'Committed'".to_owned()),
+        TransitionTrigger::Port {
+            port: commit_fp.clone(),
+            err: None,
+        },
+        span,
+    ));
+    if let Some(exp_tag) = expired_err {
+        transitions.push(simple_transition(
+            "t_commit_expired",
+            &["'Held'"],
+            TransitionTarget::Tag("'Expired'".to_owned()),
+            TransitionTrigger::Port {
+                port: commit_fp,
+                err: Some((ErrChannel::LogicErr, exp_tag)),
+            },
+            span,
+        ));
+    }
+    transitions.push(MachineMember::Transition(TransitionRule {
+        comments: Vec::new(),
+        description: None,
+        bracket_attrs: ttl_bracket_attrs,
+        name: Some("t_ttl_expire".to_owned()),
+        from: vec!["'Held'".to_owned()],
+        rhs: TransitionRhs::Normal {
+            to: TransitionTarget::Tag("'Expired'".to_owned()),
+            trigger: TransitionTrigger::Timer(ttl_ident),
+            guard: None,
+            updates: Vec::new(),
+        },
+        span,
+    }));
+    transitions.push(simple_transition(
+        "t_release",
+        &active_states,
+        TransitionTarget::Tag("'Released'".to_owned()),
+        TransitionTrigger::Port {
+            port: release_fp,
+            err: None,
+        },
+        span,
+    ));
+
+    transitions
 }

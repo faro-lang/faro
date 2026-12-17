@@ -310,7 +310,7 @@ pub(super) fn result_target_mut<'a>(ret: &'a mut TypeInfo, field: &str) -> &'a m
 }
 
 /// Refines a port's `result` [`TypeInfo`] (intervals, nullability, and `bool_const`) from `ensures:`.
-pub(super) fn refine_result_from_exprs(exprs: &[&Expr], ret: &mut TypeInfo) {
+pub(crate) fn refine_result_from_exprs(exprs: &[&Expr], ret: &mut TypeInfo) {
     let mut flags: BTreeMap<String, StrictOverflowFlags> = BTreeMap::new();
     for expr in exprs {
         refine_result_from_expr_rec(expr, ret, &mut flags);

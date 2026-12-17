@@ -167,9 +167,9 @@ fn stage_and_site_controls() {
         "component c { [pure] port z() [pure] port a() }",
         "pure",
     );
-    let (checked, expanded) = super::analyze(Snapshot::synthetic(&nonlexical.files).unwrap())
-        .result
-        .unwrap();
+    let input = Snapshot::synthetic(&nonlexical.files).unwrap();
+    super::check_destination(&input, &[]);
+    let (checked, expanded) = super::expanded(&input).unwrap();
     links(&checked, &expanded);
     assert_eq!(outputs(&expanded, "z", &["pure"]), [0]);
     assert_eq!(outputs(&expanded, "a", &["pure"]), [1]);
@@ -192,9 +192,17 @@ fn stage_and_site_controls() {
         "attrs p = [max_attempts: 3]\ncomponent c { port start() port work() }\n[...p] flow launch for c.start { concurrency { ...p } steps { first: c.work() retry(...p) second: c.work() retry(...p) return ok() } }",
         "max_attempts",
     );
-    let (g, c) = super::analyze(Snapshot::synthetic(&case.files).unwrap())
-        .result
-        .unwrap();
+    let input = Snapshot::synthetic(&case.files).unwrap();
+    super::check_destination(
+        &input,
+        &[
+            "E_ATTR_REQUIRED",
+            "E_ATTR_REQUIRED",
+            "E_ATTR_TARGET",
+            "E_ATTR_TARGET",
+        ],
+    );
+    let (g, c) = super::expanded(&input).unwrap();
     links(&g, &c);
     let mut sites = c
         .targets
@@ -218,9 +226,7 @@ fn stage_and_site_controls() {
 }
 
 fn challenge(case: &Case, change: impl FnOnce(&mut CheckedGraph, &mut Contributions)) {
-    let (mut g, mut c) = super::analyze(Snapshot::synthetic(&case.files).unwrap())
-        .result
-        .unwrap();
+    let (mut g, mut c) = super::expanded(&Snapshot::synthetic(&case.files).unwrap()).unwrap();
     compare(case, &g, &c);
     change(&mut g, &mut c);
     assert!(std::panic::catch_unwind(|| compare(case, &g, &c)).is_err());

@@ -173,8 +173,7 @@ fn check_transition_port(
     diags: &mut Vec<(String, Diagnostic)>,
 ) {
     // Inside a component-owned machine, bare `port_name` refers to a sibling port of `owner_comp`.
-    if port_fp.fields.is_empty()
-        && port_fp.path.segments.len() == 1
+    if sibling(port_fp)
         && let Some(comp) = owner_comp
     {
         let found = resolved
@@ -363,4 +362,9 @@ fn check_obl_mods(
             }
         }
     }
+}
+
+/// A transition may refer to a sibling port by one local identifier.
+pub(crate) const fn sibling(path: &faro_syntax::syntax::ast::FieldPath) -> bool {
+    path.fields.is_empty() && path.path.segments.len() == 1
 }

@@ -105,7 +105,7 @@ impl Arena {
 mod tests {
     use super::*;
     use crate::{
-        candidate::{analyze, substitute::Value},
+        candidate::substitute::Value,
         catalog::snapshot::{Snapshot, Source},
     };
 
@@ -123,9 +123,9 @@ attrs wrapper(x: Int = 3) = [...inner(n: x)]
 [...wrapper()] lock forwarded"
                 ),
             };
-            let (graph, expanded) = analyze(Snapshot::synthetic(&[source]).unwrap())
-                .result
-                .unwrap();
+            let input = Snapshot::synthetic(&[source]).unwrap();
+            crate::candidate::check_destination(&input, &["E_ATTR_TARGET"; 3]);
+            let (graph, expanded) = crate::candidate::expanded(&input).unwrap();
             let arena = &expanded.arena;
             let reverse = &expanded.dependencies;
             let inner = arena

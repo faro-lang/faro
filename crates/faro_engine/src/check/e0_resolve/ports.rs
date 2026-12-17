@@ -299,8 +299,9 @@ fn is_component_allowed_writer(
     caller_comp: &str,
     schema: &super::SchemaSummary,
 ) -> bool {
-    schema.writable_by_components.as_ref().map_or_else(
-        || schema.ns == caller_ns,
+    writer_allowed(
+        schema.ns == caller_ns,
+        schema.writable_by_components.as_deref(),
         |allowed| {
             allowed.iter().any(|p| {
                 resolved
@@ -587,4 +588,13 @@ pub fn check_type_visibility(
             }
         }
     }
+}
+
+/// Omission grants local writers. A written list, including [], is exact.
+pub(crate) fn writer_allowed<T>(
+    local: bool,
+    listed: Option<&[T]>,
+    matches: impl FnOnce(&[T]) -> bool,
+) -> bool {
+    listed.map_or(local, matches)
 }

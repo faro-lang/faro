@@ -139,21 +139,9 @@ fn check_single_flow_e2a(
                 &mut report.diagnostics,
             );
             let actual = eval_type_info(&arg.value, pre_bind_ctx);
-            let matched_name = if let Some(arg_name) = &arg.name {
-                provided.insert(arg_name.clone());
-                Some(arg_name.clone())
-            } else {
-                while pos_idx < ordered_params.len()
-                    && provided.contains(&ordered_params[pos_idx].0)
-                {
-                    pos_idx += 1;
-                }
-                ordered_params.get(pos_idx).map(|(pname, _)| {
-                    pos_idx += 1;
-                    provided.insert(pname.clone());
-                    pname.clone()
-                })
-            };
+            let matched_name = bind_name(arg.name.as_ref(), &mut provided, &mut pos_idx, |i| {
+                ordered_params.get(i).map(|p| &p.0)
+            });
             if let Some(arg_name) = matched_name {
                 arg_expr_map.insert(arg_name.clone(), &arg.value);
                 if let Some(expected) = expected_params.get(&arg_name) {
@@ -428,11 +416,11 @@ pub(super) fn check_value_compat(
     diagnostics: &mut Vec<(String, Diagnostic)>,
 ) {
     let is_declared_opt = declared.map_or(expected.optional, |d| d.optional);
-    let nullability_leak = if is_declared_opt {
-        !expected.optional && actual.optional && !actual.known_some
-    } else {
-        actual.optional
-    };
+    let nullability_leak = super::type_checks::nullability_leak(
+        (actual.optional, actual.known_some),
+        is_declared_opt,
+        expected.optional,
+    );
     if nullability_leak {
         diagnostics.push((
             rel_path.to_owned(),
@@ -800,4 +788,26 @@ fn check_attr_val_arith(
         }
         _ => {}
     }
+}
+
+/// Select a label or the next unbound parameter, in source order. The
+/// caller validates the selected name and diagnoses duplicate actuals.
+pub(crate) fn bind_name<'a>(
+    name: Option<&String>,
+    provided: &mut BTreeSet<String>,
+    position: &mut usize,
+    parameter: impl Fn(usize) -> Option<&'a String>,
+) -> Option<String> {
+    let selected = if let Some(name) = name {
+        name.clone()
+    } else {
+        while parameter(*position).is_some_and(|p| provided.contains(p)) {
+            *position += 1;
+        }
+        let argument = parameter(*position)?.clone();
+        *position += 1;
+        argument
+    };
+    provided.insert(selected.clone());
+    Some(selected)
 }

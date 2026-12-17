@@ -272,3 +272,12 @@ fn check_machine_counter_overflows(
         }
     }
 }
+
+/// Compare optionality independently of the underlying type or interval.
+pub const fn nullability_leak(
+    (optional, known_some): (bool, bool),
+    declared_optional: bool,
+    expected_optional: bool,
+) -> bool {
+    optional && (!declared_optional || (!expected_optional && !known_some))
+}

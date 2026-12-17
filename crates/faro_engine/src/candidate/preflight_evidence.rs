@@ -44,25 +44,10 @@ fn inspect(case: &Case, input: Snapshot) {
             assert!(Arc::ptr_eq(&revision, &checked.catalog.0));
             assert_eq!(checked.budget, probe.totals);
             if case.status() == Status::Invalid(Stage::Expansion) {
-                let failures = analysis.result.unwrap_err();
-                assert_eq!(failures.stage, Stage::Expansion);
-                assert!(failures.retained.is_empty());
-                assert_eq!(failures.issues.len(), 1);
-                let issue = &failures.issues[0];
-                assert_eq!(issue.code, "E_DUPLICATE_ATTR");
-                let (context, token) = if case.id.ends_with("w10") {
-                    ("...w0]", "...w0")
-                } else {
-                    ("terminal: false", "terminal")
-                };
-                assert_eq!(
-                    location(&issue.primary, &revision),
-                    at(case, 0, context, token)
-                );
-                assert_eq!(
-                    super::substitute::instantiate(&checked).unwrap_err(),
-                    failures
-                );
+                expansion_failure(case, &checked, &revision, &analysis.result.unwrap_err());
+            } else if case.status() == Status::Invalid(Stage::Destination) {
+                let errors = analysis.result.unwrap_err();
+                destination(case, &errors);
             } else {
                 assert_eq!(checked.budget, analysis.result.unwrap().0.budget);
             }
@@ -510,7 +495,7 @@ fn comparator_faults() {
 
     let case = &conditional_cases()[4];
     let input = Snapshot::synthetic(&case.files).unwrap();
-    let graph = super::analyze(input).result.unwrap().0.source;
+    let graph = super::expanded(&input).unwrap().0.source;
     let route = graph
         .references
         .values()
@@ -591,9 +576,15 @@ flow launch for c.start {
     let temp = super::fixtures::Temp::new();
     let file = temp.dir.join(".faro/app.faro");
     fs::write(&file, text).unwrap();
-    let (checked, expansion) = super::analyze(Snapshot::load(&temp.dir).unwrap())
+    let errors = super::analyze(Snapshot::load(&temp.dir).unwrap())
         .result
-        .unwrap();
+        .unwrap_err();
+    assert_eq!(errors.stage, Stage::Destination);
+    assert_eq!(
+        errors.issues.iter().map(|i| i.code).collect::<Vec<_>>(),
+        ["E_ATTR_REQUIRED"; 2]
+    );
+    let (checked, expansion) = super::expanded(&Snapshot::load(&temp.dir).unwrap()).unwrap();
     let mut retries = BTreeSet::new();
     for (site, target) in &expansion.targets {
         if site.role == SiteRole::Retry {
@@ -653,7 +644,22 @@ fn catalog_parameters() {
     let fixture = Case::new("boundary", "", &[&catalog(573, full)]);
     let input = Snapshot::synthetic(&fixture.files).unwrap();
     drop(fixture);
-    let (checked, expanded) = super::analyze(input).result.unwrap();
+    let (checked, expanded) = if full {
+        let analysis = super::analyze(input);
+        assert_eq!(analysis.status(), Status::Incomplete(Stage::Destination));
+        let (graph, lowered) = analysis.result.unwrap();
+        assert_eq!(lowered.ports.len(), 243);
+        for p in lowered.ports.values() {
+            assert_eq!(
+                p.fields.get("idempotent_by"),
+                Some(&super::destination::Data::Inputs((0..4093).collect()))
+            );
+        }
+        (graph, lowered.expansion)
+    } else {
+        super::check_destination(&input, &["E_INVALID_PROJECTION"; 243]);
+        super::expanded(&input).unwrap()
+    };
     let Entry::Ordinary { declaration, .. } = checked.catalog.1["a.faro"].entries.last().unwrap()
     else {
         panic!()
@@ -927,4 +933,45 @@ fn check_ports(t: &Totals) {
         assert_eq!((value.depth, value.work), (1, 4096));
     }
     assert!(ordinals.into_iter().eq(0..243));
+}
+
+fn destination(case: &Case, errors: &Diagnostics) {
+    let mut codes = errors.issues.iter().map(|i| i.code).collect::<Vec<_>>();
+    codes.sort_unstable();
+    let expected = if case.id.ends_with("catalog1000000") {
+        vec!["E_INVALID_PROJECTION"; 243]
+    } else if case.id.contains("webhook") || case.id.ends_with("deferred-public") {
+        vec!["E_LIBRARY_SIGNATURE", "E_LIB_HIDDEN_ASSUMPTION"]
+    } else if case.id.ends_with("independent-terminal") {
+        vec!["E_LIB_HIDDEN_ASSUMPTION"; 2]
+    } else {
+        vec!["E_LIB_HIDDEN_ASSUMPTION"]
+    };
+    assert_eq!(codes, expected, "{}", case.id);
+}
+
+fn expansion_failure(
+    case: &Case,
+    checked: &graph::CheckedGraph,
+    revision: &Arc<Revision>,
+    failures: &Diagnostics,
+) {
+    assert_eq!(failures.stage, Stage::Expansion);
+    assert!(failures.retained.is_empty());
+    assert_eq!(failures.issues.len(), 1);
+    let issue = &failures.issues[0];
+    assert_eq!(issue.code, "E_DUPLICATE_ATTR");
+    let (context, token) = if case.id.ends_with("w10") {
+        ("...w0]", "...w0")
+    } else {
+        ("terminal: false", "terminal")
+    };
+    assert_eq!(
+        location(&issue.primary, revision),
+        at(case, 0, context, token)
+    );
+    assert_eq!(
+        super::substitute::instantiate(checked).unwrap_err(),
+        *failures
+    );
 }

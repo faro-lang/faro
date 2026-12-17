@@ -15,10 +15,19 @@ impl Case {
     fn status(&self) -> Status {
         if !self.code.is_empty() {
             Status::Invalid(Stage::Preflight)
-        } else if matches!(self.id.as_str(), "T7.summary-cold.w10" | "T7.summary-warm.w10" | "T6.selectors.inaccessible-no-charge") {
+        } else if matches!(
+            self.id.as_str(),
+            "T7.summary-cold.w10" | "T7.summary-warm.w10" | "T6.selectors.inaccessible-no-charge"
+        ) {
             Status::Invalid(Stage::Expansion)
+        } else if self.id.starts_with("T4.conditional.")
+            || self.id.starts_with("T6.selectors.")
+            || self.id == "T4.exports.deferred-public"
+            || self.id.ends_with("catalog1000000")
+        {
+            Status::Invalid(Stage::Destination)
         } else {
-            Status::Incomplete(Stage::Expansion)
+            Status::Incomplete(Stage::Destination)
         }
     }
 

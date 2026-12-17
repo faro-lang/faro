@@ -76,9 +76,42 @@ impl Case {
         self
     }
 
-    const fn status(&self) -> Status {
-        if self.code.is_empty() {
-            Status::Incomplete(Stage::Expansion)
+    fn destination(&self) -> Vec<&'static str> {
+        if !self.code.is_empty() {
+            return vec![];
+        }
+        match self.id.as_str() {
+            "T8.origins.ordered-list" => vec!["E_ATTR_CONFLICT"],
+            "T8.origins.direct-value" | "T9.substitutions.seventeen" => vec!["E_ATTR_TARGET"],
+            "T9.field-699.substituted" => vec!["E_LIB_HIDDEN_ASSUMPTION", "E_ATTR_TARGET"],
+            "T9.field-700.substituted" | "T9.field-857.substituted" => vec!["E_INVALID_PER_PATH"],
+            id if id.ends_with("catalog1000000") => vec!["E_INVALID_PROJECTION"; 243],
+            id if id.starts_with("T9.field-")
+                && !matches!(
+                    id.get(9..12).unwrap_or_default(),
+                    "707"
+                        | "788"
+                        | "789"
+                        | "790"
+                        | "791"
+                        | "792"
+                        | "845"
+                        | "846"
+                        | "847"
+                        | "848"
+                        | "926"
+                ) =>
+            {
+                vec!["E_ATTR_TARGET"]
+            }
+            _ => vec![],
+        }
+    }
+    fn status(&self) -> Status {
+        if !self.destination().is_empty() {
+            Status::Invalid(Stage::Destination)
+        } else if self.code.is_empty() {
+            Status::Incomplete(Stage::Destination)
         } else {
             Status::Invalid(Stage::Expansion)
         }

@@ -58,6 +58,8 @@ pub enum Category {
     Composition,
     /// Canonical graph witnesses and logical limit crossings.
     Expansion,
+    /// Static channel, argument and ownership checks.
+    Static,
 }
 
 /// Unrendered repair facts, private even when the status is visible.
@@ -87,13 +89,21 @@ pub enum Remedy {
         /// Offending integer, absent for duplicates.
         number: Option<i128>,
     },
-    /// Authored reference and the required kind or field contract.
+    /// Field or argument rejected at a particular structural destination.
+    Destination(Box<Destination>),
+    /// Authored bytes are the revision slice at Issue.primary.
     Binding {
-        /// Exact authored bytes from the primary location.
-        spelling: String,
         /// Contract violated at this site.
         expected: &'static str,
     },
+}
+
+/// Repair facts identify a particular member even for products sharing a site.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Destination {
+    pub(super) owner: super::identity::DeclId,
+    pub(super) field: Arc<str>,
+    pub(super) domain: Option<super::signatures::Shape>,
 }
 
 /// A constant-size handle into a shared preorder traversal. Each row points
@@ -151,6 +161,12 @@ pub struct Issue {
     pub remedy: Remedy,
     /// Only the paths involved in an expansion failure.
     pub(super) expansion: Option<Box<super::failure::Failure>>,
+    /// Additional written suppliers to a cross-field check in signature order.
+    pub(super) suppliers: Vec<super::failure::Producer>,
+    /// Earlier hook in a collision between two generated fields.
+    pub(super) first_generated: Option<Box<super::library::Origin>>,
+    /// Hook origin in a generated producer collision.
+    pub(super) generated: Option<Box<super::library::Origin>>,
     pub(super) namespace: Arc<str>,
     /// Canonical start name or ordered budget root.
     pub(super) witness: Option<(String, String, usize)>,
@@ -322,6 +338,9 @@ impl Site<'_> {
             remedy,
             namespace: self.namespace.into(),
             expansion: None,
+            generated: None,
+            first_generated: None,
+            suppliers: vec![],
             routes: vec![],
             export: None,
             uses: None,
@@ -345,20 +364,13 @@ impl Issue {
         namespace: String,
         expected: &'static str,
     ) -> Self {
-        let spelling = primary
-            .revision
-            .files
-            .get(primary.path.as_ref())
-            .and_then(|input| input.text.get(primary.span.start..primary.span.end))
-            .unwrap_or_default()
-            .to_owned();
         Self::authored(
             category,
             code,
             Stage::Binding,
             primary,
             namespace.into(),
-            Remedy::Binding { spelling, expected },
+            Remedy::Binding { expected },
         )
     }
 
@@ -381,6 +393,9 @@ impl Issue {
             remedy,
             namespace,
             expansion: None,
+            generated: None,
+            first_generated: None,
+            suppliers: vec![],
             routes: vec![],
             export: None,
             uses: None,

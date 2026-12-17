@@ -4,15 +4,23 @@
 
 mod binding;
 mod budget;
+mod calls;
+mod consent;
 mod cycles;
 mod dependencies;
+mod destination;
 pub(crate) mod diagnostics;
 mod failure;
 mod graph;
 mod headers;
 mod identity;
+mod library;
 mod origins;
 mod parameters;
+mod products;
+mod projections;
+mod properties;
+mod receivers;
 mod references;
 mod routes;
 mod selectors;
@@ -37,6 +45,8 @@ pub enum Stage {
     Preflight,
     /// Symbolic definitions and ordered concrete contributions.
     Expansion,
+    /// Receiver contracts, checked library products and call signatures.
+    Destination,
 }
 
 /// Temporary test boundary. No successful prefix constitutes a verdict.
@@ -50,7 +60,7 @@ pub enum Status {
 
 /// Read-only private analysis. Invalid revisions retain diagnostics alone.
 pub struct Analysis {
-    result: Result<(graph::CheckedGraph, substitute::Contributions), Diagnostics>,
+    result: Result<(graph::CheckedGraph, destination::Lowered), Diagnostics>,
 }
 
 impl Analysis {
@@ -58,7 +68,7 @@ impl Analysis {
     #[must_use]
     pub const fn status(&self) -> Status {
         match &self.result {
-            Ok(_) => Status::Incomplete(Stage::Expansion),
+            Ok(_) => Status::Incomplete(Stage::Destination),
             Err(errors) => Status::Invalid(errors.stage),
         }
     }
@@ -67,11 +77,10 @@ impl Analysis {
 /// Check this exact revision once. There is no shipping parser fallback.
 #[must_use]
 pub fn analyze(snapshot: Snapshot) -> Analysis {
-    let result = versions::validate(&snapshot).and_then(|catalog| {
-        let graph = binding::collect(&catalog)?;
-        let checked = graph::preflight((catalog, graph))?;
-        let contributions = substitute::instantiate(&checked)?;
-        Ok((checked, contributions))
+    let result = expanded(&snapshot).and_then(|(mut checked, contributions)| {
+        let lowered = destination::validate_targets(&checked, contributions)?;
+        products::settle(&mut checked, &lowered.products);
+        Ok((checked, lowered))
     });
     drop(snapshot);
     Analysis { result }
@@ -102,3 +111,36 @@ mod preflight_evidence;
 
 #[cfg(test)]
 mod expansion_evidence;
+
+fn expanded(
+    snapshot: &Snapshot,
+) -> Result<(graph::CheckedGraph, substitute::Contributions), Diagnostics> {
+    let catalog = versions::validate(snapshot)?;
+    let source = binding::collect(&catalog)?;
+    let graph = graph::preflight((catalog, source))?;
+    let contributions = substitute::instantiate(&graph)?;
+    Ok((graph, contributions))
+}
+
+#[cfg(test)]
+mod destination_tests;
+
+#[cfg(test)]
+fn check_destination(input: &Snapshot, expected: &[&str]) {
+    let analysis = analyze(input.clone());
+    if expected.is_empty() {
+        assert_eq!(analysis.status(), Status::Incomplete(Stage::Destination));
+    } else {
+        assert_eq!(analysis.status(), Status::Invalid(Stage::Destination));
+        let errors = analysis.result.unwrap_err();
+        let mut codes = errors.issues.iter().map(|i| i.code).collect::<Vec<_>>();
+        codes.sort_unstable();
+        assert_eq!(codes, expected);
+    }
+}
+
+#[cfg(test)]
+mod destinations_evidence;
+
+#[cfg(test)]
+mod hooks_evidence;

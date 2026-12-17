@@ -80,11 +80,25 @@ impl Case {
         self
     }
 
+    fn destination(&self) -> Option<&'static str> {
+        match self.id.as_str() {
+            "T4.audiences.reexport-equal" => Some("E_ATTR_TARGET"),
+            "T4.audiences.hook-alias" | "T4.audiences.explicit-std" | "T9.field-699.valid" => {
+                Some("E_LIB_HIDDEN_ASSUMPTION")
+            }
+            _ => None,
+        }
+    }
     fn status(&self) -> Status {
-        if matches!(self.id.as_str(), "T5.parameters.min" | "T5.parameters.max" | "T5.parameters.separated-negative") {
+        if matches!(
+            self.id.as_str(),
+            "T5.parameters.min" | "T5.parameters.max" | "T5.parameters.separated-negative"
+        ) {
             Status::Invalid(Stage::Expansion)
+        } else if self.destination().is_some() {
+            Status::Invalid(Stage::Destination)
         } else if self.code.is_empty() {
-            Status::Incomplete(Stage::Expansion)
+            Status::Incomplete(Stage::Destination)
         } else {
             Status::Invalid(Stage::Binding)
         }

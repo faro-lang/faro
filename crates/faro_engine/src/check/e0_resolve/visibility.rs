@@ -215,7 +215,7 @@ fn check_schema_details(
                 ));
             }
         }
-        if fk.columns.len() != fk.target_columns.len() {
+        if !fk_arity(fk.columns.len(), fk.target_columns.len()) {
             diags.push((
                 rel_path.to_owned(),
                 Diagnostic::error(
@@ -604,4 +604,9 @@ pub fn check_expr_visibility(
         }
         Expr::Literal(_) => {}
     }
+}
+
+/// Both sides of a composite foreign key pair columns positionally.
+pub(crate) const fn fk_arity(local: usize, target: usize) -> bool {
+    local == target
 }

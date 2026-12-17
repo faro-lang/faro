@@ -45,6 +45,11 @@ fn inspect(case: &Case, input: Snapshot) {
     let catalog = versions::validate(&input).unwrap();
     let result = super::analyze(input);
     assert_eq!(result.status(), case.status(), "{}", case.id);
+    if let Some(code) = case.destination() {
+        let errors = result.result.as_ref().unwrap_err();
+        assert_eq!(errors.issues.len(), 1);
+        assert_eq!(errors.issues[0].code, code);
+    }
     if case.status() == Status::Invalid(Stage::Expansion) {
         let errors = result.result.unwrap_err();
         assert_eq!(errors.stage, Stage::Expansion);

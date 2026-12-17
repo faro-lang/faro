@@ -20,9 +20,12 @@ sys.path.insert(0, str(REF))
 import faro_strict_parse as strict
 import m9_cases
 
-CURRENT = "f"
+CURRENT = "g"
+PAIRED = ("m9_snapshot", "m9_binding", "m9_preflight", "m9_expansion",
+          "m9_destinations", "m9_hooks")
+FIELD_PIN = "44dc1c648c331381a26281343dad699af27e412ecc5f190aaf71e4479b7052ce"
 # Append new pins only after review. Keep earlier IDs and deadlines immutable.
-INVENTORY = "c63a0395a5e80a654d1b46a2541a6861e0ae1bb61fafde9d74bfc3cd6f092046"
+INVENTORY = "4d292eba5379343b6587c466dac04c1349d1c2b925d645825792fb0e0a1a79c4"
 DEADLINES = "0c79685d7a1d8d75f1f10dd65cdab6fb99413aa2af1918eb1e9f3d23145defe7"
 OWNERS = {
     "m9_syntax": "faro_syntax",
@@ -108,6 +111,40 @@ def check_fixtures(data):
     require(not scheduled, f"orphaned assertions: {scheduled}")
 
 
+def check_fields(data, lines):
+    raw = (REF / "m9_fields.json").read_bytes().decode()
+    matrix = json.loads(raw, object_pairs_hook=unique)
+    require(sha(raw) == FIELD_PIN, "unreviewed receiver fixture or outcome")
+    require(len(matrix) == 123 and list(matrix) == [r[0] for r in data["fields"]],
+            "incomplete or stale receiver matrix")
+    scheduled = {key: (owner, outcome) for key, due, owner, fixture, outcome in data["assertions"]
+                 if due == "g" and fixture.startswith("field-")}
+    identities = set()
+    for field, number, name, domain in data["fields"]:
+        row = matrix[field]
+        heading = next(s[4:] for s in reversed(lines[:number]) if s.startswith("### "))
+        identity = (heading, name)
+        require(identity not in identities and (row["heading"], row["target_field"]) == identity,
+                f"duplicate or stale heading and target {field}")
+        identities.add(identity)
+        require(row["domain"] == domain and row["template"].count("$") == 1, field)
+        if number < 958:
+            require(row["item"] == domain.split("`")[1], f"wrong inline field {field}")
+        shared = row["placement"] == "shareable"
+        require(shared or row["placement"] == "direct", field)
+        if shared:
+            require(row["spread"] == row["inline"] == "accept"
+                    and row["invalid_spread_stage"] in ("Binding", "Destination")
+                    and row["invalid_spread"].startswith("E_"), field)
+        outcome = "04 receiver domain and companions" if shared else "04 signature and placement"
+        for variant in ["inline", "invalid", "omitted"] + (["spread"] if shared else []):
+            key = f"T9.{field}.{variant}"
+            require(scheduled.pop(key) == (f"m9_destinations::field_{number}", outcome), key)
+            require(row[variant] == "accept" or row[variant].startswith("E_"), key)
+        require(row["invalid"].startswith("E_") and row["item"] != row["invalid_item"], field)
+    require(not scheduled, "unmatched field observations")
+
+
 def inventory():
     raw = (REF / "m9_cases.json").read_bytes().decode()
     data = json.loads(raw, object_pairs_hook=unique)
@@ -130,6 +167,7 @@ def inventory():
             blocks = re.findall(r"^```(\w+)\n(.*?)^```$", text, re.S | re.M)
             require(len(blocks) == 24 and sum(k == "faro" for k, _ in blocks) == 21, "04 count")
             lines = text.splitlines()
+            check_fields(data, lines)
             for field, number, name, domain in data["fields"]:
                 require([name, domain] == [x.strip() for x in lines[number-1].split("|")[1:3]], field)
             for row, (kind, src) in zip(data["04"], blocks, strict=True):
@@ -412,12 +450,14 @@ def run_paired(root, suite, tests, due):
         env.pop("M9_RECORDS", None)
         env.pop("M9_PRIVATE_RECORDS", None)
         names = {prefix + owner for owner in tests}
-        if prefix and suite in ("m9_binding", "m9_preflight", "m9_expansion"):
+        if prefix and suite in PAIRED[1:]:
             names.add(prefix + "comparator_faults")
         if prefix and suite == "m9_preflight":
             names.update(prefix + test for test in ("priority_controls", "concrete_roots", "catalog_parameters"))
         if prefix and suite == "m9_expansion":
             names.add(prefix + "stage_and_site_controls")
+        if prefix and suite == "m9_destinations":
+            names.add(prefix + "gate_and_type_controls")
         args = base + target
         check_listing(args, env, names)
         records = root / suite / variable
@@ -477,7 +517,7 @@ def main():
         root = Path(directory)
         (root/"rust").mkdir()
         corpus(root, data, oracle, suites["m9_oracle"])
-        for suite in ("m9_snapshot", "m9_binding", "m9_preflight", "m9_expansion"):
+        for suite in PAIRED:
             observed.update(run_paired(root, suite, suites.pop(suite), due))
         for suite,tests in suites.items():
             observed.update(run_suite(root,suite,tests))
@@ -490,7 +530,8 @@ def main():
             rust.update(actual)
         check_oracles(rust, unique(read_report(root/"python")), oracle)
         compare(unique(read_report(root/"inputs"/"op-results")), OP_CONTROLS)
-    compare(observed, {key: "ok" if owner.startswith(("m9_oracle::", "m9_syntax::", "m9_snapshot::", "m9_binding::", "m9_preflight::", "m9_expansion::")) else value
+    normalized = tuple(f"{suite}::" for suite in ("m9_oracle", "m9_syntax", *PAIRED))
+    compare(observed, {key: "ok" if owner.startswith(normalized) else value
                        for key, (owner, value) in due.items()})
     print(f"M9{CURRENT} shipping 0.2/0.2, staged 0.3/0.3 inventory {INVENTORY}")
     print(f"{len(oracle)} shared Rust/Python cases, {len(observed)} due assertions verified")

@@ -19,47 +19,7 @@ pub(super) fn strip_paren_int_lit(expr: &Expr) -> Option<&str> {
 pub(super) fn eval_type_info(expr: &Expr, ctx: ExprCtx<'_, '_>) -> TypeInfo {
     match expr {
         Expr::Paren(inner) => eval_type_info(inner, ctx),
-        Expr::Literal(Literal::Int(raw)) => parse_i128(raw).map_or_else(
-            || TypeInfo {
-                known_non_null: true,
-                int_bound_overflow: true,
-                ..TypeInfo::default()
-            },
-            |v| TypeInfo {
-                known_non_null: true,
-                int_range: Some(Interval::point(v)),
-                ..TypeInfo::default()
-            },
-        ),
-        Expr::Literal(Literal::None) => TypeInfo {
-            optional: true,
-            ..TypeInfo::default()
-        },
-        Expr::Literal(Literal::Bool(b)) => TypeInfo {
-            known_non_null: true,
-            is_bool: true,
-            bool_const: Some(*b),
-            ..TypeInfo::default()
-        },
-        Expr::Literal(Literal::Tag(tag)) => TypeInfo {
-            known_non_null: true,
-            enum_tags: Some(vec![tag.clone()]),
-            ..TypeInfo::default()
-        },
-        Expr::Literal(Literal::Str(s)) => {
-            let byte_len = i128::try_from(s.len()).ok();
-            let char_len = i128::try_from(s.chars().count()).ok();
-            TypeInfo {
-                known_non_null: true,
-                len_bytes_range: byte_len.map(Interval::point),
-                len_codepoints_range: char_len.map(Interval::point),
-                ..TypeInfo::default()
-            }
-        }
-        Expr::Literal(Literal::Dec(_)) => TypeInfo {
-            known_non_null: true,
-            ..TypeInfo::default()
-        },
+        Expr::Literal(literal) => literal_info(literal),
         Expr::Unary {
             op: UnaryOp::Neg,
             expr: inner,
@@ -776,5 +736,52 @@ fn eval_binary_bool_const(op: BinaryOp, lhs: &TypeInfo, rhs: &TypeInfo) -> Optio
             fails.then_some(false)
         }
         _ => None,
+    }
+}
+
+/// Evaluate a literal independently of catalog and flow state.
+pub(crate) fn literal_info(literal: &Literal) -> TypeInfo {
+    match literal {
+        Literal::Int(raw) => parse_i128(raw).map_or_else(
+            || TypeInfo {
+                known_non_null: true,
+                int_bound_overflow: true,
+                ..TypeInfo::default()
+            },
+            |v| TypeInfo {
+                known_non_null: true,
+                int_range: Some(Interval::point(v)),
+                ..TypeInfo::default()
+            },
+        ),
+        Literal::None => TypeInfo {
+            optional: true,
+            ..TypeInfo::default()
+        },
+        Literal::Bool(b) => TypeInfo {
+            known_non_null: true,
+            is_bool: true,
+            bool_const: Some(*b),
+            ..TypeInfo::default()
+        },
+        Literal::Tag(tag) => TypeInfo {
+            known_non_null: true,
+            enum_tags: Some(vec![tag.clone()]),
+            ..TypeInfo::default()
+        },
+        Literal::Str(s) => {
+            let byte_len = i128::try_from(s.len()).ok();
+            let char_len = i128::try_from(s.chars().count()).ok();
+            TypeInfo {
+                known_non_null: true,
+                len_bytes_range: byte_len.map(Interval::point),
+                len_codepoints_range: char_len.map(Interval::point),
+                ..TypeInfo::default()
+            }
+        }
+        Literal::Dec(_) => TypeInfo {
+            known_non_null: true,
+            ..TypeInfo::default()
+        },
     }
 }

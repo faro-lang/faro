@@ -502,3 +502,26 @@ pub(super) fn make_macro_port(spec: MacroPortSpec<'_>) -> CompMember {
         span,
     }
 }
+
+/// Construct the lifecycle and port signatures from validated, explicit inputs.
+pub(crate) fn webhook_members(
+    name: &str,
+    vis: Option<&Visibility>,
+    per: &AttrVal,
+    relaxations: &[Path],
+    signed: bool,
+    window: bool,
+    span: Span,
+) -> Vec<CompMember> {
+    let mut comp_members = vec![build_webhook_lifecycle_member(vis.cloned(), per, span)];
+    comp_members.extend(build_webhook_ports(
+        name,
+        vis,
+        relaxations,
+        signed,
+        window,
+        span,
+    ));
+
+    comp_members
+}

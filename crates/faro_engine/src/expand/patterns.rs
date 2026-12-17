@@ -387,3 +387,21 @@ pub fn simple_field_path(name: &str) -> FieldPath {
         fields: Vec::new(),
     }
 }
+
+/// Read a literal cell, including an explicitly negative integer.
+#[cfg(feature = "m9-stage")]
+pub(crate) fn cell_literal(value: &AttrVal) -> Option<Literal> {
+    match value {
+        AttrVal::Expr(Expr::Literal(l)) => Some(l.clone()),
+        AttrVal::Expr(Expr::Unary {
+            op: UnaryOp::Neg,
+            expr,
+        }) => {
+            let Expr::Literal(Literal::Int(digits)) = expr.as_ref() else {
+                return None;
+            };
+            Some(Literal::Int(format!("-{digits}")))
+        }
+        _ => None,
+    }
+}

@@ -385,3 +385,25 @@ pub fn build_bus_ports(
     }
     ports
 }
+
+/// Construct the lifecycle and port signatures from validated, explicit inputs.
+pub(crate) fn bus_members(
+    name: &str,
+    vis: Option<&Visibility>,
+    per: &AttrVal,
+    relaxations: &[Path],
+    terminal: bool,
+    max_attempts: &str,
+    span: Span,
+) -> Vec<CompMember> {
+    let mut comp_members = vec![build_bus_lifecycle_member(
+        vis.cloned(),
+        per,
+        max_attempts,
+        terminal,
+        span,
+    )];
+    comp_members.extend(build_bus_ports(name, vis, relaxations, terminal, span));
+
+    comp_members
+}

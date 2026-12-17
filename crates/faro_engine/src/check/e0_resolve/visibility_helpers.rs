@@ -437,3 +437,12 @@ impl Audience {
         self.subtree.is_none()
     }
 }
+
+/// Unwrap optional type constructors before inspecting the value domain.
+#[cfg(feature = "m9-stage")]
+pub(crate) fn underlying(mut ty: &TypeExpr) -> &TypeExpr {
+    while let BaseType::Option(inner) = &ty.base {
+        ty = inner;
+    }
+    ty
+}
