@@ -177,7 +177,14 @@ pub fn parse_line(line: &str) -> ParseResult<OpLine> {
     }
 }
 
-fn parse_opline_inner(p: &mut Parser, raw_line: &str) -> PResult<(OpLine, Option<usize>)> {
+/// Read a legacy operation, retaining the raw-description cutoff.
+///
+/// # Errors
+/// Returns the first invalid operation token.
+pub(super) fn parse_opline_inner(
+    p: &mut Parser,
+    raw_line: &str,
+) -> PResult<(OpLine, Option<usize>)> {
     if p.at_ctx("del") {
         p.bump();
         let target = p.parse_field_path()?;
@@ -206,13 +213,7 @@ fn parse_add_op(p: &mut Parser) -> PResult<OpLine> {
     if p.at(TokenKind::AtIdent) {
         let (path, _) = p.parse_at_path()?;
         let target = p.parse_field_path()?;
-        p.expect(TokenKind::LParen, "`(`")?;
-        let args = if p.at(TokenKind::RParen) {
-            Vec::new()
-        } else {
-            p.parse_attr_list()?
-        };
-        p.expect(TokenKind::RParen, "`)`")?;
+        let args = p.generator_args()?;
         let body = if p.eat(TokenKind::LBrace) {
             let mut items = Vec::new();
             while !p.at(TokenKind::RBrace) && !p.at(TokenKind::Eof) {
@@ -508,6 +509,11 @@ fn parse_set_value(p: &mut Parser, field: &str, op: SetOp, op_span: Span) -> PRe
         "catch" => Ok(OpValue::CatchArms(p.parse_catch_block()?.arms)),
         "retry" => {
             require_assign(field, op, op_span)?;
+            #[cfg(feature = "m9-stage")]
+            if p.authored() {
+                p.settings(crate::syntax::authored::SiteRole::Retry)?;
+                return Ok(OpValue::Attrs(Vec::new()));
+            }
             if p.eat(TokenKind::LParen) {
                 let attrs = p.parse_attr_list()?;
                 p.expect(TokenKind::RParen, "`)`")?;
@@ -520,38 +526,39 @@ fn parse_set_value(p: &mut Parser, field: &str, op: SetOp, op_span: Span) -> PRe
             require_assign(field, op, op_span)?;
             Ok(OpValue::StepTransfer(p.parse_step_transfer()?))
         }
+        #[cfg(feature = "m9-stage")]
+        "atomic" | "scope"
+            if p.authored() && matches!(p.peek(0).kind, TokenKind::KwLock | TokenKind::KwFlow) =>
+        {
+            Ok(OpValue::AttrVal(p.setting_value(field)?))
+        }
         _ => parse_generic_set_value(p, op),
     }
 }
 
 fn parse_generic_set_value(p: &mut Parser, op: SetOp) -> PResult<OpValue> {
     if op == SetOp::Assign {
-        let saved_pos = p.pos;
-        let saved_diags = p.diagnostics.len();
+        let saved = p.checkpoint();
         if let Ok(ty) = p.parse_type_expr()
             && p.at(TokenKind::Eof)
             && !is_ambiguous_attr_type(&ty)
         {
             return Ok(OpValue::Type(ty));
         }
-        p.pos = saved_pos;
-        p.diagnostics.truncate(saved_diags);
+        p.rollback(saved);
     }
 
-    let saved_pos = p.pos;
-    let saved_diags = p.diagnostics.len();
+    let saved = p.checkpoint();
     match p.parse_attr_val().and_then(|v| p.expect_eof().map(|()| v)) {
         Ok(val) => Ok(OpValue::AttrVal(val)),
         Err(orig_err) => {
             if op == SetOp::Assign {
-                p.pos = saved_pos;
-                p.diagnostics.truncate(saved_diags);
+                p.rollback(saved);
                 if let Ok(ty) = p.parse_type_expr().and_then(|t| p.expect_eof().map(|()| t)) {
                     return Ok(OpValue::Type(ty));
                 }
             }
-            p.pos = saved_pos;
-            p.diagnostics.truncate(saved_diags);
+            p.rollback(saved);
             Err(orig_err)
         }
     }

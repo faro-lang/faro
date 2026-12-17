@@ -12,6 +12,10 @@ use crate::syntax::token::TokenKind;
 
 impl Parser {
     pub(super) fn parse_comp_member(&mut self) -> PResult<CompMember> {
+        record!(self, Member, Self::read_comp_member)
+    }
+
+    fn read_comp_member(&mut self) -> PResult<CompMember> {
         let (mut comments, description, start) = self.take_doc_and_comments();
 
         let mut macro_attrs = Vec::new();
@@ -72,6 +76,10 @@ impl Parser {
     }
 
     pub(crate) fn parse_port_body(&mut self) -> PResult<PortBody> {
+        record!(self, PortBody, Self::read_port_body)
+    }
+
+    fn read_port_body(&mut self) -> PResult<PortBody> {
         let start = self.expect(TokenKind::LBrace, "`{`")?.span.start;
 
         let mut requires_comments = self.reject_doc_comments_here();
@@ -80,7 +88,7 @@ impl Parser {
             self.bump();
             self.expect(TokenKind::Colon, "`:`")?;
             let expr = self.parse_expr()?;
-            self.eat(TokenKind::Semi);
+            self.optional_separator(false)?;
             Some(expr)
         } else {
             None
@@ -110,7 +118,7 @@ impl Parser {
             self.bump();
             self.expect(TokenKind::Colon, "`:`")?;
             let expr = self.parse_expr()?;
-            self.eat(TokenKind::Semi);
+            self.optional_separator(false)?;
             Some(expr)
         } else {
             None
@@ -137,6 +145,10 @@ impl Parser {
     }
 
     fn parse_returns_block(&mut self) -> PResult<ReturnsBlock> {
+        record!(self, Returns, Self::read_returns_block)
+    }
+
+    fn read_returns_block(&mut self) -> PResult<ReturnsBlock> {
         let start = self.expect(TokenKind::KwReturns, "`returns`")?.span.start;
         self.expect(TokenKind::LBrace, "`{`")?;
         let mut ok_comments = Vec::new();
@@ -176,9 +188,7 @@ impl Parser {
                     self.current_label()
                 )));
             }
-            if !self.eat(TokenKind::Comma) {
-                self.eat(TokenKind::Semi);
-            }
+            self.optional_separator(true)?;
         }
 
         let trailing_comments = self.take_comments();
@@ -196,6 +206,10 @@ impl Parser {
     }
 
     fn parse_ok_channel(&mut self) -> PResult<OkChannel> {
+        record!(self, Channel, Self::read_ok_channel)
+    }
+
+    fn read_ok_channel(&mut self) -> PResult<OkChannel> {
         let start = self.expect_ctx("ok")?.span.start;
         self.expect(TokenKind::Colon, "`:`")?;
         let ty = self.parse_type_expr()?;
@@ -215,6 +229,10 @@ impl Parser {
     }
 
     fn parse_err_channel(&mut self, channel: &str) -> PResult<Vec<OutcomeSpec>> {
+        record!(self, Channel, |p: &mut Self| p.read_err_channel(channel))
+    }
+
+    fn read_err_channel(&mut self, channel: &str) -> PResult<Vec<OutcomeSpec>> {
         self.expect_ctx(channel)?;
         self.expect(TokenKind::Colon, "`:`")?;
         self.expect(TokenKind::LBracket, "`[`")?;
@@ -239,6 +257,10 @@ impl Parser {
     }
 
     pub(crate) fn parse_outcome_spec(&mut self) -> PResult<OutcomeSpec> {
+        record!(self, Outcome, Self::read_outcome_spec)
+    }
+
+    fn read_outcome_spec(&mut self) -> PResult<OutcomeSpec> {
         let start = self.peek(0).span.start;
         let tag = self.expect_tag()?;
         let guard = if self.eat(TokenKind::KwWhen) {
@@ -321,6 +343,10 @@ impl Parser {
     }
 
     fn parse_machine_member(&mut self) -> PResult<MachineMember> {
+        record!(self, MachineMember, Self::read_machine_member)
+    }
+
+    fn read_machine_member(&mut self) -> PResult<MachineMember> {
         let (mut comments, description, start) = self.take_doc_and_comments();
         if self.at_ctx("counter") && !self.at_offset(1, TokenKind::Colon) {
             self.bump();
@@ -401,6 +427,10 @@ impl Parser {
     }
 
     fn parse_state_set(&mut self) -> PResult<Vec<String>> {
+        record!(self, StateSet, Self::read_state_set)
+    }
+
+    fn read_state_set(&mut self) -> PResult<Vec<String>> {
         if self.eat(TokenKind::LBracket) {
             let tags = self.parse_tag_list()?;
             self.expect(TokenKind::RBracket, "`]`")?;

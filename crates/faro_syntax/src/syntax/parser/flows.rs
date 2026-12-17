@@ -13,7 +13,13 @@ use crate::syntax::token::{Comment, TokenKind};
 
 impl Parser {
     pub(super) fn parse_flow_tail(&mut self) -> PResult<FlowDecl> {
+        record!(self, Flow, Self::read_flow_tail)
+    }
+
+    fn read_flow_tail(&mut self) -> PResult<FlowDecl> {
         let start = self.expect(TokenKind::KwFlow, "`flow`")?.span.start;
+        #[cfg(feature = "m9-stage")]
+        let name_span = self.peek(0).span;
         let name = self.expect_ident()?;
         self.expect(TokenKind::KwFor, "`for`")?;
         let target = self.parse_field_path()?;
@@ -33,21 +39,28 @@ impl Parser {
             match self.peek(0).kind {
                 TokenKind::KwConcurrency => {
                     if concurrency.is_some() {
-                        return Err(self.error_here("duplicate `concurrency` block in `flow`"));
+                        return Err(
+                            self.duplicate_section("duplicate `concurrency` block in `flow`")
+                        );
                     }
-                    concurrency = Some(self.parse_concurrency_block(section_comments)?);
+                    concurrency = Some(record!(self, Section, |p: &mut Self| p
+                        .parse_concurrency_block(section_comments))?);
                 }
                 TokenKind::KwSteps => {
                     if steps.is_some() {
-                        return Err(self.error_here("duplicate `steps` block in `flow`"));
+                        return Err(self.duplicate_section("duplicate `steps` block in `flow`"));
                     }
-                    steps = Some(self.parse_step_block(TokenKind::KwSteps, section_comments)?);
+                    steps = Some(record!(self, Section, |p: &mut Self| p
+                        .parse_step_block(TokenKind::KwSteps, section_comments))?);
                 }
                 TokenKind::KwCompensate => {
                     if compensate.is_some() {
-                        return Err(self.error_here("duplicate `compensate` section in `flow`"));
+                        return Err(
+                            self.duplicate_section("duplicate `compensate` section in `flow`")
+                        );
                     }
-                    compensate = Some(self.parse_compensate_section(section_comments)?);
+                    compensate = Some(record!(self, Section, |p: &mut Self| p
+                        .parse_compensate_section(section_comments))?);
                 }
                 _ => {
                     return Err(self.error_here(format!(
@@ -60,6 +73,15 @@ impl Parser {
 
         let trailing_comments = self.take_comments();
         let end = self.expect(TokenKind::RBrace, "`}`")?.span.end;
+        #[cfg(feature = "m9-stage")]
+        if self.authored() && !steps.as_ref().is_some_and(|block| has_step(&block.items)) {
+            self.related_sections("E_EMPTY_FLOW", name_span, None);
+            self.diagnostics.push(crate::diag::Diagnostic::error(
+                "E_EMPTY_FLOW",
+                name_span,
+                "expected a step outside compensation",
+            ));
+        }
         Ok(FlowDecl {
             name,
             target,
@@ -71,11 +93,62 @@ impl Parser {
         })
     }
 
+    #[cfg(feature = "m9-stage")]
+    fn related_sections(&mut self, code: &'static str, primary: Span, kind: Option<TokenKind>) {
+        use crate::syntax::authored::{DiagnosticSites, Role};
+        let Some(record) = &mut self.recorder else {
+            return;
+        };
+        let Some(flow) = record.parent else {
+            return;
+        };
+        let related = record
+            .nodes
+            .iter()
+            .skip(flow.0)
+            .filter(|n| n.parent == Some(flow) && n.role == Role::Section)
+            .filter_map(|n| self.tokens.get(n.tokens.start))
+            .filter(|t| kind.is_none_or(|k| k == t.kind))
+            .map(|t| t.span)
+            .collect();
+        record.locations.push(DiagnosticSites {
+            code,
+            primary,
+            related,
+        });
+    }
+
+    #[cfg(not(feature = "m9-stage"))]
+    fn duplicate_section(&self, msg: &str) -> crate::diag::Diagnostic {
+        self.error_here(msg)
+    }
+
+    #[cfg(feature = "m9-stage")]
+    fn duplicate_section(&mut self, msg: &str) -> crate::diag::Diagnostic {
+        let mut diagnostic = self.error_here(msg);
+        if self.authored() {
+            diagnostic.code = "E_DUPLICATE_SECTION";
+            self.related_sections(diagnostic.code, diagnostic.span, Some(self.peek(0).kind));
+        }
+        diagnostic
+    }
+
     fn parse_concurrency_block(&mut self, comments: Vec<Comment>) -> PResult<ConcurrencyBlock> {
         let start = self
             .expect(TokenKind::KwConcurrency, "`concurrency`")?
             .span
             .start;
+        #[cfg(feature = "m9-stage")]
+        if self.authored() {
+            self.settings(crate::syntax::authored::SiteRole::Concurrency)?;
+            return Ok(ConcurrencyBlock {
+                comments,
+                inner_comments: vec![],
+                attrs: vec![],
+                trailing_comments: vec![],
+                span: Span::new(start, self.prev_end(start)),
+            });
+        }
         self.expect(TokenKind::LBrace, "`{`")?;
         let mut inner_comments = self.reject_doc_comments_here();
         let attrs = if self.at(TokenKind::RBrace) {
@@ -142,6 +215,10 @@ impl Parser {
     }
 
     fn parse_flow_step_item(&mut self) -> PResult<FlowStepItem> {
+        record!(self, FlowItem, Self::read_flow_step_item)
+    }
+
+    fn read_flow_step_item(&mut self) -> PResult<FlowStepItem> {
         let (comments, description, start) = self.take_doc_and_comments();
 
         if matches!(
@@ -279,6 +356,10 @@ impl Parser {
     }
 
     fn parse_call_arg(&mut self) -> PResult<CallArg> {
+        record!(self, StepArgument, Self::read_call_arg)
+    }
+
+    fn read_call_arg(&mut self) -> PResult<CallArg> {
         if self.peek(0).kind.is_word() && self.at_offset(1, TokenKind::Colon) {
             let name = self.expect_word()?;
             self.bump();
@@ -300,6 +381,11 @@ impl Parser {
             return Ok(None);
         }
         self.bump();
+        #[cfg(feature = "m9-stage")]
+        if self.authored() {
+            self.settings(crate::syntax::authored::SiteRole::Retry)?;
+            return Ok(None);
+        }
         self.expect(TokenKind::LParen, "`(`")?;
         let attrs = self.parse_attr_list()?;
         self.expect(TokenKind::RParen, "`)`")?;
@@ -333,9 +419,7 @@ impl Parser {
             } else {
                 CatchAction::Transfer(self.parse_terminal_transfer()?)
             };
-            if !self.eat(TokenKind::Comma) {
-                self.eat(TokenKind::Semi);
-            }
+            self.optional_separator(true)?;
             let arm_end = self.prev_end(arm_start);
             arms.push(CatchArm {
                 comments,
@@ -429,4 +513,12 @@ impl Parser {
             ))
         }
     }
+}
+
+#[cfg(feature = "m9-stage")]
+fn has_step(items: &[FlowStepItem]) -> bool {
+    items.iter().any(|item| match item {
+        FlowStepItem::Step(_) => true,
+        FlowStepItem::Lock(b) | FlowStepItem::Transaction(b) => has_step(&b.items),
+    })
 }

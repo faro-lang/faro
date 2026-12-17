@@ -354,11 +354,20 @@ pub struct ApproveOutput {
 
 /// RAII exclusive OS advisory lockfile guard (`.faro/proposals/.lock`).
 ///
-/// Uses `std::fs::File::try_lock` so the OS kernel releases the lock automatically on `Drop`,
-/// process crash, or `SIGKILL`, preventing permanent stale-lock deadlocks.
+/// Release at the end of the critical section. Closing the last handle
+/// remains the kernel fallback if a process crashes before running `Drop`.
 struct ProposalLockGuard {
-    _file: fs::File,
+    file: fs::File,
     proposals_dir: std::path::PathBuf,
+}
+
+impl Drop for ProposalLockGuard {
+    fn drop(&mut self) {
+        // On Unix a concurrent spawn can briefly retain this open file
+        // description. Closing our handle alone may then leave the lock held.
+        // Drop cannot report an unlock error. The file still closes below.
+        let _ = self.file.unlock();
+    }
 }
 
 impl ProposalLockGuard {
@@ -366,7 +375,7 @@ impl ProposalLockGuard {
         let proposals_dir = ensure_contained_artifact_dir(catalog_dir, &[".faro", "proposals"])?;
         let path = proposals_dir.join(".lock");
         ensure_non_symlink_file(&path)?;
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(false)
@@ -395,12 +404,13 @@ impl ProposalLockGuard {
                 ));
             }
         }
-        let _ = file.set_len(0);
-        let _ = writeln!(file, "pid={}", std::process::id());
-        Ok(Self {
-            _file: file,
+        let mut guard = Self {
+            file,
             proposals_dir,
-        })
+        };
+        let _ = guard.file.set_len(0);
+        let _ = writeln!(guard.file, "pid={}", std::process::id());
+        Ok(guard)
     }
 
     fn proposals_dir(&self) -> &Path {
@@ -421,5 +431,69 @@ impl ProposalLockGuard {
                 Err(err) => return Err(err),
             }
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod lock_tests {
+    use super::{ProposalLockGuard, ProposeError};
+    use std::{fs, path::Path};
+
+    // Model a verifier or another concurrent spawn retaining the same open
+    // file description while the writer exits its critical section.
+    fn exit_with_duplicate(
+        dir: &Path,
+        duplicate: &mut Option<fs::File>,
+        fail: bool,
+    ) -> Result<(), ProposeError> {
+        let guard = ProposalLockGuard::acquire(dir)?;
+        *duplicate = Some(guard.file.try_clone().expect("retain open description"));
+        if fail {
+            // Propagate an actual error while the first writer owns the lock.
+            let _contender = ProposalLockGuard::acquire(dir)?;
+        }
+        Ok(())
+    }
+
+    fn assert_contended(dir: &Path) {
+        assert!(matches!(
+            ProposalLockGuard::acquire(dir),
+            Err(ProposeError {
+                code: "E_LOCK_CONTENTION",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn writer_releases_lock_with_duplicate_open_on_success_and_error() {
+        let pid = std::process::id();
+        let mut suffix = 0_u64;
+        let dir = loop {
+            let path = std::env::temp_dir().join(format!("faro_proposal_dup_{pid}_{suffix}"));
+            match fs::create_dir(&path) {
+                Ok(()) => break path,
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => suffix += 1,
+                Err(err) => panic!("create isolated proposal directory: {err}"),
+            }
+        };
+        for fail in [false, true] {
+            let mut duplicate = None;
+            let result = exit_with_duplicate(&dir, &mut duplicate, fail);
+            if fail {
+                assert_eq!(result.unwrap_err().code, "E_LOCK_CONTENTION");
+            } else {
+                result.expect("first writer returned normally");
+            }
+            let duplicate = duplicate.expect("first writer reached critical section");
+            let guard =
+                ProposalLockGuard::acquire(&dir).expect("reacquire before last duplicate closed");
+            // Closing the previous writer's duplicate must not release a
+            // different writer's lock on a newly opened file description.
+            drop(duplicate);
+            assert_contended(&dir);
+            drop(guard);
+        }
+        fs::remove_dir_all(dir).expect("remove isolated proposal directory");
     }
 }

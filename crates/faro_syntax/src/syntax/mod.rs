@@ -1,12 +1,30 @@
 //! `.faro` v0.2 syntax layer: lexer, AST, LL(2) + Pratt parser, and MCP op-lines
 //! (`docs/lang/03-faro-v0.2-syntax-spec.md`).
 
+// Shipping builds call the production directly, without allocating source metadata.
+macro_rules! record {
+    ($parser:expr, $role:ident, $read:expr) => {{
+        #[cfg(feature = "m9-stage")]
+        {
+            $parser.tracked($crate::syntax::authored::Role::$role, $read)
+        }
+        #[cfg(not(feature = "m9-stage"))]
+        {
+            ($read)($parser)
+        }
+    }};
+}
+
 pub mod ast;
 pub mod ast_flow;
+#[cfg(feature = "m9-stage")]
+pub mod authored;
 mod expr;
 pub mod lexer;
 pub mod opline;
 pub mod parser;
+#[cfg(feature = "m9-stage")]
+mod policy_op;
 pub mod token;
 
 use crate::diag::Diagnostic;

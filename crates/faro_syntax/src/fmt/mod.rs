@@ -1,6 +1,8 @@
 //! Canonical, deterministic, lossless, idempotent formatter for `.faro` v0.2
 //! (`docs/lang/03-faro-v0.2-syntax-spec.md`, `m1.md` Slice 3).
 
+#[cfg(feature = "m9-stage")]
+pub mod authored;
 mod decls;
 mod flows;
 
@@ -29,6 +31,8 @@ pub fn format_file(file: &File) -> String {
 }
 
 pub(super) struct Formatter {
+    #[cfg(feature = "m9-stage")]
+    layout: Option<authored::Layout>,
     pub(super) out: String,
     pub(super) indent: usize,
 }
@@ -36,6 +40,8 @@ pub(super) struct Formatter {
 impl Formatter {
     const fn new() -> Self {
         Self {
+            #[cfg(feature = "m9-stage")]
+            layout: None,
             out: String::new(),
             indent: 0,
         }
@@ -70,6 +76,11 @@ impl Formatter {
     }
 
     pub(super) fn emit_comments(&mut self, comments: &[Comment]) {
+        #[cfg(feature = "m9-stage")]
+        if self.layout.is_some() {
+            // The authored path inserts trivia at its exact token gap.
+            return;
+        }
         for comment in comments {
             if comment.is_block {
                 for (idx, raw_line) in comment.text.lines().enumerate() {
@@ -122,7 +133,16 @@ impl Formatter {
         }
     }
 
-    pub(super) fn emit_bracket_attrs(&mut self, attrs: &[AttrItem]) {
+    pub(super) fn emit_bracket_attrs(
+        &mut self,
+        attrs: &[AttrItem],
+        #[cfg(feature = "m9-stage")] owner: usize,
+    ) {
+        #[cfg(feature = "m9-stage")]
+        if self.layout.is_some() {
+            self.authored_prefix(owner, false);
+            return;
+        }
         if attrs.is_empty() {
             return;
         }
@@ -172,7 +192,11 @@ impl Formatter {
         self.emit_comments(&entry.comments);
         self.emit_doc(entry.description.as_deref());
         self.emit_macro_attrs(&entry.macro_attrs);
-        self.emit_bracket_attrs(&entry.bracket_attrs);
+        self.emit_bracket_attrs(
+            &entry.bracket_attrs,
+            #[cfg(feature = "m9-stage")]
+            entry.span.start,
+        );
         let vis = render_vis_prefix(entry.vis.as_ref());
         match &entry.kind {
             TopEntryKind::Import(spec) => {
@@ -535,11 +559,15 @@ pub fn render_obl_mod(obl: &OblMod) -> String {
 /// Renders a single [`TransitionRule`] (excluding its leading comments, doc, and prefix attrs).
 #[must_use]
 pub fn render_transition(rule: &TransitionRule) -> String {
+    transition_text(rule, false)
+}
+
+fn transition_text(rule: &TransitionRule, bracketed: bool) -> String {
     let mut out = String::new();
     if let Some(name) = &rule.name {
         let _ = write!(out, "{name}: ");
     }
-    if rule.from.len() == 1 {
+    if rule.from.len() == 1 && !bracketed {
         out.push_str(&rule.from[0]);
     } else {
         let _ = write!(out, "[{}]", rule.from.join(", "));

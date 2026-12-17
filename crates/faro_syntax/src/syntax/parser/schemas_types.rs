@@ -44,6 +44,10 @@ impl Parser {
     }
 
     pub(crate) fn parse_schema_decl(&mut self) -> PResult<SchemaDecl> {
+        record!(self, Schema, Self::read_schema_decl)
+    }
+
+    fn read_schema_decl(&mut self) -> PResult<SchemaDecl> {
         let (mut comments, description, start) = self.take_doc_and_comments();
         let bracket_attrs = self.parse_opt_bracket_attrs(&mut comments)?;
         let vis = self.parse_opt_vis(&mut comments)?;
@@ -73,6 +77,10 @@ impl Parser {
     }
 
     fn parse_schema_member(&mut self) -> PResult<SchemaMember> {
+        record!(self, SchemaMember, Self::read_schema_member)
+    }
+
+    fn read_schema_member(&mut self) -> PResult<SchemaMember> {
         let (mut comments, description, start) = self.take_doc_and_comments();
         let bracket_attrs = self.parse_opt_bracket_attrs(&mut comments)?;
         comments.extend(self.take_comments());
@@ -95,9 +103,7 @@ impl Parser {
             SchemaMemberKind::Column(self.parse_column_decl()?)
         };
 
-        if !self.eat(TokenKind::Comma) {
-            self.eat(TokenKind::Semi);
-        }
+        self.optional_separator(true)?;
         let end = self.prev_end(start);
         Ok(SchemaMember {
             comments,
@@ -167,13 +173,15 @@ impl Parser {
     }
 
     pub(crate) fn parse_field_decl(&mut self) -> PResult<FieldDecl> {
+        record!(self, Field, Self::read_field_decl)
+    }
+
+    fn read_field_decl(&mut self) -> PResult<FieldDecl> {
         let (comments, description, start) = self.take_doc_and_comments();
         let name = self.expect_word()?;
         self.expect(TokenKind::Colon, "`:`")?;
         let ty = self.parse_type_expr()?;
-        if !self.eat(TokenKind::Comma) {
-            self.eat(TokenKind::Semi);
-        }
+        self.optional_separator(true)?;
         let end = self.prev_end(start);
         Ok(FieldDecl {
             comments,
@@ -247,6 +255,10 @@ impl Parser {
     }
 
     pub(crate) fn parse_param(&mut self) -> PResult<Param> {
+        record!(self, Parameter, Self::read_param)
+    }
+
+    fn read_param(&mut self) -> PResult<Param> {
         let start = self.peek(0).span.start;
         let name = self.expect_word()?;
         let ty = if self.eat(TokenKind::Colon) {

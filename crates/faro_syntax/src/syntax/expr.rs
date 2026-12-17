@@ -11,6 +11,10 @@ use crate::syntax::token::TokenKind;
 
 impl Parser {
     pub(crate) fn parse_type_expr(&mut self) -> PResult<TypeExpr> {
+        record!(self, Type, Self::read_type_expr)
+    }
+
+    fn read_type_expr(&mut self) -> PResult<TypeExpr> {
         let base = self.parse_base_type()?;
         let optional = self.eat(TokenKind::Question);
         Ok(TypeExpr { base, optional })
@@ -260,6 +264,10 @@ impl Parser {
 
     /// Parses `@Path` (`AT_IDENT ("::" Word)*`) returning the segment names (without `@`) and start byte.
     pub(crate) fn parse_at_path(&mut self) -> PResult<(Vec<String>, usize)> {
+        record!(self, AtPath, Self::read_at_path)
+    }
+
+    fn read_at_path(&mut self) -> PResult<(Vec<String>, usize)> {
         let head_tok = self.expect(TokenKind::AtIdent, "`@macro`")?;
         let start = head_tok.span.start;
         let mut path = vec![head_tok.text.trim_start_matches('@').to_owned()];
@@ -270,6 +278,10 @@ impl Parser {
     }
 
     pub(crate) fn parse_macro_attr(&mut self) -> PResult<MacroAttr> {
+        record!(self, Decorator, Self::read_macro_attr)
+    }
+
+    fn read_macro_attr(&mut self) -> PResult<MacroAttr> {
         let (path, start) = self.parse_at_path()?;
         let args = if self.eat(TokenKind::LParen) {
             let list = if self.at(TokenKind::RParen) {
@@ -291,6 +303,10 @@ impl Parser {
     }
 
     pub(crate) fn parse_pattern_call(&mut self) -> PResult<PatternCall> {
+        record!(self, Hook, Self::read_pattern_call)
+    }
+
+    fn read_pattern_call(&mut self) -> PResult<PatternCall> {
         let start = self.peek(0).span.start;
         let path = self.parse_path()?;
         self.expect(TokenKind::LParen, "`(`")?;
@@ -324,6 +340,10 @@ impl Parser {
 
     /// Left-factored `AttrItem ::= FieldPath ":" AttrVal | Word ":" AttrVal | AttrVal` (`R4(d)`).
     fn parse_attr_item(&mut self) -> PResult<AttrItem> {
+        record!(self, Argument, Self::read_attr_item)
+    }
+
+    fn read_attr_item(&mut self) -> PResult<AttrItem> {
         if self.peek(0).kind.is_word() && self.at_offset(1, TokenKind::Colon) {
             let word = self.expect_word()?;
             self.bump(); // `:`
@@ -336,7 +356,7 @@ impl Parser {
         if self.at(TokenKind::Ident)
             && matches!(self.peek(1).kind, TokenKind::Dot | TokenKind::ColonColon)
         {
-            let saved = self.pos;
+            let saved = self.checkpoint();
             if let Ok(fp) = self.parse_field_path()
                 && self.eat(TokenKind::Colon)
             {
@@ -346,21 +366,25 @@ impl Parser {
                     value,
                 });
             }
-            self.pos = saved;
+            self.rollback(saved);
         }
         Ok(AttrItem::Positional(self.parse_attr_val()?))
     }
 
     pub(crate) fn parse_attr_val(&mut self) -> PResult<AttrVal> {
+        record!(self, Value, Self::read_attr_val)
+    }
+
+    fn read_attr_val(&mut self) -> PResult<AttrVal> {
         if self.eat(TokenKind::LBracket) {
             let mut items = Vec::new();
             if !self.at(TokenKind::RBracket) {
-                items.push(self.parse_attr_val()?);
+                items.push(self.parse_list_element()?);
                 while self.eat(TokenKind::Comma) {
                     if self.at(TokenKind::RBracket) {
                         break;
                     }
-                    items.push(self.parse_attr_val()?);
+                    items.push(self.parse_list_element()?);
                 }
             }
             self.expect(TokenKind::RBracket, "`]`")?;
@@ -371,7 +395,7 @@ impl Parser {
             };
             return Ok(AttrVal::List { items, fat_arrow });
         }
-        if self.eat(TokenKind::Ellipsis) {
+        if !self.authored() && self.eat(TokenKind::Ellipsis) {
             return Ok(AttrVal::Spread(self.parse_field_path()?));
         }
         if self.eat(TokenKind::Star) {
@@ -397,6 +421,18 @@ impl Parser {
         Ok(AttrVal::Expr(self.parse_expr()?))
     }
 
+    fn parse_list_element(&mut self) -> PResult<AttrVal> {
+        #[cfg(feature = "m9-stage")]
+        if self.authored() && self.at(TokenKind::Ellipsis) {
+            return self.tracked(crate::syntax::authored::Role::Value, |p| {
+                p.bump();
+                p.expect_ctx("local")?;
+                Ok(AttrVal::Spread(Self::simple_reference("local")))
+            });
+        }
+        self.parse_attr_val()
+    }
+
     fn starts_range_spec(&self) -> bool {
         self.at(TokenKind::DotDot)
             || (self.at(TokenKind::IntLit) && self.at_offset(1, TokenKind::DotDot))
@@ -406,8 +442,15 @@ impl Parser {
     }
 
     pub(crate) fn parse_expr(&mut self) -> PResult<Expr> {
+        record!(self, Expression, Self::read_expr)
+    }
+
+    fn read_expr(&mut self) -> PResult<Expr> {
         let lhs = self.parse_or_expr()?;
         if self.eat(TokenKind::KwImplies) {
+            #[cfg(feature = "m9-stage")]
+            let rhs = self.binary_rhs(Self::parse_expr)?;
+            #[cfg(not(feature = "m9-stage"))]
             let rhs = self.parse_expr()?;
             Ok(Expr::Binary {
                 op: BinaryOp::Implies,
@@ -421,7 +464,11 @@ impl Parser {
 
     fn parse_or_expr(&mut self) -> PResult<Expr> {
         let mut expr = self.parse_and_expr()?;
-        while self.eat(TokenKind::PipePipe) {
+        while self.at(TokenKind::PipePipe) {
+            self.bump();
+            #[cfg(feature = "m9-stage")]
+            let right = self.binary_rhs(Self::parse_and_expr)?;
+            #[cfg(not(feature = "m9-stage"))]
             let right = self.parse_and_expr()?;
             expr = Expr::Binary {
                 op: BinaryOp::Or,
@@ -434,7 +481,11 @@ impl Parser {
 
     fn parse_and_expr(&mut self) -> PResult<Expr> {
         let mut expr = self.parse_cmp_expr()?;
-        while self.eat(TokenKind::AmpAmp) {
+        while self.at(TokenKind::AmpAmp) {
+            self.bump();
+            #[cfg(feature = "m9-stage")]
+            let right = self.binary_rhs(Self::parse_cmp_expr)?;
+            #[cfg(not(feature = "m9-stage"))]
             let right = self.parse_cmp_expr()?;
             expr = Expr::Binary {
                 op: BinaryOp::And,
@@ -458,6 +509,9 @@ impl Parser {
         };
         if let Some(op) = cmp_op {
             self.bump();
+            #[cfg(feature = "m9-stage")]
+            let right = self.binary_rhs(Self::parse_add_expr)?;
+            #[cfg(not(feature = "m9-stage"))]
             let right = self.parse_add_expr()?;
             return Ok(Expr::Binary {
                 op,
@@ -509,6 +563,9 @@ impl Parser {
                 self.bump();
                 BinaryOp::Sub
             };
+            #[cfg(feature = "m9-stage")]
+            let right = self.binary_rhs(Self::parse_mul_expr)?;
+            #[cfg(not(feature = "m9-stage"))]
             let right = self.parse_mul_expr()?;
             expr = Expr::Binary {
                 op,
@@ -521,7 +578,11 @@ impl Parser {
 
     fn parse_mul_expr(&mut self) -> PResult<Expr> {
         let mut expr = self.parse_unary_expr()?;
-        while self.eat(TokenKind::Star) {
+        while self.at(TokenKind::Star) {
+            self.bump();
+            #[cfg(feature = "m9-stage")]
+            let right = self.binary_rhs(Self::parse_unary_expr)?;
+            #[cfg(not(feature = "m9-stage"))]
             let right = self.parse_unary_expr()?;
             expr = Expr::Binary {
                 op: BinaryOp::Mul,
@@ -533,6 +594,10 @@ impl Parser {
     }
 
     fn parse_unary_expr(&mut self) -> PResult<Expr> {
+        record!(self, Unary, Self::read_unary_expr)
+    }
+
+    fn read_unary_expr(&mut self) -> PResult<Expr> {
         if self.eat(TokenKind::Bang) {
             return Ok(Expr::Unary {
                 op: UnaryOp::Not,

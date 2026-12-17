@@ -1194,6 +1194,8 @@ fn v02_propose_lock_recovers_stale_lockfile_and_blocks_live_writer() {
         .open(&lock_path)
         .expect("open lockfile");
     live_lock.try_lock().expect("acquire live advisory lock");
+    #[cfg(unix)]
+    let duplicate = live_lock.try_clone().expect("retain writer handle");
 
     let main_before = fs::read_to_string(dir.join("src/app/main.faro")).expect("read main");
     assert_eq!(
@@ -1213,15 +1215,18 @@ fn v02_propose_lock_recovers_stale_lockfile_and_blocks_live_writer() {
         main_before
     );
 
-    // 3. Dropping the live lock handle releases the OS lock immediately even though `.lock`
-    //    remains on disk; both reject and approve now succeed cleanly.
+    // 3. End the simulated writer's critical section explicitly. Another
+    //    handle may still refer to the same open file description.
+    live_lock.unlock().expect("release live advisory lock");
     drop(live_lock);
     assert!(lock_path.exists());
-    let rej = reject_proposal(&dir, &prop2.id, Some("after release")).expect("reject after drop");
+    let rej = reject_proposal(&dir, &prop2.id, Some("after release")).expect("reject after unlock");
     assert_eq!(rej.id, prop2.id);
-    let app =
-        approve_proposal(&dir, &prop1.id, &ApproveOptions::default()).expect("approve after drop");
+    let app = approve_proposal(&dir, &prop1.id, &ApproveOptions::default())
+        .expect("approve after unlock");
     assert_eq!(app.record.id, prop1.id);
+    #[cfg(unix)]
+    drop(duplicate);
 
     let _ = fs::remove_dir_all(&dir);
 }

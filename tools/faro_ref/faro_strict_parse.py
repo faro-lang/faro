@@ -12,6 +12,8 @@ Implements the locked v0.2 LL(2) + Pratt EBNF literally:
     scoped `transaction(db) { ... }` & `lock(l) { ... }` flow blocks, `catch`/`if`/`else`
   - Single-line v0.2 MCP `faro_what_if` op-lines (`add`/`set`/`del`, `add transaction`, `add lock_scope`)
 
+Only the M9 test driver opts into the 04 grammar with authored=True.
+
 Usage:
   python3 tools/faro_ref/faro_strict_parse.py [repo_root]
   python3 tools/faro_ref/faro_strict_parse.py --files examples/**/*.faro
@@ -295,7 +297,9 @@ def prod(fn):
 
 
 class Parser:
-    def __init__(self, toks: list[Tok]):
+    def __init__(self, toks: list[Tok], *, authored=False):
+        self.authored = authored
+        self.step_count = 0
         self.t = toks
         self.p = 0
         self.stack: list[str] = []
@@ -412,8 +416,11 @@ class Parser:
             self.nxt()
             if not self.isk("DEC"):
                 self.fail("expected DEC_LIT")
-            self.nxt()
-            if self.acc("."):
+            version = self.nxt()
+            if self.authored:
+                if version.val != "0.3":
+                    self.fail("expected version 0.3")
+            elif self.acc("."):
                 self._int()
         self.eat_docs()
         self.ex("namespace")
@@ -462,18 +469,106 @@ class Parser:
     @prod
     def TopEntry(self) -> None:
         self.eat_docs()
+        if self.authored:
+            if self.acc("use"):
+                self.ImportSpec()
+                return
+            start = self.p
+            self.Vis_opt()
+            if self.acc("attrs"):
+                self.AttrsTail()
+                return
+            if self.acc("import"):
+                self.ImportSpec()
+                return
+            if self.p != start and self.isv("relaxations"):
+                self.fail("unexpected visibility")
+            self.p = start
         while self.isk("AT") and not self.is_macro_decl_ahead():
             self.MacroAttr()
         self.BracketAttrs_opt()
         self.Vis_opt()
+        if self.authored and (self.isv("use") or self.isv("import")):
+            self.fail("unexpected prefix")
         self.TopEntryTail()
 
     @prod
     def BracketAttrs_opt(self) -> None:
         if self.acc("["):
-            if not self.isv("]"):
+            if self.authored:
+                self.Settings("]")
+            elif not self.isv("]"):
                 self.AttrList()
             self.ex("]")
+
+    def comma_list(self, item, close):
+        item()
+        while self.acc(",") and not self.isv(close):
+            item()
+
+    def PolicyLiteral(self):
+        if not (self.acc("true") or self.acc("false")):
+            self.SignedInt()
+
+    def Formal(self):
+        self.ident()
+        self.ex(":")
+        if not self.acc("Bool"):
+            self.ex("Int")
+            if self.acc("("):
+                self.SignedInt()
+                self.ex("..")
+                self.SignedInt()
+                self.ex(")")
+        if self.acc("="):
+            self.PolicyLiteral()
+
+    def Actual(self):
+        self.ident()
+        self.ex(":")
+        if self.isk("IDENT"):
+            self.ident()
+        else:
+            self.PolicyLiteral()
+
+    def AttrsTail(self):
+        self.ident()
+        if self.acc("("):
+            self.comma_list(self.Formal, ")")
+            self.ex(")")
+        self.ex("=")
+        self.Definition()
+
+    def Definition(self):
+        self.ex("[")
+        self.Settings("]")
+        self.ex("]")
+
+    def Settings(self, close):
+        self.comma_list(self.Setting, close)
+
+    def Setting(self):
+        if self.acc("..."):
+            self.Path()
+            if self.acc("("):
+                if not self.isv(")"):
+                    self.comma_list(self.Actual, ")")
+                self.ex(")")
+        elif self.isv(":", 1):
+            key = self.Word()
+            self.ex(":")
+            self.SettingValue(key)
+        else:
+            self.ident()
+
+    def SettingValue(self, key):
+        if key == "atomic" and self.acc("lock"):
+            self.ex("(")
+            self.Path()
+            self.acc(",")
+            self.ex(")")
+        elif key != "scope" or not self.acc("flow"):
+            self.AttrVal()
 
     @prod
     def MacroAttr(self) -> None:
@@ -575,14 +670,18 @@ class Parser:
             self.nxt()
             self.ident()
 
+    def GeneratorArgs(self):
+        if not self.authored or self.isv("("):
+            self.ex("(")
+            if not self.isv(")"):
+                self.AttrList()
+            self.ex(")")
+
     @prod
     def MacroDecl(self) -> None:
         self.AtPath()
         self.ident()
-        self.ex("(")
-        if not self.isv(")"):
-            self.AttrList()
-        self.ex(")")
+        self.GeneratorArgs()
         if self.acc("{"):
             while not self.isv("}") and not self.isk("EOF"):
                 self.MacroBodyItem()
@@ -1032,7 +1131,8 @@ class Parser:
             self.ex("=")
             self.SignedInt()
             return
-        self.BracketAttrs_opt()
+        if not (self.authored and self.isv("[") and self.isk("TAG", 1)):
+            self.BracketAttrs_opt()
         self.TransitionRule()
 
     @prod
@@ -1105,8 +1205,19 @@ class Parser:
         self.ex("for")
         self.FieldPath()
         self.ex("{")
+        sections = set()
+        normal = False
         while not self.isv("}") and not self.isk("EOF"):
+            section = self.pk().val
+            if self.authored and section in sections:
+                self.fail("duplicate flow section")
+            sections.add(section)
+            before = self.step_count
             self.FlowItem()
+            if section == "steps":
+                normal = self.step_count > before
+        if self.authored and not normal:
+            self.fail("missing normal step")
         self.ex("}")
 
     @prod
@@ -1114,7 +1225,10 @@ class Parser:
         if self.acc("concurrency"):
             self.ex("{")
             if not self.isv("}"):
-                self.AttrList()
+                if self.authored:
+                    self.Settings("}")
+                else:
+                    self.AttrList()
             self.ex("}")
             return
         if self.acc("steps"):
@@ -1161,6 +1275,7 @@ class Parser:
 
     @prod
     def StepDecl(self) -> None:
+        self.step_count += 1
         self.ident()
         self.ex(":")
         self._step_after_colon()
@@ -1180,7 +1295,10 @@ class Parser:
         if self.ctxv("retry") and self.isv("(", 1):
             self.nxt()
             self.ex("(")
-            self.AttrList()
+            if self.authored:
+                self.Settings(")")
+            else:
+                self.AttrList()
             self.ex(")")
         if self.acc("catch"):
             self.CatchBlock()
@@ -1319,20 +1437,22 @@ class Parser:
             self.p = saved
         self.AttrVal()
 
+    def ListElement(self):
+        if self.authored and self.acc("..."):
+            self.ctx("local")
+        else:
+            self.AttrVal()
+
     @prod
     def AttrVal(self) -> None:
         if self.acc("["):
             if not self.isv("]"):
-                self.AttrVal()
-                while self.acc(","):
-                    if self.isv("]"):
-                        break
-                    self.AttrVal()
+                self.comma_list(self.ListElement, "]")
             self.ex("]")
             if self.acc("=>"):
                 self.Path()
             return
-        if self.acc("..."):
+        if not self.authored and self.acc("..."):
             self.FieldPath()
             return
         if self.acc("*"):
@@ -1514,7 +1634,11 @@ class Parser:
     def OpLine(self) -> None:
         if self.ctxv("del"):
             self.nxt()
-            self.FieldPath()
+            if self.authored and self.ctxv("attrs") and self.isk("IDENT", 1):
+                self.nxt()
+                self.Path()
+            else:
+                self.FieldPath()
             self.eof()
             return
         if self.ctxv("set"):
@@ -1527,6 +1651,14 @@ class Parser:
 
     def _add_op(self) -> None:
         self.nxt()  # add
+        if self.authored:
+            start = self.p
+            self.Vis_opt()
+            if self.acc("attrs"):
+                self.AttrsTail()
+                self.eof()
+                return
+            self.p = start
         while self.isk("AT") and not self.is_macro_decl_ahead():
             self.MacroAttr()
         self.BracketAttrs_opt()
@@ -1534,10 +1666,7 @@ class Parser:
         if self.isk("AT"):
             self.AtPath()
             self.FieldPath()
-            self.ex("(")
-            if not self.isv(")"):
-                self.AttrList()
-            self.ex(")")
+            self.GeneratorArgs()
             if self.acc("{"):
                 while not self.isv("}") and not self.isk("EOF"):
                     self.MacroBodyItem()
@@ -1626,11 +1755,44 @@ class Parser:
 
     def _set_op(self) -> None:
         self.nxt()  # set
-        segs = self.FieldPath()
-        if len(segs) < 2:
+        if self.authored and (self.isk("IDENT", 1) or self.isv("concurrency", 1)):
+            if self.acc("definition"):
+                self.Path()
+                self.ex("=")
+                self.Definition()
+                self.eof()
+                return
+            if self.acc("argument"):
+                if self.acc("concurrency"):
+                    self.Path()
+                else:
+                    if self.ctxv("retry") and self.isk("IDENT", 1):
+                        self.nxt()
+                    self.FieldPath()
+                self.ex("[")
+                self.Path()
+                self.ex("]")
+            else:
+                self.ctx("default")
+                self.Path()
+            self.ex(".")
+            self.ident()
+            self.ex("=")
+            self.PolicyLiteral()
+            self.eof()
+            return
+        if self.authored:
+            # Namespace segments do not count as dotted fields, even in ok.when.
+            self.Path()
+            segs = []
+            while self.acc("."):
+                segs.append(self.Word())
+        else:
+            segs = self.FieldPath()
+        if len(segs) < (1 if self.authored else 2):
             self.fail("'set' target must end with '.<field>'")
         field = segs[-1]
-        if len(segs) >= 3 and segs[-2] == "ok" and field in (
+        if len(segs) >= (2 if self.authored else 3) and segs[-2] == "ok" and field in (
             "when",
             "creates",
             "discharges",
@@ -1650,7 +1812,9 @@ class Parser:
             self.p = len(self.t) - 1
             return
 
-        if field in ("params", "in"):
+        if self.authored and field in ("atomic", "scope") and (self.isv("lock") or self.isv("flow")):
+            self.SettingValue(field)
+        elif field in ("params", "in"):
             if op == "+=":
                 self.Param()
             elif op == "-=":
@@ -1694,7 +1858,11 @@ class Parser:
         elif field == "retry":
             if op != "=":
                 self.fail("'.retry' only supports '='")
-            if self.acc("("):
+            if self.authored:
+                self.ex("(")
+                self.Settings(")")
+                self.ex(")")
+            elif self.acc("("):
                 self.AttrList()
                 self.ex(")")
             else:
@@ -1723,11 +1891,11 @@ class Parser:
 
 
 def parse_file_src(
-    body: str, *, require_namespace: bool
+    body: str, *, require_namespace: bool, authored=False
 ) -> tuple[int, int, list[tuple[int, str]], list[ParseError]]:
     lexerrs: list[tuple[int, str]] = []
     toks = lex(body, lexerrs)
-    p = Parser(toks)
+    p = Parser(toks, authored=authored)
     try:
         if require_namespace or p.looks_like_file_header():
             p.File()
@@ -1738,27 +1906,37 @@ def parse_file_src(
     return p.items_ok, p.items_total, lexerrs, p.errors
 
 
-def parse_opline(line: str) -> list[str]:
+def parse_opline(line: str, *, authored=False, failures=None) -> list[str]:
     lexerrs: list[tuple[int, str]] = []
+    if authored and ("\r" in line or "\n" in line):
+        return ["expected a single line"]
     # Raw prose after `set <FieldPath>.description =` may contain characters outside token grammar (e.g. quotes/punctuation).
     desc_cut = re.match(r"^\s*set\s+[A-Za-z_][A-Za-z0-9_.:]*\.description\s*=\s*", line)
     if desc_cut:
         prefix_toks = lex(line[: desc_cut.end()], lexerrs)
         # Validate prefix via parser (`set <FieldPath>.description =`)
-        p = Parser(prefix_toks)
+        p = Parser(prefix_toks, authored=authored)
         try:
             p.OpLine()
+            if authored:
+                p.eof()
         except ParseError as e:
+            if failures is not None:
+                failures.append(e.tok)
             return [f"{e.msg} at {e.tok!r}"]
         return [f"lex:{ln}: {m}" for ln, m in lexerrs]
 
     toks = lex(line, lexerrs)
     if lexerrs:
         return [f"lex:{ln}: {m}" for ln, m in lexerrs]
-    p = Parser(toks)
+    p = Parser(toks, authored=authored)
     try:
         p.OpLine()
+        if authored:
+            p.eof()
     except ParseError as e:
+        if failures is not None:
+            failures.append(e.tok)
         return [f"{e.msg} at {e.tok!r}"]
     return []
 

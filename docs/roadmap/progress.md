@@ -21,7 +21,7 @@ Rules:
 | **Working branch** | Both `faro-lang` and `faro-studio` use `main` for the current handoff. |
 | **Current milestone** | [M9](milestones/m9.md) in progress. M0–M8 complete. [M8](milestones/m8.md) locked the [v0.3 specification](../lang/04-faro-v0.3-syntax-spec.md). v0.2 still ships. |
 | **Design context** | [Principles](../lang/design-principles.md) · [Technology profiles](../architecture/technology-profiles.md) · [Verification philosophy](../architecture/verification-philosophy.md) · [ADRs 001–009](../architecture/decisions/README.md) |
-| **Next step** | Review the [adopted M9p result](milestones/m9.md#m9p-implementation--2026-12-17). M9b needs separate authorization. |
+| **Next step** | Review the [M9b result](milestones/m9.md#m9b-exit-evidence). M9c needs separate authorization. |
 | **Scope** | Temporary test staging only. No live migration. M10–M20 remain high level. |
 
 **Last recorded M7 validation** (2026-12-06, historical)
@@ -44,7 +44,7 @@ Rules:
 | **M6** Post-`v0.2` `faro diff`, counterexample-driven `scenarios` & `what-if --save-proposal` | ✅ Done — [details](milestones/m6.md) (`M6a` ✅ → `M6b` ✅ + 2-round fresh-context review `clear`, `make verify-gates` `91.98%` / `224` tests / `22/22` vacuity, `make docs`, `make bench`, `../faro-studio` `ci-all` `91.60%` / `18` Rust tests + `5/5` Vitest) |
 | **M7** Phase-2 C# (Roslyn) / Rust code-drift conformance & test bindings (`bind > 0`) | ✅ Done — [details](milestones/m7.md) (`M7a` ✅ → `M7b` ✅ + 2-round dual-lens fresh-context review clear [`0 Critical / 0 High`], `make verify-gates` `90.56%` / `231` tests / `22/22` vacuity / `17/17` determinism, `make docs`, `make bench`, `../faro-studio` `ci-all` `90.46%` / `27` Rust tests + `5/5` Vitest + `14/14` live C# Roslyn checks) |
 | **[M8](milestones/m8.md)** v0.3 language specification | ✅ Specification locked · [review evidence](milestones/m8.md#m8e-review-evidence) |
-| **[M9](milestones/m9.md)** Named attribute sets | ⬜ [Plan](../plans/m9-named-attribute-sets.plan.md) reviewed · M9a complete · M9p adopted · b–i pending |
+| **[M9](milestones/m9.md)** Named attribute sets | ⬜ [Plan](../plans/m9-named-attribute-sets.plan.md) reviewed · M9a complete · M9p adopted · M9b complete · c–i pending |
 | **M10–M11** Migration and tooling | ⬜ v0.3 candidate |
 | **M12–M15** Verification transparency, profiles and concurrency | ⬜ v0.4 candidate |
 | **M16–M17** PostgreSQL and blind evaluation | ⬜ v0.5 candidate · evaluate before expanding scope |
@@ -102,13 +102,12 @@ Milestone scope and "done when": [`docs/roadmap/roadmap.md`](roadmap.md).
 
 The active milestone's remaining steps live in its progress file; this list holds only the next one or two concrete steps.
 
-- [ ] After explicit authorization in a separate session, begin only M9b from the reviewed M9 plan. Preserve the [locked specification](../lang/04-faro-v0.3-syntax-spec.md), [cutover](roadmap.md#coordinated-v03-cutover) and [soundness priorities](known-issues-later.md#release-priorities).
+- [ ] After explicit authorization in a separate session, begin only M9c from the reviewed M9 plan. Preserve the [locked specification](../lang/04-faro-v0.3-syntax-spec.md), [cutover](roadmap.md#coordinated-v03-cutover) and [soundness priorities](known-issues-later.md#release-priorities).
 
 ## 5. Known issues and open points
 
 | Item | Follow-up |
 |---|---|
-| Intermittent proposal lock reacquisition during parallel tests (`E_LOCK_CONTENTION`). | Reproduced without Z3 in 9/30 original and 7/30 candidate runs of `v02_query_deep_coverage_j`. Both 0/30 single-threaded. Preserve failures, investigate descriptor lifetime, retry full gates unchanged. No approval bypass observed. |
 | Stronger isolation can be recognized by E0 while E3 falls back to Read Committed. | [M8d specifies the expected behavior](../lang/04-faro-v0.3-syntax-spec.md#effective-configuration-controls). The engine correction is open. |
 | Ordinary E3 cross-flow exploration relies on declared conflict peers. | Disclose omitted peers at cutover, deepen interaction reporting in M12 and retain mixed old/new writer cases for M16–M17. |
 | Message configuration omits validated ordering and delivery fields. Retry extraction can silently change limits. | M8a records the required outcomes. Engine corrections are outstanding. See [current risks and historical evidence](known-issues-later.md). |
@@ -129,6 +128,11 @@ Standard commands from `/Users/pawelr/work/faro-studio/code/faro-lang` (`make he
 - `make -C ../faro-studio test-conformance-csharp` — build & run live C# Roslyn conformance extractor (`14/14` checks; requires `.NET SDK`)
 
 ## 7. Session log
+
+### 2026-12-17 — M9b authored syntax and proposal lock release
+
+- [M9b evidence](../plans/m9b-implementation.review.md) records 364 verified assertions, 240 shared cases and final local gates. Shipping 269 tests at 90.52%, staged 280 at 90.61%.
+- Explicit advisory unlock corrected false contention with a duplicate handle open. The concurrent regression improved from 2/40 failures to 0/40. Genuine live writers still block approval and rejection.
 
 ### 2026-12-16–17 — M9a isolated harness and M9p
 
@@ -154,21 +158,15 @@ Standard commands from `/Users/pawelr/work/faro-studio/code/faro-lang` (`make he
 - Extended the [v0.3 draft](../lang/04-faro-v0.3-syntax-spec.md#diagnostics-and-observable-behavior) with scoped evidence, explicit edits, proof reuse and strict replay. Recorded [review evidence](milestones/m8.md#m8d-review-evidence) and [implementation risks](known-issues-later.md#m8d-observations-on-evidence-and-replay).
 - Documentation only. Checked links and shared syntax. No runtime verification or catalog migration.
 
-### 2026-12-16 — M8c parameter binding and deterministic expansion
-
-- Extended the [v0.3 draft](../lang/04-faro-v0.3-syntax-spec.md#parameter-binding-and-deterministic-expansion) with typed calls, forwarding, validation order, cycle witnesses and bounded expansion. Recorded [decisions and review evidence](milestones/m8.md#m8c-review-evidence).
-- Updated [expansion risks](known-issues-later.md#m8c-expansion-observations). No product changes, runtime verification or catalog migration.
-
 ## 8. Prompt for the next session
 
 ```text
-Start from main in both repositories. M9a is complete and M9p is adopted.
-Check both trees, the M9a evidence and the inventory pins. Read
-docs/plans/m9p-parallel-flow-verification.{plan,review}.md and M9p evidence.
-Check the M9p outcome before any separately authorized M9b work.
-Keep CURRENT at a, all 49 controls active and the 315 due at b pending.
-Require identical proof evidence and the locked performance and memory gates.
-Preserve any local changes. Require separate authorization for M9b.
+Start from main in both repositories. Inspect both trees and preserve local changes.
+M9a and M9b are complete and M9p is adopted. Review the M9b implementation
+record, including the separate lock correction. Require explicit authorization
+before starting M9c (exact input revision and version gate) in a new session.
+Verify CURRENT b, the inventory and deadline pins, 364 active observations
+and 150 due at c. Run local m9-check and retain M9p regressions.
 Read both AGENTS files, M8 §5, M9, the roadmap, risk register, ADRs 001–009,
 the language and architecture guides, 03/04 and the reviewed M9 plan.
 Keep the shipping pair on 0.2. Discuss contradictions before changing the contract.

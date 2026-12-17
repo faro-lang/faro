@@ -18,12 +18,14 @@ ROOT = Path(__file__).resolve().parents[2]
 REF = ROOT / "tools/faro_ref"
 sys.path.insert(0, str(REF))
 import faro_strict_parse as strict
+import m9_cases
 
-CURRENT = "a"
+CURRENT = "b"
 # Append new pins only after review. Keep earlier IDs and deadlines immutable.
-INVENTORY = "6733c2fb145b96d351a530e8b5330dc2e11edb79e589d60738c0b69ff0ab1669"
+INVENTORY = "0f0aa467240a3f1c694b8425de4059b89ce230c9fc5d40193756cb34690b3df0"
 DEADLINES = "0c79685d7a1d8d75f1f10dd65cdab6fb99413aa2af1918eb1e9f3d23145defe7"
 OWNERS = {
+    "m9_syntax": "faro_syntax",
     "m9_oracle": "faro_syntax",
     "m9_shipping": "faro_cli",
     "m9_isolation": "faro_engine",
@@ -219,6 +221,20 @@ def faults(rows, due):
             observed[f"T1.harness.{name}"] = "rejected"
         else:
             raise ValueError(f"undetected fault: {name}")
+    # Exercise invalid per-test evidence in addition to the registered controls.
+    for bad in ([("a","ignored")], [("a","failed")], [("previous-run","ok")]):
+        try:
+            check_records(bad, {"a"})
+        except ValueError:
+            continue
+        raise ValueError(f"accepted invalid evidence {bad}")
+    # Same error code and token, but the first section is legal.
+    try:
+        check_location("T1.inline.duplicate-0", "steps {} steps {}", "0:5")
+    except ValueError:
+        pass
+    else:
+        raise ValueError("accepted wrong failure location")
     return observed
 
 
@@ -235,23 +251,125 @@ def read_report(path):
     return [line.split("\t") for line in path.read_text().splitlines()]
 
 
-def corpus(root, data, expected):
+# Original source anchors for the first diagnostic. Empty tokens mean EOF.
+# Use the last occurrence for repeated sections and the first for other tokens.
+FAILURE_TOKEN = {
+    "missing-lock": "", "missing-name": "{", "bad-alias": "", "bad-path": "::",
+    "bad-payload": "}", "misplaced": "[", "repeated": "[", "nested-doc": "/// dangling",
+    "profile-tag": "'", "bad-op": "", "no-type": "=", "braces": "{", "equals": "[",
+    "dot": ".", "value": "...", "call-flag": "(", "double": "[", "empty": "]",
+    "empty-set": "]", "empty-formal": ")", "decorated": "attrs", "prefixed": "attrs",
+    "nested-attrs": "attrs", "empty-use": "}", "empty-import": "}", "group-alias": "as",
+    "decorator-position": "(", "visibility": "[", "generator-position": "OrderCreated",
+    "lock-empty": ")", "lock-extra": "b", "flow-call": "(", "scope-lock": "lock",
+    "list-call": "events", "value-call": "...", "list-local": "(", "list-spread": "events",
+    "argument": "...", "decorator-splice": "...", "property": "...", "row": "p",
+    "body": "...", "step": "...", "retry-empty": ")", "bad-concurrency": "(",
+    "retired": "message", "projected": ".", "positional": "1", "expression": "+",
+    "formal-call": "f", "orphan-inner": "/// owner", "literal-profile": "'",
+    "duplicate-0": "steps", "duplicate-1": "concurrency", "duplicate-2": "compensate",
+    "duplicate-3": "compensate", "duplicate-4": "compensate", "no-normal": "f",
+    "op-05": "", "op-06": "", "op-23": "on", "bad-op-literal": "x",
+    "bad-op-selector": "]", "bad-op-dot": ".", "bad-op-empty": "]", "bad-op-retry": ")",
+    "bad-op-ordinal": "1", "bad-op-delete": "::", "idempotent-by-bare-on": "on",
+    "retry-effect-keys-bare-on": "on",
+}
+
+
+def byte_span(source, start, end):
+    return f"{len(source[:start].encode())}:{len(source[:end].encode())}"
+
+
+def check_location(key, source, actual, *, python=False):
+    label = key.split(".")[-1]
+    token = FAILURE_TOKEN[label]
+    if python and label in {"nested-doc", "no-normal"}:
+        # The reference grammar detects these at EOF / the flow's closing brace.
+        token = "" if label == "nested-doc" else "}"
+    if label.endswith("-bare-on"):
+        start = source.index("[on]") + 1
+    elif label == "no-normal" and not python:
+        start = source.index("flow f") + len("flow ")
+    elif not token or label.startswith("duplicate-") or label in {
+            "double", "repeated", "retry-empty", "dot", "projected", "row", "no-normal"}:
+        start = source.rindex(token)
+    else:
+        start = source.index(token)
+    expected = byte_span(source, start, start + len(token))
+    require(actual == expected, f"{key}: wrong rejection span {actual}, expected {expected}")
+
+
+def python_status(key, kind, source, authored):
+    if kind == "op":
+        require(source.strip() and "\n" not in source, key)
+        failures = []
+        errors = strict.parse_opline(source, authored=authored, failures=failures)
+        require(isinstance(errors, list), f"{key}: missing operation result")
+        ok = not errors
+    else:
+        require(kind == "file", key)
+        result = strict.parse_file_src(source, require_namespace=True, authored=authored)
+        ok = strict_file_ok(key, *result)
+        if ok and ".inherited." in key:
+            require(result[0] == 1, f"{key}: expected one inherited item")
+        if result[2]:
+            require(FAILURE_TOKEN[key.split(".")[-1]] == "'" and
+                    result[2][0][1].startswith("bad TAG_LIT"), f"{key}: unexpected lex error")
+            return False
+        failures = [error.tok for error in result[3]]
+    if not ok:
+        require(failures, f"{key}: missing failure token")
+        token = failures[0]
+        check_location(key, source, byte_span(source, token.start, token.end), python=True)
+    return ok
+
+
+# Review controls run outside the pinned schedule and its observation counts.
+OP_CONTROLS = {
+    "set c.p.atomic = lock(gate)": "accept",
+    "set O.scope = flow": "accept",
+    "set A::c.p.atomic = lock(A::gate,)": "accept",
+    "set A::f.s.retry = (on: ['Busy'])": "accept",
+    "set A::retry = (on: ['Busy'])": "E_OP_PARSE",
+    "set A::atomic = lock(gate)": "E_OP_PARSE",
+    "set c.p.atomic = lock()": "E_OP_PARSE",
+    "set c.p.atomic = lock(a,b)": "E_OP_PARSE",
+    "set c.p.scope = lock(gate)": "E_OP_PARSE",
+    "set c.p.atomic = flow": "E_OP_PARSE",
+    "set c.p.other = flow": "E_OP_PARSE",
+    "set O.scope = flow()": "E_OP_PARSE",
+}
+
+
+def rust_status(path, inputs):
+    for key, status, span in read_report(path):
+        if status == "accept":
+            require(not span, f"{key}: unexpected failure location")
+        else:
+            check_location(key, (inputs/key).read_text(), span)
+        yield key, status
+
+
+def corpus(root, data, expected, suites):
     inputs = root / "inputs"
     inputs.mkdir()
+    with (inputs/"op-controls").open("x") as controls:
+        for source, status in OP_CONTROLS.items():
+            errors = strict.parse_opline(source, authored=True)
+            require(isinstance(errors, list) and bool(errors) == (status != "accept"), source)
+            print(status, source, sep="\t", file=controls)
+    by_label = unique((key.split(".")[-1], key) for key in expected)
     with (inputs/"index").open("x") as index, (root/"python").open("x") as report:
-        for label, kind, source, _ in data["inline"]:
-            key = "T1.inline." + label
-            if key not in expected:
-                continue
+        for label, kind, source in m9_cases.cases(data, ROOT / "docs/lang"):
+            key = by_label.pop(label)
+            test = "shared" if key in suites["shared"] else "authored"
             (inputs/key).write_text(source)
-            print(key,kind,expected[key],sep="\t",file=index)
-            if kind == "op":
-                ok = not strict.parse_opline(source)
-            else:
-                require(kind == "file", key)
-                good, total, lex, parse = strict.parse_file_src(source, require_namespace=True)
-                ok = strict_file_ok(key, good, total, lex, parse)
+            print(test,key,kind,expected[key],sep="\t",file=index)
+            ok = python_status(key, kind, source, True)
+            if test == "shared":
+                require(ok == python_status(key, kind, source, False), f"{key}: shipping drift")
             print(key,"accept" if ok else "reject",sep="\t",file=report)
+    require(not by_label, f"missing fixtures: {by_label}")
 
 
 def run_suite(root, suite, tests):
@@ -277,7 +395,8 @@ def run_suite(root, suite, tests):
             for key, status in read_report(path):
                 if suite != "m9_oracle":
                     require(key == path.name, f"wrong record {key}")
-                    key = f"T1.{suite}.{key}"
+                    if suite != "m9_syntax":
+                        key = f"T1.{suite}.{key}"
                 results.append((key,status))
         check_records(results, keys)
         rows.extend(results)
@@ -298,11 +417,21 @@ def main():
             oracle[key] = expected
     with tempfile.TemporaryDirectory(prefix="faro-m9-") as directory:
         root = Path(directory)
-        corpus(root, data, oracle)
+        (root/"rust").mkdir()
+        corpus(root, data, oracle, suites["m9_oracle"])
         for suite,tests in suites.items():
             observed.update(run_suite(root,suite,tests))
-        check_oracles(unique(read_report(root/"rust")), unique(read_report(root/"python")), oracle)
-    compare(observed, {key:"ok" if key in oracle else value for key,(_,value) in due.items()})
+        reports = list((root/"rust").iterdir())
+        require({p.name for p in reports} == set(suites["m9_oracle"]), "wrong oracle reports")
+        rust = {}
+        for path in reports:
+            actual = unique(rust_status(path, root/"inputs"))
+            compare(actual, {key: oracle[key] for key in suites["m9_oracle"][path.name]})
+            rust.update(actual)
+        check_oracles(rust, unique(read_report(root/"python")), oracle)
+        compare(unique(read_report(root/"inputs"/"op-results")), OP_CONTROLS)
+    compare(observed, {key: "ok" if owner.startswith(("m9_oracle::", "m9_syntax::")) else value
+                       for key, (owner, value) in due.items()})
     print(f"M9{CURRENT} shipping 0.2/0.2, staged 0.3/0.3 inventory {INVENTORY}")
     print(f"{len(oracle)} shared Rust/Python cases, {len(observed)} due assertions verified")
     print("External Studio gates registered for M9a and M9i. Driver does not execute them.")

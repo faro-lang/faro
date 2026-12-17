@@ -434,3 +434,31 @@ impl<'a> Scanner<'a> {
         }
     }
 }
+
+/// Original gap preceding each token, including EOF and its trailing trivia.
+#[cfg(feature = "m9-stage")]
+pub(super) fn gaps(tokens: &[Token]) -> Vec<Span> {
+    let mut end = 0;
+    tokens
+        .iter()
+        .map(|token| {
+            let start = end;
+            end = token.span.end;
+            Span::new(start, token.span.start)
+        })
+        .collect()
+}
+
+/// Keep carriage returns in the source gap, outside the body of line comments.
+#[cfg(feature = "m9-stage")]
+pub(super) fn lex_authored(text: &str) -> LexOutput {
+    let mut output = lex(text);
+    for token in &mut output.tokens {
+        for comment in &mut token.leading_comments {
+            if !comment.is_block {
+                comment.span.end = comment.span.start + comment.text.len();
+            }
+        }
+    }
+    output
+}

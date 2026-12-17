@@ -18,19 +18,33 @@ use crate::syntax::ast::{
 use crate::syntax::lexer::escape_str_lit;
 
 impl Formatter {
+    fn rationale(&self, entry: &crate::syntax::ast::RelaxationEntry) -> String {
+        #[cfg(feature = "m9-stage")]
+        if let Some(raw) = self
+            .layout
+            .as_ref()
+            .and_then(|l| l.rationales.get(&entry.span.start))
+        {
+            return raw.clone();
+        }
+        #[cfg(not(feature = "m9-stage"))]
+        let _ = self;
+        escape_str_lit(&entry.text)
+    }
+
     pub(super) fn emit_relaxations(&mut self, rel: &RelaxationsDecl) {
         self.line("relaxations {");
         self.indent += 1;
         let wrap_all = rel.entries.iter().any(|e| {
             let vis = render_vis_prefix(e.vis.as_ref());
-            let single = format!("{vis}{}: {}", e.name, escape_str_lit(&e.text));
+            let single = format!("{vis}{}: {}", e.name, self.rationale(e));
             self.indent * 2 + single.len() > MAX_WIDTH
         });
         for entry in &rel.entries {
             self.emit_comments(&entry.comments);
             self.emit_doc(entry.description.as_deref());
             let vis = render_vis_prefix(entry.vis.as_ref());
-            let quoted = escape_str_lit(&entry.text);
+            let quoted = self.rationale(entry);
             if wrap_all {
                 self.line(&format!("{vis}{}:", entry.name));
                 self.indent += 1;
@@ -67,7 +81,11 @@ impl Formatter {
     fn emit_schema(&mut self, schema: &SchemaDecl) {
         self.emit_comments(&schema.comments);
         self.emit_doc(schema.description.as_deref());
-        self.emit_bracket_attrs(&schema.bracket_attrs);
+        self.emit_bracket_attrs(
+            &schema.bracket_attrs,
+            #[cfg(feature = "m9-stage")]
+            schema.span.start,
+        );
         let vis = render_vis_prefix(schema.vis.as_ref());
         self.line(&format!("{vis}schema {} {{", schema.name));
         self.indent += 1;
@@ -92,6 +110,12 @@ impl Formatter {
             String::new()
         } else {
             format!("[{}] ", render_attr_items(&member.bracket_attrs))
+        };
+        #[cfg(feature = "m9-stage")]
+        let attr_prefix = if self.layout.is_some() {
+            self.authored_prefix(member.span.start, true)
+        } else {
+            attr_prefix
         };
         match &member.kind {
             SchemaMemberKind::Pk(cols) => {
@@ -144,6 +168,15 @@ impl Formatter {
     /// whenever any field has comments/docs, `trailing_comments` is non-empty, or the single line
     /// exceeds `MAX_WIDTH` (`#7`). Also unwraps `Option<{ ... }>` into `{ ... }?` losslessly.
     fn emit_typed_decl(&mut self, prefix: &str, ty: &TypeExpr, suffix: &str) {
+        #[cfg(feature = "m9-stage")]
+        if let Some(text) = self
+            .layout
+            .as_ref()
+            .and_then(|l| l.type_layout(ty, self.indent))
+        {
+            self.line(&format!("{prefix}{text}{suffix}"));
+            return;
+        }
         let mut unwrapped = ty;
         let mut is_optional = ty.optional;
         while let BaseType::Option(inner) = &unwrapped.base {
@@ -196,9 +229,40 @@ impl Formatter {
         }
     }
 
+    fn signature_type(&self, ty: &TypeExpr, depth: usize) -> String {
+        #[cfg(feature = "m9-stage")]
+        if let Some(text) = self.layout.as_ref().and_then(|l| l.type_layout(ty, depth)) {
+            return text;
+        }
+        #[cfg(not(feature = "m9-stage"))]
+        let _ = (self, depth);
+        render_type_expr(ty)
+    }
+
+    fn signature_param(&self, param: &crate::syntax::ast::Param) -> String {
+        param.ty.as_ref().map_or_else(
+            || render_param(param),
+            |ty| format!("{}: {}", param.name, self.signature_type(ty, self.indent)),
+        )
+    }
+
+    fn signature_params(&self, params: &[crate::syntax::ast::Param]) -> String {
+        #[cfg(feature = "m9-stage")]
+        if self.layout.is_some() {
+            return params
+                .iter()
+                .map(|p| self.signature_param(p))
+                .collect::<Vec<_>>()
+                .join(", ");
+        }
+        #[cfg(not(feature = "m9-stage"))]
+        let _ = self;
+        render_params(params)
+    }
+
     pub(super) fn emit_extern_fn(&mut self, vis: &str, ef: &ExternFnDecl) {
-        let params_inline = render_params(&ef.params);
-        let ret = render_type_expr(&ef.ret);
+        let params_inline = self.signature_params(&ef.params);
+        let ret = self.signature_type(&ef.ret, self.indent);
         let single = format!("{vis}extern fn {}({params_inline}) -> {ret}", ef.name);
         if self.indent * 2 + single.len() <= MAX_WIDTH {
             self.line(&single);
@@ -206,7 +270,7 @@ impl Formatter {
             self.line(&format!("{vis}extern fn {}(", ef.name));
             self.indent += 1;
             for param in &ef.params {
-                self.line(&format!("{},", render_param(param)));
+                self.line(&format!("{},", self.signature_param(param)));
             }
             self.indent -= 1;
             self.line(&format!(") -> {ret}"));
@@ -257,7 +321,11 @@ impl Formatter {
         self.emit_comments(&member.comments);
         self.emit_doc(member.description.as_deref());
         self.emit_macro_attrs(&member.macro_attrs);
-        self.emit_bracket_attrs(&member.bracket_attrs);
+        self.emit_bracket_attrs(
+            &member.bracket_attrs,
+            #[cfg(feature = "m9-stage")]
+            member.span.start,
+        );
         let vis = render_vis_prefix(member.vis.as_ref());
         match &member.kind {
             CompMemberKind::Machine(m) => self.emit_machine(&vis, m),
@@ -304,14 +372,27 @@ impl Formatter {
                             self.line(&format!(
                                 "counter {}: {} = {}",
                                 c.name,
-                                render_type_expr(&c.ty),
+                                self.signature_type(&c.ty, self.indent),
                                 c.init
                             ));
                         }
                         MachineMember::Transition(tr) => {
                             self.emit_comments(&tr.comments);
                             self.emit_doc(tr.description.as_deref());
-                            self.emit_bracket_attrs(&tr.bracket_attrs);
+                            self.emit_bracket_attrs(
+                                &tr.bracket_attrs,
+                                #[cfg(feature = "m9-stage")]
+                                tr.span.start,
+                            );
+                            #[cfg(feature = "m9-stage")]
+                            if self
+                                .layout
+                                .as_ref()
+                                .is_some_and(|l| l.state_sets.contains(&tr.span.start))
+                            {
+                                self.line(&super::transition_text(tr, true));
+                                continue;
+                            }
                             self.line(&render_transition(tr));
                         }
                     }
@@ -324,8 +405,14 @@ impl Formatter {
     }
 
     fn emit_port(&mut self, vis: &str, port: &PortDecl) {
-        let body = port.body.as_ref().filter(|b| !is_plain_void_body(b));
-        let params_inline = render_params(&port.params);
+        let body = port.body.as_ref().filter(|b| {
+            #[cfg(feature = "m9-stage")]
+            if let Some(layout) = &self.layout {
+                return !layout.plain_void.contains(&b.span.start);
+            }
+            !is_plain_void_body(b)
+        });
+        let params_inline = self.signature_params(&port.params);
         let sig_inline = format!("{vis}port {}({params_inline})", port.name);
         let brace_suffix = if body.is_some() { " {" } else { "" };
 
@@ -335,7 +422,7 @@ impl Formatter {
             self.line(&format!("{vis}port {}(", port.name));
             self.indent += 1;
             for param in &port.params {
-                self.line(&format!("{},", render_param(param)));
+                self.line(&format!("{},", self.signature_param(param)));
             }
             self.indent -= 1;
             self.line(&format!("){brace_suffix}"));
@@ -368,6 +455,43 @@ impl Formatter {
     fn emit_returns_block(&mut self, returns: &ReturnsBlock) {
         self.line("returns {");
         self.indent += 1;
+        #[cfg(feature = "m9-stage")]
+        if let Some(channels) = self
+            .layout
+            .as_ref()
+            .and_then(|l| l.channels.get(&returns.span.start))
+            .cloned()
+        {
+            for channel in channels {
+                match channel.as_str() {
+                    "ok" => {
+                        if let Some(ok) = &returns.ok {
+                            self.emit_ok_channel(ok);
+                        }
+                    }
+                    "logic_err" => {
+                        if let Some(specs) = &returns.logic_err {
+                            self.emit_err_channel("logic_err", specs);
+                        }
+                    }
+                    _ => {
+                        if let Some(specs) = &returns.env_err {
+                            self.emit_err_channel("env_err", specs);
+                        }
+                    }
+                }
+            }
+        } else {
+            self.emit_channels(returns);
+        }
+        #[cfg(not(feature = "m9-stage"))]
+        self.emit_channels(returns);
+        self.emit_comments(&returns.trailing_comments);
+        self.indent -= 1;
+        self.line("}");
+    }
+
+    fn emit_channels(&mut self, returns: &ReturnsBlock) {
         self.emit_comments(&returns.ok_comments);
         if let Some(ok) = &returns.ok {
             self.emit_ok_channel(ok);
@@ -380,13 +504,10 @@ impl Formatter {
         if let Some(specs) = &returns.env_err {
             self.emit_err_channel("env_err", specs);
         }
-        self.emit_comments(&returns.trailing_comments);
-        self.indent -= 1;
-        self.line("}");
     }
 
     fn emit_ok_channel(&mut self, ok: &OkChannel) {
-        let ty = render_type_expr(&ok.ty);
+        let ty = self.signature_type(&ok.ty, self.indent);
         if ok.guard.is_none() && ok.obl_mods.is_empty() {
             self.line(&format!("ok: {ty},"));
             return;
@@ -465,6 +586,22 @@ impl Formatter {
 
     pub(super) fn emit_macro_decl(&mut self, vis: &str, mac: &MacroDecl) {
         let head = format!("{vis}@{} {}", mac.path.join("::"), mac.name);
+        #[cfg(feature = "m9-stage")]
+        if mac.args.is_empty()
+            && self
+                .layout
+                .as_ref()
+                .is_some_and(|l| !l.keep_pair.contains(&mac.span.start))
+        {
+            if let Some(body) = &mac.body {
+                self.line(&format!("{head} {{"));
+                self.emit_macro_body(body, &mac.trailing_comments);
+                self.line("}");
+            } else {
+                self.line(&head);
+            }
+            return;
+        }
         let inline_args = render_attr_items(&mac.args);
         let open = format!("{head}({inline_args})");
         let brace_suffix = if mac.body.is_some() { " {" } else { "" };

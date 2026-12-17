@@ -58,17 +58,13 @@ impl Parser {
             self.bump();
             let mut items = Vec::new();
             while !self.at(TokenKind::RBrace) && !self.at(TokenKind::Eof) {
-                let name = self.expect_ident()?;
-                let alias = if self.at_ctx("as") {
-                    self.bump();
-                    Some(self.expect_ident()?)
-                } else {
-                    None
-                };
-                items.push(ImportGroupItem { name, alias });
+                items.push(self.parse_import_item()?);
                 if !self.eat(TokenKind::Comma) {
                     break;
                 }
+            }
+            if self.authored() && items.is_empty() {
+                return Err(self.error_here("expected import item"));
             }
             self.expect(TokenKind::RBrace, "`}`")?;
             ImportTail::Group(items)
@@ -76,6 +72,21 @@ impl Parser {
             ImportTail::Plain
         };
         Ok(ImportSpec { path, tail })
+    }
+
+    fn parse_import_item(&mut self) -> PResult<ImportGroupItem> {
+        record!(self, ImportItem, Self::read_import_item)
+    }
+
+    fn read_import_item(&mut self) -> PResult<ImportGroupItem> {
+        let name = self.expect_ident()?;
+        let alias = if self.at_ctx("as") {
+            self.bump();
+            Some(self.expect_ident()?)
+        } else {
+            None
+        };
+        Ok(ImportGroupItem { name, alias })
     }
 
     fn parse_relaxations_tail(&mut self) -> PResult<RelaxationsDecl> {
@@ -101,6 +112,10 @@ impl Parser {
     }
 
     fn parse_relaxation_entry(&mut self) -> PResult<RelaxationEntry> {
+        record!(self, Relaxation, Self::read_relaxation_entry)
+    }
+
+    fn read_relaxation_entry(&mut self) -> PResult<RelaxationEntry> {
         let (mut comments, description, start) = self.take_doc_and_comments();
         let vis = self.parse_opt_vis(&mut comments)?;
         comments.extend(self.take_comments());
@@ -108,9 +123,7 @@ impl Parser {
         self.expect(TokenKind::Colon, "`:`")?;
         let raw_str = self.expect_str()?;
         let text = unescape_str_lit(&raw_str);
-        if !self.eat(TokenKind::Comma) {
-            self.eat(TokenKind::Semi);
-        }
+        self.optional_separator(true)?;
         let end = self.prev_end(start);
         Ok(RelaxationEntry {
             comments,
@@ -162,15 +175,13 @@ impl Parser {
         let mut body_comments = self.reject_doc_comments_here();
         body_comments.extend(self.take_comments());
         let body = if self.at(TokenKind::Ident) {
-            let saved_pos = self.pos;
-            let saved_diags = self.diagnostics.len();
+            let saved = self.checkpoint();
             if let Ok(pat) = self.parse_pattern_call()
                 && self.at(TokenKind::RBrace)
             {
                 InvariantBody::Pattern(pat)
             } else {
-                self.pos = saved_pos;
-                self.diagnostics.truncate(saved_diags);
+                self.rollback(saved);
                 InvariantBody::Expr(self.parse_expr()?)
             }
         } else {
@@ -205,9 +216,24 @@ impl Parser {
         })
     }
 
-    pub(crate) fn parse_macro_decl(&mut self) -> PResult<MacroDecl> {
-        let (path, start) = self.parse_at_path()?;
-        let name = self.expect_ident()?;
+    /// Read generator arguments, distinguishing omission via the source table.
+    ///
+    /// # Errors
+    /// Reports invalid argument lists and missing mandatory shipping pairs.
+    pub(in crate::syntax) fn generator_args(
+        &mut self,
+    ) -> PResult<Vec<crate::syntax::ast::AttrItem>> {
+        if self.authored() && !self.at(TokenKind::LParen) {
+            return Ok(Vec::new());
+        }
+        self.parse_generator_pair()
+    }
+
+    fn parse_generator_pair(&mut self) -> PResult<Vec<crate::syntax::ast::AttrItem>> {
+        record!(self, Arguments, Self::read_generator_pair)
+    }
+
+    fn read_generator_pair(&mut self) -> PResult<Vec<crate::syntax::ast::AttrItem>> {
         self.expect(TokenKind::LParen, "`(`")?;
         let args = if self.at(TokenKind::RParen) {
             Vec::new()
@@ -215,6 +241,17 @@ impl Parser {
             self.parse_attr_list()?
         };
         self.expect(TokenKind::RParen, "`)`")?;
+        Ok(args)
+    }
+
+    pub(crate) fn parse_macro_decl(&mut self) -> PResult<MacroDecl> {
+        record!(self, Generator, Self::read_macro_decl)
+    }
+
+    fn read_macro_decl(&mut self) -> PResult<MacroDecl> {
+        let (path, start) = self.parse_at_path()?;
+        let name = self.expect_ident()?;
+        let args = self.generator_args()?;
 
         let (body, trailing_comments) = if self.eat(TokenKind::LBrace) {
             let items = self.parse_recovered_list(
@@ -241,6 +278,10 @@ impl Parser {
     }
 
     pub(crate) fn parse_macro_body_item(&mut self) -> PResult<MacroBodyItem> {
+        record!(self, MacroBodyItem, Self::read_macro_body_item)
+    }
+
+    fn read_macro_body_item(&mut self) -> PResult<MacroBodyItem> {
         let (comments, description, start) = self.take_doc_and_comments();
         let name = self.expect_word()?;
         let kind = if self.eat(TokenKind::Colon) {
@@ -250,9 +291,7 @@ impl Parser {
         } else {
             return Err(self.error_here("expected `:` or `=` in macro body item"));
         };
-        if !self.eat(TokenKind::Comma) {
-            self.eat(TokenKind::Semi);
-        }
+        self.optional_separator(true)?;
         let end = self.prev_end(start);
         Ok(MacroBodyItem {
             comments,

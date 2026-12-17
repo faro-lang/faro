@@ -3,8 +3,12 @@
 
 mod decls;
 mod flows;
+#[cfg(feature = "m9-stage")]
+mod policy;
 mod ports_machines;
 mod schemas_types;
+#[cfg(feature = "m9-stage")]
+mod settings;
 
 use crate::diag::{Diagnostic, Span};
 use crate::syntax::ParseResult;
@@ -30,7 +34,25 @@ pub fn parse_tokens(tokens: Vec<Token>, lex_diagnostics: Vec<Diagnostic>) -> Par
     }
 }
 
+/// Transactional cursor for speculative productions.
+#[derive(Clone, Copy)]
+pub(super) struct Checkpoint {
+    pos: usize,
+    diagnostics: usize,
+    #[cfg(feature = "m9-stage")]
+    lengths: (usize, usize, usize),
+    #[cfg(feature = "m9-stage")]
+    binary_height: usize,
+    #[cfg(feature = "m9-stage")]
+    trivia_and_locations: (Option<usize>, usize),
+    #[cfg(feature = "m9-stage")]
+    failed_prefix: Option<usize>,
+}
+
 pub(crate) struct Parser {
+    /// Absent on every shipping entry point, even when features are unified.
+    #[cfg(feature = "m9-stage")]
+    pub(super) recorder: Option<super::authored::Recorder>,
     pub(crate) tokens: Vec<Token>,
     pub(crate) pos: usize,
     pub(crate) diagnostics: Vec<Diagnostic>,
@@ -51,7 +73,66 @@ impl Parser {
         Self {
             tokens,
             pos: 0,
+            #[cfg(feature = "m9-stage")]
+            recorder: None,
             diagnostics,
+        }
+    }
+
+    /// Only a candidate entry point enables recording and candidate productions.
+    pub(super) const fn authored(&self) -> bool {
+        #[cfg(feature = "m9-stage")]
+        {
+            self.recorder.is_some()
+        }
+        #[cfg(not(feature = "m9-stage"))]
+        {
+            let _ = self;
+            false
+        }
+    }
+
+    /// Save a production boundary, including the append-only source tables.
+    pub(super) const fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            pos: self.pos,
+            diagnostics: self.diagnostics.len(),
+            #[cfg(feature = "m9-stage")]
+            failed_prefix: match &self.recorder {
+                Some(r) => r.failed_prefix,
+                None => None,
+            },
+            #[cfg(feature = "m9-stage")]
+            trivia_and_locations: match &self.recorder {
+                Some(r) => (r.taken, r.locations.len()),
+                None => (None, 0),
+            },
+            #[cfg(feature = "m9-stage")]
+            binary_height: match &self.recorder {
+                Some(r) => r.binary_height,
+                None => 0,
+            },
+            #[cfg(feature = "m9-stage")]
+            lengths: match &self.recorder {
+                Some(r) => (r.nodes.len(), r.sites.len(), r.recovery.len()),
+                None => (0, 0, 0),
+            },
+        }
+    }
+
+    /// Undo every effect of a speculative read. Authored trivia stays immutable.
+    pub(super) fn rollback(&mut self, saved: Checkpoint) {
+        self.pos = saved.pos;
+        self.diagnostics.truncate(saved.diagnostics);
+        #[cfg(feature = "m9-stage")]
+        if let Some(r) = &mut self.recorder {
+            r.binary_height = saved.binary_height;
+            r.taken = saved.trivia_and_locations.0;
+            r.failed_prefix = saved.failed_prefix;
+            r.locations.truncate(saved.trivia_and_locations.1);
+            r.nodes.truncate(saved.lengths.0);
+            r.sites.truncate(saved.lengths.1);
+            r.recovery.truncate(saved.lengths.2);
         }
     }
 
@@ -82,6 +163,13 @@ impl Parser {
     }
 
     pub(crate) fn take_comments(&mut self) -> Vec<Comment> {
+        #[cfg(feature = "m9-stage")]
+        if let Some(record) = &mut self.recorder {
+            if record.taken.replace(self.pos) == Some(self.pos) {
+                return Vec::new();
+            }
+            return self.peek(0).leading_comments.clone();
+        }
         if self.pos < self.tokens.len() {
             std::mem::take(&mut self.tokens[self.pos].leading_comments)
         } else {
@@ -134,7 +222,7 @@ impl Parser {
             let tok = self.bump();
             end = tok.span.end;
         }
-        if !preserved.is_empty() && self.pos < self.tokens.len() {
+        if !self.authored() && !preserved.is_empty() && self.pos < self.tokens.len() {
             let mut next = std::mem::take(&mut self.tokens[self.pos].leading_comments);
             preserved.append(&mut next);
             self.tokens[self.pos].leading_comments = preserved;
@@ -175,6 +263,18 @@ impl Parser {
         } else {
             false
         }
+    }
+
+    // A member terminator is optional even between two adjacent declarations.
+    // Mark that exact token so a required argument separator is never erased.
+    fn optional_separator(&mut self, comma: bool) -> PResult<()> {
+        if self.at(TokenKind::Semi) || (comma && self.at(TokenKind::Comma)) {
+            return record!(self, OptionalSeparator, |p: &mut Self| {
+                p.bump();
+                Ok(())
+            });
+        }
+        Ok(())
     }
 
     pub(crate) fn expect(&mut self, kind: TokenKind, label: &str) -> PResult<Token> {
@@ -289,6 +389,16 @@ impl Parser {
         if !self.at(TokenKind::LBracket) {
             return Ok(Vec::new());
         }
+        #[cfg(feature = "m9-stage")]
+        if self.authored() {
+            let opener = self.pos;
+            let result = self.settings(super::authored::SiteRole::Bracket);
+            if let Some(record) = &mut self.recorder {
+                record.failed_prefix = result.is_err().then_some(opener);
+            }
+            result?;
+            return Ok(Vec::new());
+        }
         comments.extend(self.take_comments());
         self.bump(); // `[`
         let attrs = if self.at(TokenKind::RBracket) {
@@ -304,6 +414,13 @@ impl Parser {
         &mut self,
         comments: &mut Vec<Comment>,
     ) -> PResult<Option<Visibility>> {
+        if !matches!(self.peek(0).kind, TokenKind::KwInternal | TokenKind::KwPub) {
+            return Ok(None);
+        }
+        record!(self, Visibility, |p: &mut Self| p.read_visibility(comments))
+    }
+
+    fn read_visibility(&mut self, comments: &mut Vec<Comment>) -> PResult<Option<Visibility>> {
         if self.at(TokenKind::KwInternal) {
             comments.extend(self.take_comments());
             self.bump();
@@ -331,6 +448,10 @@ impl Parser {
     }
 
     pub(crate) fn parse_path(&mut self) -> PResult<Path> {
+        record!(self, Path, Self::read_path)
+    }
+
+    fn read_path(&mut self) -> PResult<Path> {
         let mut segments = vec![self.expect_ident()?];
         while self.at(TokenKind::ColonColon) && self.at_offset(1, TokenKind::Ident) {
             self.bump();
@@ -340,6 +461,10 @@ impl Parser {
     }
 
     pub(crate) fn parse_field_path(&mut self) -> PResult<FieldPath> {
+        record!(self, FieldPath, Self::read_field_path)
+    }
+
+    fn read_field_path(&mut self) -> PResult<FieldPath> {
         let path = self.parse_path()?;
         let mut fields = Vec::new();
         while self.eat(TokenKind::Dot) {
@@ -352,6 +477,11 @@ impl Parser {
     where
         F: Fn(&[Token], usize) -> bool,
     {
+        #[cfg(feature = "m9-stage")]
+        if self.authored() {
+            self.recover_entry(start_pos, is_sync);
+            return;
+        }
         let mut idx = (start_pos + 1).min(self.tokens.len().saturating_sub(1));
         let mut depth = 0usize;
         while idx < self.tokens.len() {
@@ -406,9 +536,26 @@ impl Parser {
     }
 
     fn parse_file(&mut self) -> PResult<File> {
+        let (mut file, entries) = self.read_file(Self::parse_top_entry)?;
+        file.entries = entries;
+        Ok(file)
+    }
+
+    fn read_file<T>(&mut self, read: fn(&mut Self) -> PResult<T>) -> PResult<(File, Vec<T>)> {
         let start = self.peek(0).span.start;
         let mut header_comments = Vec::new();
-        let version = if self.at_ctx("faro") {
+        let version = if self.authored() && self.at_ctx("faro") {
+            self.bump();
+            let version = self.expect(TokenKind::DecLit, "version `0.3`")?;
+            if version.text != "0.3" || self.at(TokenKind::Dot) {
+                return Err(Diagnostic::error(
+                    "E_PARSE",
+                    version.span,
+                    "expected exactly `0.3`",
+                ));
+            }
+            Some(version.text)
+        } else if self.at_ctx("faro") {
             header_comments.extend(self.take_comments());
             self.bump();
             let mut ver = self.expect(TokenKind::DecLit, "version number")?.text;
@@ -437,24 +584,24 @@ impl Parser {
         self.expect(TokenKind::KwNamespace, "`namespace`")?;
         let namespace = self.parse_path()?;
 
-        let entries = self.parse_recovered_list(
-            &[TokenKind::Eof],
-            Self::parse_top_entry,
-            is_top_entry_sync,
-            |p| p.at(TokenKind::Eof),
-        );
+        let entries = self.parse_recovered_list(&[TokenKind::Eof], read, is_top_entry_sync, |p| {
+            p.at(TokenKind::Eof)
+        });
         let trailing_comments = self.take_comments();
         let end = self.peek(0).span.end;
-        Ok(File {
-            header_comments,
-            version,
-            namespace_comments,
-            description,
-            namespace,
+        Ok((
+            File {
+                header_comments,
+                version,
+                namespace_comments,
+                description,
+                namespace,
+                entries: Vec::new(),
+                trailing_comments,
+                span: Span::new(start, end),
+            },
             entries,
-            trailing_comments,
-            span: Span::new(start, end),
-        })
+        ))
     }
 
     fn doc_followed_by_faro(&self) -> bool {
@@ -475,12 +622,19 @@ impl Parser {
             macro_attrs.push(self.parse_macro_attr()?);
         }
 
+        let prefixed = !macro_attrs.is_empty() || self.at(TokenKind::LBracket);
         let bracket_attrs = self.parse_opt_bracket_attrs(&mut comments)?;
         let vis_start = self.peek(0).span.start;
         let vis = self.parse_opt_vis(&mut comments)?;
         let vis_end = self.prev_end(vis_start);
         comments.extend(self.take_comments());
 
+        if self.authored()
+            && prefixed
+            && matches!(self.peek(0).kind, TokenKind::KwUse | TokenKind::KwImport)
+        {
+            return Err(self.error_here("unexpected prefix before import or use"));
+        }
         let kind = self.parse_top_entry_tail()?;
         if vis.is_some()
             && matches!(

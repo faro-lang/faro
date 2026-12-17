@@ -19,6 +19,46 @@ impl Formatter {
             render_field_path(&flow.target)
         ));
         self.indent += 1;
+        #[cfg(feature = "m9-stage")]
+        if let Some(order) = self
+            .layout
+            .as_ref()
+            .and_then(|l| l.sections.get(&flow.span.start))
+            .cloned()
+        {
+            for (idx, section) in order.iter().enumerate() {
+                if idx != 0 {
+                    self.blank();
+                }
+                match section.as_str() {
+                    "steps" => {
+                        if let Some(steps) = &flow.steps {
+                            self.emit_step_block("steps", steps);
+                        }
+                    }
+                    "concurrency" => {
+                        if let Some(conc) = &flow.concurrency {
+                            self.emit_concurrency(conc);
+                        }
+                    }
+                    _ => {
+                        if let Some(comp) = &flow.compensate {
+                            self.emit_compensate(comp);
+                        }
+                    }
+                }
+            }
+        } else {
+            self.emit_sections(flow);
+        }
+        #[cfg(not(feature = "m9-stage"))]
+        self.emit_sections(flow);
+        self.emit_comments(&flow.trailing_comments);
+        self.indent -= 1;
+        self.line("}");
+    }
+
+    fn emit_sections(&mut self, flow: &FlowDecl) {
         let mut emitted_section = flow.concurrency.as_ref().is_some_and(|conc| {
             self.emit_concurrency(conc);
             true
@@ -34,22 +74,31 @@ impl Formatter {
             if emitted_section {
                 self.blank();
             }
-            match comp {
-                CompensateSection::Pattern { comments, call, .. } => {
-                    self.emit_comments(comments);
-                    self.line(&format!("compensate = {}", render_pattern_call(call)));
-                }
-                CompensateSection::Steps(block) => {
-                    self.emit_step_block("compensate", block);
-                }
+            self.emit_compensate(comp);
+        }
+    }
+
+    fn emit_compensate(&mut self, comp: &CompensateSection) {
+        match comp {
+            CompensateSection::Pattern { comments, call, .. } => {
+                self.emit_comments(comments);
+                self.line(&format!("compensate = {}", render_pattern_call(call)));
+            }
+            CompensateSection::Steps(block) => {
+                self.emit_step_block("compensate", block);
             }
         }
-        self.emit_comments(&flow.trailing_comments);
-        self.indent -= 1;
-        self.line("}");
     }
 
     fn emit_concurrency(&mut self, conc: &ConcurrencyBlock) {
+        #[cfg(feature = "m9-stage")]
+        if self.layout.is_some() {
+            self.authored_clause(
+                conc.span.start,
+                crate::syntax::authored::SiteRole::Concurrency,
+            );
+            return;
+        }
         self.emit_comments(&conc.comments);
         if conc.attrs.is_empty()
             && conc.inner_comments.is_empty()
@@ -95,6 +144,13 @@ impl Formatter {
         match item {
             FlowStepItem::Transaction(_) | FlowStepItem::Lock(_) => true,
             FlowStepItem::Step(step) => {
+                #[cfg(feature = "m9-stage")]
+                if self.layout.as_ref().is_some_and(|l| {
+                    l.sites
+                        .contains_key(&(step.span.start, crate::syntax::authored::SiteRole::Retry))
+                }) {
+                    return true;
+                }
                 !step.comments.is_empty()
                     || step.description.is_some()
                     || step.retry.is_some()
@@ -130,6 +186,8 @@ impl Formatter {
         self.indent -= 1;
         self.line("}");
         self.emit_step_clauses(
+            #[cfg(feature = "m9-stage")]
+            block.span.start,
             block.retry.as_deref(),
             block.catch.as_ref(),
             block.transfer.as_ref(),
@@ -160,6 +218,8 @@ impl Formatter {
             self.line(")");
         }
         self.emit_step_clauses(
+            #[cfg(feature = "m9-stage")]
+            step.span.start,
             step.retry.as_deref(),
             step.catch.as_ref(),
             step.transfer.as_ref(),
@@ -168,11 +228,14 @@ impl Formatter {
 
     fn emit_step_clauses(
         &mut self,
+        #[cfg(feature = "m9-stage")] owner: usize,
         retry: Option<&[AttrItem]>,
         catch: Option<&CatchBlock>,
         transfer: Option<&StepTransfer>,
     ) {
         self.indent += 1;
+        #[cfg(feature = "m9-stage")]
+        self.authored_clause(owner, crate::syntax::authored::SiteRole::Retry);
         if let Some(attrs) = retry {
             self.line(&format!("retry({})", render_attr_items(attrs)));
         }
