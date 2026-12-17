@@ -458,3 +458,50 @@ impl Catalog {
         self.diagnostic_abs_paths.get(rel_path).cloned()
     }
 }
+
+/// Fold an overlay into the preceding overlay, never mutating its revision.
+/// File keys are relative to the catalog directory so a root move cannot
+/// accidentally transplant an old buffer to another file.
+#[cfg(feature = "m9-stage")]
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Changes {
+    /// Replacement manifest or explicit deletion.
+    pub manifest: ManifestChange,
+    /// Text replacements and deletion tombstones.
+    pub files: BTreeMap<String, Option<String>>,
+}
+
+#[cfg(feature = "m9-stage")]
+impl Changes {
+    /// Apply editor events in order. Resolve membership after the whole batch.
+    pub(crate) fn apply(&mut self, events: &[super::snapshot::Change]) {
+        use super::snapshot::Change;
+        for change in events {
+            match change {
+                Change::Manifest(text) => self.manifest = ManifestChange::Replace(text.clone()),
+                Change::CloseManifest => self.manifest = ManifestChange::Disk,
+                Change::Put(input) => {
+                    self.files
+                        .insert(input.path.clone(), Some(input.text.clone()));
+                }
+                Change::Delete(path) => {
+                    self.files.insert(path.clone(), None);
+                }
+                Change::Close(path) => {
+                    self.files.remove(path);
+                }
+            }
+        }
+    }
+}
+
+/// A managed manifest edit, preserving the distinction between removal and close.
+#[cfg(feature = "m9-stage")]
+#[derive(Debug, Clone, Default)]
+pub(crate) enum ManifestChange {
+    /// Consult the on-disk manifest.
+    #[default]
+    Disk,
+    /// Use the supplied manifest or mark it explicitly removed.
+    Replace(Option<String>),
+}

@@ -64,7 +64,26 @@ impl Parser {
         let node = self.owner()?;
         let name = self.expect_ident()?;
         self.expect(K::Colon, "`:`")?;
-        let ty = if self.at_ctx("Bool") {
+        let ty = self.formal_type()?;
+        let default = if self.eat(K::Eq) {
+            Some(self.tracked(Role::Default, Self::policy_literal)?)
+        } else {
+            None
+        };
+        Ok(Formal {
+            node,
+            name,
+            ty,
+            default,
+        })
+    }
+
+    /// The same production checks independently recovered formal ranges.
+    ///
+    /// # Errors
+    /// Invalid type syntax, including open bounds.
+    pub(in crate::syntax) fn formal_type(&mut self) -> PResult<PolicyType> {
+        Ok(if self.at_ctx("Bool") {
             self.bump();
             PolicyType::Bool
         } else {
@@ -79,17 +98,6 @@ impl Parser {
                 None
             };
             PolicyType::Int(bounds)
-        };
-        let default = if self.eat(K::Eq) {
-            Some(self.tracked(Role::Default, Self::policy_literal)?)
-        } else {
-            None
-        };
-        Ok(Formal {
-            node,
-            name,
-            ty,
-            default,
         })
     }
 
@@ -122,17 +130,35 @@ impl Parser {
             };
             p.expect(open, "settings opener")?;
             let mut items = Vec::new();
+            let mut start = p.pos;
             if role != SiteRole::Concurrency || !p.at(close) {
                 loop {
                     p.reject_doc_comments_here();
-                    items.push(p.tracked(Role::Setting, Self::setting)?);
+                    start = p.pos;
+                    match p.tracked(Role::Setting, Self::setting) {
+                        Ok(item) => items.push(item),
+                        Err(error) => {
+                            // A failed declaration already captures its entire RHS.
+                            if role != SiteRole::Definition {
+                                p.remaining_spreads(start);
+                            }
+                            return Err(error);
+                        }
+                    }
                     p.reject_doc_comments_here();
                     if !p.eat(K::Comma) || p.at(close) {
                         break;
                     }
                 }
             }
-            p.expect(close, "settings closer")?;
+            if let Err(error) = p.expect(close, "settings closer") {
+                // A flag or bare spread may have consumed only a prefix.
+                // Resume at the same item boundary as a failed setting.
+                if role != SiteRole::Definition {
+                    p.remaining_spreads(start);
+                }
+                return Err(error);
+            }
             let index = p.site_count();
             if let Some(record) = &mut p.recorder {
                 record.sites.push(SettingsSite {

@@ -47,6 +47,8 @@ pub(super) struct Checkpoint {
     trivia_and_locations: (Option<usize>, usize),
     #[cfg(feature = "m9-stage")]
     failed_prefix: Option<usize>,
+    #[cfg(feature = "m9-stage")]
+    repairs: (usize, Option<(Span, Span)>),
 }
 
 pub(crate) struct Parser {
@@ -103,6 +105,11 @@ impl Parser {
                 None => None,
             },
             #[cfg(feature = "m9-stage")]
+            repairs: match &self.recorder {
+                Some(r) => (r.repairs.len(), r.missing),
+                None => (0, None),
+            },
+            #[cfg(feature = "m9-stage")]
             trivia_and_locations: match &self.recorder {
                 Some(r) => (r.taken, r.locations.len()),
                 None => (None, 0),
@@ -129,6 +136,8 @@ impl Parser {
             r.binary_height = saved.binary_height;
             r.taken = saved.trivia_and_locations.0;
             r.failed_prefix = saved.failed_prefix;
+            r.repairs.truncate(saved.repairs.0);
+            r.missing = saved.repairs.1;
             r.locations.truncate(saved.trivia_and_locations.1);
             r.nodes.truncate(saved.lengths.0);
             r.sites.truncate(saved.lengths.1);
@@ -281,6 +290,10 @@ impl Parser {
         if self.at(kind) {
             Ok(self.bump())
         } else {
+            #[cfg(feature = "m9-stage")]
+            if self.authored() {
+                self.record_missing(kind);
+            }
             Err(self.error_here(format!(
                 "expected {label}, found `{}`",
                 self.current_label()
@@ -526,6 +539,10 @@ impl Parser {
                 Err(diag) => {
                     self.diagnostics.push(diag);
                     self.skip_to_recovery(start, &is_sync);
+                    #[cfg(feature = "m9-stage")]
+                    if self.authored() {
+                        self.record_repair(start);
+                    }
                 }
             }
             if self.pos == start && !self.at(TokenKind::Eof) {

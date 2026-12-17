@@ -1,4 +1,4 @@
-"""Verify the reviewed M9 schedule, then collect fresh evidence from both parsers.
+"""Verify the reviewed M9 schedule, then collect fresh evidence from the parsers and engine.
 
 To print proposed pins for independent review, run
 python3 -B tools/ci/check_m9.py --print-pins
@@ -20,9 +20,9 @@ sys.path.insert(0, str(REF))
 import faro_strict_parse as strict
 import m9_cases
 
-CURRENT = "b"
+CURRENT = "c"
 # Append new pins only after review. Keep earlier IDs and deadlines immutable.
-INVENTORY = "0f0aa467240a3f1c694b8425de4059b89ce230c9fc5d40193756cb34690b3df0"
+INVENTORY = "8943f50e47b3eb93ec51c275b25971f36e444a855b346fdc8cb468ccc2f607a5"
 DEADLINES = "0c79685d7a1d8d75f1f10dd65cdab6fb99413aa2af1918eb1e9f3d23145defe7"
 OWNERS = {
     "m9_syntax": "faro_syntax",
@@ -372,15 +372,66 @@ def corpus(root, data, expected, suites):
     require(not by_label, f"missing fixtures: {by_label}")
 
 
+def check_listing(args, env, tests):
+    listed = cargo([*args,"--list"],env)
+    names = re.findall(r"^(\S+): test$", listed, re.M)
+    require(names and sorted(names) == sorted(tests), f"{args}: {names} != {sorted(tests)}")
+
+
+def snapshot_records(records, tests, expected):
+    require({p.name for p in records.iterdir()} == set(tests), "wrong snapshot owners")
+    results = []
+    for owner, keys in tests.items():
+        directory = records / owner
+        require(not directory.is_symlink() and {p.name for p in directory.iterdir()} == set(keys),
+                f"{directory}: wrong snapshot inventory")
+        for key in keys:
+            path = directory / key
+            require(not path.is_symlink() and path.is_file() and
+                    path.read_bytes() == f"{key}\t{expected[key]}\n".encode(),
+                    f"{path}: missing or incorrect snapshot observation")
+            results.append((key, "ok"))
+    check_records(results, expected)
+    return unique(results)
+
+
+def run_snapshots(root, tests, due):
+    # Check each public status and the matching private facts in separate runs.
+    # A passing parent or either report alone cannot discharge an assertion.
+    expected = unique((key, due[key][1]) for keys in tests.values() for key in keys)
+    base = ["-p", "faro_engine", "--features", "m9-stage"]
+    runs = [
+        ("M9_RECORDS", ["--test", "m9_snapshot", "--"], "", expected),
+        ("M9_PRIVATE_RECORDS", ["--lib", "--", "snapshot_evidence"],
+         "candidate::snapshot_evidence::", dict.fromkeys(expected, "ok")),
+    ]
+    reports = []
+    for variable, target, prefix, outcomes in runs:
+        env = dict(os.environ, CARGO_TARGET_DIR=str(ROOT/".m9/target"))
+        env.pop("M9_RECORDS", None)
+        env.pop("M9_PRIVATE_RECORDS", None)
+        names = {prefix + owner for owner in tests}
+        args = base + target
+        check_listing(args, env, names)
+        records = root / variable
+        records.mkdir()
+        for owner in tests:
+            (records/owner).mkdir()
+        env[variable] = str(records)
+        check_run(cargo([*args, "--nocapture"], env), names)
+        reports.append(snapshot_records(records, tests, outcomes))
+    compare(*reports)
+    print(f"{len(expected)} snapshot cases verified publicly and privately across {len(tests)} owners")
+    return reports[0]
+
+
 def run_suite(root, suite, tests):
     package = OWNERS[suite]
     feature = "m9-stage" if package == "faro_syntax" else "faro_engine/m9-stage"
     args = ["-p",package,"--features",feature,"--test",suite,"--"]
     # CLI is also exercised by the default workspace gate.
     env = dict(os.environ, CARGO_TARGET_DIR=str(ROOT/".m9/target"))
-    listed = cargo([*args,"--list"],env)
-    names = re.findall(r"^(\S+): test$", listed, re.M)
-    require(names and sorted(names) == sorted(tests), f"{suite}: {names} != {sorted(tests)}")
+    check_listing(args, env, tests)
     records = root / suite
     records.mkdir()
     for test in tests:
@@ -419,6 +470,7 @@ def main():
         root = Path(directory)
         (root/"rust").mkdir()
         corpus(root, data, oracle, suites["m9_oracle"])
+        observed.update(run_snapshots(root, suites.pop("m9_snapshot"), due))
         for suite,tests in suites.items():
             observed.update(run_suite(root,suite,tests))
         reports = list((root/"rust").iterdir())
@@ -430,7 +482,7 @@ def main():
             rust.update(actual)
         check_oracles(rust, unique(read_report(root/"python")), oracle)
         compare(unique(read_report(root/"inputs"/"op-results")), OP_CONTROLS)
-    compare(observed, {key: "ok" if owner.startswith(("m9_oracle::", "m9_syntax::")) else value
+    compare(observed, {key: "ok" if owner.startswith(("m9_oracle::", "m9_syntax::", "m9_snapshot::")) else value
                        for key, (owner, value) in due.items()})
     print(f"M9{CURRENT} shipping 0.2/0.2, staged 0.3/0.3 inventory {INVENTORY}")
     print(f"{len(oracle)} shared Rust/Python cases, {len(observed)} due assertions verified")

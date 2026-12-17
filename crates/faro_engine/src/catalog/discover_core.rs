@@ -376,3 +376,48 @@ pub fn resolve_within_roots(
 
     Ok(canon_cat)
 }
+
+/// Resolve a candidate directory without reading any manifest or following a
+/// failed probe into a different catalog. Compatibility requires full analysis.
+///
+/// # Errors
+/// Distinguishes an absent manifest from an inaccessible discovery path.
+#[cfg(feature = "m9-stage")]
+pub(super) fn candidate_directory(start: &Path) -> Result<PathBuf, super::snapshot::LoadError> {
+    use super::snapshot::LoadError;
+    // Resolve links only above a managed boundary. Looking up the target
+    // first could silently substitute another catalog for a linked manifest,
+    // a member or an intermediate directory of the requested catalog.
+    let requested = std::path::absolute(start)?;
+    let mut prefix = PathBuf::new();
+    for part in requested.components() {
+        prefix.push(part);
+        if fs::symlink_metadata(&prefix)?.is_symlink() {
+            let parent = prefix.parent().ok_or(LoadError::Path)?;
+            match nearest_authority(fs::canonicalize(parent)?) {
+                Err(LoadError::Missing) => {}
+                Err(error) => return Err(error),
+                Ok(_) => return Err(LoadError::Path),
+            }
+        }
+    }
+    nearest_authority(fs::canonicalize(start)?)
+}
+
+#[cfg(feature = "m9-stage")]
+fn nearest_authority(mut dir: PathBuf) -> Result<PathBuf, super::snapshot::LoadError> {
+    use super::snapshot::LoadError;
+    if !dir.is_dir() {
+        dir.pop();
+    }
+    loop {
+        match fs::symlink_metadata(dir.join("faro.toml")) {
+            Ok(_) => return Ok(dir),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        if !dir.pop() {
+            return Err(LoadError::Missing);
+        }
+    }
+}

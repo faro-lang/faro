@@ -5,7 +5,11 @@ use super::ast::{AttrVal, Path, TopEntry, Visibility};
 pub use super::policy_op::{
     Operation, OperationKind, Selector, parse_operation, parse_operation_at,
 };
-use super::{ParseResult, lexer, parser::Parser, token::Token};
+use super::{
+    ParseResult, lexer,
+    parser::Parser,
+    token::{Token, TokenKind},
+};
 use crate::diag::{Diagnostic, Span};
 use std::ops::Range;
 
@@ -91,6 +95,45 @@ pub struct RecoverySite {
     pub tokens: Range<usize>,
 }
 
+impl RecoverySite {
+    /// Scope the ordinary type production to this formal alone, including
+    /// when a preceding syntax error prevented the parser from reaching it.
+    #[must_use]
+    pub fn malformed_type(&self, tokens: &[Token]) -> Option<Span> {
+        if self.role != PolicyRole::Formal {
+            return None;
+        }
+        let [_, colon, rest @ ..] = tokens.get(self.tokens.clone())? else {
+            return None;
+        };
+        if colon.kind != TokenKind::Colon {
+            return None;
+        }
+        let ty = rest.split(|t| t.kind == TokenKind::Eq).next()?;
+        let mut probe = Parser::new(ty.to_vec(), Vec::new());
+        if probe.formal_type().is_ok() && probe.expect_eof().is_ok() {
+            return None;
+        }
+        Some(match (ty.first(), ty.last()) {
+            (Some(first), Some(last)) => first.span.merge(last.span),
+            _ => Span::new(colon.span.end, colon.span.end),
+        })
+    }
+}
+
+/// Repair evidence indexed by the unchanged parser diagnostic ordinal.
+#[derive(Debug, Clone)]
+pub struct SyntaxRepair {
+    /// Index in the original diagnostic list.
+    pub diagnostic: usize,
+    /// Missing token insertion or offending token.
+    pub primary: Span,
+    /// Enclosing declaration or clause, including a failed production.
+    pub enclosing: Span,
+    /// Start of a steps section which lost this item during recovery.
+    pub steps: Option<usize>,
+}
+
 /// Unmodified source and token tape. Gap i precedes token i, including EOF.
 /// Every token retains exact leading comments, even on speculative reads.
 #[derive(Debug, Clone)]
@@ -116,6 +159,7 @@ pub struct DiagnosticSites {
 pub struct AuthoredParse {
     pub result: ParseResult<Document>,
     pub locations: Vec<DiagnosticSites>,
+    pub repairs: Vec<SyntaxRepair>,
     pub recovery: Vec<RecoverySite>,
 }
 
@@ -247,6 +291,10 @@ pub fn parse_document(text: &str) -> AuthoredParse {
         .recorder
         .as_mut()
         .map_or_else(Vec::new, |r| std::mem::take(&mut r.locations));
+    let repairs = parser
+        .recorder
+        .as_mut()
+        .map_or_else(Vec::new, |r| std::mem::take(&mut r.repairs));
     let (source, recovery, diagnostics) = parser.finish_recording(text);
     let value = parsed.map(|(header, entries)| Document {
         version: header.version,
@@ -259,6 +307,7 @@ pub fn parse_document(text: &str) -> AuthoredParse {
     AuthoredParse {
         result: ParseResult { value, diagnostics },
         locations,
+        repairs,
         recovery,
     }
 }
@@ -285,6 +334,10 @@ pub(super) struct Recorder {
     pub taken: Option<usize>,
     /// Independent locations for structured diagnostics.
     pub locations: Vec<DiagnosticSites>,
+    /// Original parser token and insertion point of the last failed expectation.
+    pub missing: Option<(Span, Span)>,
+    /// Failed production locations in diagnostic order.
+    pub repairs: Vec<SyntaxRepair>,
     /// Maximum folded operator depth contributed by any child of this production.
     pub binary_height: usize,
     /// Failed prefix opener, distinct from a definition's right-hand side.

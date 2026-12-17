@@ -63,3 +63,7 @@ pub fn prove_catalog_with_solver(
 /// Language and bundled standard library selectors reserved for explicit M9 tests.
 #[cfg(feature = "m9-stage")]
 pub const M9_PAIR: (&str, &str) = (faro_syntax::M9_LANGUAGE_VERSION, "0.3");
+
+/// Explicit, read-only M9 analysis. Ordinary constructors always use v0.2.
+#[cfg(feature = "m9-stage")]
+pub mod candidate;

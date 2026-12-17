@@ -599,3 +599,77 @@ fn diagnostic_visible_range(catalog: &Catalog, rel_path: &str, diag: &Diagnostic
     }
     Utf16Range::new(Utf16Position::new(0, 0), Utf16Position::new(0, 1))
 }
+
+/// Test-only candidate inventory adapter, independent of production IDE caches.
+/// Pin the authority once. On failed reload retain buffers but no prior result.
+#[cfg(all(test, feature = "m9-stage"))]
+mod candidate_input {
+    use crate::{
+        candidate::{Analysis, Stage, Status, analyze},
+        catalog::{
+            overlay::Changes,
+            snapshot::{Change, LoadError, Snapshot, Source},
+        },
+    };
+    use std::{fs, path::PathBuf};
+
+    struct Workspace {
+        catalog: PathBuf,
+        buffers: Changes,
+        current: Option<Analysis>,
+    }
+
+    impl Workspace {
+        fn refresh(&mut self, events: &[Change]) -> Result<Status, LoadError> {
+            self.current = None;
+            self.buffers.apply(events);
+            let input = Snapshot::managed(&self.catalog, self.buffers.clone(), false)?;
+            let analysis = analyze(input);
+            let status = analysis.status();
+            self.current = Some(analysis);
+            Ok(status)
+        }
+    }
+
+    #[test]
+    fn managed_ide_revision_withdrawal() {
+        let temp = crate::candidate::fixtures::Temp::new();
+        let mut ws = Workspace {
+            catalog: temp.dir.clone(),
+            buffers: Changes::default(),
+            current: None,
+        };
+        let success = Ok(Status::Incomplete(Stage::Syntax));
+        let bad = Ok(Status::Invalid(Stage::Header));
+        let path = ".faro/app.faro";
+        let fixed = Change::Put(Source {
+            path: path.into(),
+            text: "namespace App".into(),
+        });
+        let close = Change::Close(path.into());
+        assert_eq!(ws.refresh(&[]), success);
+        fs::write(temp.dir.join(path), "faro 0.2\nnamespace App\nlock").unwrap();
+        assert_eq!(ws.refresh(&[]), bad);
+        assert_eq!(ws.refresh(&[fixed]), success);
+        assert_eq!(ws.refresh(&[close]), bad);
+        let manifest = temp.dir.join("faro.toml");
+        let text = fs::read_to_string(&manifest).unwrap();
+        let moved = Change::Manifest(Some(text.replace(".faro", "new")));
+        fs::create_dir(temp.dir.join("new")).unwrap();
+        fs::write(temp.dir.join("new/a.faro"), "namespace A").unwrap();
+        assert_eq!(ws.refresh(&[moved]), success);
+        assert_eq!(ws.refresh(&[Change::CloseManifest]), bad);
+        fs::remove_file(&manifest).unwrap();
+        assert_eq!(ws.refresh(&[]), Err(LoadError::Missing));
+        assert!(ws.current.is_none());
+        fs::write(&manifest, text).unwrap();
+        fs::write(temp.dir.join(path), "namespace App").unwrap();
+        assert_eq!(ws.refresh(&[]), success);
+        assert_eq!(
+            ws.refresh(&[Change::Manifest(None)]),
+            Err(LoadError::Missing)
+        );
+        assert!(ws.current.is_none());
+        assert_eq!(ws.refresh(&[Change::CloseManifest]), success);
+    }
+}

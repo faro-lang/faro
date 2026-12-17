@@ -160,6 +160,67 @@ impl Parser {
         })
     }
 
+    /// Save a missing punctuation site separately from the unexpected
+    /// token in the parser diagnostic.
+    pub(super) fn record_missing(&mut self, expected: K) {
+        let found = self.peek(0);
+        let anchor = found.span;
+        let insert = match expected {
+            _ if found.kind == K::Eof => anchor.start,
+            K::Eq if found.kind == K::LBracket => self.prev_end(anchor.start),
+            K::Colon | K::Eq if found.kind.is_word() => self.prev_end(anchor.start),
+            K::RBrace | K::RParen | K::RBracket
+                if found.at_bol || matches!(found.kind, K::RBrace | K::RParen | K::RBracket) =>
+            {
+                anchor.start
+            }
+            _ => return,
+        };
+        if let Some(r) = &mut self.recorder {
+            r.missing = Some((anchor, Span::new(insert, insert)));
+        }
+    }
+
+    /// Retain the enclosing failed item even when no document survives.
+    pub(super) fn record_repair(&mut self, start: usize) {
+        let Some(error) = self.diagnostics.last() else {
+            return;
+        };
+        if error.code != "E_PARSE" {
+            return;
+        }
+        let Some(token) = self.tokens.get(start) else {
+            return;
+        };
+        let end = self.prev_end(token.span.end).max(token.span.end);
+        if let Some(r) = &mut self.recorder {
+            let primary = r
+                .missing
+                .take()
+                .filter(|(anchor, _)| *anchor == error.span)
+                .map_or(error.span, |(_, gap)| gap);
+            let mut steps = None;
+            let mut parent = r.parent;
+            while let Some(node) = parent.and_then(|id| r.nodes.get(id.0)) {
+                if node.role == Role::Section {
+                    steps = self
+                        .tokens
+                        .get(node.tokens.start)
+                        .filter(|t| t.kind == K::KwSteps)
+                        .map(|t| t.span.start);
+                    break;
+                }
+                parent = node.parent;
+            }
+            r.repairs.push(crate::syntax::authored::SyntaxRepair {
+                steps,
+                diagnostic: self.diagnostics.len() - 1,
+                primary,
+                enclosing: Span::new(token.span.start, end),
+            });
+        }
+    }
+
     /// Synchronize at a balanced boundary or a fresh declaration, including
     /// after a missing delimiter. Never revisit the failed start token.
     pub(super) fn recover_entry(&mut self, start: usize, sync: impl Fn(&[Token], usize) -> bool) {
@@ -200,6 +261,40 @@ impl Parser {
             }
         }
         self.pos = self.tokens.len().saturating_sub(1);
+    }
+
+    /// Capture only subsequent direct spreads after a failed setting. Stop at
+    /// this list's closer or a new declaration. Skip balanced nested operands.
+    pub(super) fn remaining_spreads(&mut self, start: usize) {
+        let Some(record) = &mut self.recorder else {
+            return;
+        };
+        record.brackets.prepare(&self.tokens);
+        let mut evidence = Evidence {
+            brackets: &record.brackets,
+            tokens: &self.tokens,
+            sites: &mut record.recovery,
+        };
+        let mut stack = Vec::new();
+        let mut next = false;
+        for (i, t) in self.tokens.iter().enumerate().skip(start) {
+            if t.kind == K::Eof
+                || (i > start && t.at_bol && fresh_entry(&self.tokens, &record.brackets, i))
+            {
+                break;
+            }
+            if next && t.kind == K::Ellipsis {
+                evidence.capture(i, PolicyRole::Spread);
+            }
+            next = stack.is_empty() && t.kind == K::Comma;
+            if let Some(close) = closing(t.kind) {
+                stack.push(close);
+            } else if matches!(t.kind, K::RBrace | K::RParen | K::RBracket)
+                && stack.pop() != Some(t.kind)
+            {
+                break;
+            }
+        }
     }
 
     /// Capture bounded policy evidence before discarding a failed production.

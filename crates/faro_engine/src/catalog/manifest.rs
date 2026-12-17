@@ -159,14 +159,7 @@ pub fn collect_faro_paths(
     if !visited.insert(canon_dir) {
         return Ok(());
     }
-    let entries =
-        fs::read_dir(dir).map_err(|e| format!("failed to read {}: {e}", dir.display()))?;
-    let mut children = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("directory entry error: {e}"))?;
-        children.push(entry.path());
-    }
-    children.sort();
+    let children = sorted_children(dir)?;
     for path in children {
         if path.is_dir() {
             if path == proposals_dir
@@ -356,4 +349,185 @@ fn sha256_compress(state: &mut [u32; 8], chunk: &[u8]) {
     state[5] = state[5].wrapping_add(vf);
     state[6] = state[6].wrapping_add(vg);
     state[7] = state[7].wrapping_add(vh);
+}
+
+fn sorted_children(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let entries =
+        fs::read_dir(dir).map_err(|e| format!("failed to read {}: {e}", dir.display()))?;
+    let mut children = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("directory entry error: {e}"))?;
+        children.push(entry.path());
+    }
+    children.sort();
+    Ok(children)
+}
+
+#[cfg(feature = "m9-stage")]
+use super::snapshot::LoadError;
+
+/// Non-source trees never participate, including when selected as a root.
+#[cfg(feature = "m9-stage")]
+pub(super) fn reserved(dir: &Path, path: &Path) -> bool {
+    ["proposals", "out", "bindings"]
+        .iter()
+        .any(|name| path.starts_with(dir.join(".faro").join(name)))
+}
+
+/// Candidate inventory uses the shipping walk's ordered directory reads.
+/// Reject aliases rather than silently dropping a second path or following
+/// an intermediate link into a different inventory.
+///
+/// # Errors
+/// A failed directory read, alias or unresolved entry makes the load fail.
+#[cfg(feature = "m9-stage")]
+pub(super) fn collect_candidate_paths(
+    root: &Path,
+    catalog: &Path,
+    visited: &mut BTreeSet<PathBuf>,
+    paths: &mut Vec<PathBuf>,
+) -> Result<(), LoadError> {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if !visited.insert(dir.clone()) {
+            continue;
+        }
+        for path in sorted_children(&dir).map_err(|_| LoadError::Unreadable)? {
+            if reserved(catalog, &path) {
+                continue;
+            }
+            let meta = fs::symlink_metadata(&path)?;
+            if meta.is_symlink() {
+                return Err(LoadError::Path);
+            }
+            if meta.is_dir() {
+                stack.push(path);
+            } else if path.extension().and_then(|s| s.to_str()) == Some("faro") {
+                if !meta.is_file() {
+                    return Err(LoadError::Path);
+                }
+                paths.push(path);
+            }
+        }
+    }
+    paths.sort();
+    Ok(())
+}
+
+/// Lines of the candidate manifest with original byte offsets. A comment
+/// begins only outside a double-quoted value. No unescaping or coercion.
+#[cfg(feature = "m9-stage")]
+pub(super) fn manifest_lines(src: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut offset = 0;
+    src.split_inclusive('\n').filter_map(move |raw| {
+        let start = offset;
+        offset += raw.len();
+        let mut quoted = false;
+        let mut end = raw.len();
+        for (i, ch) in raw.char_indices() {
+            if ch == '"' {
+                quoted = !quoted;
+            } else if ch == '#' && !quoted {
+                end = i;
+                break;
+            }
+        }
+        let line = raw.get(..end)?.trim();
+        (!line.is_empty()).then_some((start + raw.len() - raw.trim_start().len(), line))
+    })
+}
+
+/// Extract the complete written key, including whitespace around a dotted
+/// separator. Preserve its original byte extent for diagnostics.
+#[cfg(feature = "m9-stage")]
+pub(super) fn manifest_key(line: &str) -> &str {
+    let mut rest = line;
+    loop {
+        rest = rest.trim_start();
+        let size = rest
+            .find(|c: char| matches!(c, '=' | ':' | '.') || c.is_whitespace())
+            .unwrap_or(rest.len());
+        rest = &rest[size..];
+        if let Some(after_dot) = rest.trim_start().strip_prefix('.') {
+            rest = after_dot;
+        } else {
+            return line[..line.len() - rest.len()].trim_end();
+        }
+    }
+}
+
+/// Identify an attempted selector or root without accepting alternate syntax.
+#[cfg(feature = "m9-stage")]
+pub(super) fn normalized_key(key: &str) -> String {
+    key.split('.')
+        .map(|s| s.trim().trim_matches(['"', '\'']))
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+#[cfg(feature = "m9-stage")]
+fn literal(line: &str, key: &str) -> Option<String> {
+    let value = line
+        .strip_prefix(key)?
+        .trim_start()
+        .strip_prefix('=')?
+        .trim()
+        .strip_prefix('"')?
+        .strip_suffix('"')?;
+    (!value.is_empty() && !value.contains(['"', '\\'])).then(|| value.to_owned())
+}
+
+/// Resolve the root before reading any sources. Defer unrelated structural
+/// failures until selector diagnostics are available.
+///
+/// # Errors
+/// Rejects ambiguous, missing on disk or unconfined roots.
+#[cfg(feature = "m9-stage")]
+pub(super) fn candidate_root(dir: &Path, src: &str) -> Result<(PathBuf, bool), LoadError> {
+    let mut section = "";
+    let mut root = None;
+    let mut named = false;
+    let mut valid = true;
+    for (_, line) in manifest_lines(src) {
+        if line.starts_with('[') {
+            valid &= line.ends_with(']');
+            section = line;
+            continue;
+        }
+        let key = manifest_key(line);
+        let normalized = normalized_key(key);
+        if section == "[catalog]" && normalized == "root" {
+            if key != "root" || root.is_some() {
+                return Err(LoadError::Manifest);
+            }
+            root = Some(literal(line, key).ok_or(LoadError::Manifest)?);
+        } else if matches!(section, "" | "[catalog]") && normalized == "catalog.root" {
+            return Err(LoadError::Manifest);
+        } else if section == "[catalog]" && key == "name" {
+            valid &= !named && literal(line, key).is_some();
+            named = true;
+        } else {
+            valid &= line
+                .split_once('=')
+                .is_some_and(|(k, v)| !k.trim().is_empty() && !v.trim().is_empty());
+        }
+    }
+    let root = root.as_deref().unwrap_or(".faro");
+    if Path::new(root).components().any(|c| {
+        !matches!(
+            c,
+            std::path::Component::Normal(_) | std::path::Component::CurDir
+        )
+    }) {
+        return Err(LoadError::Path);
+    }
+    let root = dir.join(root);
+    let actual = fs::canonicalize(&root)?;
+    if !actual.starts_with(dir) || reserved(dir, &actual) || actual != root {
+        return Err(LoadError::Path);
+    }
+    if !actual.is_dir() {
+        return Err(LoadError::Unreadable);
+    }
+    Ok((actual, named && valid))
 }

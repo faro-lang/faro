@@ -761,3 +761,9 @@ fn strip_catch_block(catch: &mut CatchBlock) {
         arm.span = Span::default();
     }
 }
+
+/// Exact source inputs for the explicitly selected M9 analysis.
+#[cfg(feature = "m9-stage")]
+pub mod snapshot;
+#[cfg(feature = "m9-stage")]
+pub(crate) mod versions;
