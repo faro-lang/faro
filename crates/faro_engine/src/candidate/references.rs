@@ -109,19 +109,30 @@ impl<'a> FlowLocals<'a> {
 }
 
 /// Resolve ordinary names and hook invocations at the authoring site.
-pub(super) fn ordinary(graph: &mut SourceGraph, file: &File<'_>, errors: &mut Vec<Issue>) {
+pub(super) fn ordinary(
+    graph: &mut SourceGraph,
+    file: &File<'_>,
+    types: bool,
+    errors: &mut Vec<Issue>,
+) {
     let mut hooks = BTreeMap::new();
-    let locals = FlowLocals::new(file);
+    let locals = if types {
+        FlowLocals::default()
+    } else {
+        FlowLocals::new(file)
+    };
     for (i, node) in file.doc.source.nodes.iter().enumerate() {
         let n = NodeId(i);
         let Some(parent) = node.parent else { continue };
         let Some(role) = file.role(parent) else {
             continue;
         };
-        if !matches!(
-            node.role,
-            Role::FieldPath | Role::Path | Role::AtPath | Role::Argument
-        ) || matches!(role, Role::FieldPath | Role::Visibility | Role::Document)
+        if types != (role == Role::Type)
+            || !matches!(
+                node.role,
+                Role::FieldPath | Role::Path | Role::AtPath | Role::Argument
+            )
+            || matches!(role, Role::FieldPath | Role::Visibility | Role::Document)
             || file
                 .parents(n)
                 .any(|p| file.role(p) == Some(Role::Settings))
@@ -173,10 +184,19 @@ pub(super) fn ordinary(graph: &mut SourceGraph, file: &File<'_>, errors: &mut Ve
             continue;
         }
         let exposed = role == Role::Type && file.generic(parent) != Some("Id");
-        let Some(id) = graph.bind(&author, mark, &path, expected, exposed, errors) else {
-            continue;
-        };
-        let Some(route) = graph.references.get(&id).and_then(|r| r.lookup.settled()) else {
+        let Some(route) = graph
+            .bind(&author, mark, &path, expected, exposed, errors)
+            .and_then(|id| graph.references.get(&id)?.lookup.settled())
+        else {
+            if types
+                && matches!(
+                    author.kind(),
+                    Kind::Top(Top::Type) | Kind::Field | Kind::Column | Kind::CollectionSlot
+                )
+                && !matches!(file.generic(parent), Some("Id" | "Fk"))
+            {
+                graph.table.pending_records.insert(author);
+            }
             continue;
         };
         if role == Role::Type {

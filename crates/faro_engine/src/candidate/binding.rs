@@ -47,6 +47,8 @@ pub(super) struct SourceGraph {
     pub table: Table,
     /// Locations of each settings list.
     pub sites: BTreeMap<SiteId, Mark>,
+    /// File and settings-list indices in the retained authored revision.
+    pub inputs: BTreeMap<SiteId, (usize, usize)>,
     /// All references keyed by author and original spelling.
     pub references: BTreeMap<RefId, Reference>,
     /// Classified settings keyed by list and body ordinal.
@@ -96,7 +98,42 @@ pub(super) fn collect_with(
     let mut definitions = Vec::new();
     let mut table = headers::collect(&files, &mut definitions, &mut errors);
     table.imports(&mut errors);
-    table.bind_uses(&mut errors);
+    let graph = bodies(
+        table,
+        &files,
+        &mut errors,
+        &mut definitions,
+        #[cfg(test)]
+        work,
+    );
+    if errors.is_empty() {
+        Ok(graph)
+    } else {
+        Err(Diagnostics::new(Stage::Binding, errors))
+    }
+}
+
+/// Rebuild affected bindings from the same immutable syntax and header index.
+/// A failed group cannot leave even an unconditional alias usable.
+pub(super) fn replay(table: Table, files: &[File<'_>], errors: &mut Vec<Issue>) -> SourceGraph {
+    bodies(
+        table,
+        files,
+        errors,
+        &mut vec![],
+        #[cfg(test)]
+        &mut Work::default(),
+    )
+}
+
+fn bodies(
+    mut table: Table,
+    files: &[File<'_>],
+    errors: &mut Vec<Issue>,
+    definitions: &mut Vec<(usize, DeclId)>,
+    #[cfg(test)] work: &mut Work,
+) -> SourceGraph {
+    table.bind_uses(errors);
     #[cfg(test)]
     work.published.extend(
         table
@@ -109,16 +146,16 @@ pub(super) fn collect_with(
         table,
         ..SourceGraph::default()
     };
-    for file in &files {
-        if graph.table.rejects(&file.root) {
-            continue;
+    for types in [true, false] {
+        for file in files {
+            if !graph.table.rejects(&file.root) {
+                references::ordinary(&mut graph, file, types, errors);
+            }
         }
-        references::ordinary(&mut graph, file, &mut errors);
     }
-
-    for file in &files {
+    for (index, file) in files.iter().enumerate() {
         if !graph.table.rejects(&file.root) {
-            graph.settings(file, &mut definitions, &mut errors);
+            graph.settings(index, file, definitions, errors);
         }
     }
     for uses in graph.reverse.values_mut() {
@@ -131,22 +168,18 @@ pub(super) fn collect_with(
         });
     }
     graph.check_exports(
-        &mut errors,
-        &mut definitions,
+        errors,
+        definitions,
         #[cfg(test)]
         work,
     );
     graph.affected_uses(
-        &definitions,
-        &mut errors,
+        definitions,
+        errors,
         #[cfg(test)]
         work,
     );
-    if errors.is_empty() {
-        Ok(graph)
-    } else {
-        Err(Diagnostics::new(Stage::Binding, errors))
-    }
+    graph
 }
 
 impl SourceGraph {
@@ -217,12 +250,13 @@ impl SourceGraph {
     }
     fn settings(
         &mut self,
+        file_index: usize,
         file: &File<'_>,
         definitions: &mut Vec<(usize, DeclId)>,
         errors: &mut Vec<Issue>,
     ) {
         let mut ordinals = BTreeMap::<_, usize>::new();
-        for site in &file.doc.source.sites {
+        for (site_index, site) in file.doc.source.sites.iter().enumerate() {
             let Some(owner) = self.table.owner(file, site.owner).cloned() else {
                 continue;
             };
@@ -237,6 +271,7 @@ impl SourceGraph {
             };
             *ordinal += 1;
             self.sites.insert(id.clone(), file.node(site.node));
+            self.inputs.insert(id.clone(), (file_index, site_index));
             for (index, item) in site.items.iter().enumerate() {
                 let begin = errors.len();
                 match item {
@@ -502,7 +537,8 @@ impl SourceGraph {
         }
     }
 
-    fn affected_uses(
+    /// Attach shared reverse-use evidence to definition failures only.
+    pub(super) fn affected_uses(
         &self,
         definitions: &[(usize, DeclId)],
         errors: &mut [Issue],

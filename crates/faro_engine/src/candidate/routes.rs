@@ -114,6 +114,8 @@ struct Candidates {
     complete: Vec<Route>,
     hidden: Vec<Mark>,
     blocked: bool,
+    pending: bool,
+    absent: Vec<Mark>,
     wrong: Vec<Mark>,
 }
 
@@ -219,7 +221,10 @@ impl Candidates {
             };
             match lookup {
                 Lookup::Settled(route) => add(route),
-                Lookup::Deferred(routes) => routes.iter().for_each(add),
+                Lookup::Deferred(routes) => {
+                    self.pending = true;
+                    routes.iter().for_each(add);
+                }
             }
         } else {
             self.blocked = true;
@@ -314,6 +319,10 @@ impl Candidates {
                     else {
                         return;
                     };
+                    if table.pending_records.contains(owner) {
+                        self.pending = true;
+                        return;
+                    }
                     selected = owner;
                 }
                 let Some(child) = self.member(table, selected, name, qualified) else {
@@ -376,6 +385,22 @@ impl Candidates {
             .declarations
             .get(selected)
             .is_some_and(|d| d.conditional);
+        let mut conditional = conditional;
+        if conditional
+            && let Some(owner) = selected.parent()
+            && let Some(shape) = table.shapes.get(&owner)
+        {
+            let Some(shape) = shape else {
+                self.blocked = true;
+                return;
+            };
+            if !shape.present() {
+                self.absent.extend(table.mark(&owner));
+                self.absent.extend(shape.sites.iter().cloned());
+                return;
+            }
+            conditional = false;
+        }
         self.complete.push(Route {
             hops,
             target: selected.clone(),
@@ -408,7 +433,7 @@ impl Candidates {
             errors.push(issue);
         } else if self.blocked {
             return None;
-        } else if certain < self.complete.len() {
+        } else if self.pending || certain < self.complete.len() {
             return Some(Lookup::Deferred(self.complete));
         } else if let Some(route) = self.complete.into_iter().next() {
             let bare_facade = id.path.len() == 1
@@ -423,6 +448,12 @@ impl Candidates {
             let mut issue = at.error("E_WRONG_KIND", "compatible declaration", related);
             issue.routes.push(route);
             errors.push(issue);
+        } else if !self.absent.is_empty() {
+            errors.push(at.error(
+                "E_UNRESOLVED_SYMBOL",
+                "member of selected generator",
+                self.absent,
+            ));
         } else if !self.hidden.is_empty() {
             errors.push(at.error("E_VISIBILITY_VIOLATION", "accessible binding", self.hidden));
         } else if !self.wrong.is_empty() {
@@ -586,6 +617,22 @@ impl Table {
         self.invalid.extend(failed);
         self.invalidate(&BTreeMap::new());
         staged.retain(|alias, _| !self.invalid.contains(alias));
+        // An item whose own route is unconditional is still unavailable
+        // until every member of its group can be published atomically.
+        for group in &self.groups {
+            if group
+                .iter()
+                .any(|id| matches!(staged.get(id), Some(Lookup::Deferred(_))))
+            {
+                for id in group {
+                    if let Some(slot) = staged.get_mut(id)
+                        && let Lookup::Settled(route) = slot
+                    {
+                        *slot = Lookup::Deferred(vec![route.clone()]);
+                    }
+                }
+            }
+        }
         self.uses = staged;
     }
 }

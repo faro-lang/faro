@@ -82,7 +82,7 @@ impl Case {
 
     const fn status(&self) -> Status {
         if self.code.is_empty() {
-            Status::Incomplete(Stage::Binding)
+            Status::Incomplete(Stage::Preflight)
         } else {
             Status::Invalid(Stage::Binding)
         }

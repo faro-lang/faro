@@ -54,6 +54,10 @@ pub enum Category {
     Numeric,
     /// Nonterminating forwarding.
     Graph,
+    /// Multiple producers for a demanded setting.
+    Composition,
+    /// Canonical graph witnesses and logical limit crossings.
+    Expansion,
 }
 
 /// Unrendered repair facts, private even when the status is visible.
@@ -139,9 +143,8 @@ pub struct Issue {
     /// Typed information for a repair.
     pub remedy: Remedy,
     namespace: String,
-    // Reserved ordering key for cycle starts and budget roots. The current
-    // prefix emits only ordinary source diagnostics.
-    witness: Option<(String, String, usize)>,
+    /// Canonical start name or ordered budget root.
+    pub(super) witness: Option<(String, String, usize)>,
 }
 
 #[cfg(test)]

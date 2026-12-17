@@ -42,10 +42,12 @@ fn inspect(case: &Case, input: Snapshot) {
     if case.id.starts_with("T4.exports.") || case.id.ends_with("grouped-rollback") {
         work(case, &input);
     }
+    let catalog = versions::validate(&input).unwrap();
     let result = super::analyze(input);
     assert_eq!(result.status(), case.status(), "{}", case.id);
-    match result.result {
-        Ok(((checked, docs), graph)) => {
+    match super::binding::collect(&catalog) {
+        Ok(graph) => {
+            let (checked, docs) = catalog;
             assert!(Arc::ptr_eq(&checked, &revision));
             assert_eq!(docs.len(), case.files.len());
             for file in &case.files {
@@ -537,7 +539,9 @@ fn comparator_faults() {
         .find(|c| c.id.ends_with("hidden-competitor"))
         .unwrap();
     let input = Snapshot::synthetic(&case.files).unwrap();
-    let ((revision, _), mut graph) = super::analyze(input).result.unwrap();
+    let checked = super::analyze(input).result.unwrap();
+    let (revision, _) = checked.catalog;
+    let mut graph = checked.source;
     route(&case, &graph, &revision);
     let r = graph.references.values_mut().next().unwrap();
     let super::routes::Lookup::Settled(bound) = &mut r.lookup else {

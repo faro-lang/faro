@@ -92,7 +92,8 @@ fn evidence(case: &Case, snapshot: Snapshot) {
     let analysis = analyze(snapshot);
     assert_eq!(Ok(analysis.status()), case.status, "{}", case.id);
     match analysis.result {
-        Ok(((checked, docs), _)) => {
+        Ok(graph) => {
+            let (checked, docs) = graph.catalog;
             let (syntax_revision, syntax_docs) = syntax.unwrap();
             assert!(Arc::ptr_eq(&syntax_revision, &revision));
             assert_eq!(syntax_docs.len(), case.files.len());

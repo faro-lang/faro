@@ -3,18 +3,19 @@
 //! This confers no authority to verify, edit, publish, or compare catalogs.
 
 mod binding;
+mod budget;
+mod cycles;
 pub(crate) mod diagnostics;
+mod graph;
 mod headers;
 mod identity;
 mod parameters;
 mod references;
 mod routes;
+mod selectors;
 mod signatures;
 
-use crate::catalog::{
-    snapshot::Snapshot,
-    versions::{self, VersionedCatalog},
-};
+use crate::catalog::{snapshot::Snapshot, versions};
 use diagnostics::Diagnostics;
 
 /// Last completed or failing candidate check.
@@ -28,6 +29,8 @@ pub enum Stage {
     Syntax,
     /// All unconditional source bindings and policy signatures.
     Binding,
+    /// Conditional bindings, cycles and logical expansion limits.
+    Preflight,
 }
 
 /// Temporary test boundary. No successful prefix constitutes a verdict.
@@ -41,7 +44,7 @@ pub enum Status {
 
 /// Read-only private analysis. Invalid revisions retain diagnostics alone.
 pub struct Analysis {
-    result: Result<(VersionedCatalog, binding::SourceGraph), Diagnostics>,
+    result: Result<graph::CheckedGraph, Diagnostics>,
 }
 
 impl Analysis {
@@ -49,7 +52,7 @@ impl Analysis {
     #[must_use]
     pub const fn status(&self) -> Status {
         match &self.result {
-            Ok(_) => Status::Incomplete(Stage::Binding),
+            Ok(_) => Status::Incomplete(Stage::Preflight),
             Err(errors) => Status::Invalid(errors.stage),
         }
     }
@@ -60,7 +63,7 @@ impl Analysis {
 pub fn analyze(snapshot: Snapshot) -> Analysis {
     let result = versions::validate(&snapshot).and_then(|catalog| {
         let graph = binding::collect(&catalog)?;
-        Ok((catalog, graph))
+        graph::preflight((catalog, graph))
     });
     drop(snapshot);
     Analysis { result }
@@ -85,3 +88,6 @@ mod binding_tests;
 
 #[cfg(test)]
 mod binding_evidence;
+
+#[cfg(test)]
+mod preflight_evidence;

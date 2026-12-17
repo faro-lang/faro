@@ -159,7 +159,13 @@ impl Mark {
             "E_FACADE_CYCLE" => Category::Graph,
             "E_HIDDEN_CONSENT" | "E_GATE_REQUIRED" => Category::Ownership,
             "E_UNKNOWN_ATTR" | "E_ATTR_TYPE" | "E_ATTR_RANGE" | "E_RETIRED_FIELD"
-            | "E_ATTR_TARGET" => Category::Signature,
+            | "E_ATTR_TARGET" | "E_ATTR_REQUIRED" => Category::Signature,
+            "E_DUPLICATE_ATTR" => Category::Composition,
+            "E_POLICY_CYCLE"
+            | "E_SHAPE_CYCLE"
+            | "E_POLICY_DEPTH"
+            | "E_POLICY_ROOT_WORK"
+            | "E_POLICY_CATALOG_WORK" => Category::Expansion,
             s if s.starts_with("E_POLICY_") || s.starts_with("E_ARGUMENT_") => Category::Parameter,
             _ => Category::Binding,
         };

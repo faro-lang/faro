@@ -32,19 +32,12 @@ fn revision(texts: &[&str]) -> Snapshot {
 }
 
 fn good(texts: &[&str]) -> SourceGraph {
-    let result = analyze(revision(texts));
-    if let Err(errors) = &result.result {
-        panic!(
-            "unexpected {:?}",
-            errors
-                .issues
-                .iter()
-                .map(|i| (i.code, i.primary.span))
-                .collect::<Vec<_>>()
-        )
-    }
-    assert_eq!(result.status(), Status::Incomplete(Stage::Binding));
-    result.result.unwrap().1
+    let input = revision(texts);
+    assert_eq!(
+        analyze(input.clone()).status(),
+        Status::Incomplete(Stage::Preflight)
+    );
+    super::binding::collect(&versions::validate(&input).unwrap()).unwrap()
 }
 
 fn bad(texts: &[&str], codes: &[&str]) -> Diagnostics {
@@ -108,7 +101,12 @@ fn provisional_import_and_direct_spread_preserve_sites() {
         let text = format!(
             "namespace App\n{header}\n[delivery: at_least_once, ...{path}(stop: true)] @std::bus::message Topic"
         );
-        let graph = good(&[set, &text]);
+        let input = revision(&[set, &text]);
+        let graph = super::binding::collect(&versions::validate(&input).unwrap()).unwrap();
+        let failure = analyze(input).result.unwrap_err();
+        assert_eq!(failure.stage, Stage::Preflight);
+        assert_eq!(failure.issues.len(), 1);
+        assert_eq!(failure.issues[0].code, "E_SHAPE_CYCLE");
         let ((site, ordinal), edge) = graph.spreads.first_key_value().unwrap();
         assert_eq!(*ordinal, 1);
         assert_eq!(site.owner.name(), "Topic");

@@ -20,9 +20,9 @@ sys.path.insert(0, str(REF))
 import faro_strict_parse as strict
 import m9_cases
 
-CURRENT = "d"
+CURRENT = "e"
 # Append new pins only after review. Keep earlier IDs and deadlines immutable.
-INVENTORY = "fed9d2e2b75d3c597fae937eedb9f00db3e8aa8a457f84ef3d6ec14d7a15d97b"
+INVENTORY = "b390bb08009823c7a2d502b0580c7f99f5dd22fa9f5d7575fa6af45ae35d7a8f"
 DEADLINES = "0c79685d7a1d8d75f1f10dd65cdab6fb99413aa2af1918eb1e9f3d23145defe7"
 OWNERS = {
     "m9_syntax": "faro_syntax",
@@ -412,8 +412,10 @@ def run_paired(root, suite, tests, due):
         env.pop("M9_RECORDS", None)
         env.pop("M9_PRIVATE_RECORDS", None)
         names = {prefix + owner for owner in tests}
-        if prefix and suite == "m9_binding":
+        if prefix and suite in ("m9_binding", "m9_preflight"):
             names.add(prefix + "comparator_faults")
+        if prefix and suite == "m9_preflight":
+            names.update(prefix + test for test in ("priority_controls", "concrete_roots", "catalog_parameters"))
         args = base + target
         check_listing(args, env, names)
         records = root / suite / variable
@@ -473,7 +475,7 @@ def main():
         root = Path(directory)
         (root/"rust").mkdir()
         corpus(root, data, oracle, suites["m9_oracle"])
-        for suite in ("m9_snapshot", "m9_binding"):
+        for suite in ("m9_snapshot", "m9_binding", "m9_preflight"):
             observed.update(run_paired(root, suite, suites.pop(suite), due))
         for suite,tests in suites.items():
             observed.update(run_suite(root,suite,tests))
@@ -486,7 +488,7 @@ def main():
             rust.update(actual)
         check_oracles(rust, unique(read_report(root/"python")), oracle)
         compare(unique(read_report(root/"inputs"/"op-results")), OP_CONTROLS)
-    compare(observed, {key: "ok" if owner.startswith(("m9_oracle::", "m9_syntax::", "m9_snapshot::", "m9_binding::")) else value
+    compare(observed, {key: "ok" if owner.startswith(("m9_oracle::", "m9_syntax::", "m9_snapshot::", "m9_binding::", "m9_preflight::")) else value
                        for key, (owner, value) in due.items()})
     print(f"M9{CURRENT} shipping 0.2/0.2, staged 0.3/0.3 inventory {INVENTORY}")
     print(f"{len(oracle)} shared Rust/Python cases, {len(observed)} due assertions verified")

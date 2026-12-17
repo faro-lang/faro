@@ -65,6 +65,10 @@ pub(super) struct Table {
     pub owners: BTreeMap<(Vec<String>, NodeId), DeclId>,
     /// Validated local item bindings.
     pub uses: BTreeMap<DeclId, Lookup>,
+    /// Type links whose membership-dependent target still needs replay.
+    pub pending_records: BTreeSet<DeclId>,
+    /// Demanded generator decisions. Failure poisons dependent lookups.
+    pub shapes: BTreeMap<DeclId, Option<super::selectors::Decision>>,
 }
 
 #[derive(Default)]
@@ -666,6 +670,26 @@ pub(super) fn intrinsic(name: &str) -> bool {
 }
 
 impl Table {
+    /// Remove absent alternatives from both the member and declaration
+    /// indexes. Undemanded signatures remain reservations until lowering.
+    pub fn settle_products(&mut self) {
+        self.declarations.retain(|id, d| {
+            if d.conditional
+                && let Some(parent) = id.parent()
+                && let Some(Some(shape)) = self.shapes.get(&parent)
+            {
+                d.conditional = false;
+                if !shape.present() {
+                    if let Some(row) = self.names.get_mut(&parent) {
+                        row.remove(id.name());
+                    }
+                    return false;
+                }
+            }
+            true
+        });
+    }
+
     /// Reserve signatures only. Membership and lowering require later passes.
     pub fn reserve(&mut self, id: &DeclId, rule: &'static str) {
         self.generators.insert(id.clone(), Hook::Generator(rule));
