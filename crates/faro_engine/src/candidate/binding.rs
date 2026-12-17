@@ -540,7 +540,7 @@ impl SourceGraph {
     /// Attach shared reverse-use evidence to definition failures only.
     pub(super) fn affected_uses(
         &self,
-        definitions: &[(usize, DeclId)],
+        definitions: &[(usize, impl std::borrow::Borrow<DeclId>)],
         errors: &mut [Issue],
         #[cfg(test)] work: &mut Work,
     ) {
@@ -552,6 +552,7 @@ impl SourceGraph {
         let mut rows = BTreeMap::new();
         let mut input = Vec::new();
         for (_, start) in definitions {
+            let start = start.borrow();
             if self.reverse.contains_key(start) && !rows.contains_key(start) {
                 rows.insert(start, input.len());
                 input.push(start);
@@ -577,6 +578,7 @@ impl SourceGraph {
         }
         let sites: UseSites = sites.into();
         for (index, start) in definitions {
+            let start = start.borrow();
             if let Some(row) = rows.get(start)
                 && let Some(issue) = errors.get_mut(*index)
             {

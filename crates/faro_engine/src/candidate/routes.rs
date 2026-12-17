@@ -16,6 +16,8 @@ pub(super) struct Route {
     pub hops: Vec<DeclId>,
     /// Final structural identity.
     pub target: DeclId,
+    /// Accessible competing products excluded by their settled selectors.
+    pub absent: Vec<DeclId>,
     /// Whether membership depends on a later shape decision.
     pub conditional: bool,
 }
@@ -116,6 +118,7 @@ struct Candidates {
     blocked: bool,
     pending: bool,
     absent: Vec<Mark>,
+    excluded: Vec<DeclId>,
     wrong: Vec<Mark>,
 }
 
@@ -154,6 +157,7 @@ impl Table {
                 hops: vec![],
                 target,
                 conditional: false,
+                absent: vec![],
             });
         }
         // The same declaration through two prefixes represents two routes.
@@ -395,6 +399,7 @@ impl Candidates {
                 return;
             };
             if !shape.present() {
+                self.excluded.push(selected.clone());
                 self.absent.extend(table.mark(&owner));
                 self.absent.extend(shape.sites.iter().cloned());
                 return;
@@ -404,6 +409,7 @@ impl Candidates {
         self.complete.push(Route {
             hops,
             target: selected.clone(),
+            absent: vec![],
             conditional,
         });
     }
@@ -435,7 +441,8 @@ impl Candidates {
             return None;
         } else if self.pending || certain < self.complete.len() {
             return Some(Lookup::Deferred(self.complete));
-        } else if let Some(route) = self.complete.into_iter().next() {
+        } else if let Some(mut route) = self.complete.into_iter().next() {
+            route.absent.extend(self.excluded);
             let bare_facade = id.path.len() == 1
                 && route.hops.first().is_some_and(|h| h.kind() == Kind::Facade)
                 && route.target.kind() != Kind::Set;
@@ -560,6 +567,7 @@ impl Table {
             }
         }
         self.invalidate(&forward);
+        self.imports = forward;
     }
 
     fn invalidate(&mut self, edges: &BTreeMap<DeclId, DeclId>) {

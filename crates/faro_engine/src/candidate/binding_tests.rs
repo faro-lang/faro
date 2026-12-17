@@ -35,7 +35,7 @@ fn good(texts: &[&str]) -> SourceGraph {
     let input = revision(texts);
     assert_eq!(
         analyze(input.clone()).status(),
-        Status::Incomplete(Stage::Preflight)
+        Status::Incomplete(Stage::Expansion)
     );
     super::binding::collect(&versions::validate(&input).unwrap()).unwrap()
 }

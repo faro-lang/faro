@@ -20,7 +20,7 @@ include!("../../tests/support/binding/cases.rs");
 fn source<'a>(location: &Location, revision: &'a Arc<Revision>) -> &'a str {
     assert!(Arc::ptr_eq(&location.revision, revision));
     assert!(location.operation.is_none());
-    let input = &revision.files[&location.path];
+    let input = &revision.files[location.path.as_ref()];
     let span = location.span;
     assert_eq!(
         input.map.utf16_to_byte(&input.text, location.utf16.start),
@@ -45,6 +45,19 @@ fn inspect(case: &Case, input: Snapshot) {
     let catalog = versions::validate(&input).unwrap();
     let result = super::analyze(input);
     assert_eq!(result.status(), case.status(), "{}", case.id);
+    if case.status() == Status::Invalid(Stage::Expansion) {
+        let errors = result.result.unwrap_err();
+        assert_eq!(errors.stage, Stage::Expansion);
+        assert!(errors.retained.is_empty());
+        assert_eq!(errors.issues.len(), 1);
+        let issue = &errors.issues[0];
+        assert_eq!(issue.code, "E_ATTR_RANGE");
+        assert_eq!(
+            source(&issue.primary, &revision),
+            case.facts[1].strip_prefix("n: ").unwrap()
+        );
+        assert_eq!(source(&issue.related[0], &revision), "rank");
+    }
     match super::binding::collect(&catalog) {
         Ok(graph) => {
             let (checked, docs) = catalog;
@@ -124,7 +137,7 @@ fn matches_failure(case: &Case, errors: &Diagnostics, revision: &Arc<Revision>) 
             .chain(issue.related_sites())
             .map(|l| {
                 source(l, revision);
-                (l.path.clone(), l.span.start, l.span.end)
+                (l.path.to_string(), l.span.start, l.span.end)
             })
             .eq(case.sites.values().cloned())
 }
@@ -539,7 +552,7 @@ fn comparator_faults() {
         .find(|c| c.id.ends_with("hidden-competitor"))
         .unwrap();
     let input = Snapshot::synthetic(&case.files).unwrap();
-    let checked = super::analyze(input).result.unwrap();
+    let (checked, _) = super::analyze(input).result.unwrap();
     let (revision, _) = checked.catalog;
     let mut graph = checked.source;
     route(&case, &graph, &revision);

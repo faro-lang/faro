@@ -20,9 +20,9 @@ sys.path.insert(0, str(REF))
 import faro_strict_parse as strict
 import m9_cases
 
-CURRENT = "e"
+CURRENT = "f"
 # Append new pins only after review. Keep earlier IDs and deadlines immutable.
-INVENTORY = "b390bb08009823c7a2d502b0580c7f99f5dd22fa9f5d7575fa6af45ae35d7a8f"
+INVENTORY = "c63a0395a5e80a654d1b46a2541a6861e0ae1bb61fafde9d74bfc3cd6f092046"
 DEADLINES = "0c79685d7a1d8d75f1f10dd65cdab6fb99413aa2af1918eb1e9f3d23145defe7"
 OWNERS = {
     "m9_syntax": "faro_syntax",
@@ -412,10 +412,12 @@ def run_paired(root, suite, tests, due):
         env.pop("M9_RECORDS", None)
         env.pop("M9_PRIVATE_RECORDS", None)
         names = {prefix + owner for owner in tests}
-        if prefix and suite in ("m9_binding", "m9_preflight"):
+        if prefix and suite in ("m9_binding", "m9_preflight", "m9_expansion"):
             names.add(prefix + "comparator_faults")
         if prefix and suite == "m9_preflight":
             names.update(prefix + test for test in ("priority_controls", "concrete_roots", "catalog_parameters"))
+        if prefix and suite == "m9_expansion":
+            names.add(prefix + "stage_and_site_controls")
         args = base + target
         check_listing(args, env, names)
         records = root / suite / variable
@@ -475,7 +477,7 @@ def main():
         root = Path(directory)
         (root/"rust").mkdir()
         corpus(root, data, oracle, suites["m9_oracle"])
-        for suite in ("m9_snapshot", "m9_binding", "m9_preflight"):
+        for suite in ("m9_snapshot", "m9_binding", "m9_preflight", "m9_expansion"):
             observed.update(run_paired(root, suite, suites.pop(suite), due))
         for suite,tests in suites.items():
             observed.update(run_suite(root,suite,tests))
@@ -488,7 +490,7 @@ def main():
             rust.update(actual)
         check_oracles(rust, unique(read_report(root/"python")), oracle)
         compare(unique(read_report(root/"inputs"/"op-results")), OP_CONTROLS)
-    compare(observed, {key: "ok" if owner.startswith(("m9_oracle::", "m9_syntax::", "m9_snapshot::", "m9_binding::", "m9_preflight::")) else value
+    compare(observed, {key: "ok" if owner.startswith(("m9_oracle::", "m9_syntax::", "m9_snapshot::", "m9_binding::", "m9_preflight::", "m9_expansion::")) else value
                        for key, (owner, value) in due.items()})
     print(f"M9{CURRENT} shipping 0.2/0.2, staged 0.3/0.3 inventory {INVENTORY}")
     print(f"{len(oracle)} shared Rust/Python cases, {len(observed)} due assertions verified")

@@ -5,15 +5,19 @@
 mod binding;
 mod budget;
 mod cycles;
+mod dependencies;
 pub(crate) mod diagnostics;
+mod failure;
 mod graph;
 mod headers;
 mod identity;
+mod origins;
 mod parameters;
 mod references;
 mod routes;
 mod selectors;
 mod signatures;
+mod substitute;
 
 use crate::catalog::{snapshot::Snapshot, versions};
 use diagnostics::Diagnostics;
@@ -31,6 +35,8 @@ pub enum Stage {
     Binding,
     /// Conditional bindings, cycles and logical expansion limits.
     Preflight,
+    /// Symbolic definitions and ordered concrete contributions.
+    Expansion,
 }
 
 /// Temporary test boundary. No successful prefix constitutes a verdict.
@@ -44,7 +50,7 @@ pub enum Status {
 
 /// Read-only private analysis. Invalid revisions retain diagnostics alone.
 pub struct Analysis {
-    result: Result<graph::CheckedGraph, Diagnostics>,
+    result: Result<(graph::CheckedGraph, substitute::Contributions), Diagnostics>,
 }
 
 impl Analysis {
@@ -52,7 +58,7 @@ impl Analysis {
     #[must_use]
     pub const fn status(&self) -> Status {
         match &self.result {
-            Ok(_) => Status::Incomplete(Stage::Preflight),
+            Ok(_) => Status::Incomplete(Stage::Expansion),
             Err(errors) => Status::Invalid(errors.stage),
         }
     }
@@ -63,7 +69,9 @@ impl Analysis {
 pub fn analyze(snapshot: Snapshot) -> Analysis {
     let result = versions::validate(&snapshot).and_then(|catalog| {
         let graph = binding::collect(&catalog)?;
-        graph::preflight((catalog, graph))
+        let checked = graph::preflight((catalog, graph))?;
+        let contributions = substitute::instantiate(&checked)?;
+        Ok((checked, contributions))
     });
     drop(snapshot);
     Analysis { result }
@@ -91,3 +99,6 @@ mod binding_evidence;
 
 #[cfg(test)]
 mod preflight_evidence;
+
+#[cfg(test)]
+mod expansion_evidence;

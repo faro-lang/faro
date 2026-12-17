@@ -96,7 +96,7 @@ fn standalone_rechecks_disk_and_authority_on_close() {
     assert_eq!(analyze(restored).status(), Status::Invalid(Stage::Header));
     assert_eq!(
         analyze(initial).status(),
-        Status::Incomplete(Stage::Preflight)
+        Status::Incomplete(Stage::Expansion)
     );
     fs::write(&manifest, "").unwrap();
     assert_eq!(edited.with_changes(&[]).err(), Some(LoadError::Path));
@@ -309,7 +309,7 @@ fn qualified_keys_apply_only_in_selector_contexts() {
     run_manifest(&temp, &base, &text, |input| {
         assert_eq!(
             analyze(input.unwrap()).status(),
-            Status::Incomplete(Stage::Preflight)
+            Status::Incomplete(Stage::Expansion)
         );
     });
 }
@@ -332,7 +332,7 @@ fn header_continuation_precedes_independent_body_failures() {
             assert_eq!(issue.code, "E_VERSION_INVALID");
             assert_eq!(written(&text, issue.primary.span), extra);
             assert_eq!(issue.related.len(), 1);
-            assert_eq!(issue.related[0].path, "faro.toml");
+            assert_eq!(issue.related[0].path.as_ref(), "faro.toml");
             assert_eq!(written(&manifest(&temp), issue.related[0].span), "\"0.3\"");
         }
     }

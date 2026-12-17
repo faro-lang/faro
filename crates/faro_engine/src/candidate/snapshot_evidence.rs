@@ -13,10 +13,10 @@ fn observed(issue: &Issue, revision: &Arc<Revision>) -> Check {
     for location in std::iter::once(&issue.primary).chain(&issue.related) {
         assert!(Arc::ptr_eq(&location.revision, revision));
         assert!(location.operation.is_none());
-        let file = if location.path == "faro.toml" {
+        let file = if location.path.as_ref() == "faro.toml" {
             revision.manifest.as_ref().unwrap()
         } else {
-            &revision.files[&location.path]
+            &revision.files[location.path.as_ref()]
         };
         let span = location.span;
         assert!(file.text.get(span.start..span.end).is_some());
@@ -92,7 +92,7 @@ fn evidence(case: &Case, snapshot: Snapshot) {
     let analysis = analyze(snapshot);
     assert_eq!(Ok(analysis.status()), case.status, "{}", case.id);
     match analysis.result {
-        Ok(graph) => {
+        Ok((graph, _)) => {
             let (checked, docs) = graph.catalog;
             let (syntax_revision, syntax_docs) = syntax.unwrap();
             assert!(Arc::ptr_eq(&syntax_revision, &revision));

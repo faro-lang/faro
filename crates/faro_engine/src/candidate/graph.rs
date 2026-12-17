@@ -418,7 +418,7 @@ pub attrs Pending = [...helper]";
         let errors = run(&[src, set]).unwrap_err();
         let issue = &errors.issues[0];
         let text = |at: &super::super::diagnostics::Location| {
-            at.revision.files[&at.path].text[at.span.start..at.span.end].to_string()
+            at.revision.files[at.path.as_ref()].text[at.span.start..at.span.end].to_string()
         };
         assert_eq!(issue.code, "E_SHAPE_CYCLE");
         assert_eq!(text(&issue.primary), "Topic::Pending");
@@ -476,7 +476,7 @@ attrs w0 = [pure]
     }
 
     fn spelling(site: &super::super::diagnostics::Location) -> &str {
-        &site.revision.files[&site.path].text[site.span.start..site.span.end]
+        &site.revision.files[site.path.as_ref()].text[site.span.start..site.span.end]
     }
 
     #[test]

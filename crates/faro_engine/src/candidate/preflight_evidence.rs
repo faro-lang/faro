@@ -31,19 +31,41 @@ fn inspect(case: &Case, input: Snapshot) {
         ..Probe::default()
     };
     let result = graph::preflight_with((catalog, source), &mut probe);
-    let status = if case.code.is_empty() {
-        Status::Incomplete(Stage::Preflight)
-    } else {
-        Status::Invalid(Stage::Preflight)
-    };
+    super::substitute::take_starts();
     let analysis = super::analyze(input);
-    assert_eq!(analysis.status(), status, "{}", case.id);
-    assert_eq!(result.as_ref().err(), analysis.result.as_ref().err());
+    assert_eq!(
+        super::substitute::take_starts(),
+        usize::from(case.code.is_empty())
+    );
+    assert_eq!(analysis.status(), case.status(), "{}", case.id);
+
     match result {
         Ok(checked) => {
             assert!(Arc::ptr_eq(&revision, &checked.catalog.0));
             assert_eq!(checked.budget, probe.totals);
-            assert_eq!(checked.budget, analysis.result.unwrap().budget);
+            if case.status() == Status::Invalid(Stage::Expansion) {
+                let failures = analysis.result.unwrap_err();
+                assert_eq!(failures.stage, Stage::Expansion);
+                assert!(failures.retained.is_empty());
+                assert_eq!(failures.issues.len(), 1);
+                let issue = &failures.issues[0];
+                assert_eq!(issue.code, "E_DUPLICATE_ATTR");
+                let (context, token) = if case.id.ends_with("w10") {
+                    ("...w0]", "...w0")
+                } else {
+                    ("terminal: false", "terminal")
+                };
+                assert_eq!(
+                    location(&issue.primary, &revision),
+                    at(case, 0, context, token)
+                );
+                assert_eq!(
+                    super::substitute::instantiate(&checked).unwrap_err(),
+                    failures
+                );
+            } else {
+                assert_eq!(checked.budget, analysis.result.unwrap().0.budget);
+            }
             let graph = &checked.source;
             assert!(
                 graph
@@ -63,6 +85,7 @@ fn inspect(case: &Case, input: Snapshot) {
             }
         }
         Err(errors) => {
+            assert_eq!(errors, analysis.result.unwrap_err());
             let actual = diagnostics(&errors, &revision);
             assert_eq!(actual, expected(case), "{}", case.id);
             if case.code == AMBIGUOUS {
@@ -108,13 +131,13 @@ struct Failure {
 fn location(l: &Location, r: &Arc<Revision>) -> At {
     assert!(Arc::ptr_eq(&l.revision, r));
     assert!(l.operation.is_none());
-    let file = &r.files[&l.path];
+    let file = &r.files[l.path.as_ref()];
     assert_eq!(
         file.map.utf16_to_byte(&file.text, l.utf16.start),
         l.span.start
     );
     assert_eq!(file.map.utf16_to_byte(&file.text, l.utf16.end), l.span.end);
-    (l.path.clone(), l.span.start, l.span.end)
+    (l.path.to_string(), l.span.start, l.span.end)
 }
 
 fn diagnostics(errors: &Diagnostics, r: &Arc<Revision>) -> Vec<Failure> {
@@ -487,7 +510,7 @@ fn comparator_faults() {
 
     let case = &conditional_cases()[4];
     let input = Snapshot::synthetic(&case.files).unwrap();
-    let graph = super::analyze(input).result.unwrap().source;
+    let graph = super::analyze(input).result.unwrap().0.source;
     let route = graph
         .references
         .values()
@@ -516,7 +539,9 @@ fn matches_route(route: &super::routes::Route, target: &DeclId, hops: &[&str]) -
 
 fn run(text: &str) -> Result<graph::CheckedGraph, Diagnostics> {
     let fixture = Case::new("control", "", &[text]);
-    super::analyze(Snapshot::synthetic(&fixture.files).unwrap()).result
+    super::analyze(Snapshot::synthetic(&fixture.files).unwrap())
+        .result
+        .map(|(checked, _)| checked)
 }
 
 #[test]
@@ -566,9 +591,24 @@ flow launch for c.start {
     let temp = super::fixtures::Temp::new();
     let file = temp.dir.join(".faro/app.faro");
     fs::write(&file, text).unwrap();
-    let checked = super::analyze(Snapshot::load(&temp.dir).unwrap())
+    let (checked, expansion) = super::analyze(Snapshot::load(&temp.dir).unwrap())
         .result
         .unwrap();
+    let mut retries = BTreeSet::new();
+    for (site, target) in &expansion.targets {
+        if site.role == SiteRole::Retry {
+            assert_eq!(target.by_key["max_attempts"], 0);
+            let occurrence = target.ordered[0].origin;
+            assert!(retries.insert(occurrence));
+            let origin = &expansion.arena.fields[occurrence];
+            let caller = expansion.arena.frames[origin.frame].parent.unwrap().caller;
+            assert_eq!(
+                &expansion.arena.sites[expansion.arena.frames[caller].site],
+                site
+            );
+        }
+    }
+    assert_eq!(retries.len(), 2);
     let mut sites = checked
         .budget
         .roots
@@ -605,8 +645,55 @@ flow launch for c.start {
 
 #[test]
 fn catalog_parameters() {
+    use faro_syntax::syntax::{
+        ast::{CompMemberKind, TopEntryKind},
+        authored::Entry,
+    };
     let full = std::env::var_os("M9_FULL_PORT_INPUTS").is_some();
-    let checked = run(&catalog(573, full)).unwrap();
+    let fixture = Case::new("boundary", "", &[&catalog(573, full)]);
+    let input = Snapshot::synthetic(&fixture.files).unwrap();
+    drop(fixture);
+    let (checked, expanded) = super::analyze(input).result.unwrap();
+    let Entry::Ordinary { declaration, .. } = checked.catalog.1["a.faro"].entries.last().unwrap()
+    else {
+        panic!()
+    };
+    let TopEntryKind::Component(component) = &declaration.kind else {
+        panic!()
+    };
+    assert_eq!(component.members.len(), 243);
+    assert_eq!(expanded.targets.len(), 245);
+    assert_eq!(expanded.arena.fields.len(), 245);
+    for (site, target) in &expanded.targets {
+        assert_eq!(target.by_key["idempotent_by"], 0);
+        let origin = &expanded.arena.fields[target.ordered[0].origin];
+        let frame = &expanded.arena.frames[origin.frame];
+        let body = &expanded.arena.sites[frame.site];
+        let fact = &checked.source.fields[&(body.clone(), origin.ordinal)];
+        let width = if site.owner.name() == "z" { 573 } else { 4093 };
+        assert_eq!(fact.values.len(), width);
+        if site.role == faro_syntax::syntax::authored::SiteRole::Bracket {
+            let CompMemberKind::Port(port) = &component.members[site.ordinal].kind else {
+                panic!()
+            };
+            assert_eq!(port.name, site.owner.name());
+            assert_eq!(port.params.len(), if full { width } else { 0 });
+            for (param, (_, atom)) in port.params.iter().zip(&fact.values) {
+                let super::signatures::Atom::Context(super::signatures::Contextual::InputKey, path) =
+                    atom
+                else {
+                    panic!()
+                };
+                assert!(path.fields.is_empty());
+                assert_eq!(path.path.segments, std::slice::from_ref(&param.name));
+            }
+        }
+        assert_eq!(
+            frame.parent.is_some(),
+            site.role != faro_syntax::syntax::authored::SiteRole::Definition
+        );
+    }
+    drop(expanded);
     assert_eq!(checked.budget.catalog, 1_000_000);
     assert_eq!(checked.budget.roots.len(), 245);
     drop(checked);

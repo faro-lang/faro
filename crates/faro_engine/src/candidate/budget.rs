@@ -251,7 +251,8 @@ fn summarize(
     totals.roots.insert(site.clone(), summary);
 }
 
-fn root_key(site: &SiteId) -> (String, &str, usize) {
+/// Shared root traversal order for preflight and materialization.
+pub(super) fn root_key(site: &SiteId) -> (String, &str, usize) {
     (
         site.owner.namespace.join("::"),
         site.owner.owners.first().map_or("", |o| o.name.as_str()),
@@ -430,4 +431,21 @@ pub(super) fn check(
         }
     }
     Ok(totals)
+}
+
+/// Count atoms actually reached by the instrumented expansion walk.
+/// This never reads a summary or visits any other item.
+#[cfg(test)]
+pub(super) fn item_work(
+    index: &Index<'_>,
+    site: &SiteId,
+    item: &Setting,
+    fact: &Fact,
+) -> Option<usize> {
+    let mut row = vec![];
+    field(&mut row, index, site, item, fact)?;
+    row.into_iter().try_fold(0usize, |total, step| match step {
+        Step::Units(_, n) => total.checked_add(n),
+        Step::Spread(..) => None,
+    })
 }

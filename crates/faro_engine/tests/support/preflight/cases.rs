@@ -12,6 +12,16 @@ struct Case {
 }
 
 impl Case {
+    fn status(&self) -> Status {
+        if !self.code.is_empty() {
+            Status::Invalid(Stage::Preflight)
+        } else if matches!(self.id.as_str(), "T7.summary-cold.w10" | "T7.summary-warm.w10" | "T6.selectors.inaccessible-no-charge") {
+            Status::Invalid(Stage::Expansion)
+        } else {
+            Status::Incomplete(Stage::Expansion)
+        }
+    }
+
     fn new(id: &str, expected: &'static str, texts: &[&str]) -> Self {
         let files = texts
             .iter()

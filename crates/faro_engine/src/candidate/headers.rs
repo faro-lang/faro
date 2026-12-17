@@ -63,6 +63,8 @@ pub(super) struct Table {
     pub selections: BTreeMap<DeclId, BTreeSet<String>>,
     /// Nearest declaration roots on the parser tape.
     pub owners: BTreeMap<(Vec<String>, NodeId), DeclId>,
+    /// Direct import and facade edges, including unused re-exports.
+    pub imports: BTreeMap<DeclId, DeclId>,
     /// Validated local item bindings.
     pub uses: BTreeMap<DeclId, Lookup>,
     /// Type links whose membership-dependent target still needs replay.

@@ -23,6 +23,17 @@ pub(super) enum Domain {
     Bool,
 }
 
+impl Domain {
+    /// Test a supplied scalar against the entire inclusive domain.
+    pub const fn accepts(self, value: Scalar) -> bool {
+        match (self, value) {
+            (Self::Int(lo, hi), Scalar::Int(n)) => lo <= n && n <= hi,
+            (Self::Bool, Scalar::Bool(_)) => true,
+            _ => false,
+        }
+    }
+}
+
 /// Formal declaration and its checked default, retaining invalid sites for diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Parameter {
@@ -56,6 +67,8 @@ pub(super) struct Supplied {
     pub value: Argument,
     /// Original source location.
     pub mark: Mark,
+    /// Exact written slot label, absent on a selected default.
+    pub label: Option<Mark>,
     /// Actual ordinal, absent for an omitted argument.
     pub order: Option<usize>,
 }
@@ -229,6 +242,7 @@ impl Call<'_> {
                     Supplied {
                         value,
                         mark,
+                        label: Some(label),
                         order: Some(order),
                     },
                 );
@@ -247,6 +261,7 @@ impl Call<'_> {
                     Some(Supplied {
                         value: Argument::Default,
                         mark: mark.clone(),
+                        label: None,
                         order: None,
                     })
                 } else {

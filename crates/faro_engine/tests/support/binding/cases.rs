@@ -80,9 +80,11 @@ impl Case {
         self
     }
 
-    const fn status(&self) -> Status {
-        if self.code.is_empty() {
-            Status::Incomplete(Stage::Preflight)
+    fn status(&self) -> Status {
+        if matches!(self.id.as_str(), "T5.parameters.min" | "T5.parameters.max" | "T5.parameters.separated-negative") {
+            Status::Invalid(Stage::Expansion)
+        } else if self.code.is_empty() {
+            Status::Incomplete(Stage::Expansion)
         } else {
             Status::Invalid(Stage::Binding)
         }

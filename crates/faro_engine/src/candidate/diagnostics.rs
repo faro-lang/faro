@@ -14,7 +14,7 @@ pub struct Location {
     /// Complete revision identity, not only its digest.
     pub revision: Arc<Revision>,
     /// Catalog-relative file name.
-    pub path: String,
+    pub path: Arc<str>,
     /// Original half-open byte span.
     pub span: Span,
     /// Operation ordinal when the span belongs to a proposed operation.
@@ -54,7 +54,7 @@ pub enum Category {
     Numeric,
     /// Nonterminating forwarding.
     Graph,
-    /// Multiple producers for a demanded setting.
+    /// Multiple producers for the same setting.
     Composition,
     /// Canonical graph witnesses and logical limit crossings.
     Expansion,
@@ -80,6 +80,13 @@ pub enum Remedy {
     Direct(String),
     /// Namespace needing correction.
     Namespace(String),
+    /// A duplicate field, or an out-of-range parameter or setting.
+    Expansion {
+        /// Field key or receiving parameter.
+        key: Arc<str>,
+        /// Offending integer, absent for duplicates.
+        number: Option<i128>,
+    },
     /// Authored reference and the required kind or field contract.
     Binding {
         /// Exact authored bytes from the primary location.
@@ -142,7 +149,9 @@ pub struct Issue {
     pub(super) routes: Vec<super::routes::Route>,
     /// Typed information for a repair.
     pub remedy: Remedy,
-    namespace: String,
+    /// Only the paths involved in an expansion failure.
+    pub(super) expansion: Option<Box<super::failure::Failure>>,
+    pub(super) namespace: Arc<str>,
     /// Canonical start name or ordered budget root.
     pub(super) witness: Option<(String, String, usize)>,
 }
@@ -287,7 +296,7 @@ impl Site<'_> {
     pub fn location(&self, span: Span) -> Location {
         Location {
             revision: Arc::clone(self.revision),
-            path: self.path.to_owned(),
+            path: self.path.into(),
             span,
             operation: None,
             utf16: self.input.utf16(span),
@@ -311,7 +320,8 @@ impl Site<'_> {
             related: Vec::new(),
             occurrence: None,
             remedy,
-            namespace: self.namespace.to_owned(),
+            namespace: self.namespace.into(),
+            expansion: None,
             routes: vec![],
             export: None,
             uses: None,
@@ -338,19 +348,39 @@ impl Issue {
         let spelling = primary
             .revision
             .files
-            .get(&primary.path)
+            .get(primary.path.as_ref())
             .and_then(|input| input.text.get(primary.span.start..primary.span.end))
             .unwrap_or_default()
             .to_owned();
+        Self::authored(
+            category,
+            code,
+            Stage::Binding,
+            primary,
+            namespace.into(),
+            Remedy::Binding { spelling, expected },
+        )
+    }
+
+    /// Build a diagnostic from a checked source occurrence.
+    pub(super) const fn authored(
+        category: Category,
+        code: &'static str,
+        stage: Stage,
+        primary: Location,
+        namespace: Arc<str>,
+        remedy: Remedy,
+    ) -> Self {
         Self {
             category,
             code,
-            stage: Stage::Binding,
+            stage,
             primary,
             related: vec![],
             occurrence: None,
-            remedy: Remedy::Binding { spelling, expected },
+            remedy,
             namespace,
+            expansion: None,
             routes: vec![],
             export: None,
             uses: None,
