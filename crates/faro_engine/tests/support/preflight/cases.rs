@@ -27,7 +27,7 @@ impl Case {
         {
             Status::Invalid(Stage::Destination)
         } else {
-            Status::Incomplete(Stage::Destination)
+            Status::Checked
         }
     }
 

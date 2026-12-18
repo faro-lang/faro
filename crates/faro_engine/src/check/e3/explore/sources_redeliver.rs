@@ -43,7 +43,7 @@ pub(super) fn check_source_dispatch_requires(
                 reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
             steps.push(TraceStep {
                 actor: 0,
-                owner_ns: fqn_owner_ns(&src.fqn),
+                owner_ns: fqn_owner_ns(model, &src.fqn),
                 flow: src.name.clone(),
                 step: step_name.to_owned(),
                 action: format!(
@@ -210,7 +210,7 @@ pub(super) fn append_source_redelivery(
                     next,
                     TraceStep {
                         actor: actor_id,
-                        owner_ns: fqn_owner_ns(&src.fqn),
+                        owner_ns: fqn_owner_ns(model, &src.fqn),
                         flow: src.name.clone(),
                         step: "redeliver_timeout".to_owned(),
                         action: format!("source `{}` redelivered unacked slot 0", src.name),
@@ -241,7 +241,7 @@ pub(super) fn build_source_counter_overflow_cex(
         reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
     steps.push(TraceStep {
         actor: 0,
-        owner_ns: fqn_owner_ns(&src.fqn),
+        owner_ns: fqn_owner_ns(model,&src.fqn),
         flow: src.name.clone(),
         step: step_name.to_owned(),
         action: format!(
@@ -295,7 +295,7 @@ pub(super) fn append_source_duplicate(
             next,
             TraceStep {
                 actor: actor_id,
-                owner_ns: fqn_owner_ns(&src.fqn),
+                owner_ns: fqn_owner_ns(model, &src.fqn),
                 flow: src.name.clone(),
                 step: "duplicate_deliver".to_owned(),
                 action: format!("source `{}` delivered duplicate of slot 0", src.name),

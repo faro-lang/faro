@@ -239,7 +239,7 @@ fn validate_sites(case: &Case, graph: &CheckedGraph, lowered: &Lowered) {
     }
 }
 fn same_route(id: &DeclId, data: Option<&Data>) -> bool {
-    matches!(data,Some(Data::Resources(ids)) if ids.as_slice()==std::slice::from_ref(id))
+    matches!(data,Some(Data::Resources(ids)) if ids.as_ref()==std::slice::from_ref(id))
 }
 fn check_owners(case: &Case, graph: &CheckedGraph, lowered: &Lowered) {
     let authored = graph

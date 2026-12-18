@@ -142,8 +142,7 @@ pub(super) fn check_ports_e2a(idx: &TypeIndex<'_>, report: &mut E2Report) {
             }
         }
 
-        let mut refined_ret = ret_ty.clone();
-        refine_result_from_exprs(&ensures_exprs, &mut refined_ret);
+        let refined_ret = refined_result(&ret_ty, &ensures_exprs);
         let expr_overflow = report.diagnostics[expr_diag_start..].iter().any(|(_, d)| {
             d.code == "W_UNKNOWN_VERDICT" && d.message.contains("int_bound_overflow")
         });
@@ -792,4 +791,11 @@ fn apply_out_bounds_at_sample(
         }
         _ => {}
     }
+}
+
+/// Apply the same result refinements to both authored and checked signatures.
+pub(super) fn refined_result(declared: &TypeInfo, ensures: &[&Expr]) -> TypeInfo {
+    let mut result = declared.clone();
+    refine_result_from_exprs(ensures, &mut result);
+    result
 }

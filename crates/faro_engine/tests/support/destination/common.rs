@@ -26,11 +26,40 @@ struct Case {
     spread: bool,
 }
 impl Case {
+    // These destination-only controls deliberately omit a later obligation.
+    fn later(&self) -> &'static [(&'static str, &'static str)] {
+        if self.code.starts_with("E_") {
+            return &[];
+        }
+        match (self.group, self.label) {
+            ("effects", "reentry") => &[("E_LOCK_RANK_INVERSION", "second")],
+            ("generators" | "worker", "publish") => {
+                &[("E_UNHANDLED_PORT_OUTCOME", "Topic.publish")]
+            }
+            (
+                "field-845" | "field-846" | "field-847" | "field-848" | "field-849" | "field-850"
+                | "field-851" | "field-852" | "field-853" | "field-854",
+                _,
+            ) => &[
+                (
+                    "E_UNBOUND_STEP_OUTPUT",
+                    "Webhooks::PspSettlementWebhook.receive",
+                ),
+                (
+                    "E_UNHANDLED_PORT_OUTCOME",
+                    "Webhooks::PspSettlementWebhook.receive",
+                ),
+            ],
+            _ => &[],
+        }
+    }
     fn status(&self) -> Status {
         if self.code.starts_with("E_") {
             Status::Invalid(self.stage)
+        } else if !self.later().is_empty() {
+            Status::Invalid(Stage::Static)
         } else {
-            Status::Incomplete(Stage::Destination)
+            Status::Checked
         }
     }
     fn set(&mut self, src: &str) {

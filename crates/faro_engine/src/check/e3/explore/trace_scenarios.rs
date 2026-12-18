@@ -474,7 +474,9 @@ fn collect_visible_refs(
                     refs.insert(src.fqn.clone());
                 }
             }
-            StepProvenance::FlowCrash { .. } => {}
+            StepProvenance::Counter { .. }
+            | StepProvenance::Deadlock
+            | StepProvenance::FlowCrash { .. } => {}
         }
     }
     refs.into_iter().collect()

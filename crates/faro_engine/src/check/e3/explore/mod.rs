@@ -6,6 +6,8 @@ pub mod actor_outcomes;
 pub mod actor_outcomes_env;
 pub mod actor_tx;
 pub mod actor_tx_iso;
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) mod audit;
 pub mod eval_pred;
 pub mod invariants;
 pub mod scenarios;
@@ -31,13 +33,19 @@ use sources::{
     generate_successors, is_quiescent,
 };
 
-pub(super) fn fqn_owner_ns(fqn: &str) -> String {
+pub(super) fn fqn_owner_ns(model: &FlowModel, fqn: &str) -> String {
+    #[cfg(all(test, feature = "m9-stage"))]
+    if !model.owners.is_empty() {
+        return model.owners.get(fqn).cloned().unwrap_or_default();
+    }
+    #[cfg(not(all(test, feature = "m9-stage")))]
+    let _ = model;
     fqn.rsplit_once("::")
         .map_or_else(String::new, |(ns, _)| ns.to_owned())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) enum ExitKind {
+pub(crate) enum ExitKind {
     Ok,
     LogicErr(String),
     EnvErr(String),
@@ -45,7 +53,7 @@ pub(super) enum ExitKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) enum ActorPc {
+pub(crate) enum ActorPc {
     Step(u16),
     Done(ExitKind),
 }
@@ -86,7 +94,7 @@ pub(super) struct ActiveTx {
 
 /// Identifies why an actor was blocked waiting on a lock during a step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum BlockedBy {
+pub(crate) enum BlockedBy {
     /// Blocked on an explicit `lock` declaration index.
     ExplicitLock(usize),
     /// Blocked on an implicit schema row write-lock index (`FlowModel::schemas`).
@@ -111,14 +119,14 @@ pub(super) struct ActorState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct SourceState {
-    pub(super) events_spawned: u16,
-    pub(super) duplicates_used: u8,
-    pub(super) redeliveries_used: u8,
-    pub(super) slot_inflight: u8,
-    pub(super) slot_pending: u8,
-    pub(super) last_wave_callee_env: bool,
-    pub(super) wave_had_crash: bool,
+pub(crate) struct SourceState {
+    pub(crate) events_spawned: u16,
+    pub(crate) duplicates_used: u8,
+    pub(crate) redeliveries_used: u8,
+    pub(crate) slot_inflight: u8,
+    pub(crate) slot_pending: u8,
+    pub(crate) last_wave_callee_env: bool,
+    pub(crate) wave_had_crash: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -135,11 +143,26 @@ pub(super) struct State {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum StepProvenance {
-    FlowPort { flow_idx: usize, port_idx: usize },
-    FlowCrash { flow_idx: usize },
+pub(crate) enum StepProvenance {
+    Deadlock,
+    Counter {
+        flow_idx: usize,
+        port_idx: usize,
+        machine_idx: usize,
+        counter_idx: usize,
+        attempted: i16,
+    },
+    FlowPort {
+        flow_idx: usize,
+        port_idx: usize,
+    },
+    FlowCrash {
+        flow_idx: usize,
+    },
     Source,
-    Timer { machine_idx: usize },
+    Timer {
+        machine_idx: usize,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -157,6 +180,8 @@ pub(super) struct ProvenancedCounterexample {
 }
 
 pub(super) struct ViolationCollector {
+    #[cfg(all(test, feature = "m9-stage"))]
+    audit: Option<audit::Audit>,
     pub(super) counterexamples: Vec<Counterexample>,
     pub(super) counterexample_inv_fqns: Vec<Option<String>>,
     pub(super) counterexample_provs: Vec<Vec<StepProvenance>>,
@@ -164,6 +189,7 @@ pub(super) struct ViolationCollector {
     violated_invariants: BTreeSet<String>,
     total_enforced_invariants: usize,
     first_bfs_violation_state: Option<usize>,
+    checked: bool,
     stop_on_first: bool,
     exhaustive: bool,
     post_violation_budget: usize,
@@ -185,6 +211,8 @@ impl ViolationCollector {
                 .count()
         };
         Self {
+            #[cfg(all(test, feature = "m9-stage"))]
+            audit: None,
             counterexamples: Vec::new(),
             counterexample_inv_fqns: Vec::new(),
             counterexample_provs: Vec::new(),
@@ -192,9 +220,66 @@ impl ViolationCollector {
             violated_invariants: BTreeSet::new(),
             total_enforced_invariants,
             first_bfs_violation_state: None,
+            checked: false,
             stop_on_first: target_inv_fqn.is_some(),
             exhaustive: options.exhaustive_reachability,
             post_violation_budget: options.max_post_violation_states,
+        }
+    }
+
+    #[cfg(all(test, feature = "m9-stage"))]
+    fn triggered(&mut self, inv: &str, node_idx: usize) {
+        if let Some(a) = &mut self.audit {
+            a.triggers.insert(inv.to_owned());
+            a.current = node_idx;
+        }
+    }
+
+    #[cfg(all(test, feature = "m9-stage"))]
+    const fn leaking(&mut self, slot: usize, node_idx: usize) {
+        if let Some(a) = &mut self.audit {
+            a.obligation = Some(slot);
+            a.current = node_idx;
+        }
+    }
+
+    const fn invariant_exit_code(&self) -> &'static str {
+        if self.checked {
+            "E_INVARIANT_VIOLATED"
+        } else {
+            "E_OBLIGATION_LEAK"
+        }
+    }
+
+    const fn wait_provenance(&self) -> StepProvenance {
+        if self.checked {
+            return StepProvenance::Deadlock;
+        }
+        StepProvenance::FlowCrash { flow_idx: 0 }
+    }
+
+    fn record_terminal(
+        &mut self,
+        state: &State,
+        key: String,
+        inv: Option<&str>,
+        cex: Counterexample,
+        provs: Vec<StepProvenance>,
+        explored: usize,
+    ) {
+        #[cfg(all(test, feature = "m9-stage"))]
+        if let Some(a) = &mut self.audit {
+            a.terminals.insert(a.hits.len(), canonicalize(state));
+        }
+        #[cfg(not(all(test, feature = "m9-stage")))]
+        let _ = state;
+        self.record_bfs(key, inv, cex, provs, explored);
+    }
+    const fn wait_cycle_code(&self) -> &'static str {
+        if self.checked {
+            "E_DEADLOCK"
+        } else {
+            "E_LOCK_ORDER_CYCLE"
         }
     }
 
@@ -222,6 +307,16 @@ impl ViolationCollector {
             self.counterexamples.push(cex);
             self.counterexample_inv_fqns
                 .push(inv_fqn.map(str::to_owned));
+            #[cfg(all(test, feature = "m9-stage"))]
+            if let Some(a) = &mut self.audit {
+                a.hits.push(audit::Hit {
+                    node: a.current,
+                    predecessor: None,
+                    invariant: inv_fqn.map(str::to_owned),
+                    obligation: a.obligation.take(),
+                    provenance: provs.clone(),
+                });
+            }
             self.counterexample_provs.push(provs);
             if let Some(fqn) = inv_fqn {
                 self.violated_invariants.insert(fqn.to_owned());
@@ -290,7 +385,6 @@ pub fn explore_model_filtered(
 /// Runs exploration and returns both the [`FlowVerdict`] and provenanced counterexamples
 /// carrying exact [`StepProvenance`] and violated invariant FQNs for visibility-safe scenario extraction.
 #[must_use]
-#[allow(clippy::too_many_lines)]
 pub(super) fn explore_model_with_provenance(
     model: &FlowModel,
     options: ProofOptions,
@@ -301,11 +395,21 @@ pub(super) fn explore_model_with_provenance(
     }
 
     let mut collector = ViolationCollector::new(model, options, target_inv_fqn);
-    if target_inv_fqn.is_none() {
-        check_deterministic_escalation(model, &mut collector);
+    search(model, options, target_inv_fqn, &mut collector)
+}
+
+#[allow(clippy::too_many_lines)]
+fn search(
+    model: &FlowModel,
+    options: ProofOptions,
+    target_inv_fqn: Option<&str>,
+    collector: &mut ViolationCollector,
+) -> (FlowVerdict, Vec<ProvenancedCounterexample>) {
+    if target_inv_fqn.is_none() && !collector.checked {
+        check_deterministic_escalation(model, collector);
     }
 
-    let initial_states = build_initial_states(model);
+    let initial_states = initial_states_for(model, collector.checked);
     let mut visited: BTreeMap<State, usize> = BTreeMap::new();
     let mut queue: VecDeque<(State, usize)> = VecDeque::new();
     let mut trace_nodes: Vec<Option<ParentLink>> = Vec::new();
@@ -323,6 +427,10 @@ pub(super) fn explore_model_with_provenance(
             if track_source_graph {
                 rev_edges.push(Vec::new());
                 quiescent_nodes.push(false);
+            }
+            #[cfg(all(test, feature = "m9-stage"))]
+            if let Some(a) = &mut collector.audit {
+                a.enqueue(model, &init, node_idx, None);
             }
             queue.push_back((init, node_idx));
         }
@@ -343,6 +451,14 @@ pub(super) fn explore_model_with_provenance(
             break;
         }
         states_explored += 1;
+        #[cfg(all(test, feature = "m9-stage"))]
+        if let Some(a) = &mut collector.audit {
+            a.current = node_idx;
+            if let Some(node) = a.nodes.get_mut(&node_idx) {
+                node.visited = true;
+                node.quiescent = is_quiescent(model, &state);
+            }
+        }
 
         if target_inv_fqn.is_none() && first_ok_exit.is_none() && node_idx > 0 {
             for actor in &state.actors {
@@ -373,7 +489,7 @@ pub(super) fn explore_model_with_provenance(
             options.max_trace_steps,
             target_inv_fqn,
             states_explored,
-            &mut collector,
+            collector,
         );
         if collector.should_stop(states_explored) {
             break;
@@ -391,7 +507,7 @@ pub(super) fn explore_model_with_provenance(
                 options.max_trace_steps,
                 target_inv_fqn,
                 states_explored,
-                &mut collector,
+                collector,
             );
             if collector.should_stop(states_explored) {
                 break;
@@ -428,7 +544,7 @@ pub(super) fn explore_model_with_provenance(
             states_explored,
             &touched_machines,
             &mut exercised_opt_out_sites,
-            &mut collector,
+            collector,
             &mut terminal_exits,
             &mut escalated_exits,
         );
@@ -436,6 +552,14 @@ pub(super) fn explore_model_with_provenance(
             break;
         }
 
+        #[cfg(all(test, feature = "m9-stage"))]
+        let next_list = if collector.checked {
+            let mut list = next_list;
+            list.sort_by_key(|e| matches!(e.provenance, StepProvenance::FlowCrash { .. }));
+            list
+        } else {
+            next_list
+        };
         for edge in next_list {
             let canon = canonicalize(&edge.state);
             let next_node = if let Some(&existing) = visited.get(&canon) {
@@ -443,6 +567,15 @@ pub(super) fn explore_model_with_provenance(
             } else {
                 let idx = trace_nodes.len();
                 visited.insert(canon, idx);
+                #[cfg(all(test, feature = "m9-stage"))]
+                if let Some(a) = &mut collector.audit {
+                    a.enqueue(
+                        model,
+                        &edge.state,
+                        idx,
+                        Some((node_idx, edge.provenance, edge.step.clone())),
+                    );
+                }
                 trace_nodes.push(Some(ParentLink {
                     prev_idx: node_idx,
                     step: edge.step,
@@ -473,10 +606,20 @@ pub(super) fn explore_model_with_provenance(
             options.max_trace_steps,
             target_inv_fqn,
             states_explored,
-            &mut collector,
+            collector,
         );
     }
 
+    #[cfg(all(test, feature = "m9-stage"))]
+    if let Some(a) = &mut collector.audit {
+        for (index, state) in std::mem::take(&mut a.terminals) {
+            let hit = &mut a.hits[index];
+            hit.predecessor = Some(hit.node);
+            hit.node = visited[&state];
+        }
+        a.capped = hit_cap;
+        a.stopped = stopped_early;
+    }
     let provenanced: Vec<ProvenancedCounterexample> = collector
         .counterexamples
         .iter()
@@ -521,7 +664,7 @@ pub(super) fn explore_model_with_provenance(
 
     let verdict = finalize_verdict(
         model,
-        collector.counterexamples,
+        std::mem::take(&mut collector.counterexamples),
         witness_trace,
         hit_cap,
         states_explored,
@@ -700,6 +843,10 @@ impl SuccEdge {
 }
 
 pub(super) fn build_initial_states(model: &FlowModel) -> Vec<State> {
+    initial_states_for(model, false)
+}
+
+fn initial_states_for(model: &FlowModel, include_ordinary: bool) -> Vec<State> {
     let mut base_configs = vec![
         model
             .machines
@@ -711,7 +858,7 @@ pub(super) fn build_initial_states(model: &FlowModel) -> Vec<State> {
 
     let mut out = Vec::new();
     for m_init in base_configs {
-        let mut machine_states: Vec<Vec<u8>> = model
+        let machine_states: Vec<Vec<u8>> = model
             .machines
             .iter()
             .enumerate()
@@ -727,10 +874,7 @@ pub(super) fn build_initial_states(model: &FlowModel) -> Vec<State> {
             .collect();
 
         if let Some(src) = &model.source {
-            if !machine_states[src.slot_machine_idx].is_empty() {
-                machine_states[src.slot_machine_idx][0] = src.ready_state;
-            }
-            out.push(State {
+            let mut initial = State {
                 machine_states,
                 machine_counters,
                 locks: vec![None; model.locks.len()],
@@ -746,7 +890,14 @@ pub(super) fn build_initial_states(model: &FlowModel) -> Vec<State> {
                     last_wave_callee_env: false,
                     wave_had_crash: false,
                 }),
-            });
+            };
+            if include_ordinary {
+                out.push(initial.clone());
+            }
+            if let Some(slot) = initial.machine_states[src.slot_machine_idx].first_mut() {
+                *slot = src.ready_state;
+            }
+            out.push(initial);
         } else {
             let entry = u8::try_from(model.entry_flow_idx).unwrap_or(0);
             let actors = (0..model.max_actors)

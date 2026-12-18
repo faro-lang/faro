@@ -553,7 +553,7 @@ pub(super) fn handle_tx_inner_db_env_err(
             next,
             TraceStep {
                 actor: actor_idx,
-                owner_ns: fqn_owner_ns(&flow.fqn),
+                owner_ns: fqn_owner_ns(model, &flow.fqn),
                 flow: flow.name.clone(),
                 step: step.name.clone(),
                 action: format!(
@@ -676,7 +676,7 @@ pub(super) fn emit_single_tx_err_branch(
         let summary = summarize_state(model, next);
         let ts = TraceStep {
             actor: actor_idx,
-            owner_ns: fqn_owner_ns(&flow.fqn),
+            owner_ns: fqn_owner_ns(model, &flow.fqn),
             flow: flow.name.clone(),
             step: step.name.clone(),
             action: format!(

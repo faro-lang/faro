@@ -9,9 +9,34 @@ fn result(body: &str) -> Result<Lowered, Diagnostics> {
     };
     analyze(Snapshot::synthetic(&[source]).unwrap())
         .result
-        .map(|(_, l)| l)
+        .map(|model| model.lowered)
 }
 
+fn checked_prefix(body: &str, sites: &[&str]) -> Lowered {
+    static_prefix(body, "E_UNHANDLED_PORT_OUTCOME", sites)
+}
+
+fn static_prefix(body: &str, code: &str, sites: &[&str]) -> Lowered {
+    let failure = result(body).unwrap_err();
+    assert_eq!(failure.stage, Stage::Static);
+    assert_eq!(
+        failure
+            .issues
+            .iter()
+            .map(|i| (i.code, spelling(&i.primary)))
+            .collect::<Vec<_>>(),
+        sites.iter().map(|s| (code, *s)).collect::<Vec<_>>()
+    );
+    super::settled(
+        &Snapshot::synthetic(&[Source {
+            path: "a.faro".into(),
+            text: format!("namespace A\n{body}"),
+        }])
+        .unwrap(),
+    )
+    .unwrap()
+    .1
+}
 fn good(body: &str) -> Lowered {
     result(body).unwrap_or_else(|e| {
         panic!(
@@ -101,7 +126,7 @@ fn publish_and_ack() {
         [relaxed_by:[r],per:payload.id] @std::bus::message Topic { payload: Alias }
         component c { port start(msg:Event) {} }
         flow run for c.start { concurrency {per:input.msg.id} steps { s: Topic.publish(msg: input.msg) a: Topic.ack() } }"#;
-    let lowered = good(text);
+    let lowered = checked_prefix(text, &["Topic.publish", "Topic.ack"]);
     assert_eq!(lowered.calls.len(), 2);
     assert_eq!(lowered.products.values().next().unwrap().ports.len(), 5);
     bad(
@@ -215,7 +240,7 @@ fn nested_actuals() {
             first: c.send(input.data.owner.header.id)
             second: c.send(msg.header.id)
         } }"#;
-    good(source);
+    checked_prefix(source, &["Topic.consume"]);
     for (from, to, code) in [
         ("msg.header.id", "msg.header.flag", "E_TYPE_MISMATCH"),
         ("msg.header.id", "msg.header.lost", "E_UNMAPPED_INPUT"),
@@ -418,7 +443,14 @@ fn property_sites() {
         bad(&format!("{source} {body}"), &["E_LIBRARY_SIGNATURE"]);
     }
     let nested = "extern fn test() -> Bool component d { port p() { requires:test({ x: is_some(input.i) }, [is_some(input.i)]) && std::props::require_states(c.M:'Open') } }";
-    assert_eq!(good(&format!("{source} {nested}")).predicates.len(), 1);
+    let prefix = static_prefix(
+        &format!("{source} {nested}"),
+        "E_UNMAPPED_INPUT",
+        &[
+            "test({ x: is_some(input.i) }, [is_some(input.i)]) && std::props::require_states(c.M:'Open')",
+        ],
+    );
+    assert_eq!(prefix.predicates.len(), 1);
     let wrapped = format!("{source} invariant i {{ (std::props::require_states(c.M:'Open')) }}");
     assert_eq!(good(&wrapped).predicates.len(), 1);
 }

@@ -65,11 +65,11 @@ pub(super) struct Owner {
 
 /// Exact namespace and outermost-to-innermost declaration chain.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct DeclId {
+pub struct DeclId {
     /// Case-sensitive namespace segments.
     pub namespace: Vec<String>,
     /// Outer to inner declaration chain, empty for namespaces.
-    pub owners: Vec<Owner>,
+    pub(super) owners: Vec<Owner>,
 }
 
 impl DeclId {
@@ -81,7 +81,7 @@ impl DeclId {
         }
     }
     /// Append a declaration or product without changing the namespace boundary.
-    pub fn child(&self, kind: Kind, name: &str, origin: Origin) -> Self {
+    pub(super) fn child(&self, kind: Kind, name: &str, origin: Origin) -> Self {
         let mut id = self.clone();
         id.owners.push(Owner {
             kind,
@@ -91,7 +91,7 @@ impl DeclId {
         id
     }
     /// Return the innermost category, or namespace for a file root.
-    pub fn kind(&self) -> Kind {
+    pub(super) fn kind(&self) -> Kind {
         self.owners.last().map_or(Kind::Namespace, |o| o.kind)
     }
     /// Return the final local spelling, excluding all qualification.

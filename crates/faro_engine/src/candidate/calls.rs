@@ -60,6 +60,9 @@ impl Signatures<'_> {
     }
 }
 
+#[cfg(all(test, feature = "m9-stage"))]
+pub(super) mod bounds;
+pub(super) mod static_checks;
 mod types;
 use types::{Family, MISMATCH, MISSING, Type, compatible, declared};
 
@@ -225,6 +228,11 @@ impl Expressions<'_, '_> {
     }
     fn call(&mut self, callee: &FieldPath, args: &[AttrItem]) -> Evaluation {
         let at = self.paths.next().ok_or(UNRESOLVED)?;
+        if let Some(Kind::Library(crate::expand::Hook::Property(_))) =
+            self.ctx.reference(&at).map(DeclId::kind)
+        {
+            return Ok(Type::new(Family::Bool));
+        }
         let mut values = vec![];
         for arg in args {
             let (label, value) = match arg {
@@ -398,7 +406,7 @@ fn binary(ctx: &Context<'_>, op: BinaryOp, left: &Type, right: &Type) -> Evaluat
         _ => return Err(MISMATCH),
     };
     let mut t = Type::new(kind);
-    t.optional = left.optional || right.optional;
+    t.optional = !matches!(op, BinaryOp::Eq | BinaryOp::Ne) && (left.optional || right.optional);
     Ok(t)
 }
 
@@ -496,17 +504,7 @@ pub fn bind(
                 env.unavailable = true;
             }
         }
-        let nodes = file
-            .doc
-            .source
-            .nodes
-            .iter()
-            .enumerate()
-            .skip(d.node.0 + 1)
-            .take_while(|(_, n)| n.span.start < file.span(d.node).end)
-            .filter(|(_, n)| n.role == Role::FlowItem)
-            .map(|(i, n)| (n.span.end, NodeId(i)))
-            .collect::<BTreeMap<_, _>>();
+        let nodes = flow_nodes(file, d.node);
         for info in collect_flat_flow(flow).steps {
             let step = info.step;
             if let Some(&node) = nodes.get(&step.span.end)
@@ -685,4 +683,18 @@ pub fn foreign_compatible(ctx: &Context<'_>, from: &DeclId, to: &DeclId) -> bool
         ty
     };
     compatible(ctx, &physical(from), &physical(to)).is_ok()
+}
+
+/// Index the original statements by parser production end byte.
+pub(super) fn flow_nodes(file: &File<'_>, node: NodeId) -> BTreeMap<usize, NodeId> {
+    file.doc
+        .source
+        .nodes
+        .iter()
+        .enumerate()
+        .skip(node.0 + 1)
+        .take_while(|(_, n)| n.span.start < file.span(node).end)
+        .filter(|(_, n)| n.role == Role::FlowItem)
+        .map(|(i, n)| (n.span.end, NodeId(i)))
+        .collect::<BTreeMap<_, _>>()
 }

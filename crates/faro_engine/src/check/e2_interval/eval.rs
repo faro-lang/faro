@@ -555,7 +555,6 @@ pub(super) fn mul_interval_by_const(iv: Interval, k: i128) -> Result<Interval, (
     }
 }
 
-#[allow(clippy::too_many_lines)]
 pub(super) fn eval_binary_interval(
     op: BinaryOp,
     left: &Expr,
@@ -564,6 +563,10 @@ pub(super) fn eval_binary_interval(
 ) -> TypeInfo {
     let lhs = eval_type_info(left, ctx);
     let rhs = eval_type_info(right, ctx);
+    binary_facts(op, &lhs, &rhs)
+}
+
+fn integer_facts(op: BinaryOp, lhs: &TypeInfo, rhs: &TypeInfo) -> (Option<Interval>, bool) {
     let mut overflow = lhs.int_bound_overflow || rhs.int_bound_overflow;
     let int_range = if overflow {
         None
@@ -636,7 +639,13 @@ pub(super) fn eval_binary_interval(
             _ => None,
         }
     };
-    let bool_const = eval_binary_bool_const(op, &lhs, &rhs);
+    (int_range, overflow)
+}
+
+/// Evaluate already-resolved operand facts, independent of the catalog representation.
+pub(crate) fn binary_facts(op: BinaryOp, lhs: &TypeInfo, rhs: &TypeInfo) -> TypeInfo {
+    let (int_range, overflow) = integer_facts(op, lhs, rhs);
+    let bool_const = eval_binary_bool_const(op, lhs, rhs);
     let optional = match op {
         BinaryOp::Eq | BinaryOp::Ne => false,
         BinaryOp::And

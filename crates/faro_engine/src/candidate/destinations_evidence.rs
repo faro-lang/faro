@@ -20,7 +20,7 @@ fn gate_and_type_controls() {
             );
             files[0].path = "app/payments/settlement.faro".into();
         }
-        super::analyze(Snapshot::synthetic(&files).unwrap()).result
+        super::settled(&Snapshot::synthetic(&files).unwrap())
     };
     for (number, choice) in [
         ("field-758", "serializable"),

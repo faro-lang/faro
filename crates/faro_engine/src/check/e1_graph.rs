@@ -155,7 +155,7 @@ fn check_component_cycles(
                             let target = format!("{}::{}", callee.ns, callee.comp);
                             let is_consumer_ack = consumed.is_some_and(|set| set.contains(&target))
                                 && callee.name != "publish";
-                            if target != caller && !is_consumer_ack {
+                            if synchronous(&caller, &target, is_consumer_ack) {
                                 adj.insert(target);
                             }
                         }
@@ -283,7 +283,7 @@ fn check_schema_fk_graph(
                         ),
                     ));
                 }
-                if !fk.optional && !fk.deferrable {
+                if immediate(fk.optional, fk.deferrable) {
                     edges.entry(src_id.clone()).or_default().insert(format!(
                         "{}::{}.{}",
                         target.ns, target.datastore, target.name
@@ -346,7 +346,7 @@ fn check_lock_order_graph(
             .or_default()
             .insert(acq_id.to_owned());
         if let (Some(hr), Some(ar)) = (lock_rank_of(held_id), lock_rank_of(acq_id))
-            && ar <= hr
+            && inverted(hr, ar)
             && reported_inversions.insert((
                 ctx_key.to_owned(),
                 held_id.to_owned(),
@@ -589,4 +589,17 @@ fn check_external_io_in_txn(
             }
         }
     }
+}
+
+/// An acquisition of a distinct lock must strictly increase rank.
+pub(crate) fn inverted<T: Ord + Copy>(held: T, next: T) -> bool {
+    next <= held
+}
+/// Required immediate references participate in FK cycles.
+pub(crate) const fn immediate(optional: bool, deferred: bool) -> bool {
+    !optional && !deferred
+}
+/// Calls within one owner and source acknowledgements add no synchronous edge.
+pub(crate) fn synchronous<T: Eq>(caller: &T, target: &T, ack: bool) -> bool {
+    caller != target && !ack
 }

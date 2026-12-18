@@ -5,6 +5,7 @@ use super::identity::DeclId;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// A dependency with a written ordinal and caller-specific evidence handle.
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct Edge<T> {
     /// Structural destination.
     pub to: DeclId,

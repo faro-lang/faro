@@ -31,6 +31,17 @@ fn revision(texts: &[&str]) -> Snapshot {
     Snapshot::synthetic(&files).unwrap()
 }
 
+fn later(texts: &[&str], codes: &[&str]) {
+    let input = revision(texts);
+    super::binding::collect(&versions::validate(&input).unwrap()).unwrap();
+    let failure = analyze(input).result.unwrap_err();
+    assert_eq!(failure.stage, Stage::Static);
+    assert_eq!(
+        failure.issues.iter().map(|i| i.code).collect::<Vec<_>>(),
+        codes,
+        "{texts:?}"
+    );
+}
 fn good(texts: &[&str]) -> SourceGraph {
     checked(texts, &[])
 }
@@ -38,11 +49,7 @@ fn checked(texts: &[&str], codes: &[&str]) -> SourceGraph {
     let input = revision(texts);
     let status = analyze(input.clone());
     if codes.is_empty() {
-        assert_eq!(
-            status.status(),
-            Status::Incomplete(Stage::Destination),
-            "{texts:?}"
-        );
+        assert_eq!(status.status(), Status::Checked, "{texts:?}");
     } else {
         let errors = status.result.unwrap_err();
         assert_eq!(errors.stage, Stage::Destination);
@@ -162,7 +169,10 @@ fn successful_groups_publish_together_and_import_cycles_wait() {
             &["E_ATTR_TARGET"],
         );
     }
-    good(&[origin, "namespace B\nimport A"]);
+    later(
+        &[origin, "namespace B\nimport A"],
+        &["E_NAMESPACE_IMPORT_CYCLE"],
+    );
 }
 
 #[test]
@@ -601,7 +611,8 @@ fn transition_error_port_names_are_not_channel_suffixes() {
         assert_eq!(graph.references.keys().next().unwrap().fields, [name]);
     }
     let text = "namespace A\ncomponent c { port read() machine M { inspect: 'Open' -> self on read.env_err('Down') } }";
-    let graph = good(&[text]);
+    later(&[text], &["E_UNKNOWN_OUTCOME_TAG"]);
+    let graph = super::binding::collect(&versions::validate(&revision(&[text])).unwrap()).unwrap();
     let (id, r) = graph.references.first_key_value().unwrap();
     assert_eq!(id.path, ["read"]);
     assert!(id.fields.is_empty());
@@ -969,6 +980,10 @@ fn step_results_shadow_aliases_after_args_and_catch_only() {
     ] {
         if steps.contains("let imported = c.read(imported)") {
             checked(&[source, &flow(steps)], &["E_ARGUMENT_UNKNOWN"]);
+        } else if steps.contains("catch") {
+            later(&[source, &flow(steps)], &["E_UNKNOWN_OUTCOME_TAG"]);
+        } else if steps.contains("if imported") {
+            later(&[source, &flow(steps)], &["E_TYPE_MISMATCH"]);
         } else {
             good(&[source, &flow(steps)]);
         }
@@ -997,7 +1012,16 @@ fn scoped_transfers_and_catches_see_the_flow_result_environment() {
             let text = format!(
                 "first: let {name} = c.read() {block} {{ inner: c.work() }} catch {{ 'Busy' => return ok({value}) }} return ok({value})"
             );
-            good(&[source, &flow(&text)]);
+            let expected: &[&str] = if value == "imported" {
+                &["E_UNKNOWN_OUTCOME_TAG"]
+            } else {
+                &[
+                    "E_UNKNOWN_OUTCOME_TAG",
+                    "E_UNMAPPED_INPUT",
+                    "E_UNMAPPED_INPUT",
+                ]
+            };
+            later(&[source, &flow(&text)], expected);
         }
         let text = format!(
             "{block} {{ inner: let imported = c.read() catch {{ 'Busy' => return ok(imported) }} }} return ok(imported)"

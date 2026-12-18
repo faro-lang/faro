@@ -117,7 +117,7 @@ pub(super) fn type_info_has_smt(info: &TypeInfo) -> bool {
         || info.fields.values().any(type_info_has_smt)
 }
 
-fn inline_type_info(ty: &TypeExpr) -> Option<TypeInfo> {
+pub(crate) fn inline_type_info(ty: &TypeExpr) -> Option<TypeInfo> {
     let mut info = match &ty.base {
         BaseType::Bool => TypeInfo {
             is_bool: true,
@@ -235,6 +235,37 @@ fn build_port_realizability_smt_from_types(
     in_types: &BTreeMap<String, TypeInfo>,
     ret_type: &TypeInfo,
     ns_resolved: Option<(&str, &str, &ResolvedCatalog)>,
+) -> Option<BuiltSmtQuery> {
+    build_query(port, ordered_params, in_types, ret_type, ns_resolved, false)
+}
+
+/// A candidate proof requires an exact translation, including ground terms
+/// without a reference to any SMT variable.
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) fn checked_query(
+    port: &PortDecl,
+    params: &[(String, TypeInfo)],
+    ok: &TypeInfo,
+) -> Option<String> {
+    let inputs = params.iter().cloned().collect();
+    build_query(port, params, &inputs, ok, None, true)
+        .filter(|b| {
+            !b.has_unsupported_requires
+                && !b.has_unsupported_ensures
+                && !b.has_nested_bool_enum_requires
+                && !b.has_int_bound_overflow
+        })
+        .map(|b| b.script)
+}
+
+#[allow(clippy::too_many_lines)]
+fn build_query(
+    port: &PortDecl,
+    ordered_params: &[(String, TypeInfo)],
+    in_types: &BTreeMap<String, TypeInfo>,
+    ret_type: &TypeInfo,
+    ns_resolved: Option<(&str, &str, &ResolvedCatalog)>,
+    exact: bool,
 ) -> Option<BuiltSmtQuery> {
     let body = port.body.as_ref();
     let requires = body.and_then(|b| b.requires.as_ref());
@@ -399,6 +430,9 @@ fn build_port_realizability_smt_from_types(
                 untranslated_ensures.push(c);
             }
         }
+    }
+    if exact && !untranslated_ensures.is_empty() {
+        return None;
     }
     let has_unsupported_ensures = untranslated_ensures
         .iter()

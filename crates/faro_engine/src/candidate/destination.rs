@@ -50,7 +50,7 @@ pub(super) enum Data {
     Word(String),
     Tags(Vec<String>),
     Labels(Vec<FieldPath>),
-    Resources(Vec<DeclId>),
+    Resources(std::sync::Arc<[DeclId]>),
     Atomic(String, Option<DeclId>),
     Inputs(Vec<usize>),
     Projection(projections::Projection),
@@ -272,34 +272,9 @@ impl<'a> Context<'a> {
                     self.error(at, code, related);
                     return;
                 };
-                let mut frame = &producer.frame;
-                let mut position = producer.position;
-                let mut chain = Vec::new();
                 let mut primary = at.clone();
-                while let Some((parent, call)) = &frame.parent {
-                    if let Some(slot) = position
-                        && let Some(supply) = call.arguments.get(slot)
-                    {
-                        chain.push(supply.operand.clone());
-                        if let Some(formal) = frame.scope.formals.get(slot) {
-                            chain.push(formal.mark.clone());
-                        }
-                        position = match &supply.argument {
-                            super::parameters::Argument::Forward(i) => parent
-                                .scope
-                                .formals
-                                .iter()
-                                .position(|f| f.name.as_ref() == i.name()),
-                            _ => None,
-                        };
-                    }
-                    if parent.parent.is_some() {
-                        chain.push(call.written.clone());
-                    }
-                    primary.location = call.written.clone();
-                    primary.ns.clone_from(&parent.scope.site.owner.namespace);
-                    frame = parent;
-                }
+                let mut chain = Vec::new();
+                let frame = producer.trace(&mut primary, &mut chain);
                 let mut issue = primary.error(code, "receiver signature", []);
                 issue.stage = Stage::Destination;
                 chain.extend([at.location.clone(), producer.field.key.clone()]);
@@ -361,26 +336,7 @@ pub(super) fn validate_targets(
 ) -> Result<Lowered, Diagnostics> {
     let files = File::all(&graph.catalog);
     let index = Index::new(&graph.source, &files);
-    let refs = graph
-        .source
-        .references
-        .iter()
-        .filter_map(|(id, r)| {
-            Some((
-                (id.author.namespace.as_slice(), id.offset),
-                &r.lookup.settled()?.target,
-            ))
-        })
-        .collect();
-    let mut ctx = Context {
-        declarations: receivers::Declarations::new(&index),
-        index,
-        refs,
-        expansion: &expansion,
-        capture: Capture::default(),
-        invalid: BTreeSet::new(),
-        errors: vec![],
-    };
+    let mut ctx = Context::new(index, &expansion);
     let mut sites = vec![];
     let mut brackets = BTreeMap::new();
     let mut roots = expansion
@@ -605,7 +561,7 @@ impl<'a> Context<'a> {
                     })
                     .collect::<Result<_, _>>()?,
             ),
-            Shape::Resource(_) | Shape::Resources(_) => Data::Resources(refs()?),
+            Shape::Resource(_) | Shape::Resources(_) => Data::Resources(refs()?.into()),
             _ => match atoms.first().ok_or_else(bad)? {
                 (_, Atom::Flag) => Data::Flag,
                 (_, Atom::Scalar(s)) => Data::Scalar(*s),
@@ -614,7 +570,7 @@ impl<'a> Context<'a> {
                 }
                 (_, Atom::Keyword(word)) => Data::Word(word.clone()),
                 (m, Atom::Resource(..)) => {
-                    Data::Resources(vec![self.reference(m).ok_or_else(bad)?.clone()])
+                    Data::Resources([self.reference(m).ok_or_else(bad)?.clone()].into())
                 }
                 (m, Atom::Context(context, path)) => Data::Projection(
                     self.declarations
@@ -667,5 +623,30 @@ fn placement(key: &str) -> &'static str {
         "E_ATTR_TARGET"
     } else {
         "E_UNKNOWN_ATTR"
+    }
+}
+impl<'a> Context<'a> {
+    /// Borrow the settled references and source occurrences without binding them again.
+    pub fn new(index: Index<'a>, expansion: &'a Contributions) -> Self {
+        let refs = index
+            .source
+            .references
+            .iter()
+            .filter_map(|(id, r)| {
+                Some((
+                    (id.author.namespace.as_slice(), id.offset),
+                    &r.lookup.settled()?.target,
+                ))
+            })
+            .collect();
+        Self {
+            declarations: receivers::Declarations::new(&index),
+            index,
+            refs,
+            expansion,
+            capture: Capture::default(),
+            invalid: BTreeSet::new(),
+            errors: vec![],
+        }
     }
 }

@@ -11,6 +11,8 @@
 //! - `E_REQUIRES_VIOLATED` (data-only `port.requires` violations decidable in `E2a`)
 //! - `E_UNMAPPED_INPUT` (missing required port or `extern fn` parameters)
 
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) mod checked;
 pub mod eval;
 pub mod flows;
 pub mod ports;

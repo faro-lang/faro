@@ -239,33 +239,43 @@ pub(super) fn substitute_expr(
     arg_map: &BTreeMap<String, &Expr>,
     result_binding: Option<&str>,
 ) -> Expr {
+    substitute_with(expr, &mut |name| arg_map.get(name).copied(), result_binding)
+}
+
+/// Report each input lookup to the caller so provenance survives substitution,
+/// including repeated or reordered uses of equal literal arguments.
+pub(super) fn substitute_with<'a>(
+    expr: &Expr,
+    arg_map: &mut impl FnMut(&str) -> Option<&'a Expr>,
+    result_binding: Option<&str>,
+) -> Expr {
     match expr {
         Expr::FieldPath(fp) => substitute_field_path(fp, arg_map, result_binding),
         Expr::Paren(inner) => {
-            Expr::Paren(Box::new(substitute_expr(inner, arg_map, result_binding)))
+            Expr::Paren(Box::new(substitute_with(inner, arg_map, result_binding)))
         }
-        Expr::Some(inner) => Expr::Some(Box::new(substitute_expr(inner, arg_map, result_binding))),
+        Expr::Some(inner) => Expr::Some(Box::new(substitute_with(inner, arg_map, result_binding))),
         Expr::Unary { op, expr: inner } => Expr::Unary {
             op: *op,
-            expr: Box::new(substitute_expr(inner, arg_map, result_binding)),
+            expr: Box::new(substitute_with(inner, arg_map, result_binding)),
         },
         Expr::Binary { op, left, right } => Expr::Binary {
             op: *op,
-            left: Box::new(substitute_expr(left, arg_map, result_binding)),
-            right: Box::new(substitute_expr(right, arg_map, result_binding)),
+            left: Box::new(substitute_with(left, arg_map, result_binding)),
+            right: Box::new(substitute_with(right, arg_map, result_binding)),
         },
         Expr::InRange { expr: inner, range } => Expr::InRange {
-            expr: Box::new(substitute_expr(inner, arg_map, result_binding)),
+            expr: Box::new(substitute_with(inner, arg_map, result_binding)),
             range: range.clone(),
         },
         Expr::InList { expr: inner, items } => Expr::InList {
-            expr: Box::new(substitute_expr(inner, arg_map, result_binding)),
+            expr: Box::new(substitute_with(inner, arg_map, result_binding)),
             items: items.clone(),
         },
         Expr::Record(fields) => Expr::Record(
             fields
                 .iter()
-                .map(|(k, v)| (k.clone(), substitute_expr(v, arg_map, result_binding)))
+                .map(|(k, v)| (k.clone(), substitute_with(v, arg_map, result_binding)))
                 .collect(),
         ),
         Expr::Call { callee, args } => Expr::Call {
@@ -287,13 +297,13 @@ pub(super) fn substitute_expr(
     }
 }
 
-fn substitute_attr_val(
+fn substitute_attr_val<'a>(
     val: &AttrVal,
-    arg_map: &BTreeMap<String, &Expr>,
+    arg_map: &mut impl FnMut(&str) -> Option<&'a Expr>,
     result_binding: Option<&str>,
 ) -> AttrVal {
     match val {
-        AttrVal::Expr(e) => AttrVal::Expr(substitute_expr(e, arg_map, result_binding)),
+        AttrVal::Expr(e) => AttrVal::Expr(substitute_with(e, arg_map, result_binding)),
         AttrVal::List { items, fat_arrow } => AttrVal::List {
             items: items
                 .iter()
@@ -310,16 +320,16 @@ fn substitute_attr_val(
     }
 }
 
-fn substitute_field_path(
+fn substitute_field_path<'a>(
     fp: &FieldPath,
-    arg_map: &BTreeMap<String, &Expr>,
+    arg_map: &mut impl FnMut(&str) -> Option<&'a Expr>,
     result_binding: Option<&str>,
 ) -> Expr {
     if fp.path.segments.len() == 1 {
         let root = fp.path.segments[0].as_str();
         if root == "input"
             && let Some((param, rest)) = fp.fields.split_first()
-            && let Some(arg_expr) = arg_map.get(param)
+            && let Some(arg_expr) = arg_map(param)
         {
             return append_fields_to_expr(arg_expr, rest);
         }
@@ -335,7 +345,7 @@ fn substitute_field_path(
         }
         if root != "input"
             && root != "result"
-            && let Some(arg_expr) = arg_map.get(root)
+            && let Some(arg_expr) = arg_map(root)
         {
             return append_fields_to_expr(arg_expr, &fp.fields);
         }
@@ -696,4 +706,16 @@ fn canonical_expr_key(expr: &Expr) -> String {
         }
         Expr::Paren(_) => unreachable!(),
     }
+}
+
+/// Check a substituted data predicate only under established facts. An
+/// inconclusive sample is never treated as a violating model.
+#[cfg(all(test, feature = "m9-stage"))]
+pub(super) fn established(expr: &Expr, facts: &FlowFactSet) -> Option<bool> {
+    if facts.entails_pred(expr)
+        || matches!(strip_parens(expr),Expr::Binary{op:BinaryOp::Eq,left,right} if facts.are_equal(left,right))
+    {
+        return Some(true);
+    }
+    super::ports::eval_sample_bool(expr, &BTreeMap::new())
 }

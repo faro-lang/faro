@@ -13,7 +13,9 @@ pub mod visibility_helpers;
 use std::collections::{BTreeMap, BTreeSet};
 
 use faro_syntax::diag::{Diagnostic, Span};
-use faro_syntax::syntax::ast::{AttrItem, FieldPath, Path, TypeExpr, Visibility};
+use faro_syntax::syntax::ast::{
+    AttrItem, BaseType, FieldPath, OutcomeSpec, Path, TypeExpr, Visibility,
+};
 
 use crate::catalog::Catalog;
 
@@ -449,4 +451,16 @@ pub fn resolve_catalog(catalog: &Catalog) -> ResolvedCatalog {
     check_wired_relaxations(catalog, &mut resolved);
 
     resolved
+}
+
+/// Whether a step must bind the successful return value.
+pub(crate) fn requires_binding(ty: Option<&TypeExpr>) -> bool {
+    ty.is_some_and(|ty| ty.optional || !matches!(ty.base, BaseType::Void))
+}
+
+/// Preserve the original outcome while indexing one channel by tag.
+pub(crate) fn channel(
+    outcomes: Option<&[OutcomeSpec]>,
+) -> impl Iterator<Item = (String, &OutcomeSpec)> {
+    outcomes.into_iter().flatten().map(|o| (o.tag.clone(), o))
 }

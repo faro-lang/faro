@@ -91,11 +91,21 @@ pub enum Remedy {
     },
     /// Field or argument rejected at a particular structural destination.
     Destination(Box<Destination>),
+    /// The decision ordinal identifies the unmet premises, vetoes and actual fallback.
+    Inactive(Box<Inactive>),
     /// Authored bytes are the revision slice at Issue.primary.
     Binding {
         /// Contract violated at this site.
         expected: &'static str,
     },
+}
+
+/// Operation-specific warning with the actual behavior selected.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Inactive {
+    pub(super) flow: super::identity::DeclId,
+    pub(super) decision: usize,
+    pub(super) fallback: &'static str,
 }
 
 /// Repair facts identify a particular member even for products sharing a site.

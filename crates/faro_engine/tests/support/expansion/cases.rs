@@ -111,7 +111,7 @@ impl Case {
         if !self.destination().is_empty() {
             Status::Invalid(Stage::Destination)
         } else if self.code.is_empty() {
-            Status::Incomplete(Stage::Destination)
+            Status::Checked
         } else {
             Status::Invalid(Stage::Expansion)
         }

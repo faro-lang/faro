@@ -92,7 +92,7 @@ fn evidence(case: &Case, snapshot: Snapshot) {
     let analysis = analyze(snapshot);
     assert_eq!(Ok(analysis.status()), case.status, "{}", case.id);
     match analysis.result {
-        Ok((graph, _)) => {
+        Ok(super::core::CheckedModel { graph, .. }) => {
             let (checked, docs) = graph.catalog;
             let (syntax_revision, syntax_docs) = syntax.unwrap();
             assert!(Arc::ptr_eq(&syntax_revision, &revision));

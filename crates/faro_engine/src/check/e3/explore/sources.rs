@@ -323,6 +323,12 @@ pub(super) fn generate_successors(
         }
         if let Some(blocked) = blocked_lock {
             blocked_count += 1;
+            #[cfg(all(test, feature = "m9-stage"))]
+            if let Some(a) = &mut collector.audit
+                && let Some(n) = a.nodes.get_mut(&node_idx)
+            {
+                n.waits.insert(actor_idx, blocked);
+            }
             match blocked {
                 BlockedBy::ExplicitLock(l_idx) => {
                     if let Some(lock_def) = model.locks.get(l_idx) {
@@ -348,16 +354,16 @@ pub(super) fn generate_successors(
             reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
         steps.push(TraceStep {
             actor: 0,
-            owner_ns: fqn_owner_ns(&model.flows[0].fqn),
+            owner_ns: fqn_owner_ns(model, &model.flows[0].fqn),
             flow: model.flows[0].name.clone(),
             step: "deadlock".to_owned(),
             action: format!("mutual lock deadlock across {active_count} active actors"),
             state_summary: summarize_state(model, state),
             snapshot: Some(build_trace_snapshot(model, state, Vec::new(), waiting_on)),
         });
-        provs.push(StepProvenance::FlowCrash { flow_idx: 0 });
+        provs.push(collector.wait_provenance());
         let cex = Counterexample {
-            code: "E_LOCK_ORDER_CYCLE",
+            code: collector.wait_cycle_code(),
             message: format!(
                 "mutual lock deadlock: all {active_count} active actors are blocked waiting on locks held by peers"
             ),
@@ -480,7 +486,7 @@ fn append_source_transitions(
                 next,
                 TraceStep {
                     actor: actor_id,
-                    owner_ns: fqn_owner_ns(&src.fqn),
+                    owner_ns: fqn_owner_ns(model, &src.fqn),
                     flow: src.name.clone(),
                     step: "dispatch".to_owned(),
                     action: format!("source `{}` dispatched slot 0", src.name),
@@ -567,7 +573,7 @@ fn append_timer_transitions(
                         next,
                         TraceStep {
                             actor: 0,
-                            owner_ns: fqn_owner_ns(&m.fqn),
+                            owner_ns: fqn_owner_ns(model, &m.fqn),
                             flow: "env".to_owned(),
                             step: name.clone(),
                             action: format!(

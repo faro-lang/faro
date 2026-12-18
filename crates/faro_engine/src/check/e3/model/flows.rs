@@ -25,13 +25,117 @@ const MAX_VERSION_COUNTER_SPAN: i16 = 16;
 const MAX_ACTOR_VERSION_REGS: usize = 4;
 
 impl Builder<'_> {
-    #[allow(clippy::too_many_lines)]
     pub(super) fn compile_flow(&mut self, ns: &str, flow: &FlowDecl) -> CompiledFlow {
+        let flat = collect_flat_flow(flow);
+        let mut links = Links::default();
         if self.resolved.resolve_port(ns, &flow.target).is_none() {
             self.has_unresolved_port = true;
         }
-        let flat = collect_flat_flow(flow);
+        for (i, info) in flat.steps.iter().enumerate() {
+            let step = info.step;
+            if let Some(ps) = self.resolved.resolve_port(ns, &step.callee)
+                && let Some(&slot) = self
+                    .port_idx
+                    .get(&format!("{}::{}.{}", ps.ns, ps.comp, ps.name))
+            {
+                links.calls.insert(i, slot);
+            } else {
+                self.has_unresolved_port = true;
+            }
+            let retry = step.retry.as_deref().or_else(|| {
+                if info.enclosing_txns.is_empty() {
+                    info.enclosing_blocks
+                        .iter()
+                        .rev()
+                        .find_map(|b| b.retry.as_deref())
+                } else {
+                    None
+                }
+            });
+            if let Some(retry) = retry {
+                links
+                    .retry
+                    .insert(Site::Step(i), parse_step_retry(Some(retry)));
+            }
+        }
+        for (i, info) in flat.blocks.iter().enumerate() {
+            let block = info.block;
+            if block.target.fields.is_empty() {
+                let slot = if info.is_transaction {
+                    resolve_visible_item(self.resolved, ns, &block.target.path).and_then(
+                        |(dns, dname)| self.datastore_idx.get(&format!("{dns}::{dname}")).copied(),
+                    )
+                } else {
+                    self.resolve_lock(ns, &block.target.path)
+                };
+                if let Some(slot) = slot {
+                    links.blocks.insert(i, slot);
+                }
+            }
+            if let Some(retry) = block.retry.as_deref() {
+                links
+                    .retry
+                    .insert(Site::Block(i), parse_step_retry(Some(retry)));
+            }
+        }
+        let mut compiler = Compiler {
+            ports: &self.ports,
+            schemas: &self.schemas,
+            machines: &self.machines,
+            datastores: &self.datastores,
+            links: &links,
+            unsupported: None,
+        };
+        let result = compiler.compile(format!("{ns}::{}", flow.name), flow, &flat);
+        if let Some(reason) = compiler.unsupported {
+            self.mark_unsupported(reason);
+        }
+        result
+    }
+}
 
+/// Preorder ordinals distinguish even expanded statements sharing one span.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Site {
+    Step(usize),
+    Block(usize),
+}
+
+/// Resolved operands in the original step and block order of one flow.
+#[derive(Default)]
+pub(crate) struct Links {
+    pub calls: BTreeMap<usize, usize>,
+    pub blocks: BTreeMap<usize, usize>,
+    pub retry: BTreeMap<Site, (BTreeSet<String>, u8)>,
+    pub parameters: BTreeMap<usize, Vec<usize>>,
+}
+/// Shared control-flow lowering. No name or attribute lookup takes place here.
+pub(super) struct Compiler<'a> {
+    pub links: &'a Links,
+    pub ports: &'a [super::PortDef],
+    pub schemas: &'a [super::SchemaRef],
+    pub machines: &'a [super::MachineDef],
+    pub datastores: &'a [super::DatastoreDef],
+    pub unsupported: Option<&'static str>,
+}
+impl Compiler<'_> {
+    pub(super) fn mark_unsupported(&mut self, reason: &'static str) {
+        self.unsupported.get_or_insert(reason);
+    }
+    fn policy(&self, site: Site) -> (BTreeSet<String>, u8) {
+        self.links
+            .retry
+            .get(&site)
+            .cloned()
+            .unwrap_or_else(|| (BTreeSet::new(), 1))
+    }
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn compile(
+        &mut self,
+        fqn: String,
+        flow: &FlowDecl,
+        flat: &FlatFlowIndex<'_>,
+    ) -> CompiledFlow {
         // Map both step names AND labeled block IDs -> step index (so `goto <block_label>` works).
         let mut step_indices: BTreeMap<&str, usize> = BTreeMap::new();
         for (i, s) in flat.steps.iter().enumerate() {
@@ -73,7 +177,6 @@ impl Builder<'_> {
             let mut active_labels = Vec::new();
             let mut outer_blocks = Vec::new();
             self.walk_flow_seq(
-                ns,
                 &sb.items,
                 &FallthroughSpec::Simple(CompiledSimpleTarget::Ok),
                 &step_indices,
@@ -94,7 +197,6 @@ impl Builder<'_> {
             let mut active_labels = Vec::new();
             let mut outer_blocks = Vec::new();
             self.walk_flow_seq(
-                ns,
                 &cb.items,
                 &FallthroughSpec::Simple(CompiledSimpleTarget::Ok),
                 &step_indices,
@@ -123,7 +225,6 @@ impl Builder<'_> {
                 let enclosing_tx = step_tx_block.remove(&idx);
                 let block_labels = step_block_labels.remove(&idx).unwrap_or_default();
                 self.compile_single_step(
-                    ns,
                     info.step,
                     &info.enclosing_blocks,
                     idx,
@@ -143,10 +244,10 @@ impl Builder<'_> {
         // and verify no `goto` jumps into the middle of a transaction from outside (`R2`).
         self.finalize_tx_blocks(&compiled_steps, &mut tx_blocks);
         // Validate bounded version-stamp register budgets and CFG dominance (`R8`).
-        self.validate_version_stamps(flow, &flat, &compiled_steps);
+        self.validate_version_stamps(flow, flat, &compiled_steps);
 
         CompiledFlow {
-            fqn: format!("{ns}::{}", flow.name),
+            fqn,
             name: flow.name.clone(),
             steps: compiled_steps,
             tx_blocks,
@@ -217,7 +318,6 @@ impl Builder<'_> {
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn walk_flow_seq<'a>(
         &mut self,
-        ns: &str,
         items: &'a [FlowStepItem],
         outer_fallthrough: &FallthroughSpec<'a>,
         step_indices: &BTreeMap<&str, usize>,
@@ -253,11 +353,7 @@ impl Builder<'_> {
                 FlowStepItem::Lock(block) => {
                     let block_id = *next_block_id;
                     *next_block_id += 1;
-                    let lock_idx = if block.target.fields.is_empty() {
-                        self.resolve_lock(ns, &block.target.path)
-                    } else {
-                        None
-                    };
+                    let lock_idx = self.links.blocks.get(&block_id).copied();
                     if let Some(l_idx) = lock_idx {
                         active_locks.push((block_id, l_idx));
                     } else {
@@ -274,7 +370,6 @@ impl Builder<'_> {
                         .as_ref()
                         .map_or(next_after, FallthroughSpec::Transfer);
                     self.walk_flow_seq(
-                        ns,
                         &block.items,
                         &block_exit,
                         step_indices,
@@ -301,15 +396,7 @@ impl Builder<'_> {
                     if active_tx.is_some() {
                         self.mark_unsupported("nested_transaction_unsupported");
                     }
-                    let ds_idx = if block.target.fields.is_empty() {
-                        resolve_visible_item(self.resolved, ns, &block.target.path).and_then(
-                            |(dns, dname)| {
-                                self.datastore_idx.get(&format!("{dns}::{dname}")).copied()
-                            },
-                        )
-                    } else {
-                        None
-                    };
+                    let ds_idx = self.links.blocks.get(&block_id).copied();
                     let child_tx = if let Some(d_idx) = ds_idx {
                         if !self.datastores[d_idx].is_relational {
                             self.mark_unsupported("non_relational_transaction");
@@ -317,8 +404,7 @@ impl Builder<'_> {
                         first_step_in_items(&block.items)
                             .and_then(|n| step_indices.get(n).copied())
                             .map(|entry_idx| {
-                                let (retry_env, max_attempts) =
-                                    parse_step_retry(block.retry.as_deref());
+                                let (retry_env, max_attempts) = self.policy(Site::Block(block_id));
                                 let mut tx_on_env_err = BTreeMap::new();
                                 for outer in outer_blocks.iter() {
                                     if let Some(catch) = &outer.catch {
@@ -368,7 +454,6 @@ impl Builder<'_> {
                         .as_ref()
                         .map_or(next_after, FallthroughSpec::Transfer);
                     self.walk_flow_seq(
-                        ns,
                         &block.items,
                         &block_exit,
                         step_indices,
@@ -393,7 +478,6 @@ impl Builder<'_> {
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn compile_single_step(
         &mut self,
-        ns: &str,
         step: &StepDecl,
         enclosing_blocks: &[&ScopedBlock],
         idx: usize,
@@ -406,63 +490,36 @@ impl Builder<'_> {
         step_indices: &BTreeMap<&str, usize>,
         tracked_steps: &BTreeSet<usize>,
     ) -> CompiledStep {
-        let resolved_port = self.resolved.resolve_port(ns, &step.callee);
-        let callee_port = if let Some(p_idx) = resolved_port.and_then(|ps| {
-            self.port_idx
-                .get(&format!("{}::{}.{}", ps.ns, ps.comp, ps.name))
-                .copied()
-        }) {
-            p_idx
-        } else {
-            self.has_unresolved_port = true;
-            usize::MAX
-        };
-
-        // `R3`: Keep transaction-level retry separate from step-level retry.
-        // Emit `UNKNOWN(inner_step_retry_in_tx_unsupported)` if a DB-writing step inside
-        // `transaction(db)` declares its own step-level `retry(...)`.
-        let (retry_env, max_attempts) = enclosing_tx.map_or_else(
-            || {
-                let effective_retry = step.retry.as_deref().or_else(|| {
-                    enclosing_blocks
-                        .iter()
-                        .rev()
-                        .find_map(|b| b.retry.as_deref())
+        let callee_port = self.links.calls.get(&idx).copied().unwrap_or(usize::MAX);
+        let mut policy = self.policy(Site::Step(idx));
+        if let Some(tx_idx) = enclosing_tx {
+            let (touches_tx_db, writes_other_ds_with_tx) = if let Some(tx) = tx_blocks.get(tx_idx)
+                && let Some(p) = self.ports.get(callee_port)
+                && !p.is_external
+            {
+                let writes_tx = p.writes_datastores.contains(&tx.datastore_idx);
+                let reads_tx = p.reads_schemas.iter().any(|&s| {
+                    self.schemas
+                        .get(s)
+                        .is_some_and(|sc| sc.datastore_idx == tx.datastore_idx)
                 });
-                parse_step_retry(effective_retry)
-            },
-            |tx_idx| {
-                let (touches_tx_db, writes_other_ds_with_tx) = if let Some(tx) =
-                    tx_blocks.get(tx_idx)
-                    && let Some(p) = self.ports.get(callee_port)
-                    && !p.is_external
-                {
-                    let writes_tx = p.writes_datastores.contains(&tx.datastore_idx);
-                    let reads_tx = p.reads_schemas.iter().any(|&s| {
-                        self.schemas
-                            .get(s)
-                            .is_some_and(|sc| sc.datastore_idx == tx.datastore_idx)
-                    });
-                    (
-                        writes_tx || reads_tx,
-                        (writes_tx || reads_tx)
-                            && p.writes_datastores.iter().any(|&d| d != tx.datastore_idx),
-                    )
-                } else {
-                    (false, false)
-                };
-                if writes_other_ds_with_tx {
-                    self.mark_unsupported("multi_datastore_port_in_tx_unsupported");
-                }
-                if step.retry.is_some() && touches_tx_db {
-                    self.mark_unsupported("inner_step_retry_in_tx_unsupported");
-                    (BTreeSet::new(), 1)
-                } else {
-                    parse_step_retry(step.retry.as_deref())
-                }
-            },
-        );
-
+                (
+                    writes_tx || reads_tx,
+                    (writes_tx || reads_tx)
+                        && p.writes_datastores.iter().any(|&d| d != tx.datastore_idx),
+                )
+            } else {
+                (false, false)
+            };
+            if writes_other_ds_with_tx {
+                self.mark_unsupported("multi_datastore_port_in_tx_unsupported");
+            }
+            if self.links.retry.contains_key(&Site::Step(idx)) && touches_tx_db {
+                self.mark_unsupported("inner_step_retry_in_tx_unsupported");
+                policy = (BTreeSet::new(), 1);
+            }
+        }
+        let (retry_env, max_attempts) = policy;
         let next = if let Some(transfer) = &step.transfer {
             self.compile_step_transfer(transfer, step_indices)
         } else {
@@ -475,9 +532,14 @@ impl Builder<'_> {
         let mut on_logic_err = BTreeMap::new();
         let mut on_env_err = BTreeMap::new();
         let (callee_logic_tags, callee_env_tags): (BTreeSet<String>, BTreeSet<String>) =
-            resolved_port.map_or_else(
+            self.ports.get(callee_port).map_or_else(
                 || (BTreeSet::new(), BTreeSet::new()),
-                |ps| (ps.logic_err.clone(), ps.env_err.clone()),
+                |p| {
+                    (
+                        p.logic_err.iter().map(|(tag, _)| tag.clone()).collect(),
+                        p.env_err.iter().cloned().collect(),
+                    )
+                },
             );
 
         // Apply enclosing blocks' `catch` from outermost to innermost, then step `catch` on top
@@ -532,12 +594,16 @@ impl Builder<'_> {
 
         let mut arg_bindings = BTreeMap::new();
         for (arg_pos, arg) in step.args.iter().enumerate() {
-            let param_name = arg.name.as_deref().or_else(|| {
+            let formal = |ordinal| {
                 self.ports
                     .get(callee_port)
-                    .and_then(|p| p.param_names.get(arg_pos))
+                    .and_then(|p| p.param_names.get(ordinal))
                     .map(String::as_str)
-            });
+            };
+            let param_name = self.links.parameters.get(&idx).map_or_else(
+                || arg.name.as_deref().or_else(|| formal(arg_pos)),
+                |params| params.get(arg_pos).copied().and_then(formal),
+            );
             if let Some(param_name) = param_name
                 && let Expr::FieldPath(fp) = &arg.value
                 && fp.path.segments.len() == 1
@@ -693,7 +759,7 @@ impl Builder<'_> {
                     collect_counter_param_cmps(gp, &mut cmps);
                 }
             }
-            for mach in &self.machines {
+            for mach in self.machines {
                 for tr in &mach.transitions {
                     if let CompiledTransitionKind::Normal {
                         via_port,

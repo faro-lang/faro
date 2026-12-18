@@ -215,42 +215,7 @@ impl<'a> Builder<'a> {
                         let fqn = format!("{ns}::{}.{}", c.name, p.name);
                         let idx = self.ports.len();
                         self.port_idx.insert(fqn.clone(), idx);
-                        self.ports.push(PortDef {
-                            fqn,
-                            comp: c.name.clone(),
-                            name: p.name.clone(),
-                            requires_preds: Vec::new(),
-                            logic_err: Vec::new(),
-                            env_err: Vec::new(),
-                            ok_when: None,
-                            is_external: false,
-                            is_compensation: false,
-                            is_idempotent: false,
-                            idempotent_relaxations: Vec::new(),
-                            has_writes: false,
-                            writes_datastores: Vec::new(),
-                            writes_schemas: Vec::new(),
-                            reads_schemas: Vec::new(),
-                            commit_outcome: CommitOutcome::KnownRollback,
-                            known_rollback_datastores: Vec::new(),
-                            rollback_relaxations: Vec::new(),
-                            acquires_locks: Vec::new(),
-                            releases_locks: Vec::new(),
-                            creates_on_ok: Vec::new(),
-                            creates_on_logic_err: BTreeMap::new(),
-                            creates_on_env_err: BTreeMap::new(),
-                            discharges_on_ok: Vec::new(),
-                            discharges_on_logic_err: BTreeMap::new(),
-                            discharges_on_env_err: BTreeMap::new(),
-                            discharges_if_active_on_ok: Vec::new(),
-                            discharges_if_active_on_logic_err: BTreeMap::new(),
-                            discharges_if_active_on_env_err: BTreeMap::new(),
-                            transforms_on_ok: Vec::new(),
-                            param_names: p.params.iter().map(|pm| pm.name.clone()).collect(),
-                            ensures_bool_fields: Vec::new(),
-                            ensures_counter_captures: Vec::new(),
-                            unsupported_reason: None,
-                        });
+                        self.ports.push(port_shell(fqn, c.name.clone(), p));
                     }
                 }
             }
@@ -586,5 +551,49 @@ impl<'a> Builder<'a> {
             from_mask,
             kind,
         })
+    }
+}
+
+/// Allocate a port before resolving the references carried by its outcomes.
+pub(super) fn port_shell(
+    fqn: String,
+    comp: String,
+    p: &faro_syntax::syntax::ast::PortDecl,
+) -> PortDef {
+    PortDef {
+        fqn,
+        comp,
+        name: p.name.clone(),
+        requires_preds: Vec::new(),
+        logic_err: Vec::new(),
+        env_err: Vec::new(),
+        ok_when: None,
+        is_external: false,
+        is_compensation: false,
+        is_idempotent: false,
+        idempotent_relaxations: Vec::new(),
+        has_writes: false,
+        writes_datastores: Vec::new(),
+        writes_schemas: Vec::new(),
+        reads_schemas: Vec::new(),
+        commit_outcome: CommitOutcome::KnownRollback,
+        known_rollback_datastores: Vec::new(),
+        rollback_relaxations: Vec::new(),
+        acquires_locks: Vec::new(),
+        releases_locks: Vec::new(),
+        creates_on_ok: Vec::new(),
+        creates_on_logic_err: BTreeMap::new(),
+        creates_on_env_err: BTreeMap::new(),
+        discharges_on_ok: Vec::new(),
+        discharges_on_logic_err: BTreeMap::new(),
+        discharges_on_env_err: BTreeMap::new(),
+        discharges_if_active_on_ok: Vec::new(),
+        discharges_if_active_on_logic_err: BTreeMap::new(),
+        discharges_if_active_on_env_err: BTreeMap::new(),
+        transforms_on_ok: Vec::new(),
+        param_names: p.params.iter().map(|pm| pm.name.clone()).collect(),
+        ensures_bool_fields: Vec::new(),
+        ensures_counter_captures: Vec::new(),
+        unsupported_reason: None,
     }
 }

@@ -42,6 +42,8 @@ pub(super) struct Type {
     pub key: Option<DeclId>,
     pub narrowed: Option<Rc<TypeInfo>>,
     pub some: bool,
+    interval: Option<crate::check::interval::Interval>,
+    overflow: bool,
     // Distinguish nested slots within the same declaration span.
     ordinal: usize,
 }
@@ -63,6 +65,8 @@ impl Type {
             key: None,
             narrowed: None,
             some: false,
+            interval: None,
+            overflow: false,
             ordinal: 0,
         }
     }
@@ -147,6 +151,8 @@ impl Type {
         TypeInfo {
             optional: self.optional,
             is_bool: matches!(self.family, Family::Bool),
+            int_range: self.interval,
+            int_bound_overflow: self.overflow,
             ..TypeInfo::default()
         }
     }
@@ -168,7 +174,7 @@ impl Type {
         Some(ty)
     }
 
-    fn names<'a>(&'a self, ctx: &'a Context<'_>) -> Option<Vec<&'a str>> {
+    pub(super) fn names<'a>(&'a self, ctx: &'a Context<'_>) -> Option<Vec<&'a str>> {
         let keys = match &self.family {
             Family::Record(_, Some(names)) => names.iter().map(String::as_str).collect(),
             Family::Record(id, None) => ctx
@@ -259,8 +265,15 @@ fn shape<'a>(
         ),
         BaseType::Void => Family::Void,
     };
+    let (interval, overflow) = if let BaseType::Int(r) = &ty.base {
+        crate::check::e2_interval::refine::parse_interval(r.as_ref())
+    } else {
+        (None, false)
+    };
     Type {
         family,
+        interval,
+        overflow,
         optional: ty.optional,
         mark: Some(at.clone()),
         key: None,

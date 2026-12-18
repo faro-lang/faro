@@ -15,9 +15,7 @@ fn control(group: &'static str, label: &'static str) -> Case {
     case
 }
 fn checked(case: &Case) -> (CheckedGraph, Lowered) {
-    super::analyze(Snapshot::synthetic(&case.files).unwrap())
-        .result
-        .unwrap()
+    super::settled(&Snapshot::synthetic(&case.files).unwrap()).unwrap()
 }
 #[test]
 fn comparator_faults() {

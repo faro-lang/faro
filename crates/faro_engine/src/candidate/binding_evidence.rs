@@ -557,7 +557,7 @@ fn comparator_faults() {
         .find(|c| c.id.ends_with("hidden-competitor"))
         .unwrap();
     let input = Snapshot::synthetic(&case.files).unwrap();
-    let (checked, _) = super::analyze(input).result.unwrap();
+    let checked = super::analyze(input).result.unwrap().graph;
     let (revision, _) = checked.catalog;
     let mut graph = checked.source;
     route(&case, &graph, &revision);

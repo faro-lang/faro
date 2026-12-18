@@ -24,6 +24,7 @@ fn source_at(l: &Location) -> &str {
 
 fn inspect(c: &Case, input: Snapshot) {
     let revision = input.revision.clone();
+    let prefix_input = input.clone();
     let analysis = super::analyze(input);
     let errors = analysis
         .result
@@ -43,7 +44,23 @@ fn inspect(c: &Case, input: Snapshot) {
         c.id,
         c.spread
     );
-    match analysis.result {
+    let prefix = if c.later().is_empty() {
+        analysis.result.map(|m| (m.graph, m.lowered))
+    } else {
+        let failure = analysis.result.unwrap_err();
+        assert_eq!(
+            failure
+                .issues
+                .iter()
+                .map(|i| (i.code, source_at(&i.primary)))
+                .collect::<Vec<_>>(),
+            c.later(),
+            "{}",
+            c.id
+        );
+        super::settled(&prefix_input)
+    };
+    match prefix {
         Err(e) => {
             for issue in &e.issues {
                 for l in std::iter::once(&issue.primary).chain(issue.related_sites()) {

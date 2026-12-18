@@ -65,7 +65,7 @@ pub(super) fn finish_transition(
                 next,
                 TraceStep {
                     actor: actor_idx,
-                    owner_ns: fqn_owner_ns(&flow.fqn),
+                    owner_ns: fqn_owner_ns(model, &flow.fqn),
                     flow: flow.name.clone(),
                     step: step.name.clone(),
                     action,
@@ -145,7 +145,7 @@ pub(super) fn finish_transition(
                 next,
                 TraceStep {
                     actor: actor_idx,
-                    owner_ns: fqn_owner_ns(&flow.fqn),
+                    owner_ns: fqn_owner_ns(model, &flow.fqn),
                     flow: flow.name.clone(),
                     step: step.name.clone(),
                     action,
@@ -175,15 +175,28 @@ pub(super) fn check_terminal_exit(
     states_explored: usize,
     collector: &mut ViolationCollector,
 ) {
+    let terminal = |action| TraceStep {
+        actor: actor_idx,
+        owner_ns: fqn_owner_ns(model, &flow.fqn),
+        flow: flow.name.clone(),
+        step: step_name.to_owned(),
+        action,
+        state_summary: summarize_state(model, state),
+        snapshot: Some(build_trace_snapshot(
+            model,
+            state,
+            step_locks.to_vec(),
+            BTreeMap::new(),
+        )),
+    };
     for inv in &model.invariants {
-        if inv.trigger != CompiledInvTrigger::FlowExit {
-            continue;
-        }
-        if let Some(want) = target_inv_fqn
-            && inv.fqn != want
+        if inv.trigger != CompiledInvTrigger::FlowExit
+            || target_inv_fqn.is_some_and(|want| inv.fqn != want)
         {
             continue;
         }
+        #[cfg(all(test, feature = "m9-stage"))]
+        collector.triggered(&inv.fqn, node_idx);
         let key = format!("inv:{}", inv.fqn);
         if collector.has_key(&key) {
             continue;
@@ -191,26 +204,17 @@ pub(super) fn check_terminal_exit(
         if !eval_pred(&inv.pred, model, state, Some(actor_idx)) {
             let (mut steps, mut provs, dropped) =
                 reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
-            steps.push(TraceStep {
-                actor: actor_idx,
-                owner_ns: fqn_owner_ns(&flow.fqn),
-                flow: flow.name.clone(),
-                step: step_name.to_owned(),
-                action: format!("{action} -> exit violated `{}`", inv.name),
-                state_summary: summarize_state(model, state),
-                snapshot: Some(build_trace_snapshot(
-                    model,
-                    state,
-                    step_locks.to_vec(),
-                    BTreeMap::new(),
-                )),
-            });
+            steps.push(terminal(format!(
+                "{action} -> exit violated `{}`",
+                inv.name
+            )));
             provs.push(terminal_prov);
-            collector.record_bfs(
+            collector.record_terminal(
+                state,
                 key,
                 Some(&inv.fqn),
                 Counterexample {
-                    code: "E_OBLIGATION_LEAK",
+                    code: collector.invariant_exit_code(),
                     message: format!("flow exit violated invariant `{}`", inv.fqn),
                     steps,
                     truncated: dropped > 0,
@@ -229,30 +233,20 @@ pub(super) fn check_terminal_exit(
         let mask = state.actors[actor_idx].obligations;
         for (o_idx, obl) in model.obligations.iter().enumerate() {
             if !obl.partition_scope && o_idx < 64 && (mask & (1u64 << o_idx)) != 0 {
-                let allowed = obl.allow_open_on_err && !matches!(exit_kind, ExitKind::Ok);
+                let allowed = obl.allow_open_on_err && error_exit(exit_kind, collector.checked);
                 if !allowed {
                     let key = format!("obl:{}", obl.fqn);
                     if collector.has_key(&key) {
                         continue;
                     }
+                    #[cfg(all(test, feature = "m9-stage"))]
+                    collector.leaking(o_idx, node_idx);
                     let (mut steps, mut provs, dropped) =
                         reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
-                    steps.push(TraceStep {
-                        actor: actor_idx,
-                        owner_ns: fqn_owner_ns(&flow.fqn),
-                        flow: flow.name.clone(),
-                        step: step_name.to_owned(),
-                        action: format!("{action} -> leaked `{}`", obl.name),
-                        state_summary: summarize_state(model, state),
-                        snapshot: Some(build_trace_snapshot(
-                            model,
-                            state,
-                            step_locks.to_vec(),
-                            BTreeMap::new(),
-                        )),
-                    });
+                    steps.push(terminal(format!("{action} -> leaked `{}`", obl.name)));
                     provs.push(terminal_prov);
-                    collector.record_bfs(
+                    collector.record_terminal(
+                        state,
                         key,
                         None,
                         Counterexample {
@@ -297,6 +291,8 @@ pub(super) fn check_always_invariants(
         {
             continue;
         }
+        #[cfg(all(test, feature = "m9-stage"))]
+        collector.triggered(&inv.fqn, node_idx);
         let key = format!("inv:{}", inv.fqn);
         if collector.has_key(&key) {
             continue;
@@ -344,6 +340,8 @@ pub(super) fn check_quiescence(
         {
             continue;
         }
+        #[cfg(all(test, feature = "m9-stage"))]
+        collector.triggered(&inv.fqn, node_idx);
         let key = format!("inv:{}", inv.fqn);
         if collector.has_key(&key) {
             continue;
@@ -381,6 +379,8 @@ pub(super) fn check_quiescence(
                 }
                 let (steps, provs, dropped) =
                     reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
+                #[cfg(all(test, feature = "m9-stage"))]
+                collector.leaking(o_idx, node_idx);
                 collector.record_bfs(
                     key,
                     None,
@@ -448,7 +448,7 @@ pub(super) fn apply_deltas(
             let flow_idx = usize::from(next.actors[actor_idx].flow_idx);
             steps.push(TraceStep {
                 actor: actor_idx,
-                owner_ns: fqn_owner_ns(&flow.fqn),
+                owner_ns: fqn_owner_ns(model, &flow.fqn),
                 flow: flow.name.clone(),
                 step: step.name.clone(),
                 action: format!(
@@ -463,10 +463,26 @@ pub(super) fn apply_deltas(
                     BTreeMap::new(),
                 )),
             });
-            provs.push(StepProvenance::FlowPort {
+            let cause = StepProvenance::FlowPort {
                 flow_idx,
                 port_idx: step.callee_port,
-            });
+            };
+            #[cfg(all(test, feature = "m9-stage"))]
+            let checked = !model.owners.is_empty();
+            #[cfg(not(all(test, feature = "m9-stage")))]
+            let checked = false;
+            let cause = if checked {
+                StepProvenance::Counter {
+                    flow_idx,
+                    port_idx: step.callee_port,
+                    machine_idx: m_idx,
+                    counter_idx: c_idx,
+                    attempted: next_i16,
+                }
+            } else {
+                cause
+            };
+            provs.push(cause);
             return Some((
                 Counterexample {
                     code: "E_COUNTER_OVERFLOW",
@@ -495,8 +511,10 @@ pub(super) fn check_deterministic_escalation(
                 if let CompiledSimpleTarget::Step(dst) = target
                     && let Some(dst_step) = flow.steps.get(*dst)
                     && let Some(dst_port) = model.ports.get(dst_step.callee_port)
-                    && dst_port.is_compensation
-                    && !dst_port.transforms_on_ok.is_empty()
+                    && escalation(
+                        dst_port.is_compensation,
+                        !dst_port.transforms_on_ok.is_empty(),
+                    )
                 {
                     collector.record_static(
                         format!("det_esc:{}:{}:{tag}", flow.name, step.name),
@@ -514,5 +532,18 @@ pub(super) fn check_deterministic_escalation(
                 }
             }
         }
+    }
+}
+
+/// A direct logic-error edge escalates only to a marked transforming port.
+pub(crate) const fn escalation(marked: bool, transforms: bool) -> bool {
+    marked && transforms
+}
+
+const fn error_exit(exit: &ExitKind, checked: bool) -> bool {
+    match exit {
+        ExitKind::Ok => false,
+        ExitKind::Crashed => !checked,
+        ExitKind::LogicErr(_) | ExitKind::EnvErr(_) => true,
     }
 }

@@ -351,10 +351,10 @@ fn decorate(
     let mut fields = vec![];
     let mut add = |name, data, m: &Mark| fields.push((name, data, origin(m)));
     if matches!(rule, "tx_ro" | "tx_rw") {
-        add("reads", Data::Resources(vec![schema.clone()]), mark);
+        add("reads", Data::Resources([schema.clone()].into()), mark);
     }
     if rule != "tx_ro" {
-        add("writes", Data::Resources(vec![schema]), mark);
+        add("writes", Data::Resources([schema].into()), mark);
     }
     if rule == "idempotent_external" {
         let (v, p) = args.get("psp").ok_or_else(|| at.clone())?;
@@ -370,7 +370,7 @@ fn decorate(
     if let Some((v, m)) = args.get("lock") {
         let lock = resource(ctx, v, m, Kind::Top(Top::Lock))?;
         for key in ["acquires", "releases"] {
-            add(key, Data::Resources(vec![lock.clone()]), m);
+            add(key, Data::Resources([lock.clone()].into()), m);
         }
     }
     if let Some((v, m)) = args.get("env_err") {
@@ -451,7 +451,7 @@ fn effects(ctx: &mut Context<'_>, id: &DeclId, fields: &Settings, inputs: &Input
                 (std::slice::from_ref(lock), true, true)
             }
             Data::Resources(ids) if matches!(input.key, "acquires" | "releases") => (
-                ids.as_slice(),
+                ids.as_ref(),
                 input.key == "acquires",
                 input.key == "releases",
             ),
@@ -479,7 +479,7 @@ fn effects(ctx: &mut Context<'_>, id: &DeclId, fields: &Settings, inputs: &Input
             }
         }
         let (schemas, single) = match &input.data {
-            Data::Resources(s) if input.key == "writes" => (s.as_slice(), false),
+            Data::Resources(s) if input.key == "writes" => (s.as_ref(), false),
             Data::Atomic(name, Some(s)) if name == "single_writer" => {
                 (std::slice::from_ref(s), true)
             }
@@ -487,7 +487,7 @@ fn effects(ctx: &mut Context<'_>, id: &DeclId, fields: &Settings, inputs: &Input
         };
         for (i, schema) in schemas.iter().enumerate() {
             let writers = match inputs.get(schema).get("writable_by_components") {
-                Some(Data::Resources(w)) => Some(w.as_slice()),
+                Some(Data::Resources(w)) => Some(w.as_ref()),
                 _ => None,
             };
             if !writer_allowed(!single && schema.namespace == id.namespace, writers, |w| {

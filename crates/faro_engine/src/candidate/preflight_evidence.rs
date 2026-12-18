@@ -49,7 +49,7 @@ fn inspect(case: &Case, input: Snapshot) {
                 let errors = analysis.result.unwrap_err();
                 destination(case, &errors);
             } else {
-                assert_eq!(checked.budget, analysis.result.unwrap().0.budget);
+                assert_eq!(checked.budget, analysis.result.unwrap().graph.budget);
             }
             let graph = &checked.source;
             assert!(
@@ -526,7 +526,7 @@ fn run(text: &str) -> Result<graph::CheckedGraph, Diagnostics> {
     let fixture = Case::new("control", "", &[text]);
     super::analyze(Snapshot::synthetic(&fixture.files).unwrap())
         .result
-        .map(|(checked, _)| checked)
+        .map(|model| model.graph)
 }
 
 #[test]
@@ -646,8 +646,8 @@ fn catalog_parameters() {
     drop(fixture);
     let (checked, expanded) = if full {
         let analysis = super::analyze(input);
-        assert_eq!(analysis.status(), Status::Incomplete(Stage::Destination));
-        let (graph, lowered) = analysis.result.unwrap();
+        assert_eq!(analysis.status(), Status::Checked);
+        let super::core::CheckedModel { graph, lowered, .. } = analysis.result.unwrap();
         assert_eq!(lowered.ports.len(), 243);
         for p in lowered.ports.values() {
             assert_eq!(

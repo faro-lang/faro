@@ -25,15 +25,24 @@ pub fn resolve_effective_relaxations(
     attrs: &[AttrItem],
     inherit_default: Option<BTreeSet<(String, String)>>,
 ) -> BTreeSet<(String, String)> {
-    let mut set = find_named(attrs, "relaxed_by").map_or_else(
+    let set = find_named(attrs, "relaxed_by").map_or_else(
         || inherit_default.unwrap_or_default(),
         |val| expand_relax_attr_val(catalog, resolved, ns, val),
     );
 
-    if let Some(without) = find_named(attrs, "without_relaxations") {
-        for item in expand_relax_attr_val(catalog, resolved, ns, without) {
-            set.remove(&item);
-        }
+    let exclusions = find_named(attrs, "without_relaxations")
+        .map(|v| expand_relax_attr_val(catalog, resolved, ns, v))
+        .unwrap_or_default();
+    exclude(set, &exclusions)
+}
+
+/// Apply exclusions last, independently of the source of each grant.
+pub(crate) fn exclude<'a, T: Ord + 'a>(
+    mut set: BTreeSet<T>,
+    excluded: impl IntoIterator<Item = &'a T>,
+) -> BTreeSet<T> {
+    for item in excluded {
+        set.remove(item);
     }
     set
 }

@@ -20,12 +20,12 @@ sys.path.insert(0, str(REF))
 import faro_strict_parse as strict
 import m9_cases
 
-CURRENT = "g"
+CURRENT = "h"
 PAIRED = ("m9_snapshot", "m9_binding", "m9_preflight", "m9_expansion",
-          "m9_destinations", "m9_hooks")
+          "m9_destinations", "m9_hooks", "m9_contexts", "m9_proof")
 FIELD_PIN = "44dc1c648c331381a26281343dad699af27e412ecc5f190aaf71e4479b7052ce"
 # Append new pins only after review. Keep earlier IDs and deadlines immutable.
-INVENTORY = "4d292eba5379343b6587c466dac04c1349d1c2b925d645825792fb0e0a1a79c4"
+INVENTORY = "829c4016ee14f8fef4ec38f58def7016a8c1b774a1d1093f56b72efea40b37ba"
 DEADLINES = "0c79685d7a1d8d75f1f10dd65cdab6fb99413aa2af1918eb1e9f3d23145defe7"
 OWNERS = {
     "m9_syntax": "faro_syntax",
@@ -458,6 +458,12 @@ def run_paired(root, suite, tests, due):
             names.add(prefix + "stage_and_site_controls")
         if prefix and suite == "m9_destinations":
             names.add(prefix + "gate_and_type_controls")
+        if prefix and suite == "m9_proof":
+            names.update(prefix + test for test in ("focused_scope", "solver_evidence"))
+        if suite == "m9_contexts":
+            # libtest prints the raw identifier. Registry and record names stay literal.
+            names.remove(prefix + "static")
+            names.add(prefix + "r#static")
         args = base + target
         check_listing(args, env, names)
         records = root / suite / variable

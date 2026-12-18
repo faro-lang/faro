@@ -1,0 +1,519 @@
+//! E2 static checks consume the selected signatures and resolved source
+//! occurrences. A range that is not a subset supplies no counterexample.
+use super::{
+    Context, Environment, Expressions, Family, File, Mark, Signatures, Type, compatible,
+    parameters, returned,
+};
+use crate::{
+    candidate::{
+        core::Facts,
+        destination::Lowered,
+        identity::{Kind, Top},
+    },
+    check::{
+        e0_resolve::flows_cfg::collect_flat_flow,
+        e2_interval::{
+            TypeInfo,
+            eval::{binary_facts, literal_info},
+            flows::{nonlinear, unsafe_divisor},
+            refine::parse_interval,
+        },
+    },
+};
+use faro_syntax::syntax::{
+    ast::{
+        AttrItem, AttrVal, BaseType, BinaryOp, ErrChannel, Expr, MachineMember, MachineTail,
+        TopEntryKind, TransitionRhs, TransitionTrigger, TypeExpr, UnaryOp,
+    },
+    ast_flow::{CatchAction, StepTransfer, TerminalTransfer},
+    authored::{NodeId, Role},
+};
+
+fn types(ctx: &mut Context<'_>, at: &Mark, ty: &TypeExpr) {
+    let mut todo = vec![ty];
+    let mut links = ctx
+        .within(at)
+        .filter(|id| {
+            matches!(
+                id.kind(),
+                Kind::Top(Top::Struct | Top::Type) | Kind::Schema | Kind::Column | Kind::Field
+            )
+        })
+        .collect::<Vec<_>>()
+        .into_iter();
+    while let Some(t) = todo.pop() {
+        let range = match &t.base {
+            BaseType::Named(_) => {
+                if let Some(id) = links.next()
+                    && t.optional
+                    && Type::new(Family::Reference(id.clone()))
+                        .resolve(ctx)
+                        .optional
+                {
+                    ctx.error(at, "E_NESTED_OPTION", ctx.mark(id));
+                }
+                None
+            }
+            BaseType::Option(inner) => {
+                if t.optional
+                    || inner.optional
+                    || matches!(inner.base, BaseType::Option(_))
+                    || matches!(inner.base, BaseType::Named(_))
+                        && links.as_slice().first().is_some_and(|id| {
+                            Type::new(Family::Reference((*id).clone()))
+                                .resolve(ctx)
+                                .optional
+                        })
+                {
+                    ctx.error(at, "E_NESTED_OPTION", []);
+                }
+                todo.push(inner);
+                None
+            }
+            BaseType::Id(_) | BaseType::Row(_) | BaseType::Fk { .. } | BaseType::Pick { .. } => {
+                links.next();
+                None
+            }
+            BaseType::Record { fields, .. } => {
+                todo.extend(fields.iter().rev().map(|f| &f.ty));
+                None
+            }
+            BaseType::List { elem, range } => {
+                todo.push(elem);
+                range.as_ref()
+            }
+            BaseType::Map { key, value, range } => {
+                todo.push(value);
+                todo.push(key);
+                range.as_ref()
+            }
+            BaseType::Int(range) => range.as_ref(),
+            BaseType::Bytes(r) | BaseType::Text { range: r, .. } => Some(r),
+            _ => None,
+        };
+        if range.is_some() && parse_interval(range).1 {
+            ctx.error(at, "W_UNKNOWN_VERDICT", []);
+        }
+    }
+}
+
+fn arithmetic(ctx: &mut Context<'_>, env: &Environment, at: &Mark, value: &Expr) -> TypeInfo {
+    let mut result = TypeInfo::default();
+    match value {
+        Expr::Literal(l) => result = literal_info(l),
+        Expr::FieldPath(path) => {
+            if let Ok(ty) = super::project(ctx, env, path, at) {
+                let known = ty.narrowed.as_deref().and_then(|n| n.int_range);
+                result = ty.facts();
+                result.int_range = known.or(result.int_range);
+            }
+        }
+        Expr::Paren(inner) => return arithmetic(ctx, env, at, inner),
+        Expr::Some(inner)
+        | Expr::InRange { expr: inner, .. }
+        | Expr::InList { expr: inner, .. } => {
+            arithmetic(ctx, env, at, inner);
+        }
+        Expr::Unary { op, expr } => {
+            let inner = arithmetic(ctx, env, at, expr);
+            if *op == UnaryOp::Neg {
+                result = binary_facts(
+                    BinaryOp::Sub,
+                    &TypeInfo {
+                        int_range: Some(crate::check::interval::Interval::point(0)),
+                        ..TypeInfo::default()
+                    },
+                    &inner,
+                );
+            }
+        }
+        Expr::Record(fields) => {
+            for (_, v) in fields {
+                arithmetic(ctx, env, at, v);
+            }
+        }
+        Expr::Binary { op, left, right } => {
+            let l = arithmetic(ctx, env, at, left);
+            let r = arithmetic(ctx, env, at, right);
+            if *op == BinaryOp::Mul && nonlinear(&l, &r) {
+                ctx.error(at, "E_NONLINEAR_ARITH", []);
+            }
+            result = binary_facts(*op, &l, &r);
+            if l.int_bound_overflow || r.int_bound_overflow {
+                return result;
+            }
+        }
+        Expr::Call { callee, args } => {
+            for (i, arg) in args.iter().enumerate() {
+                if let AttrItem::Positional(AttrVal::Expr(v))
+                | AttrItem::Named {
+                    value: AttrVal::Expr(v),
+                    ..
+                } = arg
+                {
+                    let term = arithmetic(ctx, env, at, v);
+                    if i == 1
+                        && matches!(callee.path.segments.as_slice(),[n] if matches!(n.as_str(),"div_floor"|"div_trunc"|"mod_euclid"))
+                        && unsafe_divisor(&term)
+                    {
+                        ctx.error(at, "E_POSSIBLE_DIV_BY_ZERO", []);
+                    }
+                }
+            }
+        }
+        Expr::Obligation { .. } => {}
+    }
+    if result.int_bound_overflow {
+        ctx.error(at, "W_UNKNOWN_VERDICT", []);
+    }
+    result
+}
+
+fn evaluate(
+    ctx: &mut Context<'_>,
+    env: &Environment,
+    file: &File<'_>,
+    node: NodeId,
+    expr: &Expr,
+    want: &Type,
+) {
+    let at = file.node(node);
+    // A settled property hook is one Boolean operand. Its arguments were
+    // validated by properties::apply and have their own reference grammar.
+    let mut end = 0;
+    let paths = file
+        .doc
+        .source
+        .nodes
+        .iter()
+        .enumerate()
+        .skip(node.0 + 1)
+        .take_while(|(_, n)| n.span.start < at.location.span.end)
+        .filter_map(|(i, n)| {
+            if n.role != Role::FieldPath || n.span.start < end {
+                return None;
+            }
+            let mark = file.node(NodeId(i));
+            if let Some(Kind::Library(crate::expand::Hook::Property(_))) =
+                ctx.reference(&mark).map(super::DeclId::kind)
+            {
+                end = n.parent.map_or(n.span.end, |p| file.span(p).end);
+            }
+            Some(mark)
+        })
+        .collect::<Vec<_>>()
+        .into_iter();
+    arithmetic(ctx, env, &at, expr);
+    let actual = Expressions { ctx, env, paths }.eval(expr);
+    if let Err(code) = actual.and_then(|t| compatible(ctx, &t, want)) {
+        ctx.error(&at, code, want.mark.clone());
+    }
+}
+pub(super) fn transfer<'a>(transfer: Option<&'a StepTransfer>, out: &mut Vec<(&'a Expr, bool)>) {
+    if let Some(t) = transfer {
+        match t {
+            StepTransfer::Terminal(end) => terminal(end, out),
+            StepTransfer::IfElse {
+                branches,
+                else_branch,
+            } => {
+                for (condition, end) in branches {
+                    out.push((condition, true));
+                    terminal(end, out);
+                }
+                terminal(else_branch, out);
+            }
+        }
+    }
+}
+pub(super) fn terminal<'a>(t: &'a TerminalTransfer, out: &mut Vec<(&'a Expr, bool)>) {
+    if let TerminalTransfer::ReturnOk(Some(v)) = t {
+        out.push((v, false));
+    }
+}
+
+fn flows(ctx: &mut Context<'_>, sigs: &Signatures<'_>, facts: &Facts) {
+    for (id, actor) in &facts.actors {
+        let Some(d) = ctx.declarations.entries.get(id) else {
+            continue;
+        };
+        let TopEntryKind::Flow(flow) = &d.body.kind else {
+            continue;
+        };
+        let file = d.file;
+        let Some(entry) = sigs.get(&actor.target) else {
+            continue;
+        };
+        let mut env = Environment::default();
+        for (p, t) in entry
+            .params
+            .iter()
+            .zip(parameters(ctx, &actor.target, &entry))
+        {
+            env.inputs.insert(p.name.clone(), t);
+        }
+        let Some(at) = ctx.mark(&actor.target) else {
+            continue;
+        };
+        let expected = returned(ctx, &actor.target, &entry, at);
+        let flat = collect_flat_flow(flow);
+        let nodes = super::flow_nodes(file, d.node);
+        for (end, catch, next, step) in flat
+            .steps
+            .iter()
+            .map(|s| {
+                (
+                    s.step.span.end,
+                    &s.step.catch,
+                    &s.step.transfer,
+                    Some(s.step),
+                )
+            })
+            .chain(
+                flat.blocks
+                    .iter()
+                    .map(|b| (b.block.span.end, &b.block.catch, &b.block.transfer, None)),
+            )
+        {
+            let Some(&node) = nodes.get(&end) else {
+                continue;
+            };
+            if let Some(step) = step {
+                for (arg, n) in step
+                    .args
+                    .iter()
+                    .zip(file.children(node, Role::StepArgument))
+                {
+                    arithmetic(ctx, &env, &file.node(n), &arg.value);
+                }
+            }
+            let mut expressions = file.children(node, Role::Expression);
+            let mut checks = vec![];
+            for arm in catch.iter().flat_map(|c| &c.arms) {
+                if let CatchAction::Transfer(end) = &arm.action {
+                    terminal(end, &mut checks);
+                }
+            }
+            for ((value, _), n) in checks.into_iter().zip(&mut expressions) {
+                evaluate(ctx, &env, file, n, value, &expected);
+            }
+            if let Some(step) = step
+                && let Some(name) = step.bind.as_ref().filter(|n| n.as_str() != "_")
+                && let Some(target) = ctx
+                    .index
+                    .source
+                    .table
+                    .member(id, &step.name)
+                    .and_then(|s| facts.callees.get(s))
+                && let Some(sig) = sigs.get(target)
+                && let Some(mark) = ctx.mark(target)
+            {
+                env.locals
+                    .insert(name.clone(), returned(ctx, target, &sig, mark));
+            }
+            let mut checks = vec![];
+            transfer(next.as_ref(), &mut checks);
+            let boolean = Type::new(Family::Bool);
+            for ((value, guard), n) in checks.into_iter().zip(expressions) {
+                evaluate(
+                    ctx,
+                    &env,
+                    file,
+                    n,
+                    value,
+                    if guard { &boolean } else { &expected },
+                );
+            }
+        }
+    }
+}
+
+fn machines(ctx: &mut Context<'_>, facts: &Facts) {
+    let machines = ctx
+        .declarations
+        .machines
+        .iter()
+        .map(|(id, d)| (*id, d.file, d.node, d.body))
+        .collect::<Vec<_>>();
+    for (owner, file, node, machine) in machines {
+        let MachineTail::Inline { members, .. } = &machine.tail else {
+            continue;
+        };
+        for (m, n) in members.iter().zip(file.children(node, Role::MachineMember)) {
+            let MachineMember::Transition(t) = m else {
+                if let MachineMember::Counter(c) = m {
+                    types(ctx, &file.mark(c.span), &c.ty);
+                    if crate::candidate::parameters::integer(&c.init).is_none() {
+                        ctx.error(&file.mark(c.span), "W_UNKNOWN_VERDICT", []);
+                    }
+                }
+                continue;
+            };
+            let err = match &t.rhs {
+                TransitionRhs::Normal {
+                    trigger, updates, ..
+                } => {
+                    for u in updates {
+                        if ctx
+                            .index
+                            .source
+                            .table
+                            .member(owner, &u.counter)
+                            .is_none_or(|id| id.kind() != Kind::Counter)
+                        {
+                            ctx.error(&file.node(n), "E_UNRESOLVED_SYMBOL", ctx.mark(owner));
+                        }
+                    }
+                    if let TransitionTrigger::Port {
+                        err: Some((channel, tag)),
+                        ..
+                    } = trigger
+                    {
+                        Some((*channel, tag))
+                    } else {
+                        None
+                    }
+                }
+                TransitionRhs::Uncertain { env_tag, .. } => Some((ErrChannel::EnvErr, env_tag)),
+            };
+            if let Some((channel, tag)) = err {
+                let at = file.node(file.child(n, Role::FieldPath));
+                if let Some(port) = ctx.reference(&at)
+                    && let Some(sig) = facts.signatures.get(port)
+                    && !(if channel == ErrChannel::EnvErr {
+                        &sig.env
+                    } else {
+                        &sig.logic
+                    })
+                    .contains_key(tag)
+                {
+                    ctx.error(&at, "E_UNKNOWN_OUTCOME_TAG", ctx.mark(port));
+                }
+            }
+        }
+    }
+}
+
+fn declarations(ctx: &mut Context<'_>) {
+    let declarations = ctx
+        .declarations
+        .types
+        .values()
+        .map(|d| (d.file.node(d.node), d.body))
+        .collect::<Vec<_>>();
+    for (at, ty) in declarations {
+        types(ctx, &at, ty);
+    }
+    let functions = ctx
+        .declarations
+        .entries
+        .values()
+        .filter_map(|d| {
+            if let TopEntryKind::ExternFn(f) = &d.body.kind {
+                Some((d.file, f))
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    for (file, f) in functions {
+        for p in &f.params {
+            if let Some(ty) = &p.ty {
+                types(ctx, &file.mark(p.span), ty);
+            }
+        }
+        types(ctx, &file.mark(f.span), &f.ret);
+    }
+}
+
+pub(in crate::candidate) fn validate(ctx: &mut Context<'_>, l: &Lowered, facts: &Facts) {
+    let sigs = Signatures {
+        ports: &l.ports,
+        products: &l.products,
+    };
+    declarations(ctx);
+    for id in l.ports.keys() {
+        let Some(d) = ctx.declarations.ports.get(id) else {
+            continue;
+        };
+        let (file, node, port) = (d.file, d.node, d.body);
+        for p in &port.params {
+            if let Some(t) = &p.ty {
+                types(ctx, &file.mark(p.span), t);
+            }
+        }
+        let Some(body) = &port.body else { continue };
+        if let Some(ok) = body.returns.as_ref().and_then(|r| r.ok.as_ref()) {
+            types(ctx, &file.mark(ok.span), &ok.ty);
+        }
+        let Some(sig) = sigs.get(id) else { continue };
+        let mut env = Environment::default();
+        for p in sig.params {
+            let t = super::parameter(ctx, id, p, sig.payload).resolve(ctx);
+            env.inputs.insert(p.name.clone(), t.clone());
+            env.locals.insert(p.name.clone(), t);
+        }
+        let boolean = Type::new(Family::Bool);
+        let b = file.child(node, Role::PortBody);
+        let mut exprs = file.children(b, Role::Expression);
+        if let Some(req) = &body.requires
+            && let Some(n) = exprs.next()
+        {
+            evaluate(ctx, &env, file, n, req, &boolean);
+            for (p, t) in sig.params.iter().zip(parameters(ctx, id, &sig)) {
+                env.inputs.insert(p.name.clone(), t.clone());
+                env.locals.insert(p.name.clone(), t);
+            }
+        }
+        if let Some(r) = &body.returns {
+            // Channels may be written in any order. Match guard expressions
+            // by the original production, never by channel traversal order.
+            let ret = file.child(b, Role::Returns);
+            let nodes = file
+                .children(ret, Role::Channel)
+                .flat_map(|n| std::iter::once(n).chain(file.children(n, Role::Outcome)))
+                .map(|n| (file.span(n).start, n))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            for (expr, span) in
+                r.ok.iter()
+                    .filter_map(|o| Some((o.guard.as_ref()?, o.span)))
+                    .chain(
+                        r.logic_err
+                            .iter()
+                            .flatten()
+                            .filter_map(|o| Some((o.guard.as_ref()?, o.span))),
+                    )
+            {
+                if let Some(&n) = nodes.get(&span.start) {
+                    evaluate(
+                        ctx,
+                        &env,
+                        file,
+                        file.child(n, Role::Expression),
+                        expr,
+                        &boolean,
+                    );
+                }
+            }
+            if let Some(ok) = &r.ok {
+                let t = super::declared(ctx, &ok.ty, &file.mark(ok.span), sig.payload);
+                env.locals.insert("result".into(), t.resolve(ctx));
+            }
+        }
+        if let Some(ens) = &body.ensures
+            && let Some(n) = exprs.next()
+        {
+            let at = file.node(n);
+            if ctx
+                .within(&at)
+                .any(|id| matches!(id.kind(), Kind::Top(Top::Machine | Top::Obligation)))
+            {
+                ctx.error(&at, "E_STATE_IN_DATA_ENSURES", ctx.mark(id));
+            } else {
+                evaluate(ctx, &env, file, n, ens, &boolean);
+            }
+        }
+    }
+    flows(ctx, &sigs, facts);
+    machines(ctx, facts);
+}

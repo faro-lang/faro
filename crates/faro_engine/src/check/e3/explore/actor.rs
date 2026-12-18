@@ -66,7 +66,7 @@ pub(super) fn step_actor(
                     let flow_idx = usize::from(state.actors[actor_idx].flow_idx);
                     steps.push(TraceStep {
                         actor: actor_idx,
-                        owner_ns: fqn_owner_ns(&flow.fqn),
+                        owner_ns: fqn_owner_ns(model, &flow.fqn),
                         flow: flow.name.clone(),
                         step: step.name.clone(),
                         action: format!(
@@ -90,6 +90,12 @@ pub(super) fn step_actor(
                         truncated: dropped > 0,
                         dropped_prefix_steps: dropped,
                     };
+                    #[cfg(all(test, feature = "m9-stage"))]
+                    if let Some(a) = &mut collector.audit
+                        && let Some(n) = a.nodes.get_mut(&node_idx)
+                    {
+                        n.waits.insert(actor_idx, BlockedBy::ExplicitLock(l_idx));
+                    }
                     collector.record_bfs(key, None, cex, provs, states_explored);
                 }
             }
@@ -243,7 +249,7 @@ fn push_crash_transition(
         crashed,
         TraceStep {
             actor: actor_idx,
-            owner_ns: fqn_owner_ns(&flow.fqn),
+            owner_ns: fqn_owner_ns(model, &flow.fqn),
             flow: flow.name.clone(),
             step: step.name.clone(),
             action: action.to_owned(),
@@ -286,7 +292,7 @@ fn check_port_requires(
         let flow_idx = usize::from(base_state.actors[actor_idx].flow_idx);
         steps.push(TraceStep {
             actor: actor_idx,
-            owner_ns: fqn_owner_ns(&flow.fqn),
+            owner_ns: fqn_owner_ns(model, &flow.fqn),
             flow: flow.name.clone(),
             step: step.name.clone(),
             action: format!(

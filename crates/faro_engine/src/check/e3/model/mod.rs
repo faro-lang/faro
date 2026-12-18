@@ -1,5 +1,7 @@
 //! Lowers expanded `.faro` v0.2 AST declarations into compact integer-indexed `E3` models.
 
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) mod checked;
 pub mod contracts;
 pub mod flows;
 pub mod helpers;
@@ -29,6 +31,8 @@ use helpers::detect_flow_unsupported_reason;
 /// Compiled, self-contained `E3` verification model for a single `v0.2` flow and its peer conflicts.
 #[derive(Debug, Clone)]
 pub struct FlowModel {
+    #[cfg(all(test, feature = "m9-stage"))]
+    pub(crate) owners: BTreeMap<String, String>,
     /// Canonical FQN of the entry flow (`ns::flow_name`).
     pub flow_fqn: String,
     /// Catalog-relative path of the file declaring the entry flow.
@@ -746,6 +750,8 @@ fn compile_single_flow_model(
     );
 
     FlowModel {
+        #[cfg(all(test, feature = "m9-stage"))]
+        owners: BTreeMap::new(),
         flow_fqn: entry_fqn,
         rel_path: rel_path.to_owned(),
         span,

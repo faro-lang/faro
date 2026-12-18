@@ -464,7 +464,7 @@ pub(super) fn check_value_compat(
             ),
         ));
     } else if let (Some(a_iv), Some(e_iv)) = (actual.int_range, expected.int_range)
-        && !a_iv.is_subset_of(e_iv)
+        && !compatible_interval(a_iv, e_iv)
     {
         diagnostics.push((
             rel_path.to_owned(),
@@ -695,9 +695,7 @@ pub(super) fn check_expr_arith(
             ) && expr_args.len() == 2
             {
                 let r_info = eval_type_info(expr_args[1], ctx);
-                if !r_info.int_bound_overflow
-                    && r_info.int_range.is_none_or(Interval::contains_zero)
-                {
+                if unsafe_divisor(&r_info) {
                     diags.push((
                         rel_path.to_owned(),
                         Diagnostic::error(
@@ -720,8 +718,6 @@ pub(super) fn check_expr_arith(
             check_expr_arith(right, ctx, rel_path, span, diags);
             let l_info = eval_type_info(left, ctx);
             let r_info = eval_type_info(right, ctx);
-            let l_iv = l_info.int_range;
-            let r_iv = r_info.int_range;
             if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul)
                 && !l_info.int_bound_overflow
                 && !r_info.int_bound_overflow
@@ -737,12 +733,8 @@ pub(super) fn check_expr_arith(
                     ),
                 ));
             }
-            if *op == BinaryOp::Mul {
-                let l_const = l_iv.is_some_and(Interval::is_const);
-                let r_const = r_iv.is_some_and(Interval::is_const);
-                if !l_info.int_bound_overflow && !r_info.int_bound_overflow && !l_const && !r_const
-                {
-                    diags.push((
+            if *op == BinaryOp::Mul && nonlinear(&l_info, &r_info) {
+                diags.push((
                         rel_path.to_owned(),
                         Diagnostic::error(
                             "E_NONLINEAR_ARITH",
@@ -750,7 +742,6 @@ pub(super) fn check_expr_arith(
                             "nonlinear multiplication between two non-constant expressions is forbidden",
                         ),
                     ));
-                }
             }
         }
         _ => {}
@@ -810,4 +801,20 @@ pub(crate) fn bind_name<'a>(
     };
     provided.insert(selected.clone());
     Some(selected)
+}
+
+/// Check a resolved divisor without conflating overflow with zero.
+pub(crate) fn unsafe_divisor(rhs: &TypeInfo) -> bool {
+    !rhs.int_bound_overflow && rhs.int_range.is_none_or(Interval::contains_zero)
+}
+/// A product is linear when at least one operand is constant.
+pub(crate) fn nonlinear(lhs: &TypeInfo, rhs: &TypeInfo) -> bool {
+    [lhs, rhs]
+        .iter()
+        .all(|v| !v.int_bound_overflow && !v.int_range.is_some_and(Interval::is_const))
+}
+
+/// Sufficient compatibility. Its negation alone supplies no assignment.
+pub(super) const fn compatible_interval(actual: Interval, required: Interval) -> bool {
+    actual.is_subset_of(required)
 }

@@ -620,7 +620,7 @@ pub(super) fn extract_machine_ds_schema(
     (None, None, false, None, Vec::new())
 }
 
-impl Builder<'_> {
+impl super::flows::Compiler<'_> {
     pub(super) fn compile_terminal_target(
         &mut self,
         t: &TerminalTransfer,

@@ -113,7 +113,7 @@ fn inspect(case: &Case, input: Snapshot) {
         assert_eq!(g.budget, probe.totals);
         assert_eq!(g.budget, work.totals);
         match result.result {
-            Ok((_, lowered)) => assert_eq!(c, lowered.expansion),
+            Ok(super::core::CheckedModel { lowered, .. }) => assert_eq!(c, lowered.expansion),
             Err(errors) => assert_eq!(
                 errors.issues.iter().map(|i| i.code).collect::<Vec<_>>(),
                 case.destination(),

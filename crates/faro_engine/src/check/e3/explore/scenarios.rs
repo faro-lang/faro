@@ -598,7 +598,9 @@ pub(super) fn reconstruct_trace_with_snapshots(
                             .collect()
                     })
                     .unwrap_or_default(),
-                StepProvenance::FlowCrash { .. }
+                StepProvenance::Counter { .. }
+                | StepProvenance::Deadlock
+                | StepProvenance::FlowCrash { .. }
                 | StepProvenance::Source
                 | StepProvenance::Timer { .. } => Vec::new(),
             };
@@ -640,6 +642,7 @@ pub(super) fn format_scenario_step(
     is_visible: &dyn Fn(&str) -> bool,
 ) -> String {
     match prov {
+        StepProvenance::Counter { .. } | StepProvenance::Deadlock => ts.step.clone(),
         StepProvenance::FlowPort { flow_idx, port_idx } => {
             let flow_vis = model
                 .flows

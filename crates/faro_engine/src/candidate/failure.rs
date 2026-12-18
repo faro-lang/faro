@@ -8,7 +8,7 @@ use super::{
     dependencies::Written,
     diagnostics::Location,
     graph::Index,
-    identity::{DeclId, SiteId},
+    identity::{DeclId, Mark, SiteId},
     origins::{FrameId, Site},
     parameters::{Argument, Domain, Scalar},
     substitute::Contributions,
@@ -134,6 +134,39 @@ pub(super) enum Failure {
 }
 
 impl Producer {
+    /// Traverse actual and formal operands up to the outermost spread,
+    /// retaining every immediate supplier in a forwarded scalar chain.
+    pub fn trace(&self, primary: &mut Mark, chain: &mut Vec<Location>) -> &Frame {
+        let mut frame = &self.frame;
+        let mut position = self.position;
+
+        while let Some((parent, call)) = &frame.parent {
+            if let Some(slot) = position
+                && let Some(supply) = call.arguments.get(slot)
+            {
+                chain.push(supply.operand.clone());
+                if let Some(formal) = frame.scope.formals.get(slot) {
+                    chain.push(formal.mark.clone());
+                }
+                position = match &supply.argument {
+                    super::parameters::Argument::Forward(i) => parent
+                        .scope
+                        .formals
+                        .iter()
+                        .position(|f| f.name.as_ref() == i.name()),
+                    _ => None,
+                };
+            }
+            if parent.parent.is_some() {
+                chain.push(call.written.clone());
+            }
+            primary.location = call.written.clone();
+            primary.ns.clone_from(&parent.scope.site.owner.namespace);
+            frame = parent;
+        }
+        frame
+    }
+
     /// Report from the first differing spread to the leaf key.
     pub fn path(&self) -> Vec<Location> {
         let mut path = vec![self.field.key.clone()];

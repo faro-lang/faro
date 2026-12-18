@@ -70,33 +70,19 @@ impl Builder<'_> {
         )) else {
             return Err("unresolved_source");
         };
-        let Some((ready_state, active_state, attempt_counter_idx, dispatch_guard)) =
-            self.resolve_source_dispatch_states(slot_m_idx, disp_p_idx)
-        else {
-            return Err("unresolved_source");
-        };
-        if self.dispatch_port_has_unsupported_effects(slot_m_idx, disp_p_idx) {
-            return Err("unresolved_source");
+        Dispatch {
+            ports: &self.ports,
+            machines: &self.machines,
+            obligations: &self.obligations,
         }
-        let Ok(pending_obl) = self.resolve_source_pending_obligation(disp_p_idx) else {
-            return Err("unresolved_source");
-        };
-        let (max_events, max_duplicates, recurring) = parse_source_bounds(attrs)?;
-        Ok(SourceDef {
-            fqn: format!("{sns}::{src_name}"),
-            name: src_name.to_owned(),
-            target_flow_idx: entry_flow_idx,
-            slot_machine_idx: slot_m_idx,
-            dispatch_port_idx: disp_p_idx,
-            ready_state,
-            active_state,
-            attempt_counter_idx,
-            dispatch_guard,
-            pending_obligation_idx: pending_obl,
-            max_events,
-            max_duplicates,
-            recurring,
-        })
+        .compile(
+            format!("{sns}::{src_name}"),
+            src_name,
+            entry_flow_idx,
+            slot_m_idx,
+            disp_p_idx,
+            parse_source_bounds(attrs)?,
+        )
     }
 
     pub(super) fn source_invokes_target_valid(&self, sns: &str, attrs: &[AttrItem]) -> bool {
@@ -255,6 +241,52 @@ impl Builder<'_> {
             return Some(visible);
         }
         None
+    }
+}
+
+/// Source construction from admitted primitive slots and validated bounds.
+pub(super) struct Dispatch<'a> {
+    pub ports: &'a [super::PortDef],
+    pub machines: &'a [super::MachineDef],
+    pub obligations: &'a [super::ObligationDef],
+}
+impl Dispatch<'_> {
+    pub(super) fn compile(
+        &self,
+        fqn: String,
+        src_name: &str,
+        entry_flow_idx: usize,
+        slot_m_idx: usize,
+        disp_p_idx: usize,
+        bounds: (u8, u8, bool),
+    ) -> Result<SourceDef, &'static str> {
+        let Some((ready_state, active_state, attempt_counter_idx, dispatch_guard)) =
+            self.resolve_source_dispatch_states(slot_m_idx, disp_p_idx)
+        else {
+            return Err("unresolved_source");
+        };
+        if self.dispatch_port_has_unsupported_effects(slot_m_idx, disp_p_idx) {
+            return Err("unresolved_source");
+        }
+        let Ok(pending_obl) = self.resolve_source_pending_obligation(disp_p_idx) else {
+            return Err("unresolved_source");
+        };
+        let (max_events, max_duplicates, recurring) = bounds;
+        Ok(SourceDef {
+            fqn,
+            name: src_name.to_owned(),
+            target_flow_idx: entry_flow_idx,
+            slot_machine_idx: slot_m_idx,
+            dispatch_port_idx: disp_p_idx,
+            ready_state,
+            active_state,
+            attempt_counter_idx,
+            dispatch_guard,
+            pending_obligation_idx: pending_obl,
+            max_events,
+            max_duplicates,
+            recurring,
+        })
     }
 
     fn resolve_source_pending_obligation(&self, disp_p_idx: usize) -> Result<Option<usize>, ()> {

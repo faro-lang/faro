@@ -2,14 +2,17 @@
 //!
 //! This confers no authority to verify, edit, publish, or compare catalogs.
 
+mod activation;
 mod binding;
 mod budget;
 mod calls;
 mod consent;
+mod core;
 mod cycles;
 mod dependencies;
 mod destination;
 pub(crate) mod diagnostics;
+mod effective;
 mod failure;
 mod graph;
 mod headers;
@@ -47,6 +50,8 @@ pub enum Stage {
     Expansion,
     /// Receiver contracts, checked library products and call signatures.
     Destination,
+    /// Effective operation, graph, channel and type validation.
+    Static,
 }
 
 /// Temporary test boundary. No successful prefix constitutes a verdict.
@@ -54,13 +59,13 @@ pub enum Stage {
 pub enum Status {
     /// Rejected at the given stage.
     Invalid(Stage),
-    /// Prefix completed, further checks are outstanding.
-    Incomplete(Stage),
+    /// The revision is statically valid. No verdict is implied.
+    Checked,
 }
 
 /// Read-only private analysis. Invalid revisions retain diagnostics alone.
 pub struct Analysis {
-    result: Result<(graph::CheckedGraph, destination::Lowered), Diagnostics>,
+    result: Result<core::CheckedModel, Diagnostics>,
 }
 
 impl Analysis {
@@ -68,7 +73,7 @@ impl Analysis {
     #[must_use]
     pub const fn status(&self) -> Status {
         match &self.result {
-            Ok(_) => Status::Incomplete(Stage::Destination),
+            Ok(_) => Status::Checked,
             Err(errors) => Status::Invalid(errors.stage),
         }
     }
@@ -77,13 +82,19 @@ impl Analysis {
 /// Check this exact revision once. There is no shipping parser fallback.
 #[must_use]
 pub fn analyze(snapshot: Snapshot) -> Analysis {
-    let result = expanded(&snapshot).and_then(|(mut checked, contributions)| {
+    let result = settled(&snapshot).and_then(core::complete);
+    drop(snapshot);
+    Analysis { result }
+}
+
+fn settled(
+    snapshot: &Snapshot,
+) -> Result<(graph::CheckedGraph, destination::Lowered), Diagnostics> {
+    expanded(snapshot).and_then(|(mut checked, contributions)| {
         let lowered = destination::validate_targets(&checked, contributions)?;
         products::settle(&mut checked, &lowered.products);
         Ok((checked, lowered))
-    });
-    drop(snapshot);
-    Analysis { result }
+    })
 }
 
 #[cfg(test)]
@@ -129,7 +140,7 @@ mod destination_tests;
 fn check_destination(input: &Snapshot, expected: &[&str]) {
     let analysis = analyze(input.clone());
     if expected.is_empty() {
-        assert_eq!(analysis.status(), Status::Incomplete(Stage::Destination));
+        assert_eq!(analysis.status(), Status::Checked);
     } else {
         assert_eq!(analysis.status(), Status::Invalid(Stage::Destination));
         let errors = analysis.result.unwrap_err();
@@ -144,3 +155,18 @@ mod destinations_evidence;
 
 #[cfg(test)]
 mod hooks_evidence;
+
+#[cfg(test)]
+mod static_tests;
+
+#[cfg(test)]
+mod claims;
+#[cfg(test)]
+mod evidence;
+#[cfg(test)]
+mod proof_evidence;
+#[cfg(test)]
+pub(crate) use {core::CheckedModel, identity::DeclId};
+
+#[cfg(test)]
+mod contexts_evidence;

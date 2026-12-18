@@ -328,27 +328,15 @@ fn build_port_summary(
     member: &CompMember,
     port: &PortDecl,
 ) -> PortSummary {
-    let mut logic_err = BTreeSet::new();
-    let mut env_err = BTreeSet::new();
-    let mut has_explicit_env_err = false;
-    let mut is_void_ok = true;
-
-    if let Some(ret) = returns(port) {
-        if let Some(ok) = &ret.ok {
-            is_void_ok = matches!(ok.ty.base, BaseType::Void) && !ok.ty.optional;
-        }
-        if let Some(errs) = &ret.logic_err {
-            for o in errs {
-                logic_err.insert(o.tag.clone());
-            }
-        }
-        if let Some(errs) = &ret.env_err {
-            has_explicit_env_err = true;
-            for o in errs {
-                env_err.insert(o.tag.clone());
-            }
-        }
-    }
+    let ret = returns(port);
+    let is_void_ok = !super::requires_binding(ret.and_then(|r| r.ok.as_ref().map(|o| &o.ty)));
+    let tags = |list: Option<&[faro_syntax::syntax::ast::OutcomeSpec]>| {
+        super::channel(list).map(|(tag, _)| tag).collect()
+    };
+    let logic_err = tags(ret.and_then(|r| r.logic_err.as_deref()));
+    let env = ret.and_then(|r| r.env_err.as_deref());
+    let has_explicit_env_err = env.is_some();
+    let env_err = tags(env);
 
     let reads = extract_field_path_list(&member.bracket_attrs, "reads");
     let writes = extract_field_path_list(&member.bracket_attrs, "writes");

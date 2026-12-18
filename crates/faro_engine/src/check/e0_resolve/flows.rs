@@ -479,7 +479,7 @@ fn check_tx_serialization_conflict_handling(
     entry_port: Option<&PortSummary>,
     diags: &mut Vec<(String, Diagnostic)>,
 ) {
-    const TAG: &str = "'SerializationConflict'";
+    const TAG: &str = CONFLICT;
     let mut handled = false;
     for blk in std::iter::once(info.block).chain(info.enclosing_blocks.iter().rev().copied()) {
         let Some(catch) = &blk.catch else {
@@ -769,3 +769,6 @@ fn check_port_acquired_lock_over_io(
         }
     }
 }
+
+/// Environment outcome of a transaction with effective conflict detection.
+pub(crate) const CONFLICT: &str = "'SerializationConflict'";
