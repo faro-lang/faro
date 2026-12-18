@@ -53,6 +53,8 @@ pub(super) struct Table {
     pub groups: Vec<Vec<DeclId>>,
     /// Failed bindings retained to suppress consequential errors.
     pub invalid: BTreeSet<DeclId>,
+    /// Authored documentation and rationale keyed by the exact premise.
+    pub premises: BTreeMap<DeclId, (Option<String>, String)>,
     /// Formals indexed by set identity.
     pub signatures: BTreeMap<DeclId, Signature>,
     /// Reserved generator signatures.
@@ -414,13 +416,17 @@ impl Collector {
                     .zip(file.children(node, Role::Relaxation))
                 {
                     let mark = before_colon(file, id);
-                    self.declare(
+                    let owner = self.declare(
                         &file.root,
                         Kind::Top(Top::Relaxation),
                         &r.name,
                         mark,
                         r.vis.as_ref(),
                     );
+                    self.own(file, id, &owner);
+                    self.table
+                        .premises
+                        .insert(owner, (r.description.clone(), r.text.clone()));
                 }
             }
             _ => {

@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Visit {
     pub root: usize,
+    /// Number of transitions from the discovering root.
+    pub depth: usize,
     pub parent: Option<(usize, StepProvenance, TraceStep)>,
     pub snapshot: TraceSnapshot,
     pub machines: Vec<Vec<u8>>,
@@ -36,6 +38,8 @@ pub struct Hit {
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct Audit {
     pub roots: BTreeSet<usize>,
+    /// Maximum number of queued states simultaneously awaiting exploration.
+    pub frontier: usize,
     pub nodes: BTreeMap<usize, Visit>,
     pub triggers: BTreeSet<String>,
     pub hits: Vec<Hit>,
@@ -63,6 +67,7 @@ impl Audit {
             index,
             Visit {
                 root,
+                depth: parent.as_ref().map_or(0, |(i, ..)| self.nodes[i].depth + 1),
                 parent,
                 snapshot: build_trace_snapshot(model, state, vec![], BTreeMap::new()),
                 machines: state.machine_states.clone(),
@@ -84,10 +89,56 @@ impl Audit {
 }
 /// Explore an admitted candidate with unfiltered collection and a complete
 /// internal trace even if a future presentation asks for fewer steps.
-pub fn explore_model(model: &FlowModel, options: ProofOptions) -> (FlowVerdict, Audit) {
+pub fn explore_model(
+    model: &FlowModel,
+    options: ProofOptions,
+    owners: BTreeMap<String, String>,
+) -> (FlowVerdict, Audit) {
+    #[cfg(test)]
+    crate::candidate::inspection::EXPLORES.with(|n| n.set(n.get() + 1));
+    let _guard = SearchScope::enter(model, owners);
     let mut collector = ViolationCollector::new(model, options, None);
     collector.checked = true;
     collector.audit = Some(Audit::default());
     let (verdict, _) = search(model, options, None, &mut collector);
     (verdict, collector.audit.unwrap_or_default())
+}
+
+// Keep the shipping model constructible even with feature unification.
+// The synchronous search has no callbacks. Bind provenance to the exact
+// live model address, restore on unwind, and never cache across searches.
+struct Owners {
+    model: usize,
+    namespaces: BTreeMap<String, String>,
+}
+thread_local! {
+    static OWNERS: std::cell::RefCell<Option<Owners>> = const { std::cell::RefCell::new(None) };
+}
+struct SearchScope(Option<Owners>);
+impl SearchScope {
+    fn enter(model: &FlowModel, namespaces: BTreeMap<String, String>) -> Self {
+        Self(OWNERS.replace(Some(Owners {
+            model: std::ptr::from_ref(model).addr(),
+            namespaces,
+        })))
+    }
+}
+impl Drop for SearchScope {
+    fn drop(&mut self) {
+        OWNERS.set(self.0.take());
+    }
+}
+pub(super) fn active(model: &FlowModel) -> bool {
+    OWNERS.with_borrow(|slot| {
+        slot.as_ref()
+            .is_some_and(|o| o.model == std::ptr::from_ref(model).addr())
+    })
+}
+pub(super) fn owner(model: &FlowModel, key: &str) -> Option<String> {
+    OWNERS.with_borrow(|slot| {
+        let owners = slot
+            .as_ref()
+            .filter(|o| o.model == std::ptr::from_ref(model).addr())?;
+        Some(owners.namespaces.get(key).cloned().unwrap_or_default())
+    })
 }

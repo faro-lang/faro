@@ -90,6 +90,7 @@ fn evidence(case: &Case, snapshot: Snapshot) {
     // Keep the exact pre-binding evidence independent of the longer public prefix.
     let syntax = crate::catalog::versions::validate(&snapshot);
     let analysis = analyze(snapshot);
+    super::view_tests::observe(&case.id, &analysis);
     assert_eq!(Ok(analysis.status()), case.status, "{}", case.id);
     match analysis.result {
         Ok(super::core::CheckedModel { graph, .. }) => {
@@ -191,6 +192,7 @@ fn suite(owner: &str, count: usize) {
         match input {
             Ok(snapshot) => evidence(case, snapshot),
             Err(error) => {
+                super::view_tests::failed(&case.id, error);
                 let exact = match case.id.as_str() {
                     "T3.load.missing-manifest" | "T3.load.managed-scratch-removed" => {
                         LoadError::Missing

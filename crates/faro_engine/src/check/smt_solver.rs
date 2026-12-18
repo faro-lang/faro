@@ -105,6 +105,22 @@ impl Z3SubprocessSolver {
         self.process.is_some()
     }
 
+    /// Read the version from the actual solver process used by a staged
+    /// assessment. Unknown identity can never authorize evidence reuse.
+    #[cfg(feature = "m9-stage")]
+    pub(crate) fn staged_version(&mut self) -> Option<String> {
+        let proc = self.process.as_mut()?;
+        writeln!(proc.stdin, "(get-info :version)").ok()?;
+        proc.stdin.flush().ok()?;
+        let mut response = String::new();
+        proc.stdout.read_line(&mut response).ok()?;
+        let version = response
+            .trim()
+            .strip_prefix("(:version \"")?
+            .strip_suffix("\")")?;
+        (!version.is_empty() && version.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+            .then(|| version.to_owned())
+    }
     fn recycle(&mut self) {
         if let Some(mut proc) = self.process.take() {
             let _ = proc.child.kill();

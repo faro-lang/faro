@@ -1,5 +1,5 @@
 use engine::{
-    candidate::{Stage, Status},
+    candidate::Stage,
     catalog::snapshot::{Snapshot, Source},
 };
 use std::{collections::BTreeSet, fmt::Write as _, fs, io::Write as _, path::PathBuf};

@@ -3,6 +3,7 @@
 #![cfg(feature = "m9-stage")]
 
 use faro_engine as engine;
+include!("support/public_views.rs");
 use std::{collections::BTreeSet, env, fs::File, io::Write, path::PathBuf};
 
 #[path = "support/m9_snapshot.rs"]
@@ -13,7 +14,15 @@ fn suite(owner: &str, count: usize) {
     fixtures::run(owner, |case, input| {
         assert!(ids.insert(case.id.clone()), "duplicate {}", case.id);
         let actual = input
-            .map(|snapshot| engine::candidate::analyze(snapshot).status())
+            .inspect_err(|error| {
+                for s in [
+                    engine::candidate::Scope::Full,
+                    engine::candidate::Scope::Public,
+                ] {
+                    views::save(&case.id, &s, error.code(), false);
+                }
+            })
+            .map(|snapshot| observed(&case.id, snapshot, false))
             .map_err(engine::catalog::snapshot::LoadError::code);
         assert_eq!(actual, case.status, "{}: {}", case.id, case.expected);
 

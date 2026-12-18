@@ -150,15 +150,6 @@ impl CheckedModel {
         let at = ctx.mark(entry).ok_or(LINK)?;
         let actor = self.facts.actors.get(entry).ok_or(LINK)?;
         let mut model = FlowModel {
-            owners: self
-                .graph
-                .source
-                .table
-                .declarations
-                .keys()
-                .filter(|id| matches!(id.kind(), Kind::Top(Top::Flow | Top::Machine | Top::Source)))
-                .map(|id| (id.kernel_key(), id.namespace.join("::")))
-                .collect(),
             flow_fqn: entry.kernel_key(),
             rel_path: at.location.path.to_string(),
             span: at.location.span,

@@ -391,7 +391,9 @@ pub(super) fn validate_targets(
     let predicates = properties::lower(&mut ctx, &inputs, &products, &leases);
     let calls = calls::bind(&mut ctx, &products, &ports);
     if !ctx.errors.is_empty() {
-        return Err(Diagnostics::new(Stage::Destination, ctx.errors));
+        return Err(
+            Diagnostics::new(Stage::Destination, ctx.errors).with_access(&graph.source.table)
+        );
     }
     let primary = ctx.declarations.primary;
     Ok(Lowered {

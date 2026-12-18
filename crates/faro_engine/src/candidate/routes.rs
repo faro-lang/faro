@@ -644,3 +644,38 @@ impl Table {
         self.uses = staged;
     }
 }
+
+impl Table {
+    /// Bind one authorized external probe using the same path traversal as
+    /// authored references. Never select one route from an ambiguity.
+    pub(super) fn probe(&self, binding: &[String], spelling: &str) -> Option<Route> {
+        #[cfg(test)]
+        super::inspection::LOOKUPS.with(|n| n.set(n.get() + 1));
+        let file = DeclId::file(binding);
+        if !self.declarations.contains_key(&file) {
+            return None;
+        }
+        let mut pieces = spelling.split('.');
+        let path: Vec<_> = pieces.next()?.split("::").map(str::to_owned).collect();
+        let fields: Vec<_> = pieces.map(str::to_owned).collect();
+        if path.iter().chain(&fields).any(String::is_empty) {
+            return None;
+        }
+        let mut found = Candidates::default();
+        for split in 0..path.len() {
+            let (prefix, tail) = path.split_at(split);
+            let root = if split == 0 {
+                file.clone()
+            } else {
+                DeclId::file(prefix)
+            };
+            if self.declarations.contains_key(&root) {
+                found.follow(self, &file, &root, tail, &fields, split == 0);
+            }
+        }
+        if found.pending || found.blocked || found.complete.len() != 1 {
+            return None;
+        }
+        found.complete.pop().filter(|route| !route.conditional)
+    }
+}

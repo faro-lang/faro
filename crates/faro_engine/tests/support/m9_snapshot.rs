@@ -1,8 +1,9 @@
 //! Shared inputs and independently authored expectations. This file is compiled
 //! both by the public integration test and by the owning engine unit tests.
 
+use super::Status;
 use super::engine::{
-    candidate::{Stage, Status, analyze},
+    candidate::{Scope, Selection, Stage, Validation, analyze},
     catalog::snapshot::{Change, LoadError, Snapshot, Source},
     diag::Span,
 };
@@ -149,7 +150,16 @@ fn put(path: &str, text: &str) -> Change {
 }
 
 fn check(snapshot: &Snapshot, status: Status) {
-    assert_eq!(analyze(snapshot.clone()).status(), status);
+    assert_eq!(
+        analyze(snapshot.clone())
+            .inspect(&Scope::Full, &Selection::All, usize::MAX)
+            .unwrap()
+            .status,
+        match status {
+            Status::Checked => Validation::Checked,
+            Status::Invalid(stage) => Validation::Invalid(Some(stage)),
+        }
+    );
 }
 
 fn submit(case: &Case, input: Loaded, run: &mut impl FnMut(&Case, Loaded)) {
@@ -158,7 +168,63 @@ fn submit(case: &Case, input: Loaded, run: &mut impl FnMut(&Case, Loaded)) {
         matches!(case.status, Ok(Status::Invalid(_))),
         !case.checks.is_empty()
     );
+    if let Ok(snapshot) = &input {
+        let cold = analyze(snapshot.clone());
+        let warm = analyze(snapshot.clone())
+            .refresh(Ok(snapshot.clone()))
+            .unwrap();
+        for scope in [Scope::Full, Scope::Public] {
+            let a = cold.inspect(&scope, &Selection::All, usize::MAX).unwrap();
+            assert_eq!(a.synthetic_versions, case.manifest.is_none(), "{}", case.id);
+            assert_eq!(
+                a,
+                warm.inspect(&scope, &Selection::All, usize::MAX).unwrap()
+            );
+        }
+    }
     run(case, input);
+}
+
+fn selectors(case: &Case, v: &super::engine::candidate::Inspection) {
+    assert_eq!(case.checks.len(), v.details.diagnostics.len());
+    for (index, (check, d)) in case.checks.iter().zip(&v.details.diagnostics).enumerate() {
+        let (key, expected) = match check.code {
+            "E_UNSUPPORTED_LIBRARY" => ("library", "std"),
+            _ if check.path != TOML => ("header", "0.3"),
+            STD => ("std", "0.3"),
+            REQUIRED
+                if index == 1
+                    || case.id.ends_with("no-std")
+                    || case.id.ends_with("absent-libs") =>
+            {
+                ("std", "0.3")
+            }
+            INVALID if case.id.ends_with("-std") => ("std", "0.3"),
+            _ => ("faro", "0.3"),
+        };
+        let text = if check.path == TOML {
+            case.manifest.as_ref().unwrap()
+        } else {
+            &case.files[check.path]
+        };
+        let observed = if check.span.start == check.span.end {
+            "<missing>"
+        } else {
+            &text[check.span.start..check.span.end]
+        };
+        assert_eq!(d.code, check.code);
+        assert_eq!(
+            d.message,
+            format!("{key} requires {expected}, observed {observed}"),
+            "{}",
+            case.id
+        );
+        let at = d.primary.as_ref().unwrap();
+        assert_eq!(
+            (at.path.as_str(), at.start, at.end),
+            (check.path, check.span.start, check.span.end)
+        );
+    }
 }
 
 fn versions(owner: &str, run: &mut impl FnMut(&Case, Loaded)) {
@@ -166,22 +232,7 @@ fn versions(owner: &str, run: &mut impl FnMut(&Case, Loaded)) {
     let pair = owner.starts_with("pair");
     let family = format!("T3.{}", owner.replace('_', "-"));
     let mut execute = |case: Case| {
-        let root = Temp::new();
-        let text = case.manifest.as_ref().unwrap();
-        let snapshot = if overlay {
-            let mut changes = vec![Change::Manifest(Some(text.clone()))];
-            for (name, source) in &case.files {
-                changes.push(put(&format!(".faro/{name}"), source));
-            }
-            root.load().with_changes(&changes)
-        } else {
-            fs::write(root.dir.join(TOML), text).unwrap();
-            for (name, source) in &case.files {
-                fs::write(root.dir.join(".faro").join(name), source).unwrap();
-            }
-            Snapshot::load(&root.dir)
-        };
-        submit(&case, snapshot, run);
+        replay_versions(&case, overlay, run);
     };
     if pair {
         pairs(&family, &mut execute);
@@ -813,5 +864,57 @@ fn overlay_revision(name: &str, temp: &Temp, base: &Snapshot, c: &mut Case) -> L
         }
 
         _ => unreachable!(),
+    }
+}
+
+fn replay_versions(case: &Case, overlay: bool, run: &mut impl FnMut(&Case, Loaded)) {
+    let mut files: Vec<_> = case.files.iter().collect();
+    let mut previous = None;
+    for reverse in [false, true] {
+        let root = Temp::new();
+        let original = root.load();
+        let text = case.manifest.as_ref().unwrap();
+        let mut changes = vec![Change::Manifest(Some(text.clone()))];
+        for (name, source) in &files {
+            changes.push(put(&format!(".faro/{name}"), source));
+        }
+        if !overlay {
+            fs::write(root.dir.join(TOML), text).unwrap();
+            fs::remove_file(root.dir.join(PATH)).unwrap();
+            for (name, source) in &files {
+                fs::write(root.dir.join(".faro").join(name), source).unwrap();
+            }
+        }
+        let load = || {
+            if overlay {
+                root.load().with_changes(&changes)
+            } else {
+                Snapshot::load(&root.dir)
+            }
+        };
+        let warm = analyze(original).refresh(load()).unwrap();
+        let snapshot = load().unwrap();
+        let cold = analyze(snapshot.clone());
+        let pair = [Scope::Full, Scope::Public].map(|scope| {
+            let project = |a: &super::engine::candidate::Analysis| {
+                a.inspect(&scope, &Selection::All, usize::MAX).unwrap()
+            };
+            let view = project(&cold);
+            assert_eq!(view, project(&warm), "{}", case.id);
+            assert!(!view.synthetic_versions);
+            assert_eq!(view.versions, ("0.3", "0.3"));
+            if scope == Scope::Full {
+                selectors(case, &view);
+            }
+            view
+        });
+        if let Some(first) = previous {
+            assert_eq!(first, pair, "{}", case.id);
+        }
+        previous = Some(pair);
+        if !reverse {
+            submit(case, Ok(snapshot), run);
+        }
+        files.reverse();
     }
 }

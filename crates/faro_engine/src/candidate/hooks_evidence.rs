@@ -5,3 +5,5 @@ const SUITE: &str = "m9_hooks";
 include!("../../tests/support/destination/common.rs");
 include!("../../tests/support/destination/hooks.rs");
 include!("destinations_evidence/private.rs");
+
+use super::Status;

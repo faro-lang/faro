@@ -323,7 +323,7 @@ pub(super) fn generate_successors(
         }
         if let Some(blocked) = blocked_lock {
             blocked_count += 1;
-            #[cfg(all(test, feature = "m9-stage"))]
+            #[cfg(feature = "m9-stage")]
             if let Some(a) = &mut collector.audit
                 && let Some(n) = a.nodes.get_mut(&node_idx)
             {

@@ -229,14 +229,56 @@ fn header_failure(tokens: &[Token]) -> Option<(&'static str, Span)> {
     None
 }
 
+/// Only accepted documents may reach this process-local cache. The parser
+/// ABI and grammar cannot change inside a process or through a source edit.
+pub struct Parsed {
+    implementation: (&'static str, &'static str, &'static str),
+    catalog: VersionedCatalog,
+}
+impl Parsed {
+    const VERSION: (&'static str, &'static str, &'static str) =
+        (env!("CARGO_PKG_VERSION"), M9_PAIR.0, "authored-1");
+    /// Consume the preceding complete catalog, retaining no checked facts.
+    pub(crate) const fn accepted(catalog: VersionedCatalog) -> Self {
+        Self {
+            implementation: Self::VERSION,
+            catalog,
+        }
+    }
+    fn take(&mut self, revision: &Revision, path: &str, text: &str) -> Option<Document> {
+        let (old, documents) = &mut self.catalog;
+        if self.implementation != Self::VERSION
+            || old.catalog != revision.catalog
+            || old.root != revision.root
+            || old.manifest != revision.manifest
+            || old.catalog.is_none() && old.origin != revision.origin
+            || old.files.get(path)?.text != text
+            || documents.get(path)?.source.text != text
+        {
+            return None;
+        }
+        documents.remove(path)
+    }
+}
+
 fn file_checks(
     snapshot: &Snapshot,
+    mut prior: Option<Parsed>,
+    hits: &mut usize,
     selector: Option<&Location>,
 ) -> Result<VersionedCatalog, Diagnostics> {
     let revision = &snapshot.revision;
     let mut documents = BTreeMap::new();
     let mut errors = Vec::new();
     for (path, input) in &revision.files {
+        if let Some(doc) = prior
+            .as_mut()
+            .and_then(|p| p.take(revision, path, &input.text))
+        {
+            documents.insert(path.clone(), doc);
+            *hits += 1;
+            continue;
+        }
         let parsed = parse_document(&input.text);
         // The parser preserves recovery ranges but no source table if the
         // entire tree is absent. Its token indices refer to this same lexer.
@@ -315,8 +357,20 @@ fn namespace_span(doc: &Document) -> Span {
 /// # Errors
 /// Returns diagnostics with no usable partial catalog on any failure.
 pub fn validate(snapshot: &Snapshot) -> Result<VersionedCatalog, Diagnostics> {
+    validate_with(snapshot, None, &mut 0)
+}
+
+/// Always check the manifest before moving compatible prior documents.
+///
+/// # Errors
+/// Returns diagnostics alone, as in `validate`.
+pub fn validate_with(
+    snapshot: &Snapshot,
+    prior: Option<Parsed>,
+    hits: &mut usize,
+) -> Result<VersionedCatalog, Diagnostics> {
     let selector = manifest_checks(snapshot)?;
-    file_checks(snapshot, selector.as_ref())
+    file_checks(snapshot, prior, hits, selector.as_ref())
 }
 
 /// Validate both selectors before any other manifest metadata except root.

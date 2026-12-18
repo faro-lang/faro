@@ -1,14 +1,14 @@
-//! Public proof-input validity. The assessment stays private.
+//! Public assessment and projection on all registered proof inputs.
 #![cfg(feature = "m9-stage")]
 use faro_engine as engine;
+include!("support/public_views.rs");
 const REPORT: &str = "M9_RECORDS";
 include!("support/proof/cases.rs");
 
 fn inspect(c: &Case, input: Snapshot) {
-    use engine::candidate::{Status, analyze};
     use std::fs;
     assert_eq!(
-        analyze(input).status(),
+        observed(c.id, input, false),
         Status::Checked,
         "{} {:?}",
         c.id,
@@ -28,5 +28,5 @@ fn inspect(c: &Case, input: Snapshot) {
     }
     let disk = Snapshot::load(&temp).unwrap();
     fs::remove_dir_all(&temp).unwrap();
-    assert_eq!(analyze(disk).status(), Status::Checked, "{}", c.id);
+    assert_eq!(observed(c.id, disk, true), Status::Checked, "{}", c.id);
 }

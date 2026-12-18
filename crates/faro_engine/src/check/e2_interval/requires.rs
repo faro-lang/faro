@@ -710,7 +710,7 @@ fn canonical_expr_key(expr: &Expr) -> String {
 
 /// Check a substituted data predicate only under established facts. An
 /// inconclusive sample is never treated as a violating model.
-#[cfg(all(test, feature = "m9-stage"))]
+#[cfg(feature = "m9-stage")]
 pub(super) fn established(expr: &Expr, facts: &FlowFactSet) -> Option<bool> {
     if facts.entails_pred(expr)
         || matches!(strip_parens(expr),Expr::Binary{op:BinaryOp::Eq,left,right} if facts.are_equal(left,right))

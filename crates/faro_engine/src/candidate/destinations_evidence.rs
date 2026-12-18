@@ -57,3 +57,5 @@ fn gate_and_type_controls() {
     let (_, accepted) = analyze(&call.replace("Int?", "Int(0..10)")).unwrap();
     assert!(actuals(&accepted, &[(0, "input.x")]));
 }
+
+use super::Status;

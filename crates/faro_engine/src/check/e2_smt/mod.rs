@@ -241,7 +241,7 @@ fn build_port_realizability_smt_from_types(
 
 /// A candidate proof requires an exact translation, including ground terms
 /// without a reference to any SMT variable.
-#[cfg(all(test, feature = "m9-stage"))]
+#[cfg(feature = "m9-stage")]
 pub(crate) fn checked_query(
     port: &PortDecl,
     params: &[(String, TypeInfo)],

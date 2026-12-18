@@ -314,6 +314,20 @@ fn peel_ns_alias_chain(
     Ok((cur_ns, cur_item, hops))
 }
 
+/// Check an exact candidate audience, requiring universal export for
+/// interface-only access. A boundary never counts as a local reader.
+#[cfg(feature = "m9-stage")]
+pub(crate) fn candidate_visible(
+    audience: &crate::check::e0_resolve::visibility_helpers::Audience,
+    reader: Option<&[String]>,
+) -> bool {
+    use crate::check::e0_resolve::visibility_helpers::Audience;
+    reader.map_or_else(
+        || audience.covers(&Audience::new(&[], &Visibility::Pub)),
+        |ns| audience.admits(ns),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

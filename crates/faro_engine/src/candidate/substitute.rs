@@ -156,7 +156,7 @@ pub(super) fn instantiate_with(
         #[cfg(test)]
         &mut super::binding::Work::default(),
     );
-    Err(Diagnostics::new(Stage::Expansion, walk.errors))
+    Err(Diagnostics::new(Stage::Expansion, walk.errors).with_access(&graph.source.table))
 }
 
 // Temporary per-invocation producer table. A rejected key does not turn

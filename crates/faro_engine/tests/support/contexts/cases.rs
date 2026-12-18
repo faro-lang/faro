@@ -1,5 +1,5 @@
 use engine::{
-    candidate::{Stage, Status},
+    candidate::Stage,
     catalog::snapshot::{Snapshot, Source},
     json::{JsonValue, parse_json},
 };

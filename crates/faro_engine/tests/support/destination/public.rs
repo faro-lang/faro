@@ -1,7 +1,7 @@
 fn inspect(c: &Case, input: Snapshot) {
     use std::fs;
     assert_eq!(
-        engine::candidate::analyze(input).status(),
+        observed(c.id, input, false),
         c.status(),
         "{} spread={} {:?}",
         c.id,
@@ -22,10 +22,5 @@ fn inspect(c: &Case, input: Snapshot) {
     }
     let disk = Snapshot::load(&temp).unwrap();
     fs::remove_dir_all(&temp).unwrap();
-    assert_eq!(
-        engine::candidate::analyze(disk).status(),
-        c.status(),
-        "{}",
-        c.id
-    );
+    assert_eq!(observed(c.id, disk, true), c.status(), "{}", c.id);
 }

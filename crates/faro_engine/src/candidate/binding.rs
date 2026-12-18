@@ -109,7 +109,7 @@ pub(super) fn collect_with(
     if errors.is_empty() {
         Ok(graph)
     } else {
-        Err(Diagnostics::new(Stage::Binding, errors))
+        Err(Diagnostics::new(Stage::Binding, errors).with_access(&graph.table))
     }
 }
 

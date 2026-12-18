@@ -90,7 +90,7 @@ pub(super) fn step_actor(
                         truncated: dropped > 0,
                         dropped_prefix_steps: dropped,
                     };
-                    #[cfg(all(test, feature = "m9-stage"))]
+                    #[cfg(feature = "m9-stage")]
                     if let Some(a) = &mut collector.audit
                         && let Some(n) = a.nodes.get_mut(&node_idx)
                     {

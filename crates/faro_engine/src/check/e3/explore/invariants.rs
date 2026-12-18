@@ -195,7 +195,7 @@ pub(super) fn check_terminal_exit(
         {
             continue;
         }
-        #[cfg(all(test, feature = "m9-stage"))]
+        #[cfg(feature = "m9-stage")]
         collector.triggered(&inv.fqn, node_idx);
         let key = format!("inv:{}", inv.fqn);
         if collector.has_key(&key) {
@@ -239,7 +239,7 @@ pub(super) fn check_terminal_exit(
                     if collector.has_key(&key) {
                         continue;
                     }
-                    #[cfg(all(test, feature = "m9-stage"))]
+                    #[cfg(feature = "m9-stage")]
                     collector.leaking(o_idx, node_idx);
                     let (mut steps, mut provs, dropped) =
                         reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
@@ -291,7 +291,7 @@ pub(super) fn check_always_invariants(
         {
             continue;
         }
-        #[cfg(all(test, feature = "m9-stage"))]
+        #[cfg(feature = "m9-stage")]
         collector.triggered(&inv.fqn, node_idx);
         let key = format!("inv:{}", inv.fqn);
         if collector.has_key(&key) {
@@ -340,7 +340,7 @@ pub(super) fn check_quiescence(
         {
             continue;
         }
-        #[cfg(all(test, feature = "m9-stage"))]
+        #[cfg(feature = "m9-stage")]
         collector.triggered(&inv.fqn, node_idx);
         let key = format!("inv:{}", inv.fqn);
         if collector.has_key(&key) {
@@ -379,7 +379,7 @@ pub(super) fn check_quiescence(
                 }
                 let (steps, provs, dropped) =
                     reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
-                #[cfg(all(test, feature = "m9-stage"))]
+                #[cfg(feature = "m9-stage")]
                 collector.leaking(o_idx, node_idx);
                 collector.record_bfs(
                     key,
@@ -467,9 +467,9 @@ pub(super) fn apply_deltas(
                 flow_idx,
                 port_idx: step.callee_port,
             };
-            #[cfg(all(test, feature = "m9-stage"))]
-            let checked = !model.owners.is_empty();
-            #[cfg(not(all(test, feature = "m9-stage")))]
+            #[cfg(feature = "m9-stage")]
+            let checked = super::audit::active(model);
+            #[cfg(not(feature = "m9-stage"))]
             let checked = false;
             let cause = if checked {
                 StepProvenance::Counter {

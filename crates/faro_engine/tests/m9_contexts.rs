@@ -1,13 +1,14 @@
 //! Public validity of every effective context fixture.
 #![cfg(feature = "m9-stage")]
 use faro_engine as engine;
+include!("support/public_views.rs");
 const REPORT: &str = "M9_RECORDS";
 const SUITE: &str = "m9_contexts";
 include!("support/contexts/cases.rs");
 fn inspect(c: &Case, input: Snapshot) {
     use std::fs;
     assert_eq!(
-        engine::candidate::analyze(input).status(),
+        observed(c.id, input, false),
         c.status(),
         "{} spread={} {:?}",
         c.id,
@@ -29,10 +30,5 @@ fn inspect(c: &Case, input: Snapshot) {
     }
     let disk = Snapshot::load(&temp).unwrap();
     fs::remove_dir_all(&temp).unwrap();
-    assert_eq!(
-        engine::candidate::analyze(disk).status(),
-        c.status(),
-        "{}",
-        c.id
-    );
+    assert_eq!(observed(c.id, disk, true), c.status(), "{}", c.id);
 }

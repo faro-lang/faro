@@ -621,10 +621,13 @@ mod candidate_input {
 
     impl Workspace {
         fn refresh(&mut self, events: &[Change]) -> Result<Status, LoadError> {
-            self.current = None;
+            let previous = self.current.take();
             self.buffers.apply(events);
-            let input = Snapshot::managed(&self.catalog, self.buffers.clone(), false)?;
-            let analysis = analyze(input);
+            let loaded = Snapshot::managed(&self.catalog, self.buffers.clone(), false);
+            let analysis = match previous {
+                Some(old) => old.refresh(loaded)?,
+                None => analyze(loaded?),
+            };
             let status = analysis.status();
             self.current = Some(analysis);
             Ok(status)

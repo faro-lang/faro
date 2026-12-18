@@ -30,7 +30,7 @@ pub(in crate::candidate) struct Contract {
     pub method: Method,
 }
 impl Contract {
-    fn focus(&self) -> Option<&Constraint> {
+    const fn focus(&self) -> Option<&Constraint> {
         match &self.method {
             Method::Call { focus, .. } => focus.as_ref(),
             _ => None,

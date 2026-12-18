@@ -283,6 +283,8 @@ pub fn compile_selected(
     gaps: &mut BTreeSet<CoverageGap>,
     peers: &mut BTreeMap<DeclId, Path>,
 ) -> Result<FlowModel, CoverageGap> {
+    #[cfg(test)]
+    crate::candidate::inspection::COMPILES.with(|n| n.set(n.get() + 1));
     let mut model = input.compile_entry(entry, enforced, gaps, peers)?;
     model.trusted_contracts = derive_trusted_contracts(&model.machines, &model.ports);
     Ok(model)

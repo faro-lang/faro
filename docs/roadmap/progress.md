@@ -19,10 +19,10 @@ Rules:
 | **Updated** | 2026-12-18 · [M8–M20 roadmap](roadmap.md#m8m20-roadmap) |
 | **Planning baseline** | `faro-lang` main at `092f31d`, sibling `faro-studio` main at `0e25b7c`. Both checkouts were clean before the roadmap update. |
 | **Working branch** | Both `faro-lang` and `faro-studio` use `main` for the current handoff. |
-| **Current milestone** | [M9](milestones/m9.md) in progress. M0–M8 complete. [M8](milestones/m8.md) locked the [v0.3 specification](../lang/04-faro-v0.3-syntax-spec.md). v0.2 still ships. |
+| **Current milestone** | M0–[M9](milestones/m9.md) complete. M10 has not started. [M8](milestones/m8.md) locked the [v0.3 specification](../lang/04-faro-v0.3-syntax-spec.md). v0.2 still ships. |
 | **Design context** | [Principles](../lang/design-principles.md) · [Technology profiles](../architecture/technology-profiles.md) · [Verification philosophy](../architecture/verification-philosophy.md) · [ADRs 001–009](../architecture/decisions/README.md) |
-| **Next step** | Review [M9h evidence](../plans/m9h-implementation.review.md) before authorizing M9i. |
-| **Scope** | Temporary test staging only. No live migration. M10–M20 remain high level. |
+| **Next step** | Review the [M9 handoff](../plans/m9i-implementation.review.md#release-handoff) before authorizing M10. |
+| **Scope** | Read-only candidate behind `m9-stage`. No live migration. M10–M20 remain high level. |
 
 **Last recorded M7 validation** (2026-12-06, historical)
 
@@ -44,7 +44,7 @@ Rules:
 | **M6** Post-`v0.2` `faro diff`, counterexample-driven `scenarios` & `what-if --save-proposal` | ✅ Done — [details](milestones/m6.md) (`M6a` ✅ → `M6b` ✅ + 2-round fresh-context review `clear`, `make verify-gates` `91.98%` / `224` tests / `22/22` vacuity, `make docs`, `make bench`, `../faro-studio` `ci-all` `91.60%` / `18` Rust tests + `5/5` Vitest) |
 | **M7** Phase-2 C# (Roslyn) / Rust code-drift conformance & test bindings (`bind > 0`) | ✅ Done — [details](milestones/m7.md) (`M7a` ✅ → `M7b` ✅ + 2-round dual-lens fresh-context review clear [`0 Critical / 0 High`], `make verify-gates` `90.56%` / `231` tests / `22/22` vacuity / `17/17` determinism, `make docs`, `make bench`, `../faro-studio` `ci-all` `90.46%` / `27` Rust tests + `5/5` Vitest + `14/14` live C# Roslyn checks) |
 | **[M8](milestones/m8.md)** v0.3 language specification | ✅ Specification locked · [review evidence](milestones/m8.md#m8e-review-evidence) |
-| **[M9](milestones/m9.md)** Named attribute sets | ⬜ [Plan](../plans/m9-named-attribute-sets.plan.md) reviewed · M9a complete · M9p adopted · M9b complete · M9c complete · M9d complete · M9e complete · M9f complete · M9g complete · M9h complete · i pending |
+| **[M9](milestones/m9.md)** Named attribute sets | ✅ M9a–i complete · M9p adopted · [Final evidence](../plans/m9i-implementation.review.md) |
 | **M10–M11** Migration and tooling | ⬜ v0.3 candidate |
 | **M12–M15** Verification transparency, profiles and concurrency | ⬜ v0.4 candidate |
 | **M16–M17** PostgreSQL and blind evaluation | ⬜ v0.5 candidate · evaluate before expanding scope |
@@ -102,7 +102,7 @@ Milestone scope and "done when": [`docs/roadmap/roadmap.md`](roadmap.md).
 
 The active milestone's remaining steps live in its progress file; this list holds only the next one or two concrete steps.
 
-- [ ] Begin M9i only after separate authorization. Preserve the [locked specification](../lang/04-faro-v0.3-syntax-spec.md), [cutover](roadmap.md#coordinated-v03-cutover) and [soundness priorities](known-issues-later.md#release-priorities).
+- [ ] Review the M9 handoff. Start M10 only with separate authorization. Preserve the [locked specification](../lang/04-faro-v0.3-syntax-spec.md), [cutover](roadmap.md#coordinated-v03-cutover) and [soundness priorities](known-issues-later.md#release-priorities).
 
 ## 5. Known issues and open points
 
@@ -128,6 +128,10 @@ Standard commands from `/Users/pawelr/work/faro-studio/code/faro-lang` (`make he
 - `make -C ../faro-studio test-conformance-csharp` — build & run live C# Roslyn conformance extractor (`14/14` checks; requires `.NET SDK`)
 
 ## 7. Session log
+
+### 2026-12-18 — M9i scoped inspection and refresh
+
+- [Evidence](../plans/m9i-implementation.review.md) records 2,251/2,251 assertions, all eight discriminators and clearance after three paired reviews. Shipping passed 269/269 at 90.54% lines and staged passed 1,486/1,486 at 91.94%. G and R passed, including both ACME reruns after waiting for lower load. M9 is complete.
 
 ### 2026-12-18 — M9h checked contexts and selected kernel proofs
 
@@ -181,10 +185,10 @@ Standard commands from `/Users/pawelr/work/faro-studio/code/faro-lang` (`make he
 
 ```text
 Start from main in both repositories. Inspect both trees and preserve local changes.
-Review the M9h implementation evidence and retain the M9b lock correction.
-M9h is complete. Reproduce the 88-file hash and run make m9-check before advancing the schedule.
-Verify CURRENT h, both pins, 2,146 active observations and 105 pending at i.
-Do not start M9i without separate authorization. Retain M9p regressions and the M9d field 823 expectation.
+Review docs/plans/m9i-implementation.review.md and verify the 89-file hash.
+M9 is complete. Preserve CURRENT i, both pins, 2,251 active observations and zero pending.
+Keep the M9b proposal guard, M9p regressions, M9d field 823 and the M9h and M9i controls.
+M10 requires separate authorization. Keep the 22 original identities and enforcing entries in the handoff.
 Read both AGENTS files, M8 §5, M9, the roadmap, risk register, ADRs 001–009,
 the language and architecture guides, 03/04 and the reviewed M9 plan.
 Keep the shipping pair on 0.2. Discuss contradictions before changing the contract.

@@ -163,7 +163,7 @@ impl Vacuity {
         let key = id.kernel_key();
         let mut result = Self::NoMutants;
         for (label, mutant) in mutants {
-            let (_, audit) = audit::explore_model(&mutant, options);
+            let (_, audit) = audit::explore_model(&mutant, options, BTreeMap::new());
             if audit
                 .hits
                 .iter()
@@ -183,6 +183,19 @@ impl Vacuity {
     pub(super) const fn advisory(&self) -> bool {
         matches!(self, Self::Survived | Self::NoMutants)
     }
+}
+
+fn search_owners(input: &CheckedModel) -> BTreeMap<String, String> {
+    use super::identity::{Kind, Top};
+    input
+        .graph
+        .source
+        .table
+        .declarations
+        .keys()
+        .filter(|id| matches!(id.kind(), Kind::Top(Top::Flow | Top::Machine | Top::Source)))
+        .map(|id| (id.kernel_key(), id.namespace.join("::")))
+        .collect()
 }
 
 impl Run {
@@ -261,7 +274,8 @@ impl Run {
                 gaps.insert(CoverageGap::Unsupported("unsettled_contract"));
                 admission = Err(CoverageGap::Unsupported("unsettled_contract"));
             } else {
-                let (verdict, observations) = audit::explore_model(model, options);
+                let owners = search_owners(input);
+                let (verdict, observations) = audit::explore_model(model, options, owners);
                 audit = observations;
                 traces = verdict.counterexamples;
                 for root in &audit.roots {

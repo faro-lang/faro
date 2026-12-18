@@ -16,6 +16,11 @@ faro_syntax = { path = "../faro_syntax" }
 name = "latency"
 harness = false
 
+[[bench]]
+name = "m9"
+harness = false
+required-features = ["m9-stage"]
+
 [lints]
 workspace = true
 

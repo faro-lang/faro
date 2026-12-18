@@ -31,7 +31,7 @@ pub(super) enum Claim {
 }
 impl Claim {
     /// Owner of the actual checked operation.
-    pub fn operation(&self) -> &DeclId {
+    pub const fn operation(&self) -> &DeclId {
         match self {
             Self::Invariant(_, id)
             | Self::Requirement(id, _)
@@ -43,7 +43,7 @@ impl Claim {
         }
     }
     /// Entry that must be explored, if this is a runtime claim.
-    pub fn entry(&self) -> Option<&DeclId> {
+    pub const fn entry(&self) -> Option<&DeclId> {
         match self {
             Self::Invariant(id, _) | Self::Safety(id) => Some(id),
             _ => None,

@@ -162,7 +162,7 @@ pub(super) fn preflight_with(
     (catalog, mut source): SourceGraph,
     #[cfg(test)] probe: &mut budget::Probe,
 ) -> Result<CheckedGraph, Diagnostics> {
-    let order = set_order(&source)?;
+    let order = set_order(&source).map_err(|d| d.with_access(&source.table))?;
     let files = File::all(&catalog);
     let mut errors = vec![];
     let mut failures = selectors::Failures::default();
@@ -209,7 +209,7 @@ pub(super) fn preflight_with(
     );
     errors.extend(replay_errors);
     if !errors.is_empty() {
-        return Err(diagnostics(errors));
+        return Err(diagnostics(errors).with_access(&source.table));
     }
     source.table.settle_products();
     if let Some(mark) = source
@@ -234,11 +234,10 @@ pub(super) fn preflight_with(
                 .and_then(|(id, _)| source.table.mark(id))
         })
     {
-        return Err(diagnostics(vec![mark.error(
-            "E_UNRESOLVED_SYMBOL",
-            "settled graph",
-            [],
-        )]));
+        return Err(
+            diagnostics(vec![mark.error("E_UNRESOLVED_SYMBOL", "settled graph", [])])
+                .with_access(&source.table),
+        );
     }
     let budget = budget::check(
         &Index::new(&source, &files),
@@ -246,7 +245,7 @@ pub(super) fn preflight_with(
         #[cfg(test)]
         probe,
     )
-    .map_err(|issue| diagnostics(vec![*issue]))?;
+    .map_err(|issue| diagnostics(vec![*issue]).with_access(&source.table))?;
     let checked = CheckedGraph {
         catalog,
         source,

@@ -211,7 +211,6 @@ enum Site<'a> {
     Pattern(&'a faro_syntax::syntax::ast::PatternCall),
 }
 
-#[cfg(all(test, feature = "m9-stage"))]
 pub(super) fn call_marks(file: &File<'_>, root: NodeId, expr: &Expr) -> Vec<Mark> {
     occurrences(file, root, Site::Expression(expr))
         .into_iter()

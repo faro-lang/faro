@@ -15,7 +15,9 @@ use crate::check::{
 };
 
 fn inspect(c: &Case, input: Snapshot) {
-    let model = super::analyze(input).result.unwrap_or_else(|d| {
+    let a = super::analyze(input);
+    super::view_tests::observe(c.id, &a);
+    let model = a.result.unwrap_or_else(|d| {
         panic!(
             "{} {:?}",
             c.id,

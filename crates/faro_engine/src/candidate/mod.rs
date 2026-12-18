@@ -1,6 +1,6 @@
-//! Staged read-only prefix of the candidate pipeline.
+//! Staged read-only candidate validation, scoped assessment and inspection.
 //!
-//! This confers no authority to verify, edit, publish, or compare catalogs.
+//! The host supplies authority. No edits or publication are supported.
 
 mod activation;
 mod binding;
@@ -17,6 +17,8 @@ mod failure;
 mod graph;
 mod headers;
 mod identity;
+pub(crate) mod inspection;
+pub use inspection::*;
 mod library;
 mod origins;
 mod parameters;
@@ -25,6 +27,8 @@ mod projections;
 mod properties;
 mod receivers;
 mod references;
+mod refresh;
+pub use refresh::{Application, ChangeKind, Impact, Refresh};
 mod routes;
 mod selectors;
 mod signatures;
@@ -54,9 +58,10 @@ pub enum Stage {
     Static,
 }
 
-/// Temporary test boundary. No successful prefix constitutes a verdict.
+#[cfg(test)]
+/// Private prefix checks for earlier stage tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
+pub(super) enum Status {
     /// Rejected at the given stage.
     Invalid(Stage),
     /// The revision is statically valid. No verdict is implied.
@@ -66,12 +71,14 @@ pub enum Status {
 /// Read-only private analysis. Invalid revisions retain diagnostics alone.
 pub struct Analysis {
     result: Result<core::CheckedModel, Diagnostics>,
+    update: Option<refresh::Update>,
 }
 
+#[cfg(test)]
 impl Analysis {
     /// Read only the stage reached by this input.
     #[must_use]
-    pub const fn status(&self) -> Status {
+    pub(crate) const fn status(&self) -> Status {
         match &self.result {
             Ok(_) => Status::Checked,
             Err(errors) => Status::Invalid(errors.stage),
@@ -84,17 +91,24 @@ impl Analysis {
 pub fn analyze(snapshot: Snapshot) -> Analysis {
     let result = settled(&snapshot).and_then(core::complete);
     drop(snapshot);
-    Analysis { result }
+    Analysis {
+        result,
+        update: None,
+    }
 }
 
 fn settled(
     snapshot: &Snapshot,
 ) -> Result<(graph::CheckedGraph, destination::Lowered), Diagnostics> {
-    expanded(snapshot).and_then(|(mut checked, contributions)| {
-        let lowered = destination::validate_targets(&checked, contributions)?;
-        products::settle(&mut checked, &lowered.products);
-        Ok((checked, lowered))
-    })
+    expanded(snapshot).and_then(settle)
+}
+
+fn settle(
+    (mut checked, contributions): (graph::CheckedGraph, substitute::Contributions),
+) -> Result<(graph::CheckedGraph, destination::Lowered), Diagnostics> {
+    let lowered = destination::validate_targets(&checked, contributions)?;
+    products::settle(&mut checked, &lowered.products);
+    Ok((checked, lowered))
 }
 
 #[cfg(test)]
@@ -126,7 +140,12 @@ mod expansion_evidence;
 fn expanded(
     snapshot: &Snapshot,
 ) -> Result<(graph::CheckedGraph, substitute::Contributions), Diagnostics> {
-    let catalog = versions::validate(snapshot)?;
+    expand_catalog(versions::validate(snapshot)?)
+}
+
+fn expand_catalog(
+    catalog: versions::VersionedCatalog,
+) -> Result<(graph::CheckedGraph, substitute::Contributions), Diagnostics> {
     let source = binding::collect(&catalog)?;
     let graph = graph::preflight((catalog, source))?;
     let contributions = substitute::instantiate(&graph)?;
@@ -159,14 +178,19 @@ mod hooks_evidence;
 #[cfg(test)]
 mod static_tests;
 
-#[cfg(test)]
 mod claims;
-#[cfg(test)]
 mod evidence;
 #[cfg(test)]
 mod proof_evidence;
-#[cfg(test)]
 pub(crate) use {core::CheckedModel, identity::DeclId};
 
 #[cfg(test)]
 mod contexts_evidence;
+
+#[cfg(test)]
+mod view_tests;
+
+#[cfg(test)]
+mod identity_evidence;
+#[cfg(test)]
+mod scope_evidence;

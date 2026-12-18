@@ -33,6 +33,7 @@ fn inspect(case: &Case, input: Snapshot) {
     let result = graph::preflight_with((catalog, source), &mut probe);
     super::substitute::take_starts();
     let analysis = super::analyze(input);
+    super::view_tests::observe(&case.id, &analysis);
     assert_eq!(
         super::substitute::take_starts(),
         usize::from(case.code.is_empty())
@@ -975,3 +976,5 @@ fn expansion_failure(
         *failures
     );
 }
+
+use super::Status;

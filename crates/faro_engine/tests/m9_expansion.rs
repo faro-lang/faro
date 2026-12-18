@@ -1,13 +1,14 @@
 //! Exercise the real managed loader as well as both synthetic file orders.
 #![cfg(feature = "m9-stage")]
 use faro_engine as engine;
+include!("support/public_views.rs");
 const REPORT: &str = "M9_RECORDS";
 include!("support/expansion/cases.rs");
 
 fn inspect(case: &Case, input: Snapshot) {
     use std::fs;
     assert_eq!(
-        engine::candidate::analyze(input).status(),
+        observed(&case.id, input, false),
         case.status(),
         "{}",
         case.id
@@ -26,10 +27,5 @@ fn inspect(case: &Case, input: Snapshot) {
     }
     let disk = Snapshot::load(&temp).unwrap();
     fs::remove_dir_all(&temp).unwrap();
-    assert_eq!(
-        engine::candidate::analyze(disk).status(),
-        case.status(),
-        "{}",
-        case.id
-    );
+    assert_eq!(observed(&case.id, disk, true), case.status(), "{}", case.id);
 }

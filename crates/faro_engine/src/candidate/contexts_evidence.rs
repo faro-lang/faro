@@ -37,6 +37,7 @@ fn source_at(l: &Location) -> &str {
 fn inspect(c: &Case, input: Snapshot) {
     let rev = input.revision.clone();
     let a = super::analyze(input);
+    super::view_tests::observe(c.id, &a);
     assert_eq!(a.status(), c.status(), "{}", c.id);
     let m = match a.result {
         Ok(m) => m,
@@ -287,3 +288,5 @@ fn damaged_diagnostic() {
     d.stage = Stage::Destination;
     assert!(!rejected(&c, &d));
 }
+
+use super::Status;

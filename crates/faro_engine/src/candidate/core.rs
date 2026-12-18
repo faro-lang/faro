@@ -153,7 +153,6 @@ impl Facts {
 
     /// The original occurrence supplies the inhibitor list. The set of
     /// actors is fixed across all PCs, including finished and future actors.
-    #[cfg(test)]
     pub fn timer(
         &self,
         effective: &Effective,
@@ -252,7 +251,7 @@ pub(super) fn validate(
         }
     }
     if !errors.is_empty() {
-        return Err(Diagnostics::new(Stage::Static, errors));
+        return Err(Diagnostics::new(Stage::Static, errors).with_access(&ctx.index.source.table));
     }
     facts.warnings = Diagnostics::new(Stage::Static, facts.warnings).issues;
     Ok(facts)

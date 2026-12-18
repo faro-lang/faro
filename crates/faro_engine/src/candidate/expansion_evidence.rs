@@ -105,6 +105,7 @@ fn inspect(case: &Case, input: Snapshot) {
     let actual = substitute::instantiate_with(&checked, &mut work);
     substitute::take_starts();
     let result = super::analyze(input);
+    super::view_tests::observe(&case.id, &result);
     assert_eq!(substitute::take_starts(), 1);
     assert_eq!(result.status(), case.status(), "{}", case.id);
     if case.code.is_empty() {
@@ -206,3 +207,5 @@ fn compare(case: &Case, g: &CheckedGraph, c: &Contributions) {
         }
     }
 }
+
+use super::Status;

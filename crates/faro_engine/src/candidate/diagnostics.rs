@@ -276,7 +276,9 @@ impl Issue {
 /// evidence even when header errors take precedence over body diagnostics.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Diagnostics {
-    /// Stage exposed by the temporary status boundary.
+    /// Audience constraints for these diagnostic sites only.
+    pub(super) access: super::inspection::diagnostics::Permissions,
+    /// Failing stage.
     pub stage: Stage,
     /// Ordered issues in that stage only.
     pub issues: Vec<Issue>,
@@ -285,6 +287,12 @@ pub struct Diagnostics {
 }
 
 impl Diagnostics {
+    /// Capture only the authority needed to project the surviving diagnostics.
+    pub(super) fn with_access(mut self, table: &super::headers::Table) -> Self {
+        self.access = super::inspection::diagnostics::Permissions::capture(table, &self.issues);
+        self
+    }
+
     /// Select only the failing stage for ordering. Future restricted
     /// projections must also filter and rebuild sites before sorting them.
     pub fn new(stage: Stage, all: Vec<Issue>) -> Self {
@@ -298,6 +306,7 @@ impl Diagnostics {
             }
         });
         Self {
+            access: super::inspection::diagnostics::Permissions::default(),
             stage,
             issues,
             retained,

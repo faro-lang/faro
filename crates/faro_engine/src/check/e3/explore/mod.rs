@@ -6,7 +6,7 @@ pub mod actor_outcomes;
 pub mod actor_outcomes_env;
 pub mod actor_tx;
 pub mod actor_tx_iso;
-#[cfg(all(test, feature = "m9-stage"))]
+#[cfg(feature = "m9-stage")]
 pub(crate) mod audit;
 pub mod eval_pred;
 pub mod invariants;
@@ -34,11 +34,11 @@ use sources::{
 };
 
 pub(super) fn fqn_owner_ns(model: &FlowModel, fqn: &str) -> String {
-    #[cfg(all(test, feature = "m9-stage"))]
-    if !model.owners.is_empty() {
-        return model.owners.get(fqn).cloned().unwrap_or_default();
+    #[cfg(feature = "m9-stage")]
+    if let Some(ns) = audit::owner(model, fqn) {
+        return ns;
     }
-    #[cfg(not(all(test, feature = "m9-stage")))]
+    #[cfg(not(feature = "m9-stage"))]
     let _ = model;
     fqn.rsplit_once("::")
         .map_or_else(String::new, |(ns, _)| ns.to_owned())
@@ -180,7 +180,7 @@ pub(super) struct ProvenancedCounterexample {
 }
 
 pub(super) struct ViolationCollector {
-    #[cfg(all(test, feature = "m9-stage"))]
+    #[cfg(feature = "m9-stage")]
     audit: Option<audit::Audit>,
     pub(super) counterexamples: Vec<Counterexample>,
     pub(super) counterexample_inv_fqns: Vec<Option<String>>,
@@ -211,7 +211,7 @@ impl ViolationCollector {
                 .count()
         };
         Self {
-            #[cfg(all(test, feature = "m9-stage"))]
+            #[cfg(feature = "m9-stage")]
             audit: None,
             counterexamples: Vec::new(),
             counterexample_inv_fqns: Vec::new(),
@@ -227,7 +227,7 @@ impl ViolationCollector {
         }
     }
 
-    #[cfg(all(test, feature = "m9-stage"))]
+    #[cfg(feature = "m9-stage")]
     fn triggered(&mut self, inv: &str, node_idx: usize) {
         if let Some(a) = &mut self.audit {
             a.triggers.insert(inv.to_owned());
@@ -235,7 +235,7 @@ impl ViolationCollector {
         }
     }
 
-    #[cfg(all(test, feature = "m9-stage"))]
+    #[cfg(feature = "m9-stage")]
     const fn leaking(&mut self, slot: usize, node_idx: usize) {
         if let Some(a) = &mut self.audit {
             a.obligation = Some(slot);
@@ -267,11 +267,11 @@ impl ViolationCollector {
         provs: Vec<StepProvenance>,
         explored: usize,
     ) {
-        #[cfg(all(test, feature = "m9-stage"))]
+        #[cfg(feature = "m9-stage")]
         if let Some(a) = &mut self.audit {
             a.terminals.insert(a.hits.len(), canonicalize(state));
         }
-        #[cfg(not(all(test, feature = "m9-stage")))]
+        #[cfg(not(feature = "m9-stage"))]
         let _ = state;
         self.record_bfs(key, inv, cex, provs, explored);
     }
@@ -307,7 +307,7 @@ impl ViolationCollector {
             self.counterexamples.push(cex);
             self.counterexample_inv_fqns
                 .push(inv_fqn.map(str::to_owned));
-            #[cfg(all(test, feature = "m9-stage"))]
+            #[cfg(feature = "m9-stage")]
             if let Some(a) = &mut self.audit {
                 a.hits.push(audit::Hit {
                     node: a.current,
@@ -428,9 +428,10 @@ fn search(
                 rev_edges.push(Vec::new());
                 quiescent_nodes.push(false);
             }
-            #[cfg(all(test, feature = "m9-stage"))]
+            #[cfg(feature = "m9-stage")]
             if let Some(a) = &mut collector.audit {
                 a.enqueue(model, &init, node_idx, None);
+                a.frontier = a.frontier.max(queue.len() + 1);
             }
             queue.push_back((init, node_idx));
         }
@@ -451,7 +452,7 @@ fn search(
             break;
         }
         states_explored += 1;
-        #[cfg(all(test, feature = "m9-stage"))]
+        #[cfg(feature = "m9-stage")]
         if let Some(a) = &mut collector.audit {
             a.current = node_idx;
             if let Some(node) = a.nodes.get_mut(&node_idx) {
@@ -552,7 +553,7 @@ fn search(
             break;
         }
 
-        #[cfg(all(test, feature = "m9-stage"))]
+        #[cfg(feature = "m9-stage")]
         let next_list = if collector.checked {
             let mut list = next_list;
             list.sort_by_key(|e| matches!(e.provenance, StepProvenance::FlowCrash { .. }));
@@ -567,8 +568,9 @@ fn search(
             } else {
                 let idx = trace_nodes.len();
                 visited.insert(canon, idx);
-                #[cfg(all(test, feature = "m9-stage"))]
+                #[cfg(feature = "m9-stage")]
                 if let Some(a) = &mut collector.audit {
+                    a.frontier = a.frontier.max(queue.len() + 1);
                     a.enqueue(
                         model,
                         &edge.state,
@@ -610,7 +612,7 @@ fn search(
         );
     }
 
-    #[cfg(all(test, feature = "m9-stage"))]
+    #[cfg(feature = "m9-stage")]
     if let Some(a) = &mut collector.audit {
         for (index, state) in std::mem::take(&mut a.terminals) {
             let hit = &mut a.hits[index];

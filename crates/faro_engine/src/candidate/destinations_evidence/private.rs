@@ -26,6 +26,7 @@ fn inspect(c: &Case, input: Snapshot) {
     let revision = input.revision.clone();
     let prefix_input = input.clone();
     let analysis = super::analyze(input);
+    super::view_tests::observe(c.id, &analysis);
     let errors = analysis
         .result
         .as_ref()

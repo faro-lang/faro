@@ -60,7 +60,7 @@ impl Signatures<'_> {
     }
 }
 
-#[cfg(all(test, feature = "m9-stage"))]
+#[cfg(feature = "m9-stage")]
 pub(super) mod bounds;
 pub(super) mod static_checks;
 mod types;

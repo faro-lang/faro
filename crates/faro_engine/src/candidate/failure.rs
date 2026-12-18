@@ -21,6 +21,8 @@ use std::{collections::BTreeMap, sync::Arc};
 pub(super) struct Declaration {
     /// Structural owner, including product roles.
     pub id: DeclId,
+    /// Entire chain of declaration and container audiences.
+    pub audience: Vec<super::identity::Audience>,
     /// Original declaration or generating invocation, when authored.
     pub mark: Option<Location>,
     /// Imported path or group member, when this is an import.
@@ -210,6 +212,16 @@ impl<'a> Capture<'a> {
             .or_insert_with(|| {
                 Arc::new(Declaration {
                     id: id.clone(),
+                    audience: std::iter::successors(Some(id.clone()), DeclId::parent)
+                        .map(|part| {
+                            source
+                                .table
+                                .declarations
+                                .get(&part)
+                                .map(|d| d.audience.clone())
+                        })
+                        .collect::<Option<Vec<_>>>()
+                        .unwrap_or_default(),
                     mark: source
                         .table
                         .declarations

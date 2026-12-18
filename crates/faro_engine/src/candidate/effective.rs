@@ -216,6 +216,11 @@ impl Effective {
         }
     }
 
+    fn generated_field(&mut self, id: &DeclId, key: &'static str, data: Data, source: &Source) {
+        let fields = self.fields.entry(id.clone()).or_default();
+        fields.values.insert(key, data);
+        fields.producers.insert(key, source.clone());
+    }
     fn generated(&mut self, l: &Lowered) {
         for (id, p) in &l.products {
             let owner = self.fields.entry(id.clone()).or_default();
@@ -234,29 +239,33 @@ impl Effective {
                 .entry(p.lifecycle_id.clone())
                 .or_default()
                 .take(&p.settings);
+            let generated = Source::Generated(Box::new(super::products::contracts::origin(
+                id,
+                p.rule,
+                &p.invocation,
+            )));
             if let Some(check) = &p.no_silent_drop {
-                self.fields
-                    .entry(check.clone())
-                    .or_default()
-                    .word_default("check", "on_quiescence");
+                self.generated_field(
+                    check,
+                    "check",
+                    Data::Word("on_quiescence".into()),
+                    &generated,
+                );
             }
             if let Some(obligation) = &p.pending {
-                self.fields
-                    .entry(obligation.clone())
-                    .or_default()
-                    .word_default("scope", "async");
+                self.generated_field(obligation, "scope", Data::Word("async".into()), &generated);
             }
             for (port, signature) in &p.ports {
+                if signature.pure {
+                    self.generated_field(port, "pure", Data::Flag, &generated);
+                }
+                if signature.compensation {
+                    self.generated_field(port, "compensation", Data::Flag, &generated);
+                }
                 let f = self.fields.entry(port.clone()).or_default();
                 if let Some((list, source)) = &ledger {
                     f.values.insert("relaxed_by", list.clone());
                     f.producers.insert("relaxed_by", source.clone());
-                }
-                if signature.pure {
-                    f.default("pure", Data::Flag);
-                }
-                if signature.compensation {
-                    f.default("compensation", Data::Flag);
                 }
                 f.default("atomic", Data::Atomic("none".into(), None));
             }

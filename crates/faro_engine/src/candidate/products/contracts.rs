@@ -36,7 +36,8 @@ pub(in crate::candidate) struct Pending {
     pub check: Predicate,
     pub trigger: Trigger,
 }
-pub(super) fn origin(id: &DeclId, rule: &'static str, at: &Mark) -> Origin {
+/// Exact generated field authority at the original invocation.
+pub(in crate::candidate) fn origin(id: &DeclId, rule: &'static str, at: &Mark) -> Origin {
     Origin {
         owner: id.clone(),
         rule: Hook::Generator(rule),

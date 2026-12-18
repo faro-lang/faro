@@ -20,12 +20,13 @@ sys.path.insert(0, str(REF))
 import faro_strict_parse as strict
 import m9_cases
 
-CURRENT = "h"
+CURRENT = "i"
 PAIRED = ("m9_snapshot", "m9_binding", "m9_preflight", "m9_expansion",
-          "m9_destinations", "m9_hooks", "m9_contexts", "m9_proof")
+          "m9_destinations", "m9_hooks", "m9_contexts", "m9_proof",
+          "m9_identity", "m9_scope")
 FIELD_PIN = "44dc1c648c331381a26281343dad699af27e412ecc5f190aaf71e4479b7052ce"
 # Append new pins only after review. Keep earlier IDs and deadlines immutable.
-INVENTORY = "829c4016ee14f8fef4ec38f58def7016a8c1b774a1d1093f56b72efea40b37ba"
+INVENTORY = "3db3f0ff45977af4726655bc86eb3323f467b82cc26991fdac28503b5a8cab84"
 DEADLINES = "0c79685d7a1d8d75f1f10dd65cdab6fb99413aa2af1918eb1e9f3d23145defe7"
 OWNERS = {
     "m9_syntax": "faro_syntax",
@@ -433,8 +434,48 @@ def paired_records(records, tests, expected):
     return unique(results)
 
 
+# Independent negative and policy controls have no assertion IDs. Include them
+# explicitly in both the listing and the checked libtest result.
+SUPPLEMENTAL = {
+    "m9_scope": ("inspection", (
+        "ambiguity_stays_invalid_when_a_route_is_withheld",
+        "authorize_all_namespaces_before_any_lookup_or_work",
+        "ceiling_survives_wider_view_and_budget_does_not_run_proofs",
+        "duplicate_keeps_visible_application_context_without_private_sites",
+        "explicit_interface_ceiling_narrows_even_a_fully_authorized_viewer",
+        "inherited_contribution_is_not_a_lookup_grant",
+        "public_invariant_cannot_probe_the_inventory_of_private_entries",
+        "public_wrapper_withholds_private_origins_and_orders_cost_after_projection",
+        "wide_summary_includes_decimal_cost_growth",
+        "proof_view_preserves_aggregate_without_private_counts",
+        "private_dependency_witnesses_are_not_endpoint_grants",
+        "hidden_prefix_macro_and_pattern_match_absence",
+        "boundary_filters_the_diagnosed_receiver_before_producers",
+        "generated_collision_and_product_fields_keep_the_invocation",
+        "effective_concurrency_is_projected_once",
+    )),
+    "m9_identity": ("refresh", (
+        "callers_cannot_bind_to_removed_products",
+        "both_consumers_and_original_example",
+        "forwarding_bypasses_the_inner_default_for_both_receivers",
+        "compared_owners_are_visible_in_both_revisions_or_neither",
+        "refresh_consumes_success_and_reparses_only_changed_sources",
+        "comparisons",
+        "separate_catalogs_cannot_reauthorize_the_previous_source",
+        "premise_text_requires_review_across_inherited_and_explicit_references",
+        "optional_generator_parentheses_have_no_execution_cost",
+        "joining_routes_and_unselected_peers_remain_impacts",
+        "scoped_impacts_ignore_unselected_peer_and_global_claim_changes",
+        "scoped_parent_does_not_inherit_private_children",
+        "scoped_consumer_paths_require_both_container_chains",
+        "solver_identity_is_independent_of_fresh_missing_evidence",
+        "synthetic_and_manifest_versions_disclose_only_authorized_selectors",
+    )),
+}
+
+
 def run_paired(root, suite, tests, due):
-    # Check each public status and the matching private facts in separate runs.
+    # Check each public inspection and the matching private facts in separate runs.
     # A passing parent or either report alone cannot discharge an assertion.
     expected = unique((key, due[key][1]) for keys in tests.values() for key in keys)
     base = ["-p", "faro_engine", "--features", "m9-stage"]
@@ -447,6 +488,8 @@ def run_paired(root, suite, tests, due):
     reports = []
     for variable, target, prefix, outcomes in runs:
         env = dict(os.environ, CARGO_TARGET_DIR=str(ROOT/".m9/target"))
+        env.pop("M9_VIEWS", None)
+        env.pop("M9_INTEGRATION", None)
         env.pop("M9_RECORDS", None)
         env.pop("M9_PRIVATE_RECORDS", None)
         names = {prefix + owner for owner in tests}
@@ -465,14 +508,33 @@ def run_paired(root, suite, tests, due):
             names.remove(prefix + "static")
             names.add(prefix + "r#static")
         args = base + target
+        if prefix and suite in SUPPLEMENTAL:
+            section, extra = SUPPLEMENTAL[suite]
+            selector = f"candidate::{section}::tests::"
+            args.append(selector)
+            names.update(selector + test for test in extra)
         check_listing(args, env, names)
         records = root / suite / variable
         records.mkdir(parents=True)
         for owner in tests:
             (records/owner).mkdir()
+        if suite == "m9_scope":
+            env["M9_INTEGRATION"] = str(root)
+        else:
+            views = root / suite / (variable + "_views")
+            views.mkdir()
+            env["M9_VIEWS"] = str(views)
         env[variable] = str(records)
         check_run(cargo([*args, "--nocapture"], env), names)
         reports.append(paired_records(records, tests, outcomes))
+        if "M9_VIEWS" in env:
+            require({p.name for p in views.iterdir()} ==
+                    {f"{key}.{scope}" for key in expected if not key.startswith("T16.")
+                     for scope in ("Full", "Public")},
+                    f"{suite}: missing or extra scoped observations")
+            for path in views.iterdir():
+                require(not path.is_symlink() and path.is_file() and path.stat().st_size,
+                        f"{path}: invalid observation")
     compare(*reports)
     print(f"{len(expected)} {suite} cases verified publicly and privately across {len(tests)} owners")
     return reports[0]
@@ -523,7 +585,8 @@ def main():
         root = Path(directory)
         (root/"rust").mkdir()
         corpus(root, data, oracle, suites["m9_oracle"])
-        for suite in PAIRED:
+        scope = suites.pop("m9_scope")
+        for suite in PAIRED[:-1]:
             observed.update(run_paired(root, suite, suites.pop(suite), due))
         for suite,tests in suites.items():
             observed.update(run_suite(root,suite,tests))
@@ -536,6 +599,16 @@ def main():
             rust.update(actual)
         check_oracles(rust, unique(read_report(root/"python")), oracle)
         compare(unique(read_report(root/"inputs"/"op-results")), OP_CONTROLS)
+        # Integration consumes only this run's completed prior comparisons. Syntax,
+        # isolation and harness controls keep their own owners and authority.
+        with (root/"completed").open("x") as index:
+            for key, deadline, owner, _, outcome in data["assertions"]:
+                if deadline != "i" or key.startswith("T3.resident."):
+                    status = "ok" if owner.startswith(("m9_oracle::", "m9_syntax::",
+                                                       *(f"{s}::" for s in PAIRED))) else outcome
+                    require(observed.get(key) == status, f"missing or incorrect predecessor: {key}")
+                    print(key, owner, outcome, sep="\t", file=index)
+        observed.update(run_paired(root, "m9_scope", scope, due))
     normalized = tuple(f"{suite}::" for suite in ("m9_oracle", "m9_syntax", *PAIRED))
     compare(observed, {key: "ok" if owner.startswith(normalized) else value
                        for key, (owner, value) in due.items()})
