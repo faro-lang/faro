@@ -1,5 +1,6 @@
 //! Narrow staged SQL, packet and conformance adapters. Only the registered
 //! comparison shapes are admitted. No display-name lookup or SQL execution.
+use crate::profiles::postgres::ddl::{RenderedTables, render_tables};
 use crate::{
     candidate::{
         Scope, Selection, calls,
@@ -10,9 +11,8 @@ use crate::{
         inspection::Access,
     },
     conformance::external_tx_finding,
-    query::packet::{
-        add_keys, atomic_note, column_sql, foreign_sql, idempotent_note, reference_sql, table_sql,
-    },
+    ddl_facts::{Column, ColumnReference, NameCandidate, Reference, Shape, Table},
+    query::packet::{atomic_note, idempotent_note},
 };
 use faro_syntax::syntax::{
     ast::{BaseType, SchemaMemberKind},
@@ -31,7 +31,7 @@ pub(in crate::candidate) fn sql(model: &CheckedModel, scope: &Scope) -> (String,
     ctx.declarations.primary.clone_from(&model.lowered.primary);
     let table = &model.graph.source.table;
     let access = Access::new(scope, scope, &Selection::All);
-    let mut output = String::new();
+    let mut tables = vec![];
     let mut emitted = BTreeSet::new();
     let mut names = BTreeSet::new();
     let mut restricted = false;
@@ -42,10 +42,7 @@ pub(in crate::candidate) fn sql(model: &CheckedModel, scope: &Scope) -> (String,
             continue;
         }
         assert!(names.insert(schema.name()));
-        let mut lines = vec![];
-        let mut primary = BTreeSet::new();
-        let mut unique = BTreeSet::new();
-        let mut constraints = vec![];
+        let mut projected_table = empty_table(schema);
         for (member, n) in d
             .body
             .members
@@ -66,32 +63,40 @@ pub(in crate::candidate) fn sql(model: &CheckedModel, scope: &Scope) -> (String,
                     let (physical, nullable, key) =
                         column_shape(&ctx, id, c, flag("auto_increment"));
                     if flag("unique") {
-                        unique.insert(vec![c.name.clone()]);
+                        projected_table.unique.insert(vec![c.name.clone()]);
                     }
                     if flag("pk") {
                         assert_eq!(key.as_ref(), Some(schema));
                     }
-                    let mut line = column_sql(&c.name, physical, flag("pk"), nullable);
+                    let mut projected = Column {
+                        name: c.name.clone(),
+                        shape: physical,
+                        nullable,
+                        primary: flag("pk"),
+                        identity: flag("auto_increment"),
+                        default: None,
+                        reference: None,
+                    };
                     if let BaseType::Fk { column, .. } = &c.ty.base {
                         let remote = target();
-                        if access.visible(table, remote) {
+                        let visible = access.visible(table, remote).then(|| {
                             assert!(emitted.contains(remote));
-                            line.push_str(&reference_sql(
-                                remote.name(),
-                                column,
-                                flag("deferrable"),
-                            ));
-                        } else {
-                            restricted = true;
-                        }
+                            Reference {
+                                local: vec![c.name.clone()],
+                                target: qualified_schema(remote),
+                                remote: vec![column.clone()],
+                                deferred: flag("deferrable"),
+                            }
+                        });
+                        restricted |= attach_reference(&mut projected, visible);
                     }
-                    lines.push((line, String::new()));
+                    projected_table.columns.push(projected);
                 }
                 SchemaMemberKind::Unique(cols) => {
-                    unique.insert(cols.clone());
+                    projected_table.unique.insert(cols.clone());
                 }
                 SchemaMemberKind::Pk(cols) => {
-                    primary.insert(cols.clone());
+                    projected_table.primary.insert(cols.clone());
                 }
                 SchemaMemberKind::Fk(fk) => {
                     let remote = target();
@@ -104,25 +109,61 @@ pub(in crate::candidate) fn sql(model: &CheckedModel, scope: &Scope) -> (String,
                     if !deferred {
                         assert!(model.facts.edges.foreign[schema].iter().any(|e| &e.to==remote && e.evidence.location.span==member.span));
                     }
-                    constraints.push((
-                        foreign_sql(&fk.columns, remote.name(), &fk.target_columns, deferred),
-                        String::new(),
-                    ));
+                    projected_table.references.push(Reference {
+                        local: fk.columns.clone(),
+                        target: qualified_schema(remote),
+                        remote: fk.target_columns.clone(),
+                        deferred,
+                    });
                 }
             }
         }
-        add_keys(&mut lines, primary, unique);
-        lines.extend(constraints);
-        let store = qualified_store(schema);
-        output.push_str(&table_sql(
-            &format!("{store}.{}", schema.name()),
-            &store,
-            schema.name(),
-            lines,
-        ));
+        tables.push(projected_table);
         emitted.insert(schema);
     }
-    (output, restricted)
+    (render(&tables), restricted)
+}
+
+/// Initialize an authorized schema before visiting its members.
+fn empty_table(schema: &DeclId) -> Table {
+    Table {
+        name: NameCandidate {
+            fqn: qualified_schema(schema),
+            namespace: schema.namespace.join("::"),
+            schema: schema.name().into(),
+        },
+        datastore_label: qualified_store(schema),
+        columns: vec![],
+        primary: BTreeSet::new(),
+        unique: BTreeSet::new(),
+        references: vec![],
+    }
+}
+
+/// Identify a schema by its checked owner and local name.
+fn qualified_schema(schema: &DeclId) -> String {
+    format!("{}.{}", qualified_store(schema), schema.name())
+}
+
+/// Attach only a visible target and return whether the view is restricted.
+fn attach_reference(column: &mut Column, visible_target: Option<Reference>) -> bool {
+    column.reference = visible_target.map(ColumnReference::Visible);
+    column.reference.is_none()
+}
+
+/// Keep fixture source order and omit the shipping header.
+fn render(tables: &[Table]) -> String {
+    let names = tables.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
+    blocks(&render_tables(&names, tables), tables.len())
+}
+
+/// Reject side data outside the registered fixture contract before concatenation.
+fn blocks(rendered: &RenderedTables, count: usize) -> String {
+    assert_eq!(rendered.blocks.len(), count, "block count");
+    assert!(rendered.caveats.is_empty(), "unexpected caveats");
+    assert!(rendered.tail.is_empty(), "unexpected tail");
+    assert!(rendered.extra_unknowns.is_empty(), "unexpected unknowns");
+    rendered.blocks.concat()
 }
 
 /// Checklist output and external-call findings are independent observations.
@@ -166,20 +207,21 @@ pub(in crate::candidate) fn effects(
     (notes, findings)
 }
 
+/// Require an admitted identity declaration before supplying integer bounds.
 fn column_shape(
     ctx: &Context<'_>,
     id: &DeclId,
     c: &faro_syntax::syntax::ast::ColumnDecl,
     identity: bool,
-) -> (&'static str, bool, Option<DeclId>) {
+) -> (Shape, bool, Option<DeclId>) {
     let (mut physical, nullable, key) = calls::physical(ctx, id);
     assert!(c.default.is_none());
-    if physical == "BIGINT" {
+    if let Shape::Integer { lo, .. } = &mut physical {
+        *lo = Some(1);
         assert!(
             matches!(&c.ty.base, BaseType::Int(Some(r)) if r.lo.as_deref()==Some("1") && r.hi.is_none())
                 && identity
         );
-        physical = "BIGINT GENERATED ALWAYS AS IDENTITY";
     }
     (physical, nullable, key)
 }
@@ -221,7 +263,7 @@ pub(in crate::candidate) fn hold_reference(model: &CheckedModel) -> bool {
     let holds = table.member(store, "inventory_holds").unwrap();
     let local = table.member(orders, "hold_id").unwrap();
     let pk = table.member(holds, "hold_id").unwrap();
-    let shape = ("TEXT", false, Some(holds.clone()));
+    let shape = (Shape::Opaque(None), false, Some(holds.clone()));
     if model.lowered.primary.get(holds) != Some(pk)
         || calls::physical(&ctx, local) != shape
         || calls::physical(&ctx, pk) != shape
@@ -269,4 +311,216 @@ pub(in crate::candidate) fn hold_reference(model: &CheckedModel) -> bool {
         }
     }
     matches == 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        candidate::{Analysis, Stage, analyze},
+        catalog::snapshot::{Snapshot, Source},
+    };
+
+    const SOURCE: &str = "namespace A\npub datastore db: relational {pub schema a { [pk, auto_increment] id:Int(1..) } pub schema b { [pk] id:Uuid } pub schema c { [deferrable] other:Fk<db.b(id)> }}";
+    const SQL: &str = r#"-- schema: A::db.a (datastore: A::db)
+CREATE TABLE "a" (
+  "id" BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY
+);
+-- schema: A::db.b (datastore: A::db)
+CREATE TABLE "b" (
+  "id" UUID PRIMARY KEY
+);
+-- schema: A::db.c (datastore: A::db)
+CREATE TABLE "c" (
+  "other" UUID NOT NULL REFERENCES "b" ("id") DEFERRABLE INITIALLY DEFERRED
+);
+"#;
+
+    fn fixture(text: String) -> Analysis {
+        analyze(
+            Snapshot::synthetic(&[Source {
+                path: "a.faro".into(),
+                text,
+            }])
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn visibility() {
+        for public in [true, false] {
+            let model = fixture(if public {
+                SOURCE.into()
+            } else {
+                SOURCE.replace("pub ", "")
+            })
+            .result
+            .unwrap();
+            for scope in [Scope::Full, Scope::Local("A".into()), Scope::Public] {
+                let expected = if !public && scope == Scope::Public {
+                    ""
+                } else {
+                    SQL
+                };
+                assert_eq!(sql(&model, &scope), (expected.to_owned(), false));
+            }
+        }
+    }
+
+    #[test]
+    fn private_target() {
+        let text = SOURCE.replace("pub schema b", "schema b");
+        let errors = fixture(text).result.err().unwrap();
+        assert_eq!(errors.stage, Stage::Binding);
+        let sites = errors
+            .issues
+            .iter()
+            .map(|i| {
+                (
+                    i.code,
+                    std::iter::once(&i.primary)
+                        .chain(i.related_sites())
+                        .map(|loc| {
+                            assert_eq!(&*loc.path, "a.faro");
+                            (loc.span.start, loc.span.end)
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            sites,
+            [(
+                "E_PRIVATE_IN_PUBLIC_SIGNATURE",
+                vec![(146, 151), (155, 159), (99, 100)]
+            )]
+        );
+    }
+
+    #[test]
+    fn hidden_column_reference() {
+        let mut column = Column {
+            name: "other".into(),
+            nullable: false,
+            primary: false,
+            identity: false,
+            shape: Shape::Uuid,
+            default: None,
+            reference: None,
+        };
+        let target = Reference {
+            local: vec!["other".into()],
+            target: "A::db.b".into(),
+            remote: vec!["id".into()],
+            deferred: true,
+        };
+        assert!(!attach_reference(&mut column, Some(target)));
+        assert!(
+            matches!(column.reference,Some(ColumnReference::Visible(r)) if r.target=="A::db.b" && r.deferred && r.remote==["id"])
+        );
+        column.reference = None;
+        assert!(attach_reference(&mut column, None));
+        assert!(column.reference.is_none());
+        let table = Table {
+            name: NameCandidate {
+                fqn: "A::db.c".into(),
+                schema: "c".into(),
+                namespace: "A".into(),
+            },
+            datastore_label: "A::db".into(),
+            columns: vec![column],
+            references: vec![],
+            primary: BTreeSet::new(),
+            unique: BTreeSet::new(),
+        };
+        assert_eq!(
+            render(&[table]),
+            r#"-- schema: A::db.c (datastore: A::db)
+CREATE TABLE "c" (
+  "other" UUID NOT NULL
+);
+"#
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "block count")]
+    fn rejects_count() {
+        blocks(&RenderedTables::default(), 1);
+    }
+    #[test]
+    #[should_panic(expected = "unexpected tail")]
+    fn rejects_tail() {
+        blocks(
+            &RenderedTables {
+                tail: "tail".into(),
+                ..RenderedTables::default()
+            },
+            0,
+        );
+    }
+    #[test]
+    #[should_panic(expected = "unexpected caveats")]
+    fn rejects_caveats() {
+        blocks(
+            &RenderedTables {
+                caveats: BTreeSet::from(["caveat".into()]),
+                ..RenderedTables::default()
+            },
+            0,
+        );
+    }
+    #[test]
+    #[should_panic(expected = "unexpected unknowns")]
+    fn rejects_unknowns() {
+        blocks(
+            &RenderedTables {
+                extra_unknowns: BTreeSet::from(["reason".into()]),
+                ..RenderedTables::default()
+            },
+            0,
+        );
+    }
+
+    #[test]
+    fn long_public_claims() {
+        let x = format!("{}x", "a".repeat(63));
+        let y = format!("{}y", "a".repeat(63));
+        let id = format!("{}i", "l".repeat(63));
+        let fk = format!("{}f", "r".repeat(63));
+        let source = SOURCE
+            .replace("schema b", &format!("schema {x}"))
+            .replace("schema c", &format!("schema {y}"))
+            .replace("id:Uuid", &format!("{id}:Uuid"))
+            .replace("other:Fk<db.b(id)>", &format!("{fk}:Fk<db.{x}({id})>"));
+        let target = format!("${}_2e41c418", "a".repeat(53));
+        let other = format!("${}_d296f001", "a".repeat(53));
+        let key = format!("${}_2b63ebf2", "l".repeat(53));
+        let field = format!("${}_1d75787a", "r".repeat(53));
+        let expected = format!(
+            r#"-- schema: A::db.a (datastore: A::db)
+CREATE TABLE "a" (
+  "id" BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY
+);
+-- schema: A::db.{x} (datastore: A::db)
+CREATE TABLE "{target}" (
+  "{key}" UUID PRIMARY KEY
+);
+-- schema: A::db.{y} (datastore: A::db)
+CREATE TABLE "{other}" (
+  "{field}" UUID NOT NULL REFERENCES "{target}" ("{key}") DEFERRABLE INITIALLY DEFERRED
+);
+"#
+        );
+        let model = fixture(source.clone()).result.unwrap();
+        for scope in [Scope::Full, Scope::Local("A".into()), Scope::Public] {
+            assert_eq!(sql(&model, &scope), (expected.clone(), false));
+        }
+        let hidden = fixture(format!(
+            "{source}\ndatastore hidden: relational {{ schema {x} {{ [pk] id:Uuid }} }}"
+        ))
+        .result
+        .unwrap();
+        assert_eq!(sql(&hidden, &Scope::Public), (expected, false));
+    }
 }

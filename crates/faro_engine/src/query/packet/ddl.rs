@@ -1,24 +1,17 @@
-//! Deterministic native `PostgreSQL` SQL DDL emitter for `.faro` v0.2 (`faro_packet` `format=ddl`).
-//!
-//! Emits native `UUID PRIMARY KEY`, `BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY`,
-//! `REFERENCES ... [DEFERRABLE INITIALLY DEFERRED]`, and composite `PRIMARY KEY` / `UNIQUE` /
-//! `FOREIGN KEY` constraints for nested relational `datastore.schema` declarations.
-
+//! Selection, authorization and ordering for relational exports.
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
 use faro_syntax::syntax::ast::{BaseType, SchemaDecl, SchemaMemberKind, TopEntryKind};
 
 use crate::catalog::Catalog;
-use crate::catalog::manifest::sha256_hex;
 use crate::check::e0_resolve::{self, ResolvedCatalog};
 use crate::check::e2_interval::{self, TypeIndex};
+use crate::ddl_facts::{Column, ColumnReference, NameCandidate, Reference, Table};
+use crate::profiles::postgres::ddl::{Header, render_tables, script};
 use crate::query::slice::ScopedSliceSelection;
 
 use super::ResolvedSubject;
-use super::ddl_types::{
-    format_sql_default, make_fk_constraint_name, quote_ident, resolve_ddl_type,
-};
+use super::ddl_types::{default_value, resolve_ddl_type};
 use super::helpers::{has_flag_attr, is_datastore_visible};
 
 /// Deterministic output of the `PostgreSQL` DDL generator.
@@ -36,18 +29,7 @@ struct SelectedSchema<'a> {
     ns: &'a str,
     schema: &'a SchemaDecl,
     datastore_label: String,
-    table_name: String,
 }
-
-struct DeferredFk {
-    table: String,
-    constraint_name: String,
-    cols: Vec<String>,
-    ref_table: String,
-    ref_cols: Vec<String>,
-    deferrable: bool,
-}
-
 /// Convenience helper generating deterministic `PostgreSQL` DDL directly for all relational
 /// schemas in `catalog` (or filtered to `target_ns`).
 #[must_use]
@@ -159,29 +141,16 @@ pub(super) fn build_postgres_ddl(
 
     raw_selected.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let mut name_counts: BTreeMap<&str, usize> = BTreeMap::new();
-    for (_, _, schema, _) in &raw_selected {
-        *name_counts.entry(schema.name.as_str()).or_insert(0) += 1;
-    }
-    let mut claimed_names: BTreeSet<String> = BTreeSet::new();
+    let names = raw_selected
+        .iter()
+        .map(|(fqn, ns, schema, _)| NameCandidate {
+            fqn: fqn.clone(),
+            namespace: (*ns).to_owned(),
+            schema: schema.name.clone(),
+        })
+        .collect::<Vec<_>>();
     let mut selected_map: BTreeMap<String, SelectedSchema<'_>> = BTreeMap::new();
     for (fqn, ns, schema, ds_label) in raw_selected {
-        let base = if name_counts.get(schema.name.as_str()).copied().unwrap_or(0) == 1 {
-            schema.name.clone()
-        } else {
-            let ns_snake = ns.to_ascii_lowercase().replace("::", "_");
-            format!("{ns_snake}__{}", schema.name)
-        };
-        let mut table_name = base.clone();
-        if !claimed_names.insert(table_name.clone()) {
-            let hash6 = &sha256_hex(fqn.as_bytes())[..6];
-            table_name = format!("{base}_{hash6}");
-            let mut bump = 1usize;
-            while !claimed_names.insert(table_name.clone()) {
-                table_name = format!("{base}_{hash6}_{bump}");
-                bump += 1;
-            }
-        }
         selected_map.insert(
             fqn.clone(),
             SelectedSchema {
@@ -189,95 +158,45 @@ pub(super) fn build_postgres_ddl(
                 ns,
                 schema,
                 datastore_label: ds_label,
-                table_name,
             },
         );
     }
 
     let ordered_fqns = topo_sort_schemas(&selected_map, resolved);
-    let emitted_pos: BTreeMap<String, usize> = ordered_fqns
+    let tables = ordered_fqns
         .iter()
-        .enumerate()
-        .map(|(i, fqn)| (fqn.clone(), i))
-        .collect();
-
-    let mut extra_unknowns: BTreeSet<String> = BTreeSet::new();
-    let mut deferred_fks: Vec<DeferredFk> = Vec::new();
-    let mut table_blocks: Vec<String> = Vec::with_capacity(ordered_fqns.len());
-
-    for (pos, fqn) in ordered_fqns.iter().enumerate() {
-        let sel = &selected_map[fqn];
-        let block = render_create_table(
-            sel,
-            pos,
-            &selected_map,
-            &emitted_pos,
-            &type_idx,
-            resolved,
-            default_ns,
-            selection,
-            &mut deferred_fks,
-            &mut caveats,
-            &mut extra_unknowns,
-        );
-        table_blocks.push(block);
-    }
-
-    let extra_unknowns_vec: Vec<String> = extra_unknowns.iter().cloned().collect();
+        .map(|fqn| {
+            project(
+                &selected_map[fqn],
+                &selected_map,
+                &type_idx,
+                resolved,
+                default_ns,
+                selection,
+            )
+        })
+        .collect::<Vec<_>>();
+    let rendered = render_tables(&names, &tables);
+    caveats.extend(rendered.caveats.iter().cloned());
+    let extra_unknowns_vec: Vec<_> = rendered.extra_unknowns.iter().cloned().collect();
     let mut all_unknowns: Vec<String> = honesty_unknowns.to_vec();
     all_unknowns.extend(extra_unknowns_vec.iter().cloned());
     all_unknowns.sort();
     all_unknowns.dedup();
     let complete = all_unknowns.is_empty();
 
-    let mut sql = String::new();
-    let _ = writeln!(sql, "-- FARO PostgreSQL DDL v0.2");
-    let _ = writeln!(sql, "-- catalog: {catalog_name}");
-    let _ = writeln!(sql, "-- subject: {}", subject.subject_label);
-    let _ = writeln!(sql, "-- approved: {}", subject.approved);
-    let _ = writeln!(sql, "-- digest: {}", subject.digest);
-    let _ = writeln!(sql, "-- complete: {complete}");
-    if !subject.approved {
-        let _ = writeln!(
-            sql,
-            "-- WARNING: DRAFT (unapproved proposal; do not treat as authoritative)"
-        );
-    }
-    for cav in &caveats {
-        let _ = writeln!(sql, "-- CAVEAT: {cav}");
-    }
-    for unk in &all_unknowns {
-        let _ = writeln!(sql, "-- UNKNOWN: {unk}");
-    }
-
-    for block in table_blocks {
-        sql.push('\n');
-        sql.push_str(&block);
-    }
-
-    if !deferred_fks.is_empty() {
-        sql.push('\n');
-        let _ = writeln!(sql, "-- Deferred cyclic foreign keys");
-        for fk in deferred_fks {
-            let def_sfx = if fk.deferrable {
-                " DEFERRABLE INITIALLY DEFERRED"
-            } else {
-                ""
-            };
-            let lcols: Vec<String> = fk.cols.iter().map(|c| quote_ident(c)).collect();
-            let rcols: Vec<String> = fk.ref_cols.iter().map(|c| quote_ident(c)).collect();
-            let _ = writeln!(
-                sql,
-                "ALTER TABLE {} ADD CONSTRAINT {} FOREIGN KEY ({}) REFERENCES {} ({}){def_sfx};",
-                quote_ident(&fk.table),
-                quote_ident(&fk.constraint_name),
-                lcols.join(", "),
-                quote_ident(&fk.ref_table),
-                rcols.join(", "),
-            );
-        }
-    }
-
+    let sql = script(
+        &Header {
+            catalog: catalog_name,
+            subject: &subject.subject_label,
+            approved: subject.approved,
+            digest: &subject.digest,
+            complete,
+            caveats: &caveats,
+            unknowns: &all_unknowns,
+        },
+        &rendered,
+    );
     BuiltDdl {
         sql,
         table_count: ordered_fqns.len(),
@@ -356,26 +275,20 @@ fn topo_sort_schemas(
     ordered
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn render_create_table(
+/// Collect authorized facts in source order without retaining excluded identities.
+#[allow(clippy::too_many_lines)]
+fn project(
     sel: &SelectedSchema<'_>,
-    pos: usize,
     selected_map: &BTreeMap<String, SelectedSchema<'_>>,
-    emitted_pos: &BTreeMap<String, usize>,
     type_idx: &TypeIndex<'_>,
     resolved: &ResolvedCatalog,
     default_ns: Option<&str>,
     selection: &ScopedSliceSelection,
-    deferred_fks: &mut Vec<DeferredFk>,
-    caveats: &mut BTreeSet<String>,
-    extra_unknowns: &mut BTreeSet<String>,
-) -> String {
-    let mut lines: Vec<(String, String)> = Vec::new();
+) -> Table {
+    let mut columns = vec![];
     let mut pk_sets: BTreeSet<Vec<String>> = BTreeSet::new();
     let mut uk_sets: BTreeSet<Vec<String>> = BTreeSet::new();
 
-    // Count column-level `[pk]` flags and table-level `pk(...)` so a single `[pk]` column emits
-    // inline `PRIMARY KEY` (`UUID PRIMARY KEY` / `BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY`).
     let mut inline_pk_cols: Vec<String> = Vec::new();
     let mut has_table_pk = false;
     for member in &sel.schema.members {
@@ -398,8 +311,7 @@ fn render_create_table(
         None
     };
 
-    let mut table_fks: Vec<(Vec<String>, String, Vec<String>, bool)> = Vec::new();
-
+    let mut references = vec![];
     for member in &sel.schema.members {
         match &member.kind {
             SchemaMemberKind::Pk(cols) => {
@@ -416,12 +328,14 @@ fn render_create_table(
                 let deferrable = has_flag_attr(&member.bracket_attrs, "deferrable");
                 if let Some(ss) = resolved.resolve_schema(sel.ns, &fk.target_schema) {
                     let target_fqn = format!("{}::{}.{}", ss.ns, ss.datastore, ss.name);
-                    table_fks.push((
-                        fk.columns.clone(),
-                        target_fqn,
-                        fk.target_columns.clone(),
-                        deferrable,
-                    ));
+                    if selected_map.contains_key(&target_fqn) {
+                        references.push(Reference {
+                            local: fk.columns.clone(),
+                            target: target_fqn,
+                            remote: fk.target_columns.clone(),
+                            deferred: deferrable,
+                        });
+                    }
                 }
             }
             SchemaMemberKind::Column(col) => {
@@ -430,203 +344,298 @@ fn render_create_table(
                 let is_unique = has_flag_attr(&member.bracket_attrs, "unique");
                 let is_deferrable = has_flag_attr(&member.bracket_attrs, "deferrable");
                 let mut visited_ids = BTreeSet::new();
-                let mut info = resolve_ddl_type(
+                let info = resolve_ddl_type(
                     type_idx,
                     resolved,
                     sel.ns,
                     &sel.fqn,
-                    &col.name,
                     &col.ty,
-                    auto_increment,
                     0,
                     &mut visited_ids,
                     default_ns,
                     selection,
                 );
-                for c in info.caveats.drain(..) {
-                    caveats.insert(c);
-                }
-                for u in info.unknowns.drain(..) {
-                    extra_unknowns.insert(u);
-                }
 
-                let mut col_def =
-                    column_sql(&col.name, &info.sql_type, is_single_pk, info.nullable);
-                if let Some(default_lit) = &col.default {
-                    match format_sql_default(default_lit, info.nullable) {
-                        Some(sql_def) => {
-                            let _ = write!(col_def, " DEFAULT {sql_def}");
-                        }
-                        None => {
-                            caveats.insert(format!(
-                                "{}.{}: omitted DEFAULT NULL on NOT NULL column",
-                                sel.fqn, col.name
-                            ));
-                        }
-                    }
-                }
-                if !info.checks.is_empty() {
-                    let _ = write!(col_def, " CHECK ({})", info.checks.join(" AND "));
-                }
                 if is_unique {
                     uk_sets.insert(vec![col.name.clone()]);
                 }
-
-                let mut trailing_comments = info.comments;
-                if let Some((target_fqn, ref_col)) = info.fk_ref {
-                    if let Some(ref_sel) = selected_map.get(&target_fqn) {
-                        let ref_pos = emitted_pos.get(&target_fqn).copied().unwrap_or(pos);
-                        if target_fqn == sel.fqn || ref_pos < pos {
-                            col_def.push_str(&reference_sql(
-                                &ref_sel.table_name,
-                                &ref_col,
-                                is_deferrable,
-                            ));
-                        } else {
-                            let constraint_name = make_fk_constraint_name(
-                                &sel.table_name,
-                                &col.name,
-                                &ref_sel.table_name,
-                                &ref_col,
-                            );
-                            deferred_fks.push(DeferredFk {
-                                table: sel.table_name.clone(),
-                                constraint_name,
-                                cols: vec![col.name.clone()],
-                                ref_table: ref_sel.table_name.clone(),
-                                ref_cols: vec![ref_col],
-                                deferrable: is_deferrable,
-                            });
-                        }
+                let reference = info.fk_ref.map(|(target, remote)| {
+                    if selected_map.contains_key(&target) {
+                        ColumnReference::Visible(Reference {
+                            local: vec![col.name.clone()],
+                            target,
+                            remote: vec![remote],
+                            deferred: is_deferrable,
+                        })
                     } else {
-                        trailing_comments.push(
-                            "FK omitted: target outside exported relational scope".to_owned(),
-                        );
-                        caveats.insert(format!(
-                            "{}.{}: FK omitted (target outside exported relational scope)",
-                            sel.fqn, col.name
-                        ));
+                        ColumnReference::Outside
                     }
-                }
-
-                let comment = if trailing_comments.is_empty() {
-                    String::new()
-                } else {
-                    format!(" -- {}", trailing_comments.join("; "))
-                };
-                lines.push((col_def, comment));
-            }
-        }
-    }
-
-    add_keys(&mut lines, pk_sets, uk_sets);
-    for (lcols, target_fqn, rcols, deferrable) in table_fks {
-        if let Some(ref_sel) = selected_map.get(&target_fqn) {
-            let ref_pos = emitted_pos.get(&target_fqn).copied().unwrap_or(pos);
-            if target_fqn == sel.fqn || ref_pos < pos {
-                lines.push((
-                    foreign_sql(&lcols, &ref_sel.table_name, &rcols, deferrable),
-                    String::new(),
-                ));
-            } else {
-                let constraint_name = make_fk_constraint_name(
-                    &sel.table_name,
-                    &lcols.join("_"),
-                    &ref_sel.table_name,
-                    &rcols.join("_"),
-                );
-                deferred_fks.push(DeferredFk {
-                    table: sel.table_name.clone(),
-                    constraint_name,
-                    cols: lcols,
-                    ref_table: ref_sel.table_name.clone(),
-                    ref_cols: rcols,
-                    deferrable,
+                });
+                columns.push(Column {
+                    name: col.name.clone(),
+                    shape: info.shape,
+                    nullable: info.nullable,
+                    primary: is_single_pk,
+                    identity: auto_increment,
+                    reference,
+                    default: col.default.as_ref().map(default_value),
                 });
             }
         }
     }
-
-    table_sql(&sel.fqn, &sel.datastore_label, &sel.table_name, lines)
+    Table {
+        name: NameCandidate {
+            fqn: sel.fqn.clone(),
+            namespace: sel.ns.to_owned(),
+            schema: sel.schema.name.clone(),
+        },
+        datastore_label: sel.datastore_label.clone(),
+        columns,
+        primary: pk_sets,
+        unique: uk_sets,
+        references,
+    }
 }
 
-/// Render the physical column prefix before defaults, checks or FK clauses.
-pub fn column_sql(name: &str, physical: &str, primary: bool, nullable: bool) -> String {
-    let suffix = if primary {
-        " PRIMARY KEY"
-    } else if nullable {
-        ""
-    } else {
-        " NOT NULL"
+/// Render one synthetic column and retain both kinds of limitations.
+#[cfg(test)]
+pub(super) fn test_column(
+    info: super::ddl_types::ResolvedDdlType,
+    identity: bool,
+) -> (bool, String, BTreeSet<String>, BTreeSet<String>) {
+    let name = NameCandidate {
+        fqn: "App::Ddl::db.orders".into(),
+        namespace: "App::Ddl".into(),
+        schema: "orders".into(),
     };
-    format!("  {} {physical}{suffix}", quote_ident(name))
-}
-
-/// Emit ordered composite keys after column definitions.
-pub fn add_keys(
-    lines: &mut Vec<(String, String)>,
-    pk_sets: BTreeSet<Vec<String>>,
-    uk_sets: BTreeSet<Vec<String>>,
-) {
-    for pk in pk_sets {
-        let cols: Vec<String> = pk.iter().map(|c| quote_ident(c)).collect();
-        lines.push((
-            format!("  PRIMARY KEY ({})", cols.join(", ")),
-            String::new(),
-        ));
-    }
-    for uk in uk_sets {
-        let cols: Vec<String> = uk.iter().map(|c| quote_ident(c)).collect();
-        lines.push((format!("  UNIQUE ({})", cols.join(", ")), String::new()));
-    }
-}
-
-const fn deferred_sql(deferred: bool) -> &'static str {
-    if deferred {
-        " DEFERRABLE INITIALLY DEFERRED"
-    } else {
-        ""
-    }
-}
-
-/// Column FK clause for a target already in scope.
-pub fn reference_sql(table: &str, column: &str, deferred: bool) -> String {
-    format!(
-        " REFERENCES {} ({}){}",
-        quote_ident(table),
-        quote_ident(column),
-        deferred_sql(deferred)
+    let table = Table {
+        name: name.clone(),
+        datastore_label: "App::Ddl::db".into(),
+        columns: vec![Column {
+            name: "col".into(),
+            nullable: info.nullable,
+            primary: false,
+            identity,
+            shape: info.shape,
+            default: None,
+            reference: None,
+        }],
+        primary: BTreeSet::new(),
+        unique: BTreeSet::new(),
+        references: vec![],
+    };
+    let rendered = render_tables(&[name], &[table]);
+    (
+        info.nullable,
+        rendered.blocks.concat().lines().nth(2).unwrap().to_owned(),
+        rendered.extra_unknowns,
+        rendered.caveats,
     )
 }
 
-/// Table FK clause for an ordered pair of column lists.
-pub fn foreign_sql(local: &[String], table: &str, remote: &[String], deferred: bool) -> String {
-    let names = |fields: &[String]| {
-        fields
-            .iter()
-            .map(|name| quote_ident(name))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    format!(
-        "  FOREIGN KEY ({}) REFERENCES {} ({}){}",
-        names(local),
-        quote_ident(table),
-        names(remote),
-        deferred_sql(deferred)
+#[test]
+fn boundary_draft_header_and_redaction() {
+    let catalog = Catalog::from_sources(
+        "fixture",
+        &[(
+            "a.faro",
+            "faro 0.2\nnamespace A\ntype Secret = opaque\ndatastore db: relational { schema t { name: Secret } }",
+        )],
+    );
+    let expanded = crate::expand::expand_catalog(&catalog);
+    let resolved = e0_resolve::resolve_catalog(&expanded.catalog);
+    let mut selection = crate::query::slice::resolve_scoped_targets_from_expanded(
+        &catalog,
+        &expanded,
+        &resolved,
+        &["A".into()],
+        None,
     )
+    .unwrap();
+    selection.boundary_only_nodes.insert("A::db.t".into());
+    let subject = ResolvedSubject {
+        subject_label: "draft".into(),
+        stem: "proposal".into(),
+        approved: false,
+        digest: "revision".into(),
+        catalog,
+        proposal_record: None,
+        scope_targets: vec![],
+        default_ns: None,
+    };
+    let result = build_postgres_ddl(
+        &expanded.catalog,
+        &resolved,
+        &selection,
+        None,
+        "fixture",
+        &subject,
+        &["z".into(), "a".into(), "a".into()],
+    );
+    assert_eq!(result.table_count, 1);
+    assert!(result.extra_unknowns.is_empty());
+    assert_eq!(
+        result.sql,
+        r#"-- FARO PostgreSQL DDL v0.2
+-- catalog: fixture
+-- subject: draft
+-- approved: false
+-- digest: revision
+-- complete: false
+-- WARNING: DRAFT (unapproved proposal; do not treat as authoritative)
+-- UNKNOWN: a
+-- UNKNOWN: z
+
+-- schema: A::db.t (datastore: <redacted>)
+CREATE TABLE "t" (
+  "name" TEXT NOT NULL
+);
+"#
+    );
 }
 
-/// Finish one CREATE TABLE statement, retaining ordered column comments.
-pub fn table_sql(fqn: &str, datastore: &str, name: &str, lines: Vec<(String, String)>) -> String {
-    let mut out = String::new();
-    let _ = writeln!(out, "-- schema: {fqn} (datastore: {datastore})");
-    let _ = writeln!(out, "CREATE TABLE {} (", quote_ident(name));
-    let last_idx = lines.len().saturating_sub(1);
-    for (idx, (body, comment)) in lines.into_iter().enumerate() {
-        let comma = if idx == last_idx { "" } else { "," };
-        let _ = writeln!(out, "{body}{comma}{comment}");
+/// Repeated references must discard the excluded enum before tables reach the renderer.
+#[test]
+fn filtered_references_keep_only_fixed_size_bases() {
+    use crate::ddl_facts::{BaseShape, Shape};
+
+    let catalog = Catalog::from_sources(
+        "fixture",
+        &[
+            (
+                "a.faro",
+                r"faro 0.2
+namespace A
+datastore db: relational {
+ schema t {
+  first_id: Id<B::db.u>
+  other_id: Id<B::db.u>
+  left_key: Fk<B::db.u(id)>
+  right_key: Fk<B::db.u(id)>?
+  nested: Id<B::db.v>
+ }
+}",
+            ),
+            (
+                "b.faro",
+                r"faro 0.2
+namespace B
+pub datastore db: relational {
+ pub schema u { [pk] id: Enum['HiddenOne','HiddenTwo'] }
+ pub schema v { [pk] id: Fk<db.u(id)> }
+}",
+            ),
+        ],
+    );
+    let expanded = crate::expand::expand_catalog(&catalog);
+    let resolved = e0_resolve::resolve_catalog(&expanded.catalog);
+    let index = e2_interval::build_type_index(&expanded.catalog, &resolved);
+    let selection = crate::query::slice::resolve_scoped_targets_from_expanded(
+        &catalog,
+        &expanded,
+        &resolved,
+        &["A".into()],
+        Some("A"),
+    )
+    .unwrap();
+    let selected = SelectedSchema {
+        fqn: "A::db.t".into(),
+        ns: "A",
+        schema: index.schemas[&("A".into(), "db.t".into())].0,
+        datastore_label: "A::db".into(),
+    };
+    let tables = BTreeMap::from([(selected.fqn.clone(), selected)]);
+    let table = project(
+        &tables["A::db.t"],
+        &tables,
+        &index,
+        &resolved,
+        Some("A"),
+        &selection,
+    );
+    assert_eq!(table.columns.len(), 5);
+    for column in &table.columns {
+        assert_eq!(column.shape, Shape::BaseOnly(BaseShape::Enum));
+        if matches!(column.name.as_str(), "left_key" | "right_key") {
+            assert!(matches!(column.reference, Some(ColumnReference::Outside)));
+        } else {
+            assert!(column.reference.is_none());
+        }
     }
-    let _ = writeln!(out, ");");
-    out
+
+    let result = build_postgres_ddl_for_catalog(&catalog, Some("A"));
+    assert_eq!(result.table_count, 1);
+    assert!(result.extra_unknowns.is_empty());
+    assert_eq!(
+        result.sql,
+        format!(
+            r#"-- FARO PostgreSQL DDL v0.2
+-- catalog: fixture
+-- subject: A
+-- approved: true
+-- digest: {}
+-- complete: true
+-- CAVEAT: A::db.t.left_key: FK omitted (target outside exported relational scope)
+-- CAVEAT: A::db.t.right_key: FK omitted (target outside exported relational scope)
+
+-- schema: A::db.t (datastore: A::db)
+CREATE TABLE "t" (
+  "first_id" TEXT NOT NULL,
+  "other_id" TEXT NOT NULL,
+  "left_key" TEXT NOT NULL, -- FK omitted: target outside exported relational scope
+  "right_key" TEXT, -- FK omitted: target outside exported relational scope
+  "nested" TEXT NOT NULL
+);
+"#,
+            catalog.semantic_digest()
+        )
+    );
+}
+
+/// Only storage survives projection, including the legacy silent fallbacks.
+#[test]
+fn reference_storage_drops_checks_identity_comments_and_unknowns() {
+    use super::ddl_types::ResolvedDdlType;
+    use crate::ddl_facts::Shape;
+
+    let integer = |hi, overflow| Shape::Integer {
+        lo: Some(1),
+        hi,
+        overflow,
+    };
+    let decimal = |precision: &str| Shape::Decimal {
+        precision: precision.into(),
+        scale: "2".into(),
+        rounding: "half_even".into(),
+    };
+    for (target, expected) in [
+        (integer(Some(5), false), "BIGINT"),
+        (integer(Some(i128::from(i64::MAX) + 1), false), "NUMERIC"),
+        (integer(None, true), "NUMERIC"),
+        (decimal("0_12"), "NUMERIC(12, 2)"),
+        (decimal("1"), "NUMERIC"),
+        (decimal("4294967296"), "NUMERIC"),
+        (Shape::Instant { millis: true }, "TIMESTAMPTZ"),
+        (Shape::Opaque(Some("Hidden".into())), "TEXT"),
+        (Shape::Enum(vec![]), "TEXT"),
+        (
+            Shape::Bytes {
+                lo: Some("5".into()),
+                hi: None,
+            },
+            "BYTEA",
+        ),
+        (Shape::Aggregate, "JSONB"),
+        (Shape::Depth, "TEXT"),
+    ] {
+        let reference = ResolvedDdlType {
+            shape: Shape::BaseOnly(target.base()),
+            nullable: false,
+            fk_ref: None,
+        };
+        let result = test_column(reference, true);
+        assert_eq!(result.1, format!(r#"  "col" {expected} NOT NULL"#));
+        assert!(result.2.is_empty());
+        assert!(result.3.is_empty());
+    }
 }

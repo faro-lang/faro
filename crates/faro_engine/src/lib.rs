@@ -9,10 +9,12 @@ pub mod bindings;
 pub mod catalog;
 pub mod check;
 pub mod conformance;
+mod ddl_facts;
 pub mod expand;
 pub mod ide;
 pub mod json;
 mod parallel;
+mod profiles;
 pub mod query;
 
 use crate::catalog::Catalog;

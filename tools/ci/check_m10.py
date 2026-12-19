@@ -18,6 +18,7 @@ from materialize import (STAGED_DELTAS, ROOT, STUDIO, git, PROBE_PIN, STUDIO_PIN
                          require, authenticated, regular_bytes)
 from mutations import faults, reject
 from portable import environment, sources
+from technology import self_test
 
 REGISTRY_PIN = "ab44c71f8cdef46266d7c204ca2072189e012b19490a53b4a62be4eec1a4c737"
 
@@ -63,6 +64,15 @@ def baseline(repo, revision, studio):
                 "crates/faro_engine/src/candidate/operational.rs",
                 "crates/faro_engine/src/candidate/operational/projections.rs",
                 "docs/plans/m10b-implementation.review.md",
+                "docs/plans/m10b.1-implementation.review.md",
+                "docs/plans/m10b.2-implementation.review.md",
+                "crates/faro_engine/tests/m10_ddl_parity.rs",
+                "crates/faro_engine/src/ddl_facts.rs",
+                "crates/faro_engine/src/profiles/mod.rs",
+                "crates/faro_engine/src/profiles/postgres/mod.rs",
+                "crates/faro_engine/src/profiles/postgres/ddl/mod.rs",
+                "crates/faro_engine/src/profiles/postgres/ddl/names.rs",
+                "crates/faro_engine/src/profiles/postgres/ddl/types.rs",
             }
         require(permitted, "unreviewed delta in sibling" if studio else f"unreviewed delta: {path}")
     if not studio:
@@ -133,7 +143,8 @@ def main():
     print("M10 evidence", out, flush=True)
     mode = "absent" if args.without_solver else "live"
     with environment(absent=args.without_solver):
-        sources()
+        technology = self_test(sources())
+        (out / "technology.json").write_text(json.dumps(technology, sort_keys=True, indent=2) + "\n")
         owned = controls(out)
         if args.without_solver:
             os.environ["CARGO_TARGET_DIR"] = str(ROOT / ".m9/m10/without-solver/target")

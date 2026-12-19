@@ -740,21 +740,28 @@ pub(super) fn flow_nodes(file: &File<'_>, node: NodeId) -> BTreeMap<usize, NodeI
         .collect::<BTreeMap<_, _>>()
 }
 
+#[cfg(test)]
+use crate::ddl_facts::Shape;
+
 /// Resolve physical shapes for the small staged SQL comparison domain.
 /// Other types require separate rendering rules and are refused by this adapter.
 #[cfg(test)]
-pub(super) fn physical(ctx: &Context<'_>, id: &DeclId) -> (&'static str, bool, Option<DeclId>) {
+pub(super) fn physical(ctx: &Context<'_>, id: &DeclId) -> (Shape, bool, Option<DeclId>) {
     use faro_syntax::syntax::ast::{TopEntryKind, TypeRhs};
     let ty = Type::new(Family::Reference(id.clone())).resolve(ctx);
     let name = match ty.family {
-        Family::Uuid => "UUID",
+        Family::Uuid => Shape::Uuid,
         Family::Nominal(owner)
             if matches!(&ctx.declarations.entries[&owner].body.kind,
             TopEntryKind::Type(t) if matches!(t.rhs,TypeRhs::Opaque)) =>
         {
-            "TEXT"
+            Shape::Opaque(None)
         }
-        Family::Int => "BIGINT",
+        Family::Int => Shape::Integer {
+            lo: None,
+            hi: None,
+            overflow: false,
+        },
         other => panic!("unregistered M10b column {id:?}: {other:?}"),
     };
     (name, ty.optional, ty.key)

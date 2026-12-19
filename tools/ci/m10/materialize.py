@@ -200,12 +200,18 @@ def checked(rows, contents):
 
 
 STAGED_DELTAS = {
+    "crates/faro_engine/src/query/packet/ddl_types.rs": (
+        "3142be9ac0f28bf703ab1de0a3672a12a95820501b04612575a8d91ac20c7bd1",
+        "5a60c95c53d06b353f48adf4b02ecec9a722af345c4cb6e77d382849fbcffecb"),
+    "crates/faro_engine/src/lib.rs": (
+        "b10aad3565e8c5c34217cfce451a48e0cea4514c839df2be591481b7c65d0d66",
+        "eb7de6430a897300eb4d0be6aeb74d37f8ecf36e75e9ea9a3fbef79d347d1745"),
     "crates/faro_engine/src/candidate/binding_evidence.rs": (
         "b36a7c1484b0b8f05186663b14d92f3d24d1530f800abcb875799e6eebfab558",
         "04a60151991b842f8da83b2394201b85f6b87e26f0bd2745bd402e22d781480f"),
     "crates/faro_engine/src/candidate/calls.rs": (
         "3f21efbdc26a5b5358ed5d1eff42de0d24326cf40bdf4061f5ec9203ff130b5f",
-        "4267fe1cbba503ad2426fd8ffda85e61c58626218a1cfa2e3382237c3a42fe15"),
+        "c4edf63122cc44d46ff24598dda25efca136989cb5d0f6af5bb7f85a4eba2d17"),
     "crates/faro_engine/src/candidate/calls/static_checks.rs": (
         "bd09363ed24f76712f09b840872778083101172225d1106cd4dc008b75dd6877",
         "ed8b8b6a4afca2345d29b7c3a4a172112da612ee57d1e8b128ff9dff22494a59"),
@@ -250,15 +256,19 @@ STAGED_DELTAS = {
         "79a61a383324b0e8ab78a535a6a98c108969d8d0c1a11c3d3915c3ba1bb09b4c"),
     "crates/faro_engine/src/query/packet/ddl.rs": (
         "2d64469b18058b93219af30c10e11461f75eb446990ea10f0c7dfe66557bae6e",
-        "de04d75d26644d303f593aa09edb01bddbbed0d280fce179055fb7aee88aadbe"),
+        "c287cc37a789676b9f238f97e9f59d6ec0df7b146fe010276523718749a6881b"),
     "crates/faro_engine/src/query/packet/mod.rs": (
         "98da41e1649e170a4f8d8547fd507b41726fc548a86e9260e537aedc25388051",
-        "c7fac2245f868c3cff7bc14229370e44778abcedf972010f2c03e72ca9415799"),
+        "8cf7cf9c931f47343772316b3e4fb6b382aeee7853f602bb6a87a67bd64f79a9"),
 }
 
 
 def current_sources(repo, mirror):
-    for source, content in mirror.sources().items():
+    sources = mirror.sources()
+    if repo == ROOT:
+        require(len(STAGED_DELTAS) == 20 and STAGED_DELTAS.keys() <= sources.keys(),
+                "staged delta inventory")
+    for source, content in sources.items():
         current = regular_bytes(repo / source)
         if source in STAGED_DELTAS:
             require((digest(content), digest(current)) == STAGED_DELTAS[source],

@@ -204,3 +204,74 @@ The following independent report covers the revision before the planning status 
 - Checked the capture commands, CLI/MCP behavior, framed evidence paths, performance invocation and gate requirements against current source. All eight §7b slots are Accepted or Provisional. No new verdict authority, profile activation or host dependency.
 
 Read-only assessment. No builds, tests or gates ran. Implementation and M10c each require separate authorization.
+
+## M10b.2 independent plan critique
+
+Draft SHA-256 `2e5a474b0d5a5d8d6ef8e7ece614e162355052dda4953f54c22d761278b63d97`. The independent critic's report follows verbatim.
+
+## Verdict
+
+Sound with fixes, provided the plan closes the observable compatibility choices and strengthens the collision, visibility and packet evidence before implementation.
+
+## Findings
+
+1. **[Major] The hidden-name test can pass with the defect present** — Lines 809, 837 and 848 add a private schema with a shared prefix. N1 hashes the entire spelling, so the public result ordinarily stays unchanged even if the private spelling participates in allocation. The shipping allocator also counts identical schema names before namespace qualification (`crates/faro_engine/src/profiles/postgres/ddl/mod.rs`, `allocate`). Add a filtered shipping case where an excluded namespace contains the **same** long schema name as the visible one. Prove that including both changes the logical spelling and physical result, then verify that filtering restores the original block and side data. For staging use a private same-name schema in a different datastore with `Scope::Public` only, or inspect the authorized candidate list directly. `candidate/operational/projections.rs` asserts globally unique visible schema names, so keep the all-scope staged fixture distinct. Demonstrate rejection when hidden names participate only in claiming and never appear as emitted tables.
+
+2. **[Major] The proposed collision control does not exercise two competing generated names** — Lines 802 and 834 reserve synthetic short spellings and exercise one overlength candidate. This catches failure to reserve short names and re-fit suffixes. It cannot establish sorted ownership between two distinct long inputs with an equal generated candidate, correct reuse of the proposed retry cursor, or the behavior when previously different prefixes converge after re-fitting. Add a private test of the actual claim loop with supplied equal digest fragments and distinct raw strings, preserving the production SHA computation separately. Reverse input order, repeat an original spelling, and make two groups converge on a bumped candidate. Assert exact winners, suffixes, uniqueness and the probe bound. Keep genuine independent hash examples for the production entry point. This requires neither a new dependency nor a public hash override.
+
+3. **[Major] The compatibility exception needs an explicit shipping decision** — The parent plan excludes default behavior changes at line 50 and preserves shipping inputs at line 161. Lines 733, 761, 793 and 811 intentionally change the ordinary 0.2 packet and public helper for a lone overlength name and for **every** `Literal::Str`, including non-text storage. For example, a string initializer on a JSONB-backed aggregate previously supplied JSON string delimiters to PostgreSQL. Removing them can change the stored JSON kind or cause CREATE to fail. The draft recognizes downstream input conversion but gives no concrete compatibility control for it. Lock the narrow exception to the parent rule explicitly, record whether uniform lexical decoding is intended for all storage classes, and add exact SQL examples for at least one non-text initializer and one previously unique long name. Document the changed bootstrap behavior and unchanged semantic digest in the handoff. Do not promise arbitrary typed defaults will execute or broaden this slice into a type checker.
+
+4. **[Minor] Specify asymmetric local and remote key fixtures** — Lines 807, 824 and 836 require detection of using a local map on a remote field. With equal original column names and no competing claims the two maps normally return identical strings. Use different long names on the referencing and referenced sides, with the remote names absent from the local map. Order a composite key differently from declaration order and exercise both an inline reference and the ALTER tail. State that the self-reference must be nullable or deferrable and that a cycle must have a deferred or optional edge to pass the shipping immediate-cycle check (`check/e1_graph.rs`). Assert the intended successful packet and absence of unrelated static violations before testing the database.
+
+5. **[Minor] Separate full U1 reasons from the displayed summary** — Lines 797 and 833 can be read as requiring a full rendered U1 reason at a generous packet budget. `query/packet/render.rs` applies `truncate_to_tokens(u, 16)` to every reason before applying the 100/200 artifact caps. Even the shortest proposed U1 sentence exceeds the first limit. Assert the exact full reason in `BuiltDdl.extra_unknowns`, SQL and the structured `PacketResult.unknown_reason` when it ranks first. Assert exact truncated text, completeness and dropped-reason counts separately in CLI/MCP. Include a second visible unknown and a higher-ranked violation control to distinguish SQL lexical sorting from packet ranking.
+
+6. **[Minor] The supplemental runner needs a status-aware capture path** — Lines 791 and 819–823 require exact expected nonzero statuses, stderr and server notices. `tools/ci/m10/compare.py::command`, used by `postgres.py`, demands zero and returns stdout only. The existing runner's success path cannot supply that evidence unchanged. Specify a small local capture helper for expected CLI 1, MCP 0 and the uncorrected psql errors, preserving executable authentication and storing both streams before assertions. Keep unexpected statuses fatal. Verify the actual `standard_conforming_strings` setting inside each rollback transaction, alongside the server identity. Maintain the existing staged runner and registrations unchanged.
+
+## Missed or underexplored
+
+- The temporal baseline is real. I independently reproduced the full plan SHA-256 `2e5a474b0d5a5d8d6ef8e7ece614e162355052dda4953f54c22d761278b63d97`, preserved 729-line prefix `0da3dd9189c03bf75c330d70c584a57f78315e58ab1d6979f69d76e86e1c0048`, 16-path implementation digest `0ece2c0060e48ad2170048d7b63e0b7151f67a4e905dd260265c3ebb4be65184` and normalized 692-input pin `cbcf9af2585aa989bb155417eb48d42cb7227bf4de4fe268feadc7e7d1164145` over `bc8ae7b`, including staged files. The planned nine changed and two added portable files reconcile with the proposed inventory. Both halves of the `ddl_types.rs` pair match the stated prefixes. Preserve these independently of the final delta.
+- The example suffixes `2e41c418`, `d296f001` and `2e5152e6` match independent calculation. The scanner preserves raw token text and `unescape_str_lit` already implements the ordinary and triple-quoted cases. A decoded zero byte and the authored pair `\0` are distinct. U1 fits the current sorted export limitations, artifact writes and CLI/MCP status behavior.
+- The original allocation loop increments a numeric bump and rescans from one for repeated identities. The new N1 bound applies to the second allocation only. State that scope explicitly or preserve legacy outputs while making its probe count explicit. Avoid claiming that the new cursor bounds the entire legacy path.
+- M10's milestone table reports b.1 complete while its §2 checkbox is open. Synchronize those entries when updating the handoff and insert b.2 ahead of c without assigning any scheduled credit.
+- Read-only review only. No builds, tests, database executions, solver checks, historical reconstruction or workspace mutations were performed. Prior gate evidence comes from `docs/plans/m10b.1-implementation.review.md`.
+
+## Path options
+
+### A — U1 and N1 with explicit compatibility and discriminating controls (recommended)
+
+- Keep decoded values in authorized engine facts, PostgreSQL quoting and bounded names in the private renderer, and the existing incomplete-artifact contract for NUL. Uniform shortening avoids reliance on silent server clipping and isolates ordinary authored names from generated spellings.
+- Accept changed bootstrap names even for a single long identifier. Scope the shipping exception explicitly. Add the controls above within B2.1–B2.8 and the current file inventory. Preserve the checker, fixed source pins, immutable historical records and separate phase 6 runner.
+
+### B — U1 and N2 with compatibility-first naming
+
+- Retain the former server-clipped spelling where unique, reserving short authored names first and defining a deterministic collision winner. This reduces immediate changes for previously working long names.
+- Adding another schema or column can then change an existing physical name. Implicit object conflicts and the choice of which name keeps the prefix require a separate policy and stronger database controls. Update the example, exact scripts and compatibility claims before choosing this path. U2 would independently require a wider helper and packet error contract.
+
+## Questions for you
+
+- Approve U1's incomplete artifact and explicit export unknown when a decoded string contains U+0000?
+- Approve N1's generated spelling for every final name over 63 bytes, including names PostgreSQL previously clipped without a collision?
+- Confirm that the 0.2 shipping exception applies to lexical decoding of every string initializer, including non-text storage with PostgreSQL-dependent input conversion?
+
+### M10b.2 decisions and dispositions
+
+The user selected **N1, U1 and S1** for the [M10b.2 plan](m10-standard-library-migration.plan.md#m10b2--postgresql-defaults-and-long-identifiers). These choices authorize planning a narrow change to 0.2 SQL output. A formerly unique clipped name will change. A NUL-bearing string loses only its DEFAULT and the export reports UNKNOWN. Every string is decoded once, including non-text inputs for which PostgreSQL conversion can change or fail. No live migration or implementation is authorized.
+
+| Finding | Resolution in the revised appendix |
+|---|---|
+| 1 · Hidden claims | Phase 4 uses an identical excluded schema name and a naming-only fault, with a separate Public-only staged control. |
+| 2 · Competing generated names | Phase 3 tests two groups converging after a prefix cut. Five claims take seven actual probes. Separate tests reserve the first ten candidates. The bound applies only to N1. |
+| 3 · Shipping exception | The decision table and phase 1 pin the before/after singleton and JSONB examples and unchanged input digest. |
+| 4 · FK fixtures | Phase 6 uses disjoint field names, reversed composite order, a nullable self-reference and a deferred forward edge. |
+| 5 · Packet display | Phase 2 separates full reasons from the 16-token display limit, total budget, drop counts and violation ranking. |
+| 6 · Capture | Phase 6 records both streams and exact expected statuses, verifies the active string setting and leaves the staged runner intact. |
+
+### M10b.2 readiness verification
+
+**GO for planning.** A separate independent High reviewer verified lines 730–891 at SHA-256 `32cf8d60ddaadddc32521b8e9bc3759833fa8135ff54782e5b52429f3e6840f2` before the final status link was added. All six findings were resolved. All eight contract areas are Accepted or Provisional. No open decision or blocker remains.
+
+- Reproduced the 729-line prefix, the 16-path M10b.1 fingerprint with staged files, 692-input normalized pin, 89-path working digest and five identifier hash examples.
+- Checked the collision bound, visibility controls, asymmetric foreign keys, cycle admission and JSONB conversion. The three U1 JSON summaries cost 149, 168 and 185 tokens at the default request. At 160 only the first ranked reason fits. Line summaries cost 68 or 66 tokens.
+- Verified that the eight blocking controls, 694 planned inputs, 323 Rust sources, separate pinned runner, quality gates and future independent reviews fit the existing boundaries.
+
+This was a read-only assessment. No builds, tests, solver runs or database executions were part of planning. Implementation and M10c each need separate authorization.

@@ -1,43 +1,52 @@
-//! Native `PostgreSQL` column type resolution for `.faro` v0.2 DDL (`UUID`, `IDENTITY`, `Fk<...>`).
-
+//! Resolve selected schema types and reference identities.
 use std::collections::BTreeSet;
 
 use faro_syntax::syntax::ast::{
-    BaseType, FieldPath, InstantUnit, Literal, RangeSpec, SchemaMemberKind, TextUnit, TypeExpr,
-    TypeRhs,
+    BaseType, FieldPath, InstantUnit, Literal, SchemaMemberKind, TextUnit, TypeExpr, TypeRhs,
 };
 
-use crate::catalog::manifest::sha256_hex;
 use crate::check::e0_resolve::ResolvedCatalog;
 use crate::check::e2_interval::{self, TypeIndex};
+use crate::ddl_facts::{DefaultValue, Shape};
 use crate::query::slice::ScopedSliceSelection;
 
 use super::helpers::{has_flag_attr, is_symbol_visible, strip_tag_quotes};
 
-const PG_MAX_IDENT_BYTES: usize = 63;
-
-/// Resolved `PostgreSQL` column type, nullability, `CHECK` clauses, FK target, and caveats.
-#[derive(Default)]
+/// Neutral result of walking aliases and key projections.
 pub(super) struct ResolvedDdlType {
-    pub sql_type: String,
-    pub nullable: bool,
-    pub checks: Vec<String>,
-    pub comments: Vec<String>,
-    pub caveats: Vec<String>,
-    pub unknowns: Vec<String>,
-    /// Populated when the column type is `Fk<db.t(col)>` (`(target_schema_fqn, target_col)`).
-    pub fk_ref: Option<(String, String)>,
+    pub(super) shape: Shape,
+    pub(super) nullable: bool,
+    pub(super) fk_ref: Option<(String, String)>,
 }
 
+/// Start a plain, non-nullable type without a foreign reference.
+const fn resolved_shape(shape: Shape) -> ResolvedDdlType {
+    ResolvedDdlType {
+        shape,
+        nullable: false,
+        fk_ref: None,
+    }
+}
+
+/// Preserve explicit null separately from an absent initializer.
+pub(super) fn default_value(lit: &Literal) -> DefaultValue {
+    match lit {
+        Literal::Int(n) | Literal::Dec(n) => DefaultValue::Number(n.clone()),
+        Literal::Bool(b) => DefaultValue::Bool(*b),
+        Literal::Tag(t) => DefaultValue::Tag(strip_tag_quotes(t).to_owned()),
+        Literal::Str(s) => DefaultValue::String(faro_syntax::syntax::lexer::unescape_str_lit(s)),
+        Literal::None => DefaultValue::Null,
+    }
+}
+
+/// Walk aliases and projections with a fresh visited set per column.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn resolve_ddl_type(
     type_idx: &TypeIndex<'_>,
     resolved: &ResolvedCatalog,
     ns: &str,
     schema_fqn: &str,
-    col_name: &str,
     ty: &TypeExpr,
-    auto_increment: bool,
     depth: usize,
     visited_ids: &mut BTreeSet<String>,
     default_ns: Option<&str>,
@@ -45,15 +54,10 @@ pub(super) fn resolve_ddl_type(
 ) -> ResolvedDdlType {
     if depth > 8 {
         return ResolvedDdlType {
-            sql_type: "TEXT".to_owned(),
             nullable: ty.optional,
-            unknowns: vec![format!(
-                "UNKNOWN(unsupported_ddl_type): {schema_fqn}.{col_name} type alias depth exceeded"
-            )],
-            ..ResolvedDdlType::default()
+            ..resolved_shape(Shape::Depth)
         };
     }
-
     let mut res = match &ty.base {
         BaseType::Option(inner) => {
             let mut inner_res = resolve_ddl_type(
@@ -61,9 +65,7 @@ pub(super) fn resolve_ddl_type(
                 resolved,
                 ns,
                 schema_fqn,
-                col_name,
                 inner,
-                auto_increment,
                 depth + 1,
                 visited_ids,
                 default_ns,
@@ -72,95 +74,48 @@ pub(super) fn resolve_ddl_type(
             inner_res.nullable = true;
             inner_res
         }
-        BaseType::Bool => ResolvedDdlType {
-            sql_type: "BOOLEAN".to_owned(),
-            ..ResolvedDdlType::default()
-        },
-        BaseType::Uuid => ResolvedDdlType {
-            sql_type: "UUID".to_owned(),
-            ..ResolvedDdlType::default()
-        },
+
+        BaseType::Bool => resolved_shape(Shape::Bool),
+        BaseType::Uuid => resolved_shape(Shape::Uuid),
         BaseType::Int(range) => {
-            resolve_int_ddl(schema_fqn, col_name, range.as_ref(), auto_increment)
+            let (iv, overflow) = e2_interval::refine::parse_interval(range.as_ref());
+            resolved_shape(Shape::Integer {
+                lo: iv.as_ref().and_then(|i| i.lo),
+                hi: iv.and_then(|i| i.hi),
+                overflow,
+            })
         }
         BaseType::Decimal {
             precision,
             scale,
             rounding,
-        } => {
-            let p_str = strip_num_underscores(precision);
-            let s_str = strip_num_underscores(scale);
-            match (p_str.parse::<u32>(), s_str.parse::<u32>()) {
-                (Ok(p), Ok(s)) if p >= 1 && s <= p => ResolvedDdlType {
-                    sql_type: format!("NUMERIC({p}, {s})"),
-                    comments: vec![format!("rounding: {rounding}")],
-                    ..ResolvedDdlType::default()
-                },
-                _ => ResolvedDdlType {
-                    sql_type: "NUMERIC".to_owned(),
-                    unknowns: vec![format!(
-                        "UNKNOWN(unsupported_ddl_type): {schema_fqn}.{col_name} invalid Decimal({precision}, {scale})"
-                    )],
-                    ..ResolvedDdlType::default()
-                },
-            }
-        }
-        BaseType::Text { range, unit } => {
-            let len_fn = match unit {
-                TextUnit::Bytes => "octet_length",
-                TextUnit::Codepoints => "char_length",
-            };
-            ResolvedDdlType {
-                sql_type: "TEXT".to_owned(),
-                checks: length_range_checks(col_name, len_fn, range),
-                ..ResolvedDdlType::default()
-            }
-        }
-        BaseType::Bytes(range) => ResolvedDdlType {
-            sql_type: "BYTEA".to_owned(),
-            checks: length_range_checks(col_name, "octet_length", range),
-            ..ResolvedDdlType::default()
-        },
-        BaseType::Instant(unit) => {
-            let u = match unit {
-                InstantUnit::Ms => "ms",
-                InstantUnit::Us => "us",
-            };
-            ResolvedDdlType {
-                sql_type: "TIMESTAMPTZ".to_owned(),
-                comments: vec![format!("Instant({u})")],
-                ..ResolvedDdlType::default()
-            }
-        }
-        BaseType::Enum(tags) => {
-            if tags.is_empty() {
-                ResolvedDdlType {
-                    sql_type: "TEXT".to_owned(),
-                    checks: vec!["FALSE".to_owned()],
-                    unknowns: vec![format!(
-                        "UNKNOWN(uninhabited_ddl_type): {schema_fqn}.{col_name} has empty Enum[]"
-                    )],
-                    ..ResolvedDdlType::default()
-                }
-            } else {
-                let qcol = quote_ident(col_name);
-                let lits: Vec<String> = tags
-                    .iter()
-                    .map(|t| format!("'{}'", escape_sql_string(strip_tag_quotes(t))))
-                    .collect();
-                ResolvedDdlType {
-                    sql_type: "TEXT".to_owned(),
-                    checks: vec![format!("{qcol} IN ({})", lits.join(", "))],
-                    ..ResolvedDdlType::default()
-                }
-            }
-        }
+        } => resolved_shape(Shape::Decimal {
+            precision: precision.clone(),
+            scale: scale.clone(),
+            rounding: rounding.clone(),
+        }),
+        BaseType::Text { range, unit } => resolved_shape(Shape::Text {
+            lo: range.lo.clone(),
+            hi: range.hi.clone(),
+            bytes: matches!(unit, TextUnit::Bytes),
+        }),
+        BaseType::Bytes(range) => resolved_shape(Shape::Bytes {
+            lo: range.lo.clone(),
+            hi: range.hi.clone(),
+        }),
+        BaseType::Instant(unit) => resolved_shape(Shape::Instant {
+            millis: matches!(unit, InstantUnit::Ms),
+        }),
+        BaseType::Enum(tags) => resolved_shape(Shape::Enum(
+            tags.iter()
+                .map(|t| strip_tag_quotes(t).to_owned())
+                .collect(),
+        )),
         BaseType::Id(target_fp) => resolve_id_ddl(
             type_idx,
             resolved,
             ns,
             schema_fqn,
-            col_name,
             target_fp,
             depth,
             visited_ids,
@@ -172,7 +127,6 @@ pub(super) fn resolve_ddl_type(
             resolved,
             ns,
             schema_fqn,
-            col_name,
             schema,
             column,
             depth,
@@ -185,9 +139,7 @@ pub(super) fn resolve_ddl_type(
             resolved,
             ns,
             schema_fqn,
-            col_name,
             fp,
-            auto_increment,
             depth,
             visited_ids,
             default_ns,
@@ -197,20 +149,8 @@ pub(super) fn resolve_ddl_type(
         | BaseType::Map { .. }
         | BaseType::Record { .. }
         | BaseType::Row(_)
-        | BaseType::Pick { .. } => ResolvedDdlType {
-            sql_type: "JSONB".to_owned(),
-            caveats: vec![format!(
-                "{schema_fqn}.{col_name}: JSONB column does not enforce nested/length constraints in SQL"
-            )],
-            ..ResolvedDdlType::default()
-        },
-        BaseType::Void => ResolvedDdlType {
-            sql_type: "TEXT".to_owned(),
-            unknowns: vec![format!(
-                "UNKNOWN(unsupported_ddl_type): {schema_fqn}.{col_name} uses Void type"
-            )],
-            ..ResolvedDdlType::default()
-        },
+        | BaseType::Pick { .. } => resolved_shape(Shape::Aggregate),
+        BaseType::Void => resolved_shape(Shape::Void),
     };
     if ty.optional {
         res.nullable = true;
@@ -224,7 +164,6 @@ fn resolve_fk_ddl(
     resolved: &ResolvedCatalog,
     ns: &str,
     schema_fqn: &str,
-    col_name: &str,
     target_fp: &FieldPath,
     target_col: &str,
     depth: usize,
@@ -233,40 +172,37 @@ fn resolve_fk_ddl(
     selection: &ScopedSliceSelection,
 ) -> ResolvedDdlType {
     let Some(ss) = resolved.resolve_schema(ns, target_fp) else {
-        return ResolvedDdlType {
-            sql_type: "TEXT".to_owned(),
-            ..ResolvedDdlType::default()
-        };
+        return resolved_shape(Shape::Missing);
     };
     let skey = format!("{}.{}", ss.datastore, ss.name);
     let target_fqn = format!("{}::{skey}", ss.ns);
-    let base_type = if visited_ids.insert(format!("fk:{target_fqn}.{target_col}"))
-        && let Some((target_schema, _)) = type_idx.schemas.get(&(ss.ns.clone(), skey))
+    let base_type = if !visited_ids.insert(format!("fk:{target_fqn}.{target_col}")) {
+        Shape::Recursive
+    } else if let Some((target_schema, _)) = type_idx.schemas.get(&(ss.ns.clone(), skey))
         && let Some(col_decl) = target_schema.members.iter().find_map(|m| match &m.kind {
             SchemaMemberKind::Column(c) if c.name == target_col => Some(c),
             _ => None,
-        }) {
+        })
+    {
         let resolved_col = resolve_ddl_type(
             type_idx,
             resolved,
             &ss.ns,
             schema_fqn,
-            col_name,
             &col_decl.ty,
-            false,
             depth + 1,
             visited_ids,
             default_ns,
             selection,
         );
-        resolved_col.sql_type
+        resolved_col.shape
     } else {
-        "TEXT".to_owned()
+        Shape::Missing
     };
     ResolvedDdlType {
-        sql_type: base_type,
+        shape: Shape::BaseOnly(base_type.base()),
+        nullable: false,
         fk_ref: Some((target_fqn, target_col.to_owned())),
-        ..ResolvedDdlType::default()
     }
 }
 
@@ -276,9 +212,7 @@ fn resolve_named_ddl(
     resolved: &ResolvedCatalog,
     ns: &str,
     schema_fqn: &str,
-    col_name: &str,
     fp: &FieldPath,
-    auto_increment: bool,
     depth: usize,
     visited_ids: &mut BTreeSet<String>,
     default_ns: Option<&str>,
@@ -303,22 +237,14 @@ fn resolve_named_ddl(
                 resolved,
                 &ss.ns,
                 schema_fqn,
-                col_name,
                 &col_decl.ty,
-                auto_increment,
                 depth + 1,
                 visited_ids,
                 default_ns,
                 selection,
             );
         }
-        return ResolvedDdlType {
-            sql_type: "JSONB".to_owned(),
-            caveats: vec![format!(
-                "{schema_fqn}.{col_name}: JSONB column does not enforce nested constraints in SQL"
-            )],
-            ..ResolvedDdlType::default()
-        };
+        return resolved_shape(Shape::Composite);
     }
 
     if fp.fields.is_empty()
@@ -330,25 +256,14 @@ fn resolve_named_ddl(
         if let Some(td) = type_idx.types.get(&(d_ns.clone(), d_name.clone())) {
             return match &td.rhs {
                 TypeRhs::Opaque => {
-                    let comments = if sym_vis {
-                        vec![format!("opaque: {d_ns}::{d_name}")]
-                    } else {
-                        Vec::new()
-                    };
-                    ResolvedDdlType {
-                        sql_type: "TEXT".to_owned(),
-                        comments,
-                        ..ResolvedDdlType::default()
-                    }
+                    resolved_shape(Shape::Opaque(sym_vis.then(|| format!("{d_ns}::{d_name}"))))
                 }
                 TypeRhs::Alias(inner) | TypeRhs::Distinct(inner) => resolve_ddl_type(
                     type_idx,
                     resolved,
                     &d_ns,
                     schema_fqn,
-                    col_name,
                     inner,
-                    auto_increment,
                     depth + 1,
                     visited_ids,
                     default_ns,
@@ -357,87 +272,17 @@ fn resolve_named_ddl(
             };
         }
         if type_idx.structs.contains_key(&(d_ns, d_name)) {
-            return ResolvedDdlType {
-                sql_type: "JSONB".to_owned(),
-                caveats: vec![format!(
-                    "{schema_fqn}.{col_name}: JSONB column does not enforce nested constraints in SQL"
-                )],
-                ..ResolvedDdlType::default()
-            };
+            return resolved_shape(Shape::Composite);
         }
     }
-
-    ResolvedDdlType {
-        sql_type: "TEXT".to_owned(),
-        unknowns: vec![format!(
-            "UNKNOWN(unsupported_ddl_type): {schema_fqn}.{col_name} references unsupported type"
-        )],
-        ..ResolvedDdlType::default()
-    }
+    resolved_shape(Shape::Unsupported)
 }
-
-fn resolve_int_ddl(
-    schema_fqn: &str,
-    col_name: &str,
-    range: Option<&RangeSpec>,
-    auto_increment: bool,
-) -> ResolvedDdlType {
-    let (iv_opt, overflow) = e2_interval::refine::parse_interval(range);
-    if overflow {
-        return ResolvedDdlType {
-            sql_type: "NUMERIC".to_owned(),
-            unknowns: vec![format!(
-                "UNKNOWN(int_bound_overflow): {schema_fqn}.{col_name} integer range exceeds i128"
-            )],
-            ..ResolvedDdlType::default()
-        };
-    }
-    let Some(iv) = iv_opt else {
-        let sql_type = if auto_increment {
-            "BIGINT GENERATED ALWAYS AS IDENTITY"
-        } else {
-            "BIGINT"
-        }
-        .to_owned();
-        return ResolvedDdlType {
-            sql_type,
-            ..ResolvedDdlType::default()
-        };
-    };
-    let exceeds_i64 = iv.lo.is_some_and(|v| v < i128::from(i64::MIN))
-        || iv.hi.is_some_and(|v| v > i128::from(i64::MAX));
-    let sql_type = if exceeds_i64 {
-        "NUMERIC"
-    } else if auto_increment {
-        "BIGINT GENERATED ALWAYS AS IDENTITY"
-    } else {
-        "BIGINT"
-    }
-    .to_owned();
-    let qcol = quote_ident(col_name);
-    let mut checks = Vec::new();
-    if let Some(lo) = iv.lo
-        && !(auto_increment && lo == 1)
-    {
-        checks.push(format!("{qcol} >= {lo}"));
-    }
-    if let Some(hi) = iv.hi {
-        checks.push(format!("{qcol} <= {hi}"));
-    }
-    ResolvedDdlType {
-        sql_type,
-        checks,
-        ..ResolvedDdlType::default()
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn resolve_id_ddl(
     type_idx: &TypeIndex<'_>,
     resolved: &ResolvedCatalog,
     ns: &str,
     schema_fqn: &str,
-    col_name: &str,
     target_fp: &FieldPath,
     depth: usize,
     visited_ids: &mut BTreeSet<String>,
@@ -445,24 +290,15 @@ fn resolve_id_ddl(
     selection: &ScopedSliceSelection,
 ) -> ResolvedDdlType {
     let Some(ss) = resolved.resolve_schema(ns, target_fp) else {
-        return ResolvedDdlType {
-            sql_type: "TEXT".to_owned(),
-            ..ResolvedDdlType::default()
-        };
+        return resolved_shape(Shape::Missing);
     };
     let skey = format!("{}.{}", ss.datastore, ss.name);
     let target_fqn = format!("{}::{skey}", ss.ns);
     if !visited_ids.insert(target_fqn) {
-        return ResolvedDdlType {
-            sql_type: "TEXT".to_owned(),
-            ..ResolvedDdlType::default()
-        };
+        return resolved_shape(Shape::Recursive);
     }
     let Some((target_schema, _)) = type_idx.schemas.get(&(ss.ns.clone(), skey)) else {
-        return ResolvedDdlType {
-            sql_type: "TEXT".to_owned(),
-            ..ResolvedDdlType::default()
-        };
+        return resolved_shape(Shape::Missing);
     };
     let mut pk_cols: Vec<&str> = Vec::new();
     for m in &target_schema.members {
@@ -480,16 +316,10 @@ fn resolve_id_ddl(
             _ => {}
         }
     }
-    if pk_cols.len() != 1 {
-        return ResolvedDdlType {
-            sql_type: "TEXT".to_owned(),
-            caveats: vec![format!(
-                "{schema_fqn}.{col_name}: Id target lacks single-column PK; defaulted to TEXT"
-            )],
-            ..ResolvedDdlType::default()
-        };
-    }
-    let pk_col_name = pk_cols[0];
+    let [pk_col_name] = pk_cols.as_slice() else {
+        return resolved_shape(Shape::CompositeKey);
+    };
+    let pk_col_name = *pk_col_name;
     if let Some(pk_decl) = target_schema.members.iter().find_map(|m| match &m.kind {
         SchemaMemberKind::Column(c) if c.name == pk_col_name => Some(c),
         _ => None,
@@ -499,88 +329,16 @@ fn resolve_id_ddl(
             resolved,
             &ss.ns,
             schema_fqn,
-            col_name,
             &pk_decl.ty,
-            false,
             depth + 1,
             visited_ids,
             default_ns,
             selection,
         );
-        return ResolvedDdlType {
-            sql_type: base.sql_type,
-            ..ResolvedDdlType::default()
-        };
+        return resolved_shape(Shape::BaseOnly(base.shape.base()));
     }
-    ResolvedDdlType {
-        sql_type: "TEXT".to_owned(),
-        ..ResolvedDdlType::default()
-    }
+    resolved_shape(Shape::Missing)
 }
-
-fn length_range_checks(col_name: &str, len_fn: &str, range: &RangeSpec) -> Vec<String> {
-    let qcol = quote_ident(col_name);
-    let mut checks = Vec::new();
-    if let Some(lo_raw) = &range.lo {
-        let lo = strip_num_underscores(lo_raw);
-        if !lo.is_empty() {
-            checks.push(format!("{len_fn}({qcol}) >= {lo}"));
-        }
-    }
-    if let Some(hi_raw) = &range.hi {
-        let hi = strip_num_underscores(hi_raw);
-        if !hi.is_empty() {
-            checks.push(format!("{len_fn}({qcol}) <= {hi}"));
-        }
-    }
-    checks
-}
-
-pub(super) fn format_sql_default(lit: &Literal, nullable: bool) -> Option<String> {
-    match lit {
-        Literal::Int(s) | Literal::Dec(s) => Some(strip_num_underscores(s)),
-        Literal::Bool(true) => Some("TRUE".to_owned()),
-        Literal::Bool(false) => Some("FALSE".to_owned()),
-        Literal::Tag(t) => Some(format!("'{}'", escape_sql_string(strip_tag_quotes(t)))),
-        Literal::Str(s) => Some(format!("'{}'", escape_sql_string(s))),
-        Literal::None => nullable.then(|| "NULL".to_owned()),
-    }
-}
-
-fn strip_num_underscores(raw: &str) -> String {
-    raw.replace('_', "")
-}
-
-fn escape_sql_string(s: &str) -> String {
-    s.replace('\'', "''")
-}
-
-pub(super) fn quote_ident(ident: &str) -> String {
-    format!("\"{}\"", ident.replace('"', "\"\""))
-}
-
-pub(super) fn make_fk_constraint_name(
-    table: &str,
-    col: &str,
-    ref_table: &str,
-    ref_col: &str,
-) -> String {
-    let raw = format!("fk_{table}_{col}");
-    if raw.len() <= PG_MAX_IDENT_BYTES {
-        return raw;
-    }
-    let key = format!("{table}.{col}->{ref_table}.{ref_col}");
-    let hash8 = &sha256_hex(key.as_bytes())[..8];
-    let mut prefix = String::new();
-    for ch in raw.chars() {
-        if prefix.len() + ch.len_utf8() > PG_MAX_IDENT_BYTES - 9 {
-            break;
-        }
-        prefix.push(ch);
-    }
-    format!("{prefix}_{hash8}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -589,7 +347,7 @@ mod tests {
     use crate::check::e2_interval::build_type_index;
     use crate::expand_catalog;
     use crate::query::slice::resolve_scoped_targets_from_expanded;
-    use faro_syntax::syntax::ast::{FieldDecl, Path};
+    use faro_syntax::syntax::ast::{FieldDecl, Path, RangeSpec};
 
     const DDL_SRC: &str = "\
 faro 0.2
@@ -634,21 +392,64 @@ pub component c { pub port p() }
 
         let run = |ty: TypeExpr, auto_inc: bool, depth: usize| {
             let mut visited = BTreeSet::new();
-            resolve_ddl_type(
+            let info = resolve_ddl_type(
                 &tidx,
                 &res,
                 "App::Ddl",
                 "App::Ddl::db.orders",
-                "col",
                 &ty,
-                auto_inc,
                 depth,
                 &mut visited,
                 None,
                 &sel,
-            )
+            );
+            super::super::ddl::test_column(info, auto_inc)
         };
 
+        let exact = |line: &str, unknown: Option<&str>, caveat: Option<&str>| {
+            (
+                false,
+                format!(r#"  "col" {line}"#),
+                unknown
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect::<BTreeSet<_>>(),
+                caveat
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect::<BTreeSet<_>>(),
+            )
+        };
+        let scalar = |base, depth| {
+            run(
+                TypeExpr {
+                    base,
+                    optional: false,
+                },
+                false,
+                depth,
+            )
+        };
+        assert_eq!(
+            scalar(BaseType::Bool, 8),
+            exact("BOOLEAN NOT NULL", None, None)
+        );
+        assert_eq!(
+            scalar(BaseType::Void, 0),
+            exact(
+                "TEXT NOT NULL",
+                Some("UNKNOWN(unsupported_ddl_type): App::Ddl::db.orders.col uses Void type"),
+                None
+            )
+        );
+        assert_eq!(
+            scalar(BaseType::Enum(vec![]), 0),
+            exact(
+                "TEXT NOT NULL CHECK (FALSE)",
+                Some("UNKNOWN(uninhabited_ddl_type): App::Ddl::db.orders.col has empty Enum[]"),
+                None
+            )
+        );
         // Depth cap -> UNKNOWN.
         let deep = run(
             TypeExpr {
@@ -658,7 +459,15 @@ pub component c { pub port p() }
             false,
             9,
         );
-        assert!(deep.nullable && !deep.unknowns.is_empty());
+        assert!(deep.0 && deep.3.is_empty());
+        assert_eq!(deep.1, "  \"col\" TEXT");
+        assert_eq!(
+            deep.2,
+            BTreeSet::from([
+                "UNKNOWN(unsupported_ddl_type): App::Ddl::db.orders.col type alias depth exceeded"
+                    .into()
+            ])
+        );
 
         // Option<Int> with auto_increment, plus lo-only, hi-only, unbounded Int.
         let opt_int = run(
@@ -675,7 +484,8 @@ pub component c { pub port p() }
             true,
             0,
         );
-        assert!(opt_int.nullable && opt_int.sql_type.contains("IDENTITY"));
+        assert!(opt_int.0);
+        assert_eq!(opt_int.1, "  \"col\" BIGINT GENERATED ALWAYS AS IDENTITY");
 
         let hi_only = run(
             TypeExpr {
@@ -688,15 +498,21 @@ pub component c { pub port p() }
             false,
             0,
         );
-        assert!(hi_only.checks.iter().any(|c| c.contains("<= 50")));
+        assert_eq!(hi_only.1, "  \"col\" BIGINT NOT NULL CHECK (\"col\" <= 50)");
 
         // Named: distinct, opaque, alias, struct, schema column projection, unknown.
-        for name in [
-            "DistinctTxt",
-            "OpaqueSecret",
-            "AliasInt",
-            "MyStruct",
-            "NoSuchType",
+        for (name, expected) in [
+            (
+                "DistinctTxt",
+                r#"TEXT NOT NULL CHECK (octet_length("col") >= 1 AND octet_length("col") <= 16)"#,
+            ),
+            ("OpaqueSecret", "TEXT NOT NULL"),
+            (
+                "AliasInt",
+                r#"BIGINT NOT NULL CHECK ("col" >= 0 AND "col" <= 100)"#,
+            ),
+            ("MyStruct", "JSONB NOT NULL"),
+            ("NoSuchType", "TEXT NOT NULL"),
         ] {
             let r = run(
                 TypeExpr {
@@ -706,7 +522,7 @@ pub component c { pub port p() }
                 false,
                 0,
             );
-            assert!(!r.sql_type.is_empty());
+            assert_eq!(r.1, format!("  \"col\" {expected}"));
         }
         let col_proj = run(
             TypeExpr {
@@ -716,7 +532,9 @@ pub component c { pub port p() }
             false,
             0,
         );
-        assert_eq!(col_proj.sql_type, "TEXT");
+        // A two-field path does not satisfy the existing single-field schema lookup.
+        assert_eq!(col_proj.1, r#"  "col" TEXT NOT NULL"#);
+        assert_eq!(col_proj.2,BTreeSet::from(["UNKNOWN(unsupported_ddl_type): App::Ddl::db.orders.col references unsupported type".into()]));
         // Named pointing to a schema directly -> JSONB with caveat; invalid ranges/decimal -> UNKNOWN;
         // Id<db.comp_pk> -> composite pk handling.
         let schema_as_type = run(
@@ -727,8 +545,8 @@ pub component c { pub port p() }
             false,
             0,
         );
-        assert_eq!(schema_as_type.sql_type, "JSONB");
-        let _ = run(
+        assert_eq!(schema_as_type.1, "  \"col\" JSONB NOT NULL");
+        let text_range = run(
             TypeExpr {
                 base: BaseType::Text {
                     range: RangeSpec {
@@ -742,7 +560,7 @@ pub component c { pub port p() }
             false,
             0,
         );
-        let _ = run(
+        let int_range = run(
             TypeExpr {
                 base: BaseType::Int(Some(RangeSpec {
                     lo: Some("not_num".to_owned()),
@@ -753,7 +571,7 @@ pub component c { pub port p() }
             false,
             0,
         );
-        let _ = run(
+        let decimal = run(
             TypeExpr {
                 base: BaseType::Decimal {
                     precision: "bad".to_owned(),
@@ -765,7 +583,7 @@ pub component c { pub port p() }
             false,
             0,
         );
-        let _comp_id = run(
+        let comp_id = run(
             TypeExpr {
                 base: BaseType::Id(fp(&["db"], &["comp_pk"])),
                 optional: false,
@@ -774,6 +592,44 @@ pub component c { pub port p() }
             0,
         );
 
+        assert_eq!(
+            text_range,
+            exact(
+                r#"TEXT NOT NULL CHECK (octet_length("col") >= notnum AND octet_length("col") <= 2)"#,
+                None,
+                None
+            )
+        );
+        assert_eq!(
+            int_range,
+            exact(
+                "NUMERIC NOT NULL",
+                Some(
+                    "UNKNOWN(int_bound_overflow): App::Ddl::db.orders.col integer range exceeds i128"
+                ),
+                None
+            )
+        );
+        assert_eq!(
+            decimal,
+            exact(
+                "NUMERIC NOT NULL",
+                Some(
+                    "UNKNOWN(unsupported_ddl_type): App::Ddl::db.orders.col invalid Decimal(bad, 5)"
+                ),
+                None
+            )
+        );
+        assert_eq!(
+            comp_id,
+            exact(
+                "TEXT NOT NULL",
+                None,
+                Some(
+                    "App::Ddl::db.orders.col: Id target lacks single-column PK; defaulted to TEXT"
+                )
+            )
+        );
         let rng = RangeSpec {
             lo: Some("1".to_owned()),
             hi: Some("16".to_owned()),
@@ -842,7 +698,24 @@ pub component c { pub port p() }
                 column: "id".to_owned(),
             },
         ];
-        for base in types {
+        let expected = [
+            "NUMERIC(12, 4) NOT NULL -- rounding: half_up",
+            r#"BYTEA NOT NULL CHECK (octet_length("col") >= 1 AND octet_length("col") <= 16)"#,
+            "TIMESTAMPTZ NOT NULL -- Instant(ms)",
+            "TIMESTAMPTZ NOT NULL -- Instant(us)",
+            "JSONB NOT NULL",
+            "JSONB NOT NULL",
+            "JSONB NOT NULL",
+            "JSONB NOT NULL",
+            "JSONB NOT NULL",
+            "TEXT NOT NULL",
+            "UUID NOT NULL",
+            "TEXT NOT NULL",
+            "UUID NOT NULL",
+            "TEXT NOT NULL",
+        ];
+        assert_eq!(types.len(), expected.len());
+        for (base, expected) in types.into_iter().zip(expected) {
             let r = run(
                 TypeExpr {
                     base,
@@ -851,18 +724,7 @@ pub component c { pub port p() }
                 false,
                 0,
             );
-            assert!(!r.sql_type.is_empty());
+            assert_eq!(r.1, format!("  \"col\" {expected}"));
         }
-
-        // `make_fk_constraint_name`: short vs >63-byte hash fallback.
-        let short_fk = make_fk_constraint_name("a", "b", "c", "d");
-        assert!(short_fk.len() <= PG_MAX_IDENT_BYTES);
-        let long_fk = make_fk_constraint_name(
-            "very_long_table_name_one_0123456789",
-            "very_long_column_name_two_0123456789",
-            "very_long_ref_table_three_0123456789",
-            "very_long_ref_col_four",
-        );
-        assert!(long_fk.len() <= PG_MAX_IDENT_BYTES);
     }
 }
