@@ -1,0 +1,10 @@
+{
+  "default": "faro 0.2.0 (faro language 0.2)\n",
+  "tests": [
+    "banner",
+    "mcp_schema",
+    "shipping_format",
+    "shipping_syntax"
+  ],
+  "unified": "faro 0.2.0 (faro language 0.2)\n"
+}

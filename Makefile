@@ -53,13 +53,15 @@ verify-determinism: ## Verify byte-identical SHA-256 manifests across native mac
 	bash tools/ci/verify_linux_determinism.sh
 
 verify-eval: build-release ## Deterministically replay Trial 1 authoring + Trial 2A/2B/2C/2D Rust+C# A/B evaluation offline
-	python3 -B tools/v01_eval/score_authoring.py --faro-bin target/release/faro --require-z3 --format line
-	python3 -B tools/v01_eval/score_authoring.py --faro-bin target/release/faro --require-z3 --format json > /tmp/faro_v01_auth_report.json
-	python3 -B tools/v01_eval/score_ab.py --check-oracle --runs-dir tools/v01_eval/ab/runs --authoring-report /tmp/faro_v01_auth_report.json --format line
-	python3 -B tools/v01_eval/score_ab.py --runs-dir tools/v01_eval/ab/runs_2b --prompts-dir tools/v01_eval/ab/prompts_2b --authoring-report /tmp/faro_v01_auth_report.json --format line
-	python3 -B tools/v01_eval/score_ab.py --runs-dir tools/v01_eval/ab/runs_2c --prompts-dir tools/v01_eval/ab/prompts_2c --authoring-report /tmp/faro_v01_auth_report.json --format line
-	python3 -B tools/v01_eval/score_ab.py --runs-dir tools/v01_eval/ab/runs_2d --prompts-dir tools/v01_eval/ab/prompts_2d --authoring-report /tmp/faro_v01_auth_report.json --format line
-	rm -f /tmp/faro_v01_auth_report.json
+	set -eu; \
+	work=$$(mktemp -d "$${TMPDIR:-/tmp}/faro-eval.XXXXXXXX"); \
+	trap 'rm -f "$$work/authoring.json"; rmdir "$$work"' EXIT; \
+	python3 -B tools/v01_eval/score_authoring.py --faro-bin target/release/faro --require-z3 --format line; \
+	python3 -B tools/v01_eval/score_authoring.py --faro-bin target/release/faro --require-z3 --format json > "$$work/authoring.json"; \
+	python3 -B tools/v01_eval/score_ab.py --check-oracle --runs-dir tools/v01_eval/ab/runs --authoring-report "$$work/authoring.json" --format line; \
+	python3 -B tools/v01_eval/score_ab.py --runs-dir tools/v01_eval/ab/runs_2b --prompts-dir tools/v01_eval/ab/prompts_2b --authoring-report "$$work/authoring.json" --format line; \
+	python3 -B tools/v01_eval/score_ab.py --runs-dir tools/v01_eval/ab/runs_2c --prompts-dir tools/v01_eval/ab/prompts_2c --authoring-report "$$work/authoring.json" --format line; \
+	python3 -B tools/v01_eval/score_ab.py --runs-dir tools/v01_eval/ab/runs_2d --prompts-dir tools/v01_eval/ab/prompts_2d --authoring-report "$$work/authoring.json" --format line
 
 docs: build ## Verify tutorial .faro snippets and build Faro Learn site (Astro Starlight)
 	python3 -B learn/scripts/verify_snippets.py --faro-bin target/debug/faro
@@ -106,3 +108,7 @@ m9-verify: ## Run both local M9 verification passes, with and without Z3
 
 m9-without-solver: ## Test shipping and staged builds with Z3 hidden from PATH
 	python3 -B tools/ci/m9_without_solver.py
+
+.PHONY: m10-check
+m10-check: ## Verify M10 evidence due through the current slice
+	CARGO_TARGET_DIR="$(CURDIR)/.m9/m10/target" python3 -B tools/ci/check_m10.py --due --require-z3

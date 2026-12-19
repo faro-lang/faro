@@ -1,0 +1,986 @@
+{
+  "field-394": {
+    "spec": "| External port `retry_effect` | A direct `retry_effect: suppress(keys: [id], resources: [psp], relaxed_by: r)`, optional | [Port model](../../crates/faro_engine/src/check/e3/model/primitives_ports.rs#L59) records a flag and positive premises. [Activation](../../crates/faro_engine/src/check/e3/explore/eval_pred.rs#L77) accepts an empty set. [Exploration](../../crates/faro_engine/src/check/e3/explore/actor_outcomes.rs#L178) can skip logic errors | Require exact ordered `idempotent_by` inputs and complete external resource set. Omitted or inactive keeps repeat effects. A different key retains a second effect even with active consent. |",
+    "heading": "Consent for a specific effect",
+    "due": "e",
+    "owner": "`consent` → `activation` → effects",
+    "contrast": "Matching retry versus other ordered keys/resources, licensed empty external channel versus veto, named DLQ versus redirected spread. Malformed `E_GATE_INVALID`, wrong association `E_CONSENT_MISMATCH`, unlicensed empty `E_EXTERNAL_WITHOUT_ENV`.",
+    "placement": "direct"
+  },
+  "field-395": {
+    "spec": "| Authored external port `external_failure` | A direct `external_failure: none(resources: [smtp], relaxed_by: r)`, required only with explicit `env_err: []` | [Port check](../../crates/faro_engine/src/check/e0_resolve/ports.rs#L206) tests raw attributes | Require exact external resource set. Reject omission of the environment channel, a gate alongside actual environment outcomes or a gate on a nonexternal port. |",
+    "heading": "Consent for a specific effect",
+    "due": "e",
+    "owner": "`consent` → `activation` → effects",
+    "contrast": "Matching retry versus other ordered keys/resources, licensed empty external channel versus veto, named DLQ versus redirected spread. Malformed `E_GATE_INVALID`, wrong association `E_CONSENT_MISMATCH`, unlicensed empty `E_EXTERNAL_WITHOUT_ENV`.",
+    "placement": "direct"
+  },
+  "field-396": {
+    "spec": "| Nonterminal `@message.dead_letter_failure` | A direct `dead_letter_failure: none(dlq: DeadLetters, relaxed_by: r)`, optional | [Generated compensation](../../crates/faro_engine/src/expand/macros_bus.rs#L370) has no failure branch | Require the named, visible `dlq` target after binding. Reject a different destination, absent route, terminal message or gate on a webhook. Without this gate keep the failure gap visible. |",
+    "heading": "Consent for a specific effect",
+    "due": "e",
+    "owner": "`consent` → `activation` → effects",
+    "contrast": "Matching retry versus other ordered keys/resources, licensed empty external channel versus veto, named DLQ versus redirected spread. Malformed `E_GATE_INVALID`, wrong association `E_CONSENT_MISMATCH`, unlicensed empty `E_EXTERNAL_WITHOUT_ENV`.",
+    "placement": "direct"
+  },
+  "field-696": {
+    "spec": "| `@message.delivery` | R `delivery: at_least_once` or `at_most_once`, absent means no delivery claim | Keyword validated, absent from bus config and E3 | Count dispatches as below. Loss and duplicate cases distinguish the two. Unsupported in v0.3. |",
+    "heading": "Generators",
+    "due": "e",
+    "owner": "bus products → predicates/dispatch/claims",
+    "contrast": "Inspect payload alias, optional void, grouping, two Idle slots, consume increment, nack threshold, visible DLQ and all signatures. Terminal keeps publish/consume/ack, removes Pending, NoSilentDrop, nack and dead_letter, forbids DLQ. Nonterminal without DLQ still has conditional discharge on success, missing failure model and no invented error tag. Compare delivery/order cases below.",
+    "placement": "shareable"
+  },
+  "field-697": {
+    "spec": "| `@message.ordering` | R `ordering: partition_fifo` or `unordered` (default, no order claim) | Keyword validated then discarded | Reversed first dispatch within one partition violates FIFO if modeled. Generic FIFO claim unknown. Reject `per_key_fifo`. |",
+    "heading": "Generators",
+    "due": "e",
+    "owner": "bus products → predicates/dispatch/claims",
+    "contrast": "Inspect payload alias, optional void, grouping, two Idle slots, consume increment, nack threshold, visible DLQ and all signatures. Terminal keeps publish/consume/ack, removes Pending, NoSilentDrop, nack and dead_letter, forbids DLQ. Nonterminal without DLQ still has conditional discharge on success, missing failure model and no invented error tag. Compare delivery/order cases below.",
+    "placement": "shareable"
+  },
+  "field-698": {
+    "spec": "| `@message.max_attempts` | C `max_attempts: 3`, Int 1–16, default 1 | Range checked, counter `0..N`, consume guard and increment, nack threshold | At attempt 2 nack requeues for 3, at 3 it yields `'MaxRetriesExhausted'`. Test source redelivery separately below. |",
+    "heading": "Generators",
+    "due": "e",
+    "owner": "bus products → predicates/dispatch/claims",
+    "contrast": "Inspect payload alias, optional void, grouping, two Idle slots, consume increment, nack threshold, visible DLQ and all signatures. Terminal keeps publish/consume/ack, removes Pending, NoSilentDrop, nack and dead_letter, forbids DLQ. Nonterminal without DLQ still has conditional discharge on success, missing failure model and no invented error tag. Compare delivery/order cases below.",
+    "placement": "shareable"
+  },
+  "field-699": {
+    "spec": "| `@message.dlq` | C `dlq: DeadLetters`, visible destination message, absent | Path shape only. Nonterminal `dead_letter` uses fixed `message_dlq` regardless of target | Resolve destination and show route. Unknown destination is invalid. Routing or durable handoff claims remain unknown without modeled transfer. |",
+    "heading": "Generators",
+    "due": "e",
+    "owner": "bus products → predicates/dispatch/claims",
+    "contrast": "Inspect payload alias, optional void, grouping, two Idle slots, consume increment, nack threshold, visible DLQ and all signatures. Terminal keeps publish/consume/ack, removes Pending, NoSilentDrop, nack and dead_letter, forbids DLQ. Nonterminal without DLQ still has conditional discharge on success, missing failure model and no invented error tag. Compare delivery/order cases below.",
+    "placement": "shareable"
+  },
+  "field-700": {
+    "spec": "| `@message.per` | C `per: payload.order_id` | Rewritten to `Name::Payload.order_id` on Lifecycle, then E0 path check | Show grouping key. Missing field fails. It supplies neither a broker partition nor a key-aware scheduler. |",
+    "heading": "Generators",
+    "due": "e",
+    "owner": "bus products → predicates/dispatch/claims",
+    "contrast": "Inspect payload alias, optional void, grouping, two Idle slots, consume increment, nack threshold, visible DLQ and all signatures. Terminal keeps publish/consume/ack, removes Pending, NoSilentDrop, nack and dead_letter, forbids DLQ. Nonterminal without DLQ still has conditional discharge on success, missing failure model and no invented error tag. Compare delivery/order cases below.",
+    "placement": "shareable"
+  },
+  "field-701": {
+    "spec": "| `@message.terminal` | C `terminal: true`, Bool default false | True omits `Pending`, `NoSilentDrop`, `nack` and `dead_letter`, retains publish, consume and ack | Compare member sets. Reject a DLQ on a terminal declaration. No pending check implies no delivery result. |",
+    "heading": "Generators",
+    "due": "e",
+    "owner": "bus products → predicates/dispatch/claims",
+    "contrast": "Inspect payload alias, optional void, grouping, two Idle slots, consume increment, nack threshold, visible DLQ and all signatures. Terminal keeps publish/consume/ack, removes Pending, NoSilentDrop, nack and dead_letter, forbids DLQ. Nonterminal without DLQ still has conditional discharge on success, missing failure model and no invented error tag. Compare delivery/order cases below.",
+    "placement": "shareable"
+  },
+  "field-702": {
+    "spec": "| `@message.relaxed_by` | A direct `relaxed_by: [broker_durable]`, required nonempty list of named relaxations | Validator accepts a single path too. Copied to generated ports, subset checked, E0 validates resolved kind and visibility | Missing, empty, scalar, hidden or unknown reference fails. Changing the list changes declared dependencies, never proves persistence. |",
+    "heading": "Generators",
+    "due": "e",
+    "owner": "bus products → predicates/dispatch/claims",
+    "contrast": "Inspect payload alias, optional void, grouping, two Idle slots, consume increment, nack threshold, visible DLQ and all signatures. Terminal keeps publish/consume/ack, removes Pending, NoSilentDrop, nack and dead_letter, forbids DLQ. Nonterminal without DLQ still has conditional discharge on success, missing failure model and no invented error tag. Compare delivery/order cases below.",
+    "placement": "direct"
+  },
+  "field-703": {
+    "spec": "| `@message.payload` | B `payload: OrderCreatedEvent`, TypeExpr, default `void` | Optional typed member becomes `Name::Payload` used by publish and consume | Check the generated signatures. Omission with a payload projection fails. Reject assignment form. |",
+    "heading": "Generators",
+    "due": "e",
+    "owner": "bus products → predicates/dispatch/claims",
+    "contrast": "Inspect payload alias, optional void, grouping, two Idle slots, consume increment, nack threshold, visible DLQ and all signatures. Terminal keeps publish/consume/ack, removes Pending, NoSilentDrop, nack and dead_letter, forbids DLQ. Nonterminal without DLQ still has conditional discharge on success, missing failure model and no invented error tag. Compare delivery/order cases below.",
+    "placement": "direct"
+  },
+  "field-704": {
+    "spec": "| `@webhook.signature` | C `signature: hmac_sha256`, `ed25519` or `none`, required | Non-`none` adds `'InvalidSignature'` to `verify_signature`. Both algorithms map to one boolean | Distinguish algorithm in effective settings, preserve rejection branch. No cryptographic proof. With `none` and no window, no verifier port. |",
+    "heading": "Generators",
+    "due": "e",
+    "owner": "HTTP products → verifier, lifecycle and claims",
+    "contrast": "Both algorithms remain distinct but add InvalidSignature. Window adds ReplayWindowExpired. None and absent window removes verifier. Compare omission, 1, 300000, 86400000 vs 0 and 86400001. Resolve named dedup and grouping fields separately. Vary payload through aliases, both signatures, two slots and receive bound 2. Allow duplicates. Both generators reject missing, scalar, empty, local spread, buried, private and unresolved grants.",
+    "placement": "shareable"
+  },
+  "field-705": {
+    "spec": "| `@webhook.replay_window_ms` | C `replay_window_ms: 300_000`, Int 1–86,400,000, absent | Only presence adds verifier and `'ReplayWindowExpired'` | 1 and 300,000 have distinct settings but the same abstract error. Timed claims unknown. Reject 0 or 86,400,001. |",
+    "heading": "Generators",
+    "due": "e",
+    "owner": "HTTP products → verifier, lifecycle and claims",
+    "contrast": "Both algorithms remain distinct but add InvalidSignature. Window adds ReplayWindowExpired. None and absent window removes verifier. Compare omission, 1, 300000, 86400000 vs 0 and 86400001. Resolve named dedup and grouping fields separately. Vary payload through aliases, both signatures, two slots and receive bound 2. Allow duplicates. Both generators reject missing, scalar, empty, local spread, buried, private and unresolved grants.",
+    "placement": "shareable"
+  },
+  "field-706": {
+    "spec": "| `@webhook.dedup_key` | C `dedup_key: payload.delivery_id`, payload field path, absent | Inline shape check, no key in config, no generated dedup or later named-field check via this key | Resolve the named payload too. Reject missing field. Expose configured identity, allow duplicate schedules, no automatic deduplication proof. |",
+    "heading": "Generators",
+    "due": "e",
+    "owner": "HTTP products → verifier, lifecycle and claims",
+    "contrast": "Both algorithms remain distinct but add InvalidSignature. Window adds ReplayWindowExpired. None and absent window removes verifier. Compare omission, 1, 300000, 86400000 vs 0 and 86400001. Resolve named dedup and grouping fields separately. Vary payload through aliases, both signatures, two slots and receive bound 2. Allow duplicates. Both generators reject missing, scalar, empty, local spread, buried, private and unresolved grants.",
+    "placement": "shareable"
+  },
+  "field-707": {
+    "spec": "| `@webhook.per` | C `per: payload.order_id` | Same rewrite and E0 check as bus. Lifecycle has two instances and receive attempt bound 2 | Change to `global` and inspect effective grouping. A key-dependent claim needs actual key support. |",
+    "heading": "Generators",
+    "due": "e",
+    "owner": "HTTP products → verifier, lifecycle and claims",
+    "contrast": "Both algorithms remain distinct but add InvalidSignature. Window adds ReplayWindowExpired. None and absent window removes verifier. Compare omission, 1, 300000, 86400000 vs 0 and 86400001. Resolve named dedup and grouping fields separately. Vary payload through aliases, both signatures, two slots and receive bound 2. Allow duplicates. Both generators reject missing, scalar, empty, local spread, buried, private and unresolved grants.",
+    "placement": "shareable"
+  },
+  "field-708": {
+    "spec": "| `@webhook.relaxed_by` | A direct `relaxed_by: [clock_ok]`, required nonempty list of named relaxations | Same single-path loophole, generated-port propagation and checks as bus | Missing, empty, scalar, hidden or unresolved consent fails. No assumption establishes the signature check. |",
+    "heading": "Generators",
+    "due": "e",
+    "owner": "HTTP products → verifier, lifecycle and claims",
+    "contrast": "Both algorithms remain distinct but add InvalidSignature. Window adds ReplayWindowExpired. None and absent window removes verifier. Compare omission, 1, 300000, 86400000 vs 0 and 86400001. Resolve named dedup and grouping fields separately. Vary payload through aliases, both signatures, two slots and receive bound 2. Allow duplicates. Both generators reject missing, scalar, empty, local spread, buried, private and unresolved grants.",
+    "placement": "direct"
+  },
+  "field-709": {
+    "spec": "| `@webhook.payload` | B `payload: Settlement`, TypeExpr required | Type field validated and aliased into receive and verifier signatures | Reject missing, repeated or assigned payload. Change its field type and inspect both signatures when verification is enabled. |",
+    "heading": "Generators",
+    "due": "e",
+    "owner": "HTTP products → verifier, lifecycle and claims",
+    "contrast": "Both algorithms remain distinct but add InvalidSignature. Window adds ReplayWindowExpired. None and absent window removes verifier. Compare omission, 1, 300000, 86400000 vs 0 and 86400001. Resolve named dedup and grouping fields separately. Vary payload through aliases, both signatures, two slots and receive bound 2. Allow duplicates. Both generators reject missing, scalar, empty, local spread, buried, private and unresolved grants.",
+    "placement": "direct"
+  },
+  "field-758": {
+    "spec": "| Relational `isolation` | C `isolation: read_committed` default. A direct `snapshot(relaxed_by: r)`, `repeatable_read` or `serializable` with same gate | E0 detects strong words and calls. E3 accepts only recognized calls with all premises active | Use the comparison below. No unreported weakening. |",
+    "heading": "Stores, schema and static ownership",
+    "due": "d",
+    "owner": "core actors → transaction isolation",
+    "contrast": "Strong modes, RC, relational and KV commit failures and stale reading contrasts from d. Bare optimism `E_GATE_REQUIRED`, inactive fallback, no inferred KV transaction.",
+    "placement": "shareable"
+  },
+  "field-759": {
+    "spec": "| Relational `commit_outcome` | C `commit_outcome: unknown_on_err` default. A direct `known_rollback(relaxed_by: r)` | E3 checks active gate, else pessimistic. E0 checks references | Induce commit failure. Keep applied and rolled-back outcomes unless gate active, then only rollback. Reject bare `known_rollback`. |",
+    "heading": "Stores, schema and static ownership",
+    "due": "d",
+    "owner": "core actors → transaction isolation",
+    "contrast": "Strong modes, RC, relational and KV commit failures and stale reading contrasts from d. Bare optimism `E_GATE_REQUIRED`, inactive fallback, no inferred KV transaction.",
+    "placement": "shareable"
+  },
+  "field-760": {
+    "spec": "| KV `commit_outcome` | C `commit_outcome: unknown_on_err` default. Same A gate as relational | Same extraction feeds port outcomes. Non-relational transaction blocks are [unsupported](../../crates/faro_engine/src/check/e3/model/flows.rs#L315) | Contrast a single write under both gates. Do not infer multi-step KV transactions. |",
+    "heading": "Stores, schema and static ownership",
+    "due": "d",
+    "owner": "core actors → transaction isolation",
+    "contrast": "Strong modes, RC, relational and KV commit failures and stale reading contrasts from d. Bare optimism `E_GATE_REQUIRED`, inactive fallback, no inferred KV transaction.",
+    "placement": "shareable"
+  },
+  "field-761": {
+    "spec": "| KV `consistency` | C `consistency: eventual` default. A direct `strong(relaxed_by: r)` | E0 checks relaxation paths, sensitivity records a non-runtime site. No E3 stale-read policy selected | Show effective choice. Strong inactive falls back to eventual. Distinguishing stale and latest reads requires `UNKNOWN(reason)` until modeled. Reject isolation on KV. |",
+    "heading": "Stores, schema and static ownership",
+    "due": "d",
+    "owner": "core actors → transaction isolation",
+    "contrast": "Strong modes, RC, relational and KV commit failures and stale reading contrasts from d. Bare optimism `E_GATE_REQUIRED`, inactive fallback, no inferred KV transaction.",
+    "placement": "shareable"
+  },
+  "field-771": {
+    "spec": "| Schema `writable_by_components` | C `writable_by_components: [c]`, component list, default all components in defining file | Paths checked for kind and visibility, E0 checks writers | Another component writing `db.t` fails. An empty list authorizes nobody. |",
+    "heading": "Stores, schema and static ownership",
+    "due": "b",
+    "owner": "destination/core → DDL",
+    "contrast": "Default defining-file writer set versus explicit restriction, PK nullability, unique duplicates, integer identity, column/table deferred FK edges versus immediate cycle, legacy `uk` rejected. Compare SQL text and actual duplicate constraints in isolated SQL fixtures.",
+    "placement": "shareable"
+  },
+  "field-772": {
+    "spec": "| Column `pk` | C `pk` on a non-null key column | Collected with table `pk(…)` for key identity, column resolution and DDL | Compare `PRIMARY KEY` and nominal `Id` type. Reject an unknown column or conflicting key definitions. |",
+    "heading": "Stores, schema and static ownership",
+    "due": "b",
+    "owner": "destination/core → DDL",
+    "contrast": "Default defining-file writer set versus explicit restriction, PK nullability, unique duplicates, integer identity, column/table deferred FK edges versus immediate cycle, legacy `uk` rejected. Compare SQL text and actual duplicate constraints in isolated SQL fixtures.",
+    "placement": "shareable"
+  },
+  "field-773": {
+    "spec": "| Column `unique` | C `unique` | Enters unique sets and DDL | Inspect single-column uniqueness versus omitted flag. Reject named `unique: true`. |",
+    "heading": "Stores, schema and static ownership",
+    "due": "b",
+    "owner": "destination/core → DDL",
+    "contrast": "Default defining-file writer set versus explicit restriction, PK nullability, unique duplicates, integer identity, column/table deferred FK edges versus immediate cycle, legacy `uk` rejected. Compare SQL text and actual duplicate constraints in isolated SQL fixtures.",
+    "placement": "shareable"
+  },
+  "field-774": {
+    "spec": "| Column `auto_increment` | C `auto_increment` on an integer identity column | DDL type lowering selects identity for integer, no general E0 flag/type check | `Int(1..)` emits identity, `Uuid` fails validation. |",
+    "heading": "Stores, schema and static ownership",
+    "due": "b",
+    "owner": "destination/core → DDL",
+    "contrast": "Default defining-file writer set versus explicit restriction, PK nullability, unique duplicates, integer identity, column/table deferred FK edges versus immediate cycle, legacy `uk` rejected. Compare SQL text and actual duplicate constraints in isolated SQL fixtures.",
+    "placement": "shareable"
+  },
+  "field-775": {
+    "spec": "| FK column `deferrable` | C `deferrable` on `Fk<db.t(id)>` | E1 excludes deferred or optional edges from immediate required cycles. DDL emits deferral | Compare a required two-table cycle with and without one deferred edge. Reject on a non-FK column. |",
+    "heading": "Stores, schema and static ownership",
+    "due": "b",
+    "owner": "destination/core → DDL",
+    "contrast": "Default defining-file writer set versus explicit restriction, PK nullability, unique duplicates, integer identity, column/table deferred FK edges versus immediate cycle, legacy `uk` rejected. Compare SQL text and actual duplicate constraints in isolated SQL fixtures.",
+    "placement": "shareable"
+  },
+  "field-776": {
+    "spec": "| Table FK `deferrable` | C `deferrable` on `fk(a,b) -> db.u(a,b)` | Table FK arity and columns checked. Collected as nonoptional even if local columns are nullable. Same E1 and DDL consumers | A deferred edge leaves the immediate cycle graph. Reject mismatched arity or use on `unique(a,b)`. |",
+    "heading": "Stores, schema and static ownership",
+    "due": "b",
+    "owner": "destination/core → DDL",
+    "contrast": "Default defining-file writer set versus explicit restriction, PK nullability, unique duplicates, integer identity, column/table deferred FK edges versus immediate cycle, legacy `uk` rejected. Compare SQL text and actual duplicate constraints in isolated SQL fixtures.",
+    "placement": "shareable"
+  },
+  "field-777": {
+    "spec": "| Column `uk` | Retired `uk` | [Checkout](../../examples/acme-platform/.faro/app/commerce/checkout.faro#L41) uses it. Neither E0 nor DDL tests that flag | Reject. Review intent before replacing with `unique` because the emitted schema changes. |",
+    "heading": "Stores, schema and static ownership",
+    "due": "b",
+    "owner": "destination/core → DDL",
+    "contrast": "Default defining-file writer set versus explicit restriction, PK nullability, unique duplicates, integer identity, column/table deferred FK edges versus immediate cycle, legacy `uk` rejected. Compare SQL text and actual duplicate constraints in isolated SQL fixtures.",
+    "placement": "direct"
+  },
+  "field-787": {
+    "spec": "| Component `deps` | C `deps: [c]`, component list, absent | E0 checks component paths. E1 combines declared and inferred sync edges with source exceptions | Introduce a reverse sync edge to close a cycle. Unknown target fails. |",
+    "heading": "Components, locks, machines, obligations and invariants",
+    "due": "b",
+    "owner": "core edges",
+    "contrast": "Reverse sync closes cycle. Matching async consumed-topic exemption only. Preserve unrelated call edge.",
+    "placement": "shareable"
+  },
+  "field-788": {
+    "spec": "| Component `async_deps` | C `async_deps: [topic]`, component list, absent | E0 same. E1 exempts a matching consumed topic → worker edge | Compare the cycle with and without that edge. An unrelated sync call still counts. |",
+    "heading": "Components, locks, machines, obligations and invariants",
+    "due": "b",
+    "owner": "core edges",
+    "contrast": "Reverse sync closes cycle. Matching async consumed-topic exemption only. Preserve unrelated call edge.",
+    "placement": "shareable"
+  },
+  "field-789": {
+    "spec": "| Lock `per` | C `per: db.t.id`, Key | E0 checks key. E3 ownership indexes the lock declaration | Reject `db.t.missing`. Same lock identity alone cannot establish disjoint keys. |",
+    "heading": "Components, locks, machines, obligations and invariants",
+    "due": "d",
+    "owner": "lock depth → actor locks",
+    "contrast": "Compare missing key, rank 2 nested under 3 versus 1, equal rank distinct lock, reentry enabled/disabled, peer waits.",
+    "placement": "shareable"
+  },
+  "field-790": {
+    "spec": "| Lock `rank` | C `rank: 2`, natural fitting i64, default 1 | Unreadable rank defaults to 1. E1 reports `E_LOCK_ORDER_CYCLE` for non-increasing distinct held → acquired rank too | Nest under rank 3 versus 1. Expose inversion separately from an actual graph cycle or runtime deadlock. |",
+    "heading": "Components, locks, machines, obligations and invariants",
+    "due": "d",
+    "owner": "lock depth → actor locks",
+    "contrast": "Compare missing key, rank 2 nested under 3 versus 1, equal rank distinct lock, reentry enabled/disabled, peer waits.",
+    "placement": "shareable"
+  },
+  "field-791": {
+    "spec": "| Lock `reentrant` | C `reentrant: true`, Bool default false | E3 checks owner and depth | Reacquire as same actor. False can self-deadlock, true permits nesting. Different owner still waits. |",
+    "heading": "Components, locks, machines, obligations and invariants",
+    "due": "d",
+    "owner": "lock depth → actor locks",
+    "contrast": "Compare missing key, rank 2 nested under 3 versus 1, equal rank distinct lock, reentry enabled/disabled, peer waits.",
+    "placement": "shareable"
+  },
+  "field-792": {
+    "spec": "| Machine `per` | C `per: db.t.id`, Key | E0 validates. Absent `stored_in`, E3 can infer schema backing from `per`, with a different uncertainty path | Compare schema identity to `global`. Report inferred backing and its actual commit behavior. No implicit rollback guarantee. |",
+    "heading": "Components, locks, machines, obligations and invariants",
+    "due": "d",
+    "owner": "machines and actor transactions",
+    "contrast": "Inferred backing vs global, explicit stored rollback, inferred vs reversed ordered states, absent before first tag, explicit initial and extra seeds. Reject invalid initial or transition. Inspect state-domain and instance caps.",
+    "placement": "shareable"
+  },
+  "field-793": {
+    "spec": "| Machine `stored_in` | C `stored_in: db.t.status`, visible column, absent | E0 checks column path. E3 uses backing store and schema for transactional state | Roll back a staged update and inspect restored state. Missing column fails. |",
+    "heading": "Components, locks, machines, obligations and invariants",
+    "due": "d",
+    "owner": "machines and actor transactions",
+    "contrast": "Inferred backing vs global, explicit stored rollback, inferred vs reversed ordered states, absent before first tag, explicit initial and extra seeds. Reject invalid initial or transition. Inspect state-domain and instance caps.",
+    "placement": "shareable"
+  },
+  "field-794": {
+    "spec": "| Machine `states` | C `states: ['Open', 'Done']`, nonempty ordered tag list, default infer | E3 inserts absent and initial first, then listed states or transition tags. At 32 or more states `state_limit` | Reverse order to change implicit initial state. Reject unknown transition tags against explicit domain, expose proof cap. |",
+    "heading": "Components, locks, machines, obligations and invariants",
+    "due": "d",
+    "owner": "machines and actor transactions",
+    "contrast": "Inferred backing vs global, explicit stored rollback, inferred vs reversed ordered states, absent before first tag, explicit initial and extra seeds. Reject invalid initial or transition. Inspect state-domain and instance caps.",
+    "placement": "shareable"
+  },
+  "field-795": {
+    "spec": "| Machine `absent` | C `absent: 'Unseen'`, tag, absent | E3 adds a distinguished state ahead of others | Without explicit initial, observe `'Unseen'` rather than first listed tag. Reject non-tag. |",
+    "heading": "Components, locks, machines, obligations and invariants",
+    "due": "d",
+    "owner": "machines and actor transactions",
+    "contrast": "Inferred backing vs global, explicit stored rollback, inferred vs reversed ordered states, absent before first tag, explicit initial and extra seeds. Reject invalid initial or transition. Inspect state-domain and instance caps.",
+    "placement": "shareable"
+  },
+  "field-796": {
+    "spec": "| Machine `initial` | C `initial: 'Done'`, tag, else absent state then first state | E3 adds even an unlisted initial, defaults index 0 | Start at Done. Reject explicit initial outside an explicit domain including its absent state. Report any additional exploration seeds. |",
+    "heading": "Components, locks, machines, obligations and invariants",
+    "due": "d",
+    "owner": "machines and actor transactions",
+    "contrast": "Inferred backing vs global, explicit stored rollback, inferred vs reversed ordered states, absent before first tag, explicit initial and extra seeds. Reject invalid initial or transition. Inspect state-domain and instance caps.",
+    "placement": "shareable"
+  },
+  "field-797": {
+    "spec": "| Machine `instances` | C `instances: 2`, positive Int default 1 | E3 clamps to 1–2 and records `instance_cap` outside that range | Inspect number of slots. Zero invalid, 3 requires unknown under current cap. |",
+    "heading": "Components, locks, machines, obligations and invariants",
+    "due": "d",
+    "owner": "machines and actor transactions",
+    "contrast": "Inferred backing vs global, explicit stored rollback, inferred vs reversed ordered states, absent before first tag, explicit initial and extra seeds. Reject invalid initial or transition. Inspect state-domain and instance caps.",
+    "placement": "shareable"
+  },
+  "field-798": {
+    "spec": "| Timer transition `unless_relaxed_by` | A direct `unless_relaxed_by: [r, s]`, relaxation list, absent | E0 walks transitions. E3 timer suppressed by **any** active listed premise, other triggers do not consume it | With only `s` active for every participant, no expiry. See [joint events](#peer-and-joint-events). Remove both and observe expiry again. Reject on a port trigger or via set. |",
+    "heading": "Components, locks, machines, obligations and invariants",
+    "due": "e",
+    "owner": "timers → invariants",
+    "contrast": "Shared inhibitor matrix, illegal port trigger, local vs async leak, error vs ok/crash, retired cleanup, briefly false then restored vs exit and quiescence. Reject async exemption and typo.",
+    "placement": "direct"
+  },
+  "field-799": {
+    "spec": "| Obligation `scope` | C `scope: async` or default `flow` | E3 recognizes only `async` specially. Others become actor-local | Leave open at actor exit. Flow scope leaks there, async is shared and checked at quiescence. Reject `partition`. |",
+    "heading": "Components, locks, machines, obligations and invariants",
+    "due": "e",
+    "owner": "timers → invariants",
+    "contrast": "Shared inhibitor matrix, illegal port trigger, local vs async leak, error vs ok/crash, retired cleanup, briefly false then restored vs exit and quiescence. Reject async exemption and typo.",
+    "placement": "shareable"
+  },
+  "field-800": {
+    "spec": "| Obligation `allow_open_on_err` | C `allow_open_on_err: true`, Bool default false on flow obligations | E3 exempts all non-ok exits, including crashes, from automatic flow leak check | Only explicit logic and environment error exits are exempt. A crash or ok exit with an open flow obligation must still leak. Reject on async obligations. |",
+    "heading": "Components, locks, machines, obligations and invariants",
+    "due": "e",
+    "owner": "timers → invariants",
+    "contrast": "Shared inhibitor matrix, illegal port trigger, local vs async leak, error vs ok/crash, retired cleanup, briefly false then restored vs exit and quiescence. Reject async exemption and typo.",
+    "placement": "shareable"
+  },
+  "field-801": {
+    "spec": "| Obligation `cleanup_via` | Retired `cleanup_via: c.undo` | [Self-model](../../examples/faro-self/.faro/faro/engine.faro#L28) uses it. No such input in E3 obligation construction | Reject. Inspect actual discharge effects before deleting it. |",
+    "heading": "Components, locks, machines, obligations and invariants",
+    "due": "e",
+    "owner": "timers → invariants",
+    "contrast": "Shared inhibitor matrix, illegal port trigger, local vs async leak, error vs ok/crash, retired cleanup, briefly false then restored vs exit and quiescence. Reject async exemption and typo.",
+    "placement": "direct"
+  },
+  "field-802": {
+    "spec": "| Invariant `check` | C `check: on_quiescence`, `on_flow_exit` or default `always` | E3 lowers these two special words, falls back to always. Only selected invariants checked | Make predicate briefly false then restore before exit. Always fails, final checks may hold. Leave async work after one actor exits to separate the two final triggers. Reject typo. |",
+    "heading": "Components, locks, machines, obligations and invariants",
+    "due": "e",
+    "owner": "timers → invariants",
+    "contrast": "Shared inhibitor matrix, illegal port trigger, local vs async leak, error vs ok/crash, retired cleanup, briefly false then restored vs exit and quiescence. Reject async exemption and typo.",
+    "placement": "shareable"
+  },
+  "field-810": {
+    "spec": "| Port `pure` | C `pure` | E0 rejects conflicting resources, locks and non-none atomicity | Add `writes: [db.t]` and expect an effect conflict. This check alone does not establish implementation purity. |",
+    "heading": "Ports",
+    "due": "e",
+    "owner": "static checks → port effects",
+    "contrast": "Pure conflict, nondet annotation, actual read and write sets, denied writes, exact external labels and failures, transaction I/O warning vs lock prohibition.",
+    "placement": "shareable"
+  },
+  "field-811": {
+    "spec": "| Port `nondet` | M `nondet` | Collected as a summary flag without a separate E3 choice rule | Show flag versus omission. It cannot create extra outcomes. |",
+    "heading": "Ports",
+    "due": "e",
+    "owner": "static checks → port effects",
+    "contrast": "Pure conflict, nondet annotation, actual read and write sets, denied writes, exact external labels and failures, transaction I/O warning vs lock prohibition.",
+    "placement": "shareable"
+  },
+  "field-812": {
+    "spec": "| Port `reads` | C `reads: [db.t]`, schema list, absent | Summary → visible schema IDs, bare paths skipped by E3 (including generated receive markers) | Inspect transaction read set versus omission. Reject unknown user schema. Preserve internal receive semantics separately. |",
+    "heading": "Ports",
+    "due": "e",
+    "owner": "static checks → port effects",
+    "contrast": "Pure conflict, nondet annotation, actual read and write sets, denied writes, exact external labels and failures, transaction I/O warning vs lock prohibition.",
+    "placement": "shareable"
+  },
+  "field-813": {
+    "spec": "| Port `writes` | C `writes: [db.t]`, schema list, absent | E0 writer check → schema locks, commit outcome, totality checks | An unauthorized writer fails. Two writers can block on the same schema. Remove the guard to probe `E_PORT_NON_TOTAL`. |",
+    "heading": "Ports",
+    "due": "e",
+    "owner": "static checks → port effects",
+    "contrast": "Pure conflict, nondet annotation, actual read and write sets, denied writes, exact external labels and failures, transaction I/O warning vs lock prohibition.",
+    "placement": "shareable"
+  },
+  "field-814": {
+    "spec": "| Port `external` | C `external: [smtp]`, external resource labels, absent | E0 requires environment outcomes with a raw-attribute loophole below. E1 flags I/O in a transaction. E3 marks external | Compare transaction warning and forbidden I/O under a lock. Labels need no component declaration. |",
+    "heading": "Ports",
+    "due": "e",
+    "owner": "static checks → port effects",
+    "contrast": "Pure conflict, nondet annotation, actual read and write sets, denied writes, exact external labels and failures, transaction I/O warning vs lock prohibition.",
+    "placement": "shareable"
+  },
+  "field-815": {
+    "spec": "| Port `acquires` | C `acquires: [gate]`, ordered distinct lock references, absent | E1 adds order edges, E3 resolves and deduplicates lock IDs | Hold another lock then acquire `gate`. Verify rank and blocking. Reject nonlock reference. |",
+    "heading": "Ports",
+    "due": "d",
+    "owner": "library → core locks/transactions",
+    "contrast": "Ordered acquire/release and atomic none, db_txn, lock and single_writer including read-only authorization. Reject repeated effect by resolved identity even reentrant, alias, implicit pair, spread and reversed order. One explicit pair and decorator pair legal separately.",
+    "placement": "shareable"
+  },
+  "field-816": {
+    "spec": "| Port `releases` | C `releases: [gate]`, ordered distinct lock references, absent | Summary → E3 release list | Compare a waiting peer after release to continued ownership. Reject missing lock. |",
+    "heading": "Ports",
+    "due": "d",
+    "owner": "library → core locks/transactions",
+    "contrast": "Ordered acquire/release and atomic none, db_txn, lock and single_writer including read-only authorization. Reject repeated effect by resolved identity even reentrant, alias, implicit pair, spread and reversed order. One explicit pair and decorator pair legal separately.",
+    "placement": "shareable"
+  },
+  "field-817": {
+    "spec": "| Port `atomic` | C `atomic: db_txn(db)`, `lock(gate)`, `single_writer(db.t)` or default `none` | Malformed calls can collapse to none. E3 derives commit behavior, paired lock operations or schema write effects respectively. E0 checks single owner | Check datastore on error, held lock or unique writer restriction. Reject missing or extra operands and lock overlap. Single writer requires exactly this component, even for read-only use. |",
+    "heading": "Ports",
+    "due": "d",
+    "owner": "library → core locks/transactions",
+    "contrast": "Ordered acquire/release and atomic none, db_txn, lock and single_writer including read-only authorization. Reject repeated effect by resolved identity even reentrant, alias, implicit pair, spread and reversed order. One explicit pair and decorator pair legal separately.",
+    "placement": "shareable"
+  },
+  "field-818": {
+    "spec": "| Port `idempotent_by` | R `idempotent_by: [id]`, nonempty ordered input names, absent | E0 extracts words. E3 uses nonemptiness and all listed relaxations, vacuously true for none. Prior applied timeouts tracked by actor and port, without concrete key tuple | Reject unknown input. After ambiguous application compare retry with same and different key. No suppression from a shared key list alone. See below. |",
+    "heading": "Ports",
+    "due": "e",
+    "owner": "activation → outcomes and structural escalation",
+    "contrast": "Keys alone never suppress, `env_from` is metadata, no error filtering. Port contribution/veto and compensation with transform versus ordinary cleanup.",
+    "placement": "shareable"
+  },
+  "field-819": {
+    "spec": "| Port `env_from` | M `env_from: ['Open']`, nonempty state tag list for the external decorator, absent | Decorator copies to brackets. No E3 outcome filter reads this key | Report declared state annotations. Keep possible failures outside list. If intended to constrain environment errors, require a modeled rule or report unknown. |",
+    "heading": "Ports",
+    "due": "e",
+    "owner": "activation → outcomes and structural escalation",
+    "contrast": "Keys alone never suppress, `env_from` is metadata, no error filtering. Port contribution/veto and compensation with transform versus ordinary cleanup.",
+    "placement": "shareable"
+  },
+  "field-820": {
+    "spec": "| Port `relaxed_by` | A direct `relaxed_by: [r]`, relaxation list, absent | E0 validates references. E3 uses raw list for idempotence and entry inheritance | Compare active and excluded `r`. Omission does not authorize an infallible external or idempotent retry. |",
+    "heading": "Ports",
+    "due": "e",
+    "owner": "activation → outcomes and structural escalation",
+    "contrast": "Keys alone never suppress, `env_from` is metadata, no error filtering. Port contribution/veto and compensation with transform versus ordinary cleanup.",
+    "placement": "direct"
+  },
+  "field-821": {
+    "spec": "| Port `without_relaxations` | A direct `without_relaxations: [r]`, relaxation list, absent | E0 effective helper subtracts, E3 entry inheritance and idempotence read raw positive list | Exclude `r` from port contributions before inheritance or gate testing. A removed condition cannot itself grant consent. |",
+    "heading": "Ports",
+    "due": "e",
+    "owner": "activation → outcomes and structural escalation",
+    "contrast": "Keys alone never suppress, `env_from` is metadata, no error filtering. Port contribution/veto and compensation with transform versus ordinary cleanup.",
+    "placement": "direct"
+  },
+  "field-822": {
+    "spec": "| Port `compensation` | C `compensation` | E3 checks deterministic escalation to a marked port with ok transforms | Direct logic error to such a step triggers `E_DETERMINISTIC_ESCALATION`. Compare ordinary cleanup without transforms. |",
+    "heading": "Ports",
+    "due": "e",
+    "owner": "activation → outcomes and structural escalation",
+    "contrast": "Keys alone never suppress, `env_from` is metadata, no error filtering. Port contribution/veto and compensation with transform versus ordinary cleanup.",
+    "placement": "shareable"
+  },
+  "field-823": {
+    "spec": "| Port `enforces` | Retire port placement `enforces: [safe]` | v0.2 text and patch accept, E3 selects from flow only | Diagnose misplaced field. Review affected flows before assigning it there. |",
+    "heading": "Ports",
+    "due": "b",
+    "owner": "signature union → final receiver",
+    "contrast": "`E_RETIRED_FIELD` for port enforces/effects/idempotent. Preserve M9d 823 with `enforces: [safe]` accepted by the union for flow 855 and rejected at a port.",
+    "placement": "direct"
+  },
+  "field-824": {
+    "spec": "| Port `effects` | Retire `effects: [pure]` and `effects: [external(smtp)]` | Rendered, conformance recognizes external, E0 port summary does not derive these effects | Review and use `pure` or `external: [smtp]`. New static conflicts or I/O diagnostics are possible. |",
+    "heading": "Ports",
+    "due": "b",
+    "owner": "signature union → final receiver",
+    "contrast": "`E_RETIRED_FIELD` for port enforces/effects/idempotent. Preserve M9d 823 with `enforces: [safe]` accepted by the union for flow 855 and rejected at a port.",
+    "placement": "direct"
+  },
+  "field-825": {
+    "spec": "| Port `idempotent` | Retire `idempotent: [id]` | Render and checklist can show it, E3 only takes `idempotent_by` | Review intended retry contract, key and local consent. An output label cannot justify suppression. |",
+    "heading": "Ports",
+    "due": "b",
+    "owner": "signature union → final receiver",
+    "contrast": "`E_RETIRED_FIELD` for port enforces/effects/idempotent. Preserve M9d 823 with `enforces: [safe]` accepted by the union for flow 855 and rejected at a port.",
+    "placement": "direct"
+  },
+  "field-845": {
+    "spec": "| Source `invokes` | C `invokes: settlement_worker.handle_webhook`, port or flow required | E0 visibility, E1 worker edge, E3 matches flow or entry port | Compare `handle_settlement` directly. Wrong kind invalid. Multiple matching sources exceed single-source coverage. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "e",
+    "owner": "source binding → dispatch",
+    "contrast": "Invoke by entry port or flow, wrong slots/transition, unsupported effects, invalid grouping, conditional ordering versus unordered, recurring, event, duplicate and premise cases. `on_error` → `E_UNKNOWN_ATTR`.",
+    "placement": "shareable"
+  },
+  "field-846": {
+    "spec": "| Source `slots` | C `slots: Webhooks::PspSettlementWebhook.Lifecycle`, machine required | E0 visibility, E3 identifies ready and active states | Wrong machine fails binding to dispatch. State whether dispatch actually covered every slot, since the current path uses index 0. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "e",
+    "owner": "source binding → dispatch",
+    "contrast": "Invoke by entry port or flow, wrong slots/transition, unsupported effects, invalid grouping, conditional ordering versus unordered, recurring, event, duplicate and premise cases. `on_error` → `E_UNKNOWN_ATTR`.",
+    "placement": "shareable"
+  },
+  "field-847": {
+    "spec": "| Source `dispatch` | C `dispatch: Webhooks::PspSettlementWebhook.receive`, port required | E3 checks transition, guard, effects and pending obligation shape | Spawn a handler and inspect receive increment. An inaccessible port fails. Unsupported effects leave dispatch claims unknown. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "e",
+    "owner": "source binding → dispatch",
+    "contrast": "Invoke by entry port or flow, wrong slots/transition, unsupported effects, invalid grouping, conditional ordering versus unordered, recurring, event, duplicate and premise cases. `on_error` → `E_UNKNOWN_ATTR`.",
+    "placement": "shareable"
+  },
+  "field-848": {
+    "spec": "| Source `per` | C `per: Webhooks::PspSettlementWebhook::Payload.order_id`, Key | E0 path check, no key field in E3 source | Reject nonexistent projection. Grouping by order cannot alone prove ordering. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "e",
+    "owner": "source binding → dispatch",
+    "contrast": "Invoke by entry port or flow, wrong slots/transition, unsupported effects, invalid grouping, conditional ordering versus unordered, recurring, event, duplicate and premise cases. `on_error` → `E_UNKNOWN_ATTR`.",
+    "placement": "shareable"
+  },
+  "field-849": {
+    "spec": "| Source `ordering` | C `ordering: unordered` default. A direct `partition_fifo(relaxed_by: r)` | [Learn](../../learn/src/content/docs/language/assumptions-and-libraries.md#L43) and sensitivity expose a hook. E3 does not constrain dispatch | Inactive gate leaves unordered. An active assumption is reported separately, model-dependent claims unknown. Never discharge message FIFO with the assumption. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "e",
+    "owner": "source binding → dispatch",
+    "contrast": "Invoke by entry port or flow, wrong slots/transition, unsupported effects, invalid grouping, conditional ordering versus unordered, recurring, event, duplicate and premise cases. `on_error` → `E_UNKNOWN_ATTR`.",
+    "placement": "shareable"
+  },
+  "field-850": {
+    "spec": "| Source `recurring` | C `recurring: true`, Bool default false | E3 validates and changes ready budget and pending redelivery | Compare handler exit with active pending slot. A recurring source can redeliver under its guard. Reject a word in place of Bool. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "e",
+    "owner": "source binding → dispatch",
+    "contrast": "Invoke by entry port or flow, wrong slots/transition, unsupported effects, invalid grouping, conditional ordering versus unordered, recurring, event, duplicate and premise cases. `on_error` → `E_UNKNOWN_ATTR`.",
+    "placement": "shareable"
+  },
+  "field-851": {
+    "spec": "| Source `max_events` | C `max_events: 1`, positive Int default 2 | E3 supports 1–2, larger values hit `source_bound_cap`. Recurring budget also uses attempt count | Compare ready dispatch budget for 1 and 2, separately from redelivery. Zero invalid. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "e",
+    "owner": "source binding → dispatch",
+    "contrast": "Invoke by entry port or flow, wrong slots/transition, unsupported effects, invalid grouping, conditional ordering versus unordered, recurring, event, duplicate and premise cases. `on_error` → `E_UNKNOWN_ATTR`.",
+    "placement": "shareable"
+  },
+  "field-852": {
+    "spec": "| Source `max_duplicates` | C `max_duplicates: 1`, natural Int default 0 | E3 supports 0–1, larger hit source cap | With actor capacity and an active slot allow a duplicate for 1, forbid for 0. Distinguish duplicate from recurring replay. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "e",
+    "owner": "source binding → dispatch",
+    "contrast": "Invoke by entry port or flow, wrong slots/transition, unsupported effects, invalid grouping, conditional ordering versus unordered, recurring, event, duplicate and premise cases. `on_error` → `E_UNKNOWN_ATTR`.",
+    "placement": "shareable"
+  },
+  "field-853": {
+    "spec": "| Source `relaxed_by` | A direct `relaxed_by: [r]`, relaxation list, absent | E0 and sensitivity record references, no runtime source opt-out | Show premise with origin. It cannot suppress duplicates or satisfy a generator's list. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "e",
+    "owner": "source binding → dispatch",
+    "contrast": "Invoke by entry port or flow, wrong slots/transition, unsupported effects, invalid grouping, conditional ordering versus unordered, recurring, event, duplicate and premise cases. `on_error` → `E_UNKNOWN_ATTR`.",
+    "placement": "direct"
+  },
+  "field-854": {
+    "spec": "| Source `on_error` | Reject `on_error: drop` | Suggested by [completion](../../crates/faro_engine/src/ide/completion/scan.rs#L56), no corresponding source behavior | Diagnose unknown key. Do not silently drop events. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "e",
+    "owner": "source binding → dispatch",
+    "contrast": "Invoke by entry port or flow, wrong slots/transition, unsupported effects, invalid grouping, conditional ordering versus unordered, recurring, event, duplicate and premise cases. `on_error` → `E_UNKNOWN_ATTR`.",
+    "placement": "direct"
+  },
+  "field-855": {
+    "spec": "| Flow `enforces` | R `enforces: [safe]`, invariant list, absent | E0 checks paths. E3 compiles entry flow's listed invariants, not every peer's | Force `safe` false at its trigger, then omit it. Show the change in coverage. Automatic leak checks remain independent. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "d",
+    "owner": "claims and seeds",
+    "contrast": "Remove enforcement while retaining automatic checks. Show normative metadata separately. Per-input projection, self-only and reversed peer selection, actor count and omitted peers.",
+    "placement": "shareable"
+  },
+  "field-856": {
+    "spec": "| Flow `normative` | M `normative` | Documented optional flag, E3 selection does not read it | Preserve and expose the label. Removing it cannot disable proof or change checks. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "d",
+    "owner": "claims and seeds",
+    "contrast": "Remove enforcement while retaining automatic checks. Show normative metadata separately. Per-input projection, self-only and reversed peer selection, actor count and omitted peers.",
+    "placement": "shareable"
+  },
+  "field-857": {
+    "spec": "| Concurrency `per` | C `per: input.id`, Key or typed entry input | E0 checks full input path. E3 peer selection does not bind actors by it | Reject missing parameter. Show effective grouping and limits of key coverage. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "d",
+    "owner": "claims and seeds",
+    "contrast": "Remove enforcement while retaining automatic checks. Show normative metadata separately. Per-input projection, self-only and reversed peer selection, actor count and omitted peers.",
+    "placement": "shareable"
+  },
+  "field-858": {
+    "spec": "| Concurrency `conflicts` | C `conflicts: [peer]`, flow list, default self only | Visible references add peers, self retained | Reverse acquisition order in peer. Compare self-only and mixed coverage. No inference from mere catalog membership. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "d",
+    "owner": "claims and seeds",
+    "contrast": "Remove enforcement while retaining automatic checks. Show normative metadata separately. Per-input projection, self-only and reversed peer selection, actor count and omitted peers.",
+    "placement": "shareable"
+  },
+  "field-859": {
+    "spec": "| Concurrency `max_actors` | C `max_actors: 1`, positive Int default 2 | E3 clamps to 1–2 with `actor_cap` outside, malformed values can default | One actor cannot exercise a pair. Three valid but unsupported, zero invalid. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "d",
+    "owner": "claims and seeds",
+    "contrast": "Remove enforcement while retaining automatic checks. Show normative metadata separately. Per-input projection, self-only and reversed peer selection, actor count and omitted peers.",
+    "placement": "shareable"
+  },
+  "field-860": {
+    "spec": "| Concurrency `crash_model` | C `crash_model: crash_between_steps` default. A direct `none(relaxed_by: r)` | E3 disables crash only with active premises | Probe a post-commit crash with an open obligation. Inactive keeps crash edge. Bare `none` fails. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "d",
+    "owner": "activation and crash",
+    "contrast": "Active/disabled crashes, fair versus unfair without progress proof, explicit empty vs local plus imported identity, subtract only named exclusions.",
+    "placement": "shareable"
+  },
+  "field-861": {
+    "spec": "| Concurrency `liveness` | C `liveness: unfair` default. A direct `fair(relaxed_by: r)` | E0 checks premise, sensitivity records, scheduler does not use this flag | Inactive remains unfair. Active fairness must be disclosed. A progress claim requiring it remains unknown. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "d",
+    "owner": "activation and crash",
+    "contrast": "Active/disabled crashes, fair versus unfair without progress proof, explicit empty vs local plus imported identity, subtract only named exclusions.",
+    "placement": "shareable"
+  },
+  "field-862": {
+    "spec": "| Concurrency `relaxed_by` | A direct `relaxed_by: [...local, Other::s]`, relaxation list, default inheritance | E3 explicit list replaces local and target-port union | Compare omission to `[]`, which contributes nothing. Reject `...Other::all`. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "d",
+    "owner": "activation and crash",
+    "contrast": "Active/disabled crashes, fair versus unfair without progress proof, explicit empty vs local plus imported identity, subtract only named exclusions.",
+    "placement": "direct"
+  },
+  "field-863": {
+    "spec": "| Concurrency `without_relaxations` | A direct `without_relaxations: [r]`, relaxation list, absent | E3 subtracts from inherited or explicit set. Unresolved exclusions can clear active set | Show `r` excluded, keep other premises. Unknown reference is invalid. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "d",
+    "owner": "activation and crash",
+    "contrast": "Active/disabled crashes, fair versus unfair without progress proof, explicit empty vs local plus imported identity, subtract only named exclusions.",
+    "placement": "direct"
+  },
+  "field-877": {
+    "spec": "| Step retry `on` | C `on: ['Busy']` | Matching environment outcome retries the step | `'Busy'` retries, unrelated errors take their handlers. Reject logic-only tags. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "e",
+    "owner": "checked statements → actor/tx",
+    "contrast": "Match Busy vs unrelated handler, third failure exhausts 3. Conflict retry after rollback, second exhausts 2. Nearest lock defaults independently to two steps, explicit step wins. Inner DB step and unsupported nesting remain scoped gaps.",
+    "placement": "shareable"
+  },
+  "field-878": {
+    "spec": "| Step retry `max_attempts` | C `max_attempts: 3` | Per-step counter | Third failure exhausts. Inner DB step retry in a transaction remains [unsupported](../../crates/faro_engine/tests/m3_sql_e3.rs#L529). |",
+    "heading": "Sources, flow selection and retry",
+    "due": "e",
+    "owner": "checked statements → actor/tx",
+    "contrast": "Match Busy vs unrelated handler, third failure exhausts 3. Conflict retry after rollback, second exhausts 2. Nearest lock defaults independently to two steps, explicit step wins. Inner DB step and unsupported nesting remain scoped gaps.",
+    "placement": "shareable"
+  },
+  "field-879": {
+    "spec": "| Transaction retry `on` | C `on: ['SerializationConflict']` | Separate transaction retry set | Under effective strong isolation retry conflict after rollback. Missing catch still fails. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "e",
+    "owner": "checked statements → actor/tx",
+    "contrast": "Match Busy vs unrelated handler, third failure exhausts 3. Conflict retry after rollback, second exhausts 2. Nearest lock defaults independently to two steps, explicit step wins. Inner DB step and unsupported nesting remain scoped gaps.",
+    "placement": "shareable"
+  },
+  "field-880": {
+    "spec": "| Transaction retry `max_attempts` | C `max_attempts: 2` | Separate transaction counter | Second failure leaves the block through error routing, without a third traversal. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "e",
+    "owner": "checked statements → actor/tx",
+    "contrast": "Match Busy vs unrelated handler, third failure exhausts 3. Conflict retry after rollback, second exhausts 2. Nearest lock defaults independently to two steps, explicit step wins. Inner DB step and unsupported nesting remain scoped gaps.",
+    "placement": "shareable"
+  },
+  "field-881": {
+    "spec": "| Lock block retry `on` | C `on: ['Busy']` | Outside transactions nearest block supplies defaults to steps lacking own policy | A matching inner step retries. An explicit step policy takes precedence. Do not replay earlier lock-block steps. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "e",
+    "owner": "checked statements → actor/tx",
+    "contrast": "Match Busy vs unrelated handler, third failure exhausts 3. Conflict retry after rollback, second exhausts 2. Nearest lock defaults independently to two steps, explicit step wins. Inner DB step and unsupported nesting remain scoped gaps.",
+    "placement": "shareable"
+  },
+  "field-882": {
+    "spec": "| Lock block retry `max_attempts` | C `max_attempts: 3` | Bound inherited per applicable step, not a block counter | Compare two consecutive steps, each with its own attempt budget. Expose unsupported lock/transaction nesting where inheritance would be lost. |",
+    "heading": "Sources, flow selection and retry",
+    "due": "e",
+    "owner": "checked statements → actor/tx",
+    "contrast": "Match Busy vs unrelated handler, third failure exhausts 3. Conflict retry after rollback, second exhausts 2. Nearest lock defaults independently to two steps, explicit step wins. Inner DB step and unsupported nesting remain scoped gaps.",
+    "placement": "shareable"
+  },
+  "field-904": {
+    "spec": "| `@tx_ro` first positional | I `db.t`, required schema | Requires path, adds reads, derives `db_txn` if schema lookup succeeds | Inspect read and transaction target, no writes. Reject unknown schema. |",
+    "heading": "Port decorators",
+    "due": "e",
+    "owner": "`library` → transactional ports",
+    "contrast": "Preserve positional schema. tx_ro reads only, tx_rw also writes, optional generated lock pair, omitted/added environment tag, alias, wrong-kind lock, logic collision, unhandled tag and ambiguous failure.",
+    "placement": "direct"
+  },
+  "field-905": {
+    "spec": "| `@tx_ro.env_err` | I `env_err: 'Down'`, optional tag | Adds environment outcome when recognizable | Omit for no added error. Unhandled new tag fails. Reject `lock` on read-only decorator. |",
+    "heading": "Port decorators",
+    "due": "e",
+    "owner": "`library` → transactional ports",
+    "contrast": "Preserve positional schema. tx_ro reads only, tx_rw also writes, optional generated lock pair, omitted/added environment tag, alias, wrong-kind lock, logic collision, unhandled tag and ambiguous failure.",
+    "placement": "direct"
+  },
+  "field-906": {
+    "spec": "| `@tx_rw` first positional | I `db.t`, required schema | As read-only plus writes | Compare unauthorized writer and implicit lock with `@tx_ro`. |",
+    "heading": "Port decorators",
+    "due": "e",
+    "owner": "`library` → transactional ports",
+    "contrast": "Preserve positional schema. tx_ro reads only, tx_rw also writes, optional generated lock pair, omitted/added environment tag, alias, wrong-kind lock, logic collision, unhandled tag and ambiguous failure.",
+    "placement": "direct"
+  },
+  "field-907": {
+    "spec": "| `@tx_rw.lock` | I `lock: gate`, optional lock | Appends acquires and releases | Compare inferred pair with no explicit lock. Reject wrong kind. |",
+    "heading": "Port decorators",
+    "due": "e",
+    "owner": "`library` → transactional ports",
+    "contrast": "Preserve positional schema. tx_ro reads only, tx_rw also writes, optional generated lock pair, omitted/added environment tag, alias, wrong-kind lock, logic collision, unhandled tag and ambiguous failure.",
+    "placement": "direct"
+  },
+  "field-908": {
+    "spec": "| `@tx_rw.env_err` | I `env_err: 'Down'`, optional tag | Adds environment outcome | Probe ambiguous write failure versus no added failure. Reject non-tag. |",
+    "heading": "Port decorators",
+    "due": "e",
+    "owner": "`library` → transactional ports",
+    "contrast": "Preserve positional schema. tx_ro reads only, tx_rw also writes, optional generated lock pair, omitted/added environment tag, alias, wrong-kind lock, logic collision, unhandled tag and ambiguous failure.",
+    "placement": "direct"
+  },
+  "field-909": {
+    "spec": "| `@idempotent_external.psp` | I `psp: payment_psp`, required external label | Path adds external effect. No required check at extraction | Check external resource and generated `atomic: none`. Missing label fails. |",
+    "heading": "Port decorators",
+    "due": "e",
+    "owner": "external decorator → effects",
+    "contrast": "Retain psp, writes, env_err operands and generated atomic none. Reuse an existing environment declaration. Move env_from, idem_key → idempotent_by and named grant to port. Exercise mixed outcomes and missing association.",
+    "placement": "direct"
+  },
+  "field-910": {
+    "spec": "| `@idempotent_external.writes` | I `writes: db.t`, required schema | Path appended to writes when present | Check writer authorization. A non-schema fails. |",
+    "heading": "Port decorators",
+    "due": "e",
+    "owner": "external decorator → effects",
+    "contrast": "Retain psp, writes, env_err operands and generated atomic none. Reuse an existing environment declaration. Move env_from, idem_key → idempotent_by and named grant to port. Exercise mixed outcomes and missing association.",
+    "placement": "direct"
+  },
+  "field-911": {
+    "spec": "| `@idempotent_external.env_err` | I `env_err: 'Timeout'`, required tag | Adds tag if readable, can reuse body declaration | Compare retry and missing handler. Reject logic-channel collision. |",
+    "heading": "Port decorators",
+    "due": "e",
+    "owner": "external decorator → effects",
+    "contrast": "Retain psp, writes, env_err operands and generated atomic none. Reuse an existing environment declaration. Move env_from, idem_key → idempotent_by and named grant to port. Exercise mixed outcomes and missing association.",
+    "placement": "direct"
+  },
+  "field-912": {
+    "spec": "| `@idempotent_external.env_from` | M port `env_from: ['Open']`, optional state list | Copied without validation, no E3 guard | Compare effective annotation with omission. Reject old argument placement. |",
+    "heading": "Port decorators",
+    "due": "e",
+    "owner": "external decorator → effects",
+    "contrast": "Retain psp, writes, env_err operands and generated atomic none. Reuse an existing environment declaration. Move env_from, idem_key → idempotent_by and named grant to port. Exercise mixed outcomes and missing association.",
+    "placement": "shareable"
+  },
+  "field-913": {
+    "spec": "| `@idempotent_external.idem_key` | R port `idempotent_by: [id]`, required nonempty input list | Replaces key list used by E3 | Apply same-key and different-key timeout case. Reject missing key, old placement or nonexistent parameter. |",
+    "heading": "Port decorators",
+    "due": "e",
+    "owner": "external decorator → effects",
+    "contrast": "Retain psp, writes, env_err operands and generated atomic none. Reuse an existing environment declaration. Move env_from, idem_key → idempotent_by and named grant to port. Exercise mixed outcomes and missing association.",
+    "placement": "shareable"
+  },
+  "field-914": {
+    "spec": "| `@idempotent_external.relaxed_by` | A direct port `relaxed_by: [r]`, nonempty named list for assumed suppression | Appended to existing list, no independent required check | Compare active and inactive with a matching direct `retry_effect`. A list alone permits no suppression. Reject grant in call or set. |",
+    "heading": "Port decorators",
+    "due": "e",
+    "owner": "external decorator → effects",
+    "contrast": "Retain psp, writes, env_err operands and generated atomic none. Reuse an existing environment declaration. Move env_from, idem_key → idempotent_by and named grant to port. Exercise mixed outcomes and missing association.",
+    "placement": "direct"
+  },
+  "field-915": {
+    "spec": "| `@reconcile_outbox.table` | I `table: db.t`, required schema | Requires path, adds writes and inferred transaction, marks compensation | Expect compensation and store writes. Reject missing table. |",
+    "heading": "Port decorators",
+    "due": "e",
+    "owner": "outbox → compensation",
+    "contrast": "Keep table, optional lock and transforms operands. Move relaxation to port. Observe writes, inferred transaction, contention, success handoff from O to P, malformed arrow and missing obligation. No implicit durability.",
+    "placement": "direct"
+  },
+  "field-916": {
+    "spec": "| `@reconcile_outbox.lock` | I `lock: gate`, optional lock | Appends paired lock effects | Compare lock contention with omission. Unknown lock fails. |",
+    "heading": "Port decorators",
+    "due": "e",
+    "owner": "outbox → compensation",
+    "contrast": "Keep table, optional lock and transforms operands. Move relaxation to port. Observe writes, inferred transaction, contention, success handoff from O to P, malformed arrow and missing obligation. No implicit durability.",
+    "placement": "direct"
+  },
+  "field-917": {
+    "spec": "| `@reconcile_outbox.transforms` | I `transforms: [O] => P`, nonempty source obligations and one destination, optional | Only arrow list consumed, filters bad paths, adds ok transform | Check handoff to P on success. No arrow or unknown obligation fails. |",
+    "heading": "Port decorators",
+    "due": "e",
+    "owner": "outbox → compensation",
+    "contrast": "Keep table, optional lock and transforms operands. Move relaxation to port. Observe writes, inferred transaction, contention, success handoff from O to P, malformed arrow and missing obligation. No implicit durability.",
+    "placement": "direct"
+  },
+  "field-918": {
+    "spec": "| `@reconcile_outbox.relaxed_by` | A direct port `relaxed_by: [r]`, optional relaxation list | Appends to port ledger | Compare recorded contribution with omission. No automatic durability. Reject old placement. |",
+    "heading": "Port decorators",
+    "due": "e",
+    "owner": "outbox → compensation",
+    "contrast": "Keep table, optional lock and transforms operands. Move relaxation to port. Observe writes, inferred transaction, contention, success handoff from O to P, malformed arrow and missing obligation. No implicit durability.",
+    "placement": "direct"
+  },
+  "field-926": {
+    "spec": "| `two_phase_lease.per` | C machine `per: db.t.id`, Key required | Required, copied | Resolve key versus missing column. |",
+    "heading": "Machine patterns and properties",
+    "due": "e",
+    "owner": "`library::leases` → transitions",
+    "contrast": "Move per, stored_in, absent and direct inhibitor. Reject collision with any live state even through a valid generic spread. Reserve creates Held, empty stays absent, duplicate self-loop, commit succeeds or expires, release every live state, named timer expires unless inhibited. Reject swapped error labels, tag literal event, called release and unrelated machine inhibitor.",
+    "placement": "shareable"
+  },
+  "field-927": {
+    "spec": "| `two_phase_lease.stored_in` | C machine `stored_in: db.t.status`, column required | Required, copied | Use a lease-compatible status column. Check transaction backing versus missing column. |",
+    "heading": "Machine patterns and properties",
+    "due": "e",
+    "owner": "`library::leases` → transitions",
+    "contrast": "Move per, stored_in, absent and direct inhibitor. Reject collision with any live state even through a valid generic spread. Reserve creates Held, empty stays absent, duplicate self-loop, commit succeeds or expires, release every live state, named timer expires unless inhibited. Reject swapped error labels, tag literal event, called release and unrelated machine inhibitor.",
+    "placement": "shareable"
+  },
+  "field-928": {
+    "spec": "| `two_phase_lease.absent` | C machine `absent: 'Unseen'`, required tag distinct from all four generated live states | Copied into absent and initial, invalid tag can produce `'None'` in reserve transition | Initial state and reserve origin agree. Reject a non-tag or any separate `initial`, even when equal. |",
+    "heading": "Machine patterns and properties",
+    "due": "e",
+    "owner": "`library::leases` → transitions",
+    "contrast": "Move per, stored_in, absent and direct inhibitor. Reject collision with any live state even through a valid generic spread. Reserve creates Held, empty stays absent, duplicate self-loop, commit succeeds or expires, release every live state, named timer expires unless inhibited. Reject swapped error labels, tag literal event, called release and unrelated machine inhibitor.",
+    "placement": "shareable"
+  },
+  "field-929": {
+    "spec": "| `two_phase_lease.reserve` | I `reserve: hold` or operation call, port required | Port reference generates absent → Held | Successful reserve creates Held. Unknown sibling fails. |",
+    "heading": "Machine patterns and properties",
+    "due": "e",
+    "owner": "`library::leases` → transitions",
+    "contrast": "Move per, stored_in, absent and direct inhibitor. Reject collision with any live state even through a valid generic spread. Reserve creates Held, empty stays absent, duplicate self-loop, commit succeeds or expires, release every live state, named timer expires unless inhibited. Reject swapped error labels, tag literal event, called release and unrelated machine inhibitor.",
+    "placement": "direct"
+  },
+  "field-930": {
+    "spec": "| `reserve.empty_err` | I `empty_err: 'Empty'`, optional logic tag | Reads this or `expired_err`, adds absent self-loop | Empty stays absent. Reject `expired_err` here. |",
+    "heading": "Machine patterns and properties",
+    "due": "e",
+    "owner": "`library::leases` → transitions",
+    "contrast": "Move per, stored_in, absent and direct inhibitor. Reject collision with any live state even through a valid generic spread. Reserve creates Held, empty stays absent, duplicate self-loop, commit succeeds or expires, release every live state, named timer expires unless inhibited. Reject swapped error labels, tag literal event, called release and unrelated machine inhibitor.",
+    "placement": "direct"
+  },
+  "field-931": {
+    "spec": "| `reserve.dup_err` | I `dup_err: 'Dup'`, optional logic tag | Adds self-loop in Held, Committed, Released and Expired | Duplicate in Held preserves Held. Reject undeclared tag. |",
+    "heading": "Machine patterns and properties",
+    "due": "e",
+    "owner": "`library::leases` → transitions",
+    "contrast": "Move per, stored_in, absent and direct inhibitor. Reject collision with any live state even through a valid generic spread. Reserve creates Held, empty stays absent, duplicate self-loop, commit succeeds or expires, release every live state, named timer expires unless inhibited. Reject swapped error labels, tag literal event, called release and unrelated machine inhibitor.",
+    "placement": "direct"
+  },
+  "field-932": {
+    "spec": "| `two_phase_lease.commit` | I `commit: finish` or operation call, port required | Held → Committed | Missing operand fails, successful commit leaves Held. |",
+    "heading": "Machine patterns and properties",
+    "due": "e",
+    "owner": "`library::leases` → transitions",
+    "contrast": "Move per, stored_in, absent and direct inhibitor. Reject collision with any live state even through a valid generic spread. Reserve creates Held, empty stays absent, duplicate self-loop, commit succeeds or expires, release every live state, named timer expires unless inhibited. Reject swapped error labels, tag literal event, called release and unrelated machine inhibitor.",
+    "placement": "direct"
+  },
+  "field-933": {
+    "spec": "| `commit.expired_err` | I `expired_err: 'Expired'`, optional logic tag | Reuses first error slot, also accepts `empty_err` there | Expiration changes Held → Expired. Reject `empty_err` and `dup_err` here. |",
+    "heading": "Machine patterns and properties",
+    "due": "e",
+    "owner": "`library::leases` → transitions",
+    "contrast": "Move per, stored_in, absent and direct inhibitor. Reject collision with any live state even through a valid generic spread. Reserve creates Held, empty stays absent, duplicate self-loop, commit succeeds or expires, release every live state, named timer expires unless inhibited. Reject swapped error labels, tag literal event, called release and unrelated machine inhibitor.",
+    "placement": "direct"
+  },
+  "field-934": {
+    "spec": "| `two_phase_lease.release` | I `release: undo`, port required | Changes each of the four non-absent states to Released | Release from Committed reaches Released. Reject a call in place of path. |",
+    "heading": "Machine patterns and properties",
+    "due": "e",
+    "owner": "`library::leases` → transitions",
+    "contrast": "Move per, stored_in, absent and direct inhibitor. Reject collision with any live state even through a valid generic spread. Reserve creates Held, empty stays absent, duplicate self-loop, commit succeeds or expires, release every live state, named timer expires unless inhibited. Reject swapped error labels, tag literal event, called release and unrelated machine inhibitor.",
+    "placement": "direct"
+  },
+  "field-935": {
+    "spec": "| `two_phase_lease.ttl_event` | I `ttl_event: expires`, identifier required | Names timer from Held to Expired | Observe event name and reachable expiry, no wall-clock bound. Reject tag literal. |",
+    "heading": "Machine patterns and properties",
+    "due": "e",
+    "owner": "`library::leases` → transitions",
+    "contrast": "Move per, stored_in, absent and direct inhibitor. Reject collision with any live state even through a valid generic spread. Reserve creates Held, empty stays absent, duplicate self-loop, commit succeeds or expires, release every live state, named timer expires unless inhibited. Reject swapped error labels, tag literal event, called release and unrelated machine inhibitor.",
+    "placement": "direct"
+  },
+  "field-936": {
+    "spec": "| `two_phase_lease.unless_relaxed_by` | A direct machine `unless_relaxed_by: [r]`, optional relaxation list only on lease pattern | Propagates to generated timer, drops empty list | Inhibit expiry for active `r`. Reject shared inhibition and placement on an unrelated machine. |",
+    "heading": "Machine patterns and properties",
+    "due": "e",
+    "owner": "`library::leases` → transitions",
+    "contrast": "Move per, stored_in, absent and direct inhibitor. Reject collision with any live state even through a valid generic spread. Reserve creates Held, empty stays absent, duplicate self-loop, commit succeeds or expires, release every live state, named timer expires unless inhibited. Reject swapped error labels, tag literal event, called release and unrelated machine inhibitor.",
+    "placement": "direct"
+  },
+  "field-944": {
+    "spec": "| `bounded_counter` first | I `c.M.n`, counter required | Takes first positional expression | Resolve actual counter. State tag in its place fails. |",
+    "heading": "Machine patterns and properties",
+    "due": "c",
+    "owner": "`properties` → checked predicates",
+    "contrast": "Reach counter 2 against 0..1, leave P open, require Open from Done in calls and assertions. Reject extra operands, inverted range, invalid states and columns. Ordered table, lists, rectangular rows, wildcard and all-wildcard vacuity. Open/1 fails, Done/1 holds in 04. Activate only the named escalation exception.",
+    "placement": "direct"
+  },
+  "field-945": {
+    "spec": "| `bounded_counter` second | I `0..1`, inclusive integer range with at least one endpoint, required | Conjoins supplied comparisons, extra operands ignored | Reach 2 for an upper-bound failure. Reject inverted bounds or third operand. |",
+    "heading": "Machine patterns and properties",
+    "due": "c",
+    "owner": "`properties` → checked predicates",
+    "contrast": "Reach counter 2 against 0..1, leave P open, require Open from Done in calls and assertions. Reject extra operands, inverted range, invalid states and columns. Ordered table, lists, rectangular rows, wildcard and all-wildcard vacuity. Open/1 fails, Done/1 holds in 04. Activate only the named escalation exception.",
+    "placement": "direct"
+  },
+  "field-946": {
+    "spec": "| `no_active_obligations` first | I `[O, P]`, required nonempty obligation list | Extracts paths, filters bad entries, conjoins negated active tests | Leave P open to fail. Reject non-path element instead of dropping it. |",
+    "heading": "Machine patterns and properties",
+    "due": "c",
+    "owner": "`properties` → checked predicates",
+    "contrast": "Reach counter 2 against 0..1, leave P open, require Open from Done in calls and assertions. Reject extra operands, inverted range, invalid states and columns. Ordered table, lists, rectangular rows, wildcard and all-wildcard vacuity. Open/1 fails, Done/1 holds in 04. Activate only the named escalation exception.",
+    "placement": "direct"
+  },
+  "field-947": {
+    "spec": "| `require_states` repeated pair | I `c.M: 'Open'`, one or more distinct machine/tag pairs | Appends `.state` and conjoins equalities. In requires, traverses selected expression forms | Invoke from Done to violate precondition, compare assertion at invariant trigger. Reject unknown state. |",
+    "heading": "Machine patterns and properties",
+    "due": "c",
+    "owner": "`properties` → checked predicates",
+    "contrast": "Reach counter 2 against 0..1, leave P open, require Open from Done in calls and assertions. Reject extra operands, inverted range, invalid states and columns. Ordered table, lists, rectangular rows, wildcard and all-wildcard vacuity. Open/1 fails, Done/1 holds in 04. Activate only the named escalation exception.",
+    "placement": "direct"
+  },
+  "field-948": {
+    "spec": "| `conservation_table.cols` | I `cols: [c.M.state, c.M.n]`, nonempty ordered state/counter list required | Filters to expressions | Reversing columns changes cell interpretation. Reject invalid column. |",
+    "heading": "Machine patterns and properties",
+    "due": "c",
+    "owner": "`properties` → checked predicates",
+    "contrast": "Reach counter 2 against 0..1, leave P open, require Open from Done in calls and assertions. Reject extra operands, inverted range, invalid states and columns. Ordered table, lists, rectangular rows, wildcard and all-wildcard vacuity. Open/1 fails, Done/1 holds in 04. Activate only the named escalation exception.",
+    "placement": "direct"
+  },
+  "field-949": {
+    "spec": "| `conservation_table.rows` | I `rows: [['Open', 0], ['Done', *]]`, nonempty rectangular list required | Zips without arity check, filters bad literals and nonrows, skips wildcard and other unhandled cells. All-wildcard row can disappear | Open with 1 fails, Done with 1 holds. Each cell is a matching literal, nonempty literal list or wildcard. Reject short, long or malformed rows. An all-wildcard row matches all values and warrants vacuity attention. |",
+    "heading": "Machine patterns and properties",
+    "due": "c",
+    "owner": "`properties` → checked predicates",
+    "contrast": "Reach counter 2 against 0..1, leave P open, require Open from Done in calls and assertions. Reject extra operands, inverted range, invalid states and columns. Ordered table, lists, rectangular rows, wildcard and all-wildcard vacuity. Open/1 fails, Done/1 holds in 04. Activate only the named escalation exception.",
+    "placement": "direct"
+  },
+  "field-950": {
+    "spec": "| `conservation_table.or_escalated` | I `or_escalated: O`, optional obligation | Adds `obligation.any_active(O)` disjunct if path-shaped | Mismatching row holds while O active on any actor. Reject unresolved O. |",
+    "heading": "Machine patterns and properties",
+    "due": "c",
+    "owner": "`properties` → checked predicates",
+    "contrast": "Reach counter 2 against 0..1, leave P open, require Open from Done in calls and assertions. Reject extra operands, inverted range, invalid states and columns. Ordered table, lists, rectangular rows, wildcard and all-wildcard vacuity. Open/1 fails, Done/1 holds in 04. Activate only the named escalation exception.",
+    "placement": "direct"
+  },
+  "field-958": {
+    "spec": "| Namespace, visibility, documentation, relaxation text | [Top-level parser](../../crates/faro_syntax/src/syntax/parser/decls.rs#L14) and [formatter](../../crates/faro_syntax/src/fmt/mod.rs#L147). Namespace path required, visibility defaults internal. Optional `///` text and required `name: \"premise\"` strings are M, exposed as descriptions and premise text. No executable predicate arises from prose. Omit docs versus orphan them. Only the latter fails. |",
+    "heading": "Other syntax and metadata",
+    "due": "e",
+    "owner": "authored nodes → core, paths and transitions",
+    "contrast": "Docs/orphan, visibility and premise metadata, ordered FK and type members, optional formatting, calls, parameters, discard, outcomes, error transforms and modifiers, timers and compensation. `E_ENV_GUARD` even for true, no execution of an unbound compensation pattern.",
+    "placement": "direct"
+  },
+  "field-959": {
+    "spec": "| Struct, type and table members | Keep scalar, generic, record, nullable and `Pick` [type arguments](../../crates/faro_syntax/src/syntax/expr.rs#L19), column defaults and table `pk(…)`, `unique(…)`, `fk(…) -> …` operands. Column lists stay ordered and nonempty. Unknown member or unequal FK arity fails. Keep `Option<T>` → `T?` formatting. |",
+    "heading": "Other syntax and metadata",
+    "due": "e",
+    "owner": "authored nodes → core, paths and transitions",
+    "contrast": "Docs/orphan, visibility and premise metadata, ordered FK and type members, optional formatting, calls, parameters, discard, outcomes, error transforms and modifiers, timers and compensation. `E_ENV_GUARD` even for true, no execution of an unbound compensation pattern.",
+    "placement": "direct"
+  },
+  "field-960": {
+    "spec": "| `extern fn`, ports, step calls | Keep ordinary parameters, `input`, `result`, positional and named expression arguments, step `let` and discard `_`. [E2](../../crates/faro_engine/src/check/e2_interval/flows.rs) checks data calls. [E3](../../crates/faro_engine/src/check/e3/model/primitives_ports.rs#L191) uses preconditions, outcome obligations, selected Boolean and counter postconditions. A step argument cannot import settings. |",
+    "heading": "Other syntax and metadata",
+    "due": "e",
+    "owner": "authored nodes → core, paths and transitions",
+    "contrast": "Docs/orphan, visibility and premise metadata, ordered FK and type members, optional formatting, calls, parameters, discard, outcomes, error transforms and modifiers, timers and compensation. `E_ENV_GUARD` even for true, no execution of an unbound compensation pattern.",
+    "placement": "direct"
+  },
+  "field-961": {
+    "spec": "| Outcome channels | Keep `ok`, `logic_err`, `env_err`, `creates`, `discharges`, `discharges_if_active` and `transforms`. [Parsing](../../crates/faro_syntax/src/syntax/parser/ports_machines.rs#L244) permits guards on either error channel. [E3](../../crates/faro_engine/src/check/e3/model/primitives_ports.rs#L307) skips environment guards and marks error transforms unsupported. Preserve the v0.2 prose restriction against environment guards, diagnose them. Surface valid unsupported transformations as unknown. |",
+    "heading": "Other syntax and metadata",
+    "due": "e",
+    "owner": "authored nodes → core, paths and transitions",
+    "contrast": "Docs/orphan, visibility and premise metadata, ordered FK and type members, optional formatting, calls, parameters, discard, outcomes, error transforms and modifiers, timers and compensation. `E_ENV_GUARD` even for true, no execution of an unbound compensation pattern.",
+    "placement": "direct"
+  },
+  "field-962": {
+    "spec": "| Machine and flow bodies | Keep bounded counters, transition tags, `uncertain[…]`, `timer(name)`, `steps`, `compensate {…}`, `transaction(db)`, `lock(gate)`, `catch` and transfers. [Timer compilation](../../crates/faro_engine/src/check/e3/model/primitives.rs#L434) ignores guards and updates. Ordinary env-error transitions collapse to applied-branch markers. Do not claim unsupported behavior is checked. [Compensation pattern syntax](../../crates/faro_syntax/src/syntax/parser/flows.rs#L123) has no standard [expander](../../crates/faro_engine/src/expand/file.rs#L99). Reject unbound patterns, never treat them as executed compensation. |",
+    "heading": "Other syntax and metadata",
+    "due": "e",
+    "owner": "authored nodes → core, paths and transitions",
+    "contrast": "Docs/orphan, visibility and premise metadata, ordered FK and type members, optional formatting, calls, parameters, discard, outcomes, error transforms and modifiers, timers and compensation. `E_ENV_GUARD` even for true, no execution of an unbound compensation pattern.",
+    "placement": "direct"
+  }
+}

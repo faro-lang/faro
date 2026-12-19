@@ -1,0 +1,1835 @@
+{
+  "public": {
+    "cold": "578520e08954a8cb76171ccc48376399e85cb9e348e0347d64ada0ac7210d952",
+    "prime": "7ad2f2c23bad83036f7451c39daba5d92d49720e9a458ba703697fbd0c345517",
+    "first": "041c96599669d2a080c3d496ea58242e1cb3f2d9cc6070dc0f16d511768a4fce",
+    "warmup0": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "warmup1": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "0": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "1": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "2": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "3": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "4": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "5": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "6": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "7": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "8": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "9": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "10": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "11": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "12": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "13": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "14": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "15": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "16": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "17": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "18": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "19": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "20": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "21": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "22": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "23": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "24": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "25": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "26": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "27": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "28": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5",
+    "29": "af1bf30fb7ceabd812bbbaf1582b3f89e7f4f9344245f07ccf794198704fd6c5"
+  },
+  "work": [
+    [
+      {
+        "digest": "f69056c51deb6c0a73a1fef92cbbc7895e8f9bcc60a79f76d0b9fb0c01e9bb31",
+        "flows": [
+          [
+            "App::Commerce::Checkout::checkout_flow",
+            "4645",
+            "PROVED"
+          ],
+          [
+            "App::Commerce::Checkout::refund_flow",
+            "1411",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Ingestion::ingest_frame_flow",
+            "19",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Ingestion::apply_backpressure_flow",
+            "7",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Workers::process_telemetry_flow",
+            "5656",
+            "PROVED"
+          ],
+          [
+            "App::Security::Authentication::OAuth::exchange_code_flow",
+            "8",
+            "PROVED"
+          ],
+          [
+            "App::Security::Authentication::OAuth::refresh_session_flow",
+            "49",
+            "PROVED"
+          ]
+        ],
+        "index": "0",
+        "launched": true,
+        "name": "",
+        "occurrence": "0",
+        "ops": [],
+        "options": [
+          "100000",
+          "12",
+          false,
+          false,
+          "4096",
+          true
+        ],
+        "queries": [
+          [
+            "App::Commerce::Pricing::pricing_engine.vipPromo",
+            "app/commerce/pricing.faro",
+            "267",
+            "482",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result Int)) (not (and (=> (= in_tier 1) (and (>= result 10) (<= result 50))) (=> (= in_tier 0) (= result 0)) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Commerce::Pricing::pricing_engine.applyDiscount",
+            "app/commerce/pricing.faro",
+            "486",
+            "654",
+            "(set-logic LIA)\n(declare-const in_discount Int)\n(assert (>= in_discount 0))\n(assert (<= in_discount 50))\n(assert (and (>= in_discount 0) (<= in_discount 50)))\n(assert (forall ((result Int)) (not (and (= result in_discount) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Commerce::Pricing::pricing_engine.priceCart",
+            "app/commerce/pricing.faro",
+            "658",
+            "1160",
+            "(set-logic LIA)\n(declare-const in_raw_subtotal_cents Int)\n(assert (>= in_raw_subtotal_cents 0))\n(assert (<= in_raw_subtotal_cents 10000000))\n(declare-const in_discount_pct Int)\n(assert (>= in_discount_pct 0))\n(assert (<= in_discount_pct 50))\n(assert (>= in_raw_subtotal_cents 0))\n(assert (and (>= in_discount_pct 0) (<= in_discount_pct 50)))\n(assert (>= in_raw_subtotal_cents 1))\n(assert (forall ((result_total_cents Int)) (not (and (>= result_total_cents 1) (<= result_total_cents in_raw_subtotal_cents) (>= result_total_cents 1) (<= result_total_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Pipeline::Workers::frame_decoder.decodeAndCalibrate",
+            "app/pipeline/workers.faro",
+            "1685",
+            "1965",
+            "(set-logic LIA)\n(declare-const in_sample_count Int)\n(assert (>= in_sample_count 1))\n(assert (<= in_sample_count 1000))\n(assert (>= in_sample_count 1))\n(assert (forall ((result_quality_score Int)) (not (and (and (>= result_quality_score 0) (<= result_quality_score 100)) (>= result_quality_score 0) (<= result_quality_score 100)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::pkce.verifyS256",
+            "app/security/authentication/oauth.faro",
+            "868",
+            "1567",
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::oauth_service.verifyAccessToken",
+            "app/security/authentication/oauth.faro",
+            "1814",
+            "2077",
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::oauth_service.exchangeAuthorizationCode",
+            "app/security/authentication/oauth.faro",
+            "2081",
+            "2643",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (>= result_expires_in_sec 60) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Tokens::key_ring.mintSignedPair",
+            "app/security/tokens.faro",
+            "2698",
+            "2964",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Tokens::token_store.issueFreshCredentials",
+            "app/security/tokens.faro",
+            "6361",
+            "6638",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result Int)) (not (and (=> (= in_tier 1) (and (>= result 10) (<= result 50))) (=> (= in_tier 0) (= result 0)) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_discount Int)\n(assert (>= in_discount 0))\n(assert (<= in_discount 50))\n(assert (and (>= in_discount 0) (<= in_discount 50)))\n(assert (forall ((result Int)) (not (and (= result in_discount) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_raw_subtotal_cents Int)\n(assert (>= in_raw_subtotal_cents 0))\n(assert (<= in_raw_subtotal_cents 10000000))\n(declare-const in_discount_pct Int)\n(assert (>= in_discount_pct 0))\n(assert (<= in_discount_pct 50))\n(assert (>= in_raw_subtotal_cents 0))\n(assert (and (>= in_discount_pct 0) (<= in_discount_pct 50)))\n(assert (>= in_raw_subtotal_cents 1))\n(assert (forall ((result_total_cents Int)) (not (and (>= result_total_cents 1) (<= result_total_cents in_raw_subtotal_cents) (>= result_total_cents 1) (<= result_total_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_sample_count Int)\n(assert (>= in_sample_count 1))\n(assert (<= in_sample_count 1000))\n(assert (>= in_sample_count 1))\n(assert (forall ((result_quality_score Int)) (not (and (and (>= result_quality_score 0) (<= result_quality_score 100)) (>= result_quality_score 0) (<= result_quality_score 100)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (>= result_expires_in_sec 60) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "prime",
+        "scratch": "",
+        "solver": "z3"
+      }
+    ],
+    [
+      {
+        "digest": "f69056c51deb6c0a73a1fef92cbbc7895e8f9bcc60a79f76d0b9fb0c01e9bb31",
+        "flows": [
+          [
+            "App::Commerce::Checkout::checkout_flow",
+            "4645",
+            "PROVED"
+          ],
+          [
+            "App::Commerce::Checkout::refund_flow",
+            "1411",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Ingestion::ingest_frame_flow",
+            "19",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Ingestion::apply_backpressure_flow",
+            "7",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Workers::process_telemetry_flow",
+            "5656",
+            "PROVED"
+          ],
+          [
+            "App::Security::Authentication::OAuth::exchange_code_flow",
+            "8",
+            "PROVED"
+          ],
+          [
+            "App::Security::Authentication::OAuth::refresh_session_flow",
+            "49",
+            "PROVED"
+          ]
+        ],
+        "index": "0",
+        "launched": true,
+        "name": "",
+        "occurrence": "0",
+        "ops": [],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "App::Commerce::Pricing::pricing_engine.vipPromo",
+            "app/commerce/pricing.faro",
+            "267",
+            "482",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result Int)) (not (and (=> (= in_tier 1) (and (>= result 10) (<= result 50))) (=> (= in_tier 0) (= result 0)) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Commerce::Pricing::pricing_engine.applyDiscount",
+            "app/commerce/pricing.faro",
+            "486",
+            "654",
+            "(set-logic LIA)\n(declare-const in_discount Int)\n(assert (>= in_discount 0))\n(assert (<= in_discount 50))\n(assert (and (>= in_discount 0) (<= in_discount 50)))\n(assert (forall ((result Int)) (not (and (= result in_discount) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Commerce::Pricing::pricing_engine.priceCart",
+            "app/commerce/pricing.faro",
+            "658",
+            "1160",
+            "(set-logic LIA)\n(declare-const in_raw_subtotal_cents Int)\n(assert (>= in_raw_subtotal_cents 0))\n(assert (<= in_raw_subtotal_cents 10000000))\n(declare-const in_discount_pct Int)\n(assert (>= in_discount_pct 0))\n(assert (<= in_discount_pct 50))\n(assert (>= in_raw_subtotal_cents 0))\n(assert (and (>= in_discount_pct 0) (<= in_discount_pct 50)))\n(assert (>= in_raw_subtotal_cents 1))\n(assert (forall ((result_total_cents Int)) (not (and (>= result_total_cents 1) (<= result_total_cents in_raw_subtotal_cents) (>= result_total_cents 1) (<= result_total_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Pipeline::Workers::frame_decoder.decodeAndCalibrate",
+            "app/pipeline/workers.faro",
+            "1685",
+            "1965",
+            "(set-logic LIA)\n(declare-const in_sample_count Int)\n(assert (>= in_sample_count 1))\n(assert (<= in_sample_count 1000))\n(assert (>= in_sample_count 1))\n(assert (forall ((result_quality_score Int)) (not (and (and (>= result_quality_score 0) (<= result_quality_score 100)) (>= result_quality_score 0) (<= result_quality_score 100)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::pkce.verifyS256",
+            "app/security/authentication/oauth.faro",
+            "868",
+            "1567",
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::oauth_service.verifyAccessToken",
+            "app/security/authentication/oauth.faro",
+            "1814",
+            "2077",
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::oauth_service.exchangeAuthorizationCode",
+            "app/security/authentication/oauth.faro",
+            "2081",
+            "2643",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (>= result_expires_in_sec 60) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Tokens::key_ring.mintSignedPair",
+            "app/security/tokens.faro",
+            "2698",
+            "2964",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Tokens::token_store.issueFreshCredentials",
+            "app/security/tokens.faro",
+            "6361",
+            "6638",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result Int)) (not (and (=> (= in_tier 1) (and (>= result 10) (<= result 50))) (=> (= in_tier 0) (= result 0)) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_discount Int)\n(assert (>= in_discount 0))\n(assert (<= in_discount 50))\n(assert (and (>= in_discount 0) (<= in_discount 50)))\n(assert (forall ((result Int)) (not (and (= result in_discount) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_raw_subtotal_cents Int)\n(assert (>= in_raw_subtotal_cents 0))\n(assert (<= in_raw_subtotal_cents 10000000))\n(declare-const in_discount_pct Int)\n(assert (>= in_discount_pct 0))\n(assert (<= in_discount_pct 50))\n(assert (>= in_raw_subtotal_cents 0))\n(assert (and (>= in_discount_pct 0) (<= in_discount_pct 50)))\n(assert (>= in_raw_subtotal_cents 1))\n(assert (forall ((result_total_cents Int)) (not (and (>= result_total_cents 1) (<= result_total_cents in_raw_subtotal_cents) (>= result_total_cents 1) (<= result_total_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_sample_count Int)\n(assert (>= in_sample_count 1))\n(assert (<= in_sample_count 1000))\n(assert (>= in_sample_count 1))\n(assert (forall ((result_quality_score Int)) (not (and (and (>= result_quality_score 0) (<= result_quality_score 100)) (>= result_quality_score 0) (<= result_quality_score 100)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (>= result_expires_in_sec 60) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "baseline",
+        "scratch": "",
+        "solver": "z3"
+      },
+      {
+        "digest": "f69056c51deb6c0a73a1fef92cbbc7895e8f9bcc60a79f76d0b9fb0c01e9bb31",
+        "flows": [
+          [
+            "App::Commerce::Checkout::checkout_flow",
+            "4645",
+            "PROVED"
+          ],
+          [
+            "App::Commerce::Checkout::refund_flow",
+            "1411",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Ingestion::ingest_frame_flow",
+            "19",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Ingestion::apply_backpressure_flow",
+            "7",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Workers::process_telemetry_flow",
+            "5656",
+            "PROVED"
+          ],
+          [
+            "App::Security::Authentication::OAuth::exchange_code_flow",
+            "8",
+            "PROVED"
+          ],
+          [
+            "App::Security::Authentication::OAuth::refresh_session_flow",
+            "49",
+            "PROVED"
+          ]
+        ],
+        "index": "0",
+        "launched": true,
+        "name": "v1",
+        "occurrence": "0",
+        "ops": [
+          "set App::Commerce::Checkout::checkout_flow.description = Parallel probe 0"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "App::Commerce::Pricing::pricing_engine.vipPromo",
+            "app/commerce/pricing.faro",
+            "267",
+            "482",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result Int)) (not (and (=> (= in_tier 1) (and (>= result 10) (<= result 50))) (=> (= in_tier 0) (= result 0)) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Commerce::Pricing::pricing_engine.applyDiscount",
+            "app/commerce/pricing.faro",
+            "486",
+            "654",
+            "(set-logic LIA)\n(declare-const in_discount Int)\n(assert (>= in_discount 0))\n(assert (<= in_discount 50))\n(assert (and (>= in_discount 0) (<= in_discount 50)))\n(assert (forall ((result Int)) (not (and (= result in_discount) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Commerce::Pricing::pricing_engine.priceCart",
+            "app/commerce/pricing.faro",
+            "658",
+            "1160",
+            "(set-logic LIA)\n(declare-const in_raw_subtotal_cents Int)\n(assert (>= in_raw_subtotal_cents 0))\n(assert (<= in_raw_subtotal_cents 10000000))\n(declare-const in_discount_pct Int)\n(assert (>= in_discount_pct 0))\n(assert (<= in_discount_pct 50))\n(assert (>= in_raw_subtotal_cents 0))\n(assert (and (>= in_discount_pct 0) (<= in_discount_pct 50)))\n(assert (>= in_raw_subtotal_cents 1))\n(assert (forall ((result_total_cents Int)) (not (and (>= result_total_cents 1) (<= result_total_cents in_raw_subtotal_cents) (>= result_total_cents 1) (<= result_total_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Pipeline::Workers::frame_decoder.decodeAndCalibrate",
+            "app/pipeline/workers.faro",
+            "1685",
+            "1965",
+            "(set-logic LIA)\n(declare-const in_sample_count Int)\n(assert (>= in_sample_count 1))\n(assert (<= in_sample_count 1000))\n(assert (>= in_sample_count 1))\n(assert (forall ((result_quality_score Int)) (not (and (and (>= result_quality_score 0) (<= result_quality_score 100)) (>= result_quality_score 0) (<= result_quality_score 100)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::pkce.verifyS256",
+            "app/security/authentication/oauth.faro",
+            "868",
+            "1567",
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::oauth_service.verifyAccessToken",
+            "app/security/authentication/oauth.faro",
+            "1814",
+            "2077",
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::oauth_service.exchangeAuthorizationCode",
+            "app/security/authentication/oauth.faro",
+            "2081",
+            "2643",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (>= result_expires_in_sec 60) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Tokens::key_ring.mintSignedPair",
+            "app/security/tokens.faro",
+            "2698",
+            "2964",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Tokens::token_store.issueFreshCredentials",
+            "app/security/tokens.faro",
+            "6361",
+            "6638",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result Int)) (not (and (=> (= in_tier 1) (and (>= result 10) (<= result 50))) (=> (= in_tier 0) (= result 0)) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_discount Int)\n(assert (>= in_discount 0))\n(assert (<= in_discount 50))\n(assert (and (>= in_discount 0) (<= in_discount 50)))\n(assert (forall ((result Int)) (not (and (= result in_discount) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_raw_subtotal_cents Int)\n(assert (>= in_raw_subtotal_cents 0))\n(assert (<= in_raw_subtotal_cents 10000000))\n(declare-const in_discount_pct Int)\n(assert (>= in_discount_pct 0))\n(assert (<= in_discount_pct 50))\n(assert (>= in_raw_subtotal_cents 0))\n(assert (and (>= in_discount_pct 0) (<= in_discount_pct 50)))\n(assert (>= in_raw_subtotal_cents 1))\n(assert (forall ((result_total_cents Int)) (not (and (>= result_total_cents 1) (<= result_total_cents in_raw_subtotal_cents) (>= result_total_cents 1) (<= result_total_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_sample_count Int)\n(assert (>= in_sample_count 1))\n(assert (<= in_sample_count 1000))\n(assert (>= in_sample_count 1))\n(assert (forall ((result_quality_score Int)) (not (and (and (>= result_quality_score 0) (<= result_quality_score 100)) (>= result_quality_score 0) (<= result_quality_score 100)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (>= result_expires_in_sec 60) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "f69056c51deb6c0a73a1fef92cbbc7895e8f9bcc60a79f76d0b9fb0c01e9bb31",
+        "solver": "z3"
+      },
+      {
+        "digest": "f69056c51deb6c0a73a1fef92cbbc7895e8f9bcc60a79f76d0b9fb0c01e9bb31",
+        "flows": [
+          [
+            "App::Commerce::Checkout::checkout_flow",
+            "4645",
+            "PROVED"
+          ],
+          [
+            "App::Commerce::Checkout::refund_flow",
+            "1411",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Ingestion::ingest_frame_flow",
+            "19",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Ingestion::apply_backpressure_flow",
+            "7",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Workers::process_telemetry_flow",
+            "5656",
+            "PROVED"
+          ],
+          [
+            "App::Security::Authentication::OAuth::exchange_code_flow",
+            "8",
+            "PROVED"
+          ],
+          [
+            "App::Security::Authentication::OAuth::refresh_session_flow",
+            "49",
+            "PROVED"
+          ]
+        ],
+        "index": "1",
+        "launched": true,
+        "name": "v2",
+        "occurrence": "0",
+        "ops": [
+          "set App::Commerce::Checkout::checkout_flow.description = Parallel probe 1"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "App::Commerce::Pricing::pricing_engine.vipPromo",
+            "app/commerce/pricing.faro",
+            "267",
+            "482",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result Int)) (not (and (=> (= in_tier 1) (and (>= result 10) (<= result 50))) (=> (= in_tier 0) (= result 0)) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Commerce::Pricing::pricing_engine.applyDiscount",
+            "app/commerce/pricing.faro",
+            "486",
+            "654",
+            "(set-logic LIA)\n(declare-const in_discount Int)\n(assert (>= in_discount 0))\n(assert (<= in_discount 50))\n(assert (and (>= in_discount 0) (<= in_discount 50)))\n(assert (forall ((result Int)) (not (and (= result in_discount) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Commerce::Pricing::pricing_engine.priceCart",
+            "app/commerce/pricing.faro",
+            "658",
+            "1160",
+            "(set-logic LIA)\n(declare-const in_raw_subtotal_cents Int)\n(assert (>= in_raw_subtotal_cents 0))\n(assert (<= in_raw_subtotal_cents 10000000))\n(declare-const in_discount_pct Int)\n(assert (>= in_discount_pct 0))\n(assert (<= in_discount_pct 50))\n(assert (>= in_raw_subtotal_cents 0))\n(assert (and (>= in_discount_pct 0) (<= in_discount_pct 50)))\n(assert (>= in_raw_subtotal_cents 1))\n(assert (forall ((result_total_cents Int)) (not (and (>= result_total_cents 1) (<= result_total_cents in_raw_subtotal_cents) (>= result_total_cents 1) (<= result_total_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Pipeline::Workers::frame_decoder.decodeAndCalibrate",
+            "app/pipeline/workers.faro",
+            "1685",
+            "1965",
+            "(set-logic LIA)\n(declare-const in_sample_count Int)\n(assert (>= in_sample_count 1))\n(assert (<= in_sample_count 1000))\n(assert (>= in_sample_count 1))\n(assert (forall ((result_quality_score Int)) (not (and (and (>= result_quality_score 0) (<= result_quality_score 100)) (>= result_quality_score 0) (<= result_quality_score 100)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::pkce.verifyS256",
+            "app/security/authentication/oauth.faro",
+            "868",
+            "1567",
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::oauth_service.verifyAccessToken",
+            "app/security/authentication/oauth.faro",
+            "1814",
+            "2077",
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::oauth_service.exchangeAuthorizationCode",
+            "app/security/authentication/oauth.faro",
+            "2081",
+            "2643",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (>= result_expires_in_sec 60) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Tokens::key_ring.mintSignedPair",
+            "app/security/tokens.faro",
+            "2698",
+            "2964",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Tokens::token_store.issueFreshCredentials",
+            "app/security/tokens.faro",
+            "6361",
+            "6638",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result Int)) (not (and (=> (= in_tier 1) (and (>= result 10) (<= result 50))) (=> (= in_tier 0) (= result 0)) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_discount Int)\n(assert (>= in_discount 0))\n(assert (<= in_discount 50))\n(assert (and (>= in_discount 0) (<= in_discount 50)))\n(assert (forall ((result Int)) (not (and (= result in_discount) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_raw_subtotal_cents Int)\n(assert (>= in_raw_subtotal_cents 0))\n(assert (<= in_raw_subtotal_cents 10000000))\n(declare-const in_discount_pct Int)\n(assert (>= in_discount_pct 0))\n(assert (<= in_discount_pct 50))\n(assert (>= in_raw_subtotal_cents 0))\n(assert (and (>= in_discount_pct 0) (<= in_discount_pct 50)))\n(assert (>= in_raw_subtotal_cents 1))\n(assert (forall ((result_total_cents Int)) (not (and (>= result_total_cents 1) (<= result_total_cents in_raw_subtotal_cents) (>= result_total_cents 1) (<= result_total_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_sample_count Int)\n(assert (>= in_sample_count 1))\n(assert (<= in_sample_count 1000))\n(assert (>= in_sample_count 1))\n(assert (forall ((result_quality_score Int)) (not (and (and (>= result_quality_score 0) (<= result_quality_score 100)) (>= result_quality_score 0) (<= result_quality_score 100)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (>= result_expires_in_sec 60) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "f69056c51deb6c0a73a1fef92cbbc7895e8f9bcc60a79f76d0b9fb0c01e9bb31",
+        "solver": "z3"
+      },
+      {
+        "digest": "f69056c51deb6c0a73a1fef92cbbc7895e8f9bcc60a79f76d0b9fb0c01e9bb31",
+        "flows": [
+          [
+            "App::Commerce::Checkout::checkout_flow",
+            "4645",
+            "PROVED"
+          ],
+          [
+            "App::Commerce::Checkout::refund_flow",
+            "1411",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Ingestion::ingest_frame_flow",
+            "19",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Ingestion::apply_backpressure_flow",
+            "7",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Workers::process_telemetry_flow",
+            "5656",
+            "PROVED"
+          ],
+          [
+            "App::Security::Authentication::OAuth::exchange_code_flow",
+            "8",
+            "PROVED"
+          ],
+          [
+            "App::Security::Authentication::OAuth::refresh_session_flow",
+            "49",
+            "PROVED"
+          ]
+        ],
+        "index": "2",
+        "launched": true,
+        "name": "v3",
+        "occurrence": "0",
+        "ops": [
+          "set App::Commerce::Checkout::checkout_flow.description = Parallel probe 2"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "App::Commerce::Pricing::pricing_engine.vipPromo",
+            "app/commerce/pricing.faro",
+            "267",
+            "482",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result Int)) (not (and (=> (= in_tier 1) (and (>= result 10) (<= result 50))) (=> (= in_tier 0) (= result 0)) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Commerce::Pricing::pricing_engine.applyDiscount",
+            "app/commerce/pricing.faro",
+            "486",
+            "654",
+            "(set-logic LIA)\n(declare-const in_discount Int)\n(assert (>= in_discount 0))\n(assert (<= in_discount 50))\n(assert (and (>= in_discount 0) (<= in_discount 50)))\n(assert (forall ((result Int)) (not (and (= result in_discount) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Commerce::Pricing::pricing_engine.priceCart",
+            "app/commerce/pricing.faro",
+            "658",
+            "1160",
+            "(set-logic LIA)\n(declare-const in_raw_subtotal_cents Int)\n(assert (>= in_raw_subtotal_cents 0))\n(assert (<= in_raw_subtotal_cents 10000000))\n(declare-const in_discount_pct Int)\n(assert (>= in_discount_pct 0))\n(assert (<= in_discount_pct 50))\n(assert (>= in_raw_subtotal_cents 0))\n(assert (and (>= in_discount_pct 0) (<= in_discount_pct 50)))\n(assert (>= in_raw_subtotal_cents 1))\n(assert (forall ((result_total_cents Int)) (not (and (>= result_total_cents 1) (<= result_total_cents in_raw_subtotal_cents) (>= result_total_cents 1) (<= result_total_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Pipeline::Workers::frame_decoder.decodeAndCalibrate",
+            "app/pipeline/workers.faro",
+            "1685",
+            "1965",
+            "(set-logic LIA)\n(declare-const in_sample_count Int)\n(assert (>= in_sample_count 1))\n(assert (<= in_sample_count 1000))\n(assert (>= in_sample_count 1))\n(assert (forall ((result_quality_score Int)) (not (and (and (>= result_quality_score 0) (<= result_quality_score 100)) (>= result_quality_score 0) (<= result_quality_score 100)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::pkce.verifyS256",
+            "app/security/authentication/oauth.faro",
+            "868",
+            "1567",
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::oauth_service.verifyAccessToken",
+            "app/security/authentication/oauth.faro",
+            "1814",
+            "2077",
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::oauth_service.exchangeAuthorizationCode",
+            "app/security/authentication/oauth.faro",
+            "2081",
+            "2643",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (>= result_expires_in_sec 60) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Tokens::key_ring.mintSignedPair",
+            "app/security/tokens.faro",
+            "2698",
+            "2964",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Tokens::token_store.issueFreshCredentials",
+            "app/security/tokens.faro",
+            "6361",
+            "6638",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result Int)) (not (and (=> (= in_tier 1) (and (>= result 10) (<= result 50))) (=> (= in_tier 0) (= result 0)) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_discount Int)\n(assert (>= in_discount 0))\n(assert (<= in_discount 50))\n(assert (and (>= in_discount 0) (<= in_discount 50)))\n(assert (forall ((result Int)) (not (and (= result in_discount) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_raw_subtotal_cents Int)\n(assert (>= in_raw_subtotal_cents 0))\n(assert (<= in_raw_subtotal_cents 10000000))\n(declare-const in_discount_pct Int)\n(assert (>= in_discount_pct 0))\n(assert (<= in_discount_pct 50))\n(assert (>= in_raw_subtotal_cents 0))\n(assert (and (>= in_discount_pct 0) (<= in_discount_pct 50)))\n(assert (>= in_raw_subtotal_cents 1))\n(assert (forall ((result_total_cents Int)) (not (and (>= result_total_cents 1) (<= result_total_cents in_raw_subtotal_cents) (>= result_total_cents 1) (<= result_total_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_sample_count Int)\n(assert (>= in_sample_count 1))\n(assert (<= in_sample_count 1000))\n(assert (>= in_sample_count 1))\n(assert (forall ((result_quality_score Int)) (not (and (and (>= result_quality_score 0) (<= result_quality_score 100)) (>= result_quality_score 0) (<= result_quality_score 100)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (>= result_expires_in_sec 60) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "f69056c51deb6c0a73a1fef92cbbc7895e8f9bcc60a79f76d0b9fb0c01e9bb31",
+        "solver": "z3"
+      }
+    ],
+    [
+      {
+        "digest": "f69056c51deb6c0a73a1fef92cbbc7895e8f9bcc60a79f76d0b9fb0c01e9bb31",
+        "flows": [
+          [
+            "App::Commerce::Checkout::checkout_flow",
+            "4645",
+            "PROVED"
+          ],
+          [
+            "App::Commerce::Checkout::refund_flow",
+            "1411",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Ingestion::ingest_frame_flow",
+            "19",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Ingestion::apply_backpressure_flow",
+            "7",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Workers::process_telemetry_flow",
+            "5656",
+            "PROVED"
+          ],
+          [
+            "App::Security::Authentication::OAuth::exchange_code_flow",
+            "8",
+            "PROVED"
+          ],
+          [
+            "App::Security::Authentication::OAuth::refresh_session_flow",
+            "49",
+            "PROVED"
+          ]
+        ],
+        "index": "0",
+        "launched": true,
+        "name": "v1",
+        "occurrence": "0",
+        "ops": [
+          "set App::Commerce::Checkout::checkout_flow.description = Parallel probe 0"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "App::Commerce::Pricing::pricing_engine.vipPromo",
+            "app/commerce/pricing.faro",
+            "267",
+            "482",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result Int)) (not (and (=> (= in_tier 1) (and (>= result 10) (<= result 50))) (=> (= in_tier 0) (= result 0)) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Commerce::Pricing::pricing_engine.applyDiscount",
+            "app/commerce/pricing.faro",
+            "486",
+            "654",
+            "(set-logic LIA)\n(declare-const in_discount Int)\n(assert (>= in_discount 0))\n(assert (<= in_discount 50))\n(assert (and (>= in_discount 0) (<= in_discount 50)))\n(assert (forall ((result Int)) (not (and (= result in_discount) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Commerce::Pricing::pricing_engine.priceCart",
+            "app/commerce/pricing.faro",
+            "658",
+            "1160",
+            "(set-logic LIA)\n(declare-const in_raw_subtotal_cents Int)\n(assert (>= in_raw_subtotal_cents 0))\n(assert (<= in_raw_subtotal_cents 10000000))\n(declare-const in_discount_pct Int)\n(assert (>= in_discount_pct 0))\n(assert (<= in_discount_pct 50))\n(assert (>= in_raw_subtotal_cents 0))\n(assert (and (>= in_discount_pct 0) (<= in_discount_pct 50)))\n(assert (>= in_raw_subtotal_cents 1))\n(assert (forall ((result_total_cents Int)) (not (and (>= result_total_cents 1) (<= result_total_cents in_raw_subtotal_cents) (>= result_total_cents 1) (<= result_total_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Pipeline::Workers::frame_decoder.decodeAndCalibrate",
+            "app/pipeline/workers.faro",
+            "1685",
+            "1965",
+            "(set-logic LIA)\n(declare-const in_sample_count Int)\n(assert (>= in_sample_count 1))\n(assert (<= in_sample_count 1000))\n(assert (>= in_sample_count 1))\n(assert (forall ((result_quality_score Int)) (not (and (and (>= result_quality_score 0) (<= result_quality_score 100)) (>= result_quality_score 0) (<= result_quality_score 100)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::pkce.verifyS256",
+            "app/security/authentication/oauth.faro",
+            "868",
+            "1567",
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::oauth_service.verifyAccessToken",
+            "app/security/authentication/oauth.faro",
+            "1814",
+            "2077",
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::oauth_service.exchangeAuthorizationCode",
+            "app/security/authentication/oauth.faro",
+            "2081",
+            "2643",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (>= result_expires_in_sec 60) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Tokens::key_ring.mintSignedPair",
+            "app/security/tokens.faro",
+            "2698",
+            "2964",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Tokens::token_store.issueFreshCredentials",
+            "app/security/tokens.faro",
+            "6361",
+            "6638",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result Int)) (not (and (=> (= in_tier 1) (and (>= result 10) (<= result 50))) (=> (= in_tier 0) (= result 0)) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_discount Int)\n(assert (>= in_discount 0))\n(assert (<= in_discount 50))\n(assert (and (>= in_discount 0) (<= in_discount 50)))\n(assert (forall ((result Int)) (not (and (= result in_discount) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_raw_subtotal_cents Int)\n(assert (>= in_raw_subtotal_cents 0))\n(assert (<= in_raw_subtotal_cents 10000000))\n(declare-const in_discount_pct Int)\n(assert (>= in_discount_pct 0))\n(assert (<= in_discount_pct 50))\n(assert (>= in_raw_subtotal_cents 0))\n(assert (and (>= in_discount_pct 0) (<= in_discount_pct 50)))\n(assert (>= in_raw_subtotal_cents 1))\n(assert (forall ((result_total_cents Int)) (not (and (>= result_total_cents 1) (<= result_total_cents in_raw_subtotal_cents) (>= result_total_cents 1) (<= result_total_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_sample_count Int)\n(assert (>= in_sample_count 1))\n(assert (<= in_sample_count 1000))\n(assert (>= in_sample_count 1))\n(assert (forall ((result_quality_score Int)) (not (and (and (>= result_quality_score 0) (<= result_quality_score 100)) (>= result_quality_score 0) (<= result_quality_score 100)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (>= result_expires_in_sec 60) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "f69056c51deb6c0a73a1fef92cbbc7895e8f9bcc60a79f76d0b9fb0c01e9bb31",
+        "solver": "z3"
+      },
+      {
+        "digest": "f69056c51deb6c0a73a1fef92cbbc7895e8f9bcc60a79f76d0b9fb0c01e9bb31",
+        "flows": [
+          [
+            "App::Commerce::Checkout::checkout_flow",
+            "4645",
+            "PROVED"
+          ],
+          [
+            "App::Commerce::Checkout::refund_flow",
+            "1411",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Ingestion::ingest_frame_flow",
+            "19",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Ingestion::apply_backpressure_flow",
+            "7",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Workers::process_telemetry_flow",
+            "5656",
+            "PROVED"
+          ],
+          [
+            "App::Security::Authentication::OAuth::exchange_code_flow",
+            "8",
+            "PROVED"
+          ],
+          [
+            "App::Security::Authentication::OAuth::refresh_session_flow",
+            "49",
+            "PROVED"
+          ]
+        ],
+        "index": "1",
+        "launched": true,
+        "name": "v2",
+        "occurrence": "0",
+        "ops": [
+          "set App::Commerce::Checkout::checkout_flow.description = Parallel probe 1"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "App::Commerce::Pricing::pricing_engine.vipPromo",
+            "app/commerce/pricing.faro",
+            "267",
+            "482",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result Int)) (not (and (=> (= in_tier 1) (and (>= result 10) (<= result 50))) (=> (= in_tier 0) (= result 0)) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Commerce::Pricing::pricing_engine.applyDiscount",
+            "app/commerce/pricing.faro",
+            "486",
+            "654",
+            "(set-logic LIA)\n(declare-const in_discount Int)\n(assert (>= in_discount 0))\n(assert (<= in_discount 50))\n(assert (and (>= in_discount 0) (<= in_discount 50)))\n(assert (forall ((result Int)) (not (and (= result in_discount) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Commerce::Pricing::pricing_engine.priceCart",
+            "app/commerce/pricing.faro",
+            "658",
+            "1160",
+            "(set-logic LIA)\n(declare-const in_raw_subtotal_cents Int)\n(assert (>= in_raw_subtotal_cents 0))\n(assert (<= in_raw_subtotal_cents 10000000))\n(declare-const in_discount_pct Int)\n(assert (>= in_discount_pct 0))\n(assert (<= in_discount_pct 50))\n(assert (>= in_raw_subtotal_cents 0))\n(assert (and (>= in_discount_pct 0) (<= in_discount_pct 50)))\n(assert (>= in_raw_subtotal_cents 1))\n(assert (forall ((result_total_cents Int)) (not (and (>= result_total_cents 1) (<= result_total_cents in_raw_subtotal_cents) (>= result_total_cents 1) (<= result_total_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Pipeline::Workers::frame_decoder.decodeAndCalibrate",
+            "app/pipeline/workers.faro",
+            "1685",
+            "1965",
+            "(set-logic LIA)\n(declare-const in_sample_count Int)\n(assert (>= in_sample_count 1))\n(assert (<= in_sample_count 1000))\n(assert (>= in_sample_count 1))\n(assert (forall ((result_quality_score Int)) (not (and (and (>= result_quality_score 0) (<= result_quality_score 100)) (>= result_quality_score 0) (<= result_quality_score 100)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::pkce.verifyS256",
+            "app/security/authentication/oauth.faro",
+            "868",
+            "1567",
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::oauth_service.verifyAccessToken",
+            "app/security/authentication/oauth.faro",
+            "1814",
+            "2077",
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::oauth_service.exchangeAuthorizationCode",
+            "app/security/authentication/oauth.faro",
+            "2081",
+            "2643",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (>= result_expires_in_sec 60) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Tokens::key_ring.mintSignedPair",
+            "app/security/tokens.faro",
+            "2698",
+            "2964",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Tokens::token_store.issueFreshCredentials",
+            "app/security/tokens.faro",
+            "6361",
+            "6638",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result Int)) (not (and (=> (= in_tier 1) (and (>= result 10) (<= result 50))) (=> (= in_tier 0) (= result 0)) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_discount Int)\n(assert (>= in_discount 0))\n(assert (<= in_discount 50))\n(assert (and (>= in_discount 0) (<= in_discount 50)))\n(assert (forall ((result Int)) (not (and (= result in_discount) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_raw_subtotal_cents Int)\n(assert (>= in_raw_subtotal_cents 0))\n(assert (<= in_raw_subtotal_cents 10000000))\n(declare-const in_discount_pct Int)\n(assert (>= in_discount_pct 0))\n(assert (<= in_discount_pct 50))\n(assert (>= in_raw_subtotal_cents 0))\n(assert (and (>= in_discount_pct 0) (<= in_discount_pct 50)))\n(assert (>= in_raw_subtotal_cents 1))\n(assert (forall ((result_total_cents Int)) (not (and (>= result_total_cents 1) (<= result_total_cents in_raw_subtotal_cents) (>= result_total_cents 1) (<= result_total_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_sample_count Int)\n(assert (>= in_sample_count 1))\n(assert (<= in_sample_count 1000))\n(assert (>= in_sample_count 1))\n(assert (forall ((result_quality_score Int)) (not (and (and (>= result_quality_score 0) (<= result_quality_score 100)) (>= result_quality_score 0) (<= result_quality_score 100)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (>= result_expires_in_sec 60) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "f69056c51deb6c0a73a1fef92cbbc7895e8f9bcc60a79f76d0b9fb0c01e9bb31",
+        "solver": "z3"
+      },
+      {
+        "digest": "f69056c51deb6c0a73a1fef92cbbc7895e8f9bcc60a79f76d0b9fb0c01e9bb31",
+        "flows": [
+          [
+            "App::Commerce::Checkout::checkout_flow",
+            "4645",
+            "PROVED"
+          ],
+          [
+            "App::Commerce::Checkout::refund_flow",
+            "1411",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Ingestion::ingest_frame_flow",
+            "19",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Ingestion::apply_backpressure_flow",
+            "7",
+            "PROVED"
+          ],
+          [
+            "App::Pipeline::Workers::process_telemetry_flow",
+            "5656",
+            "PROVED"
+          ],
+          [
+            "App::Security::Authentication::OAuth::exchange_code_flow",
+            "8",
+            "PROVED"
+          ],
+          [
+            "App::Security::Authentication::OAuth::refresh_session_flow",
+            "49",
+            "PROVED"
+          ]
+        ],
+        "index": "2",
+        "launched": true,
+        "name": "v3",
+        "occurrence": "0",
+        "ops": [
+          "set App::Commerce::Checkout::checkout_flow.description = Parallel probe 2"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "App::Commerce::Pricing::pricing_engine.vipPromo",
+            "app/commerce/pricing.faro",
+            "267",
+            "482",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result Int)) (not (and (=> (= in_tier 1) (and (>= result 10) (<= result 50))) (=> (= in_tier 0) (= result 0)) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Commerce::Pricing::pricing_engine.applyDiscount",
+            "app/commerce/pricing.faro",
+            "486",
+            "654",
+            "(set-logic LIA)\n(declare-const in_discount Int)\n(assert (>= in_discount 0))\n(assert (<= in_discount 50))\n(assert (and (>= in_discount 0) (<= in_discount 50)))\n(assert (forall ((result Int)) (not (and (= result in_discount) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Commerce::Pricing::pricing_engine.priceCart",
+            "app/commerce/pricing.faro",
+            "658",
+            "1160",
+            "(set-logic LIA)\n(declare-const in_raw_subtotal_cents Int)\n(assert (>= in_raw_subtotal_cents 0))\n(assert (<= in_raw_subtotal_cents 10000000))\n(declare-const in_discount_pct Int)\n(assert (>= in_discount_pct 0))\n(assert (<= in_discount_pct 50))\n(assert (>= in_raw_subtotal_cents 0))\n(assert (and (>= in_discount_pct 0) (<= in_discount_pct 50)))\n(assert (>= in_raw_subtotal_cents 1))\n(assert (forall ((result_total_cents Int)) (not (and (>= result_total_cents 1) (<= result_total_cents in_raw_subtotal_cents) (>= result_total_cents 1) (<= result_total_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Pipeline::Workers::frame_decoder.decodeAndCalibrate",
+            "app/pipeline/workers.faro",
+            "1685",
+            "1965",
+            "(set-logic LIA)\n(declare-const in_sample_count Int)\n(assert (>= in_sample_count 1))\n(assert (<= in_sample_count 1000))\n(assert (>= in_sample_count 1))\n(assert (forall ((result_quality_score Int)) (not (and (and (>= result_quality_score 0) (<= result_quality_score 100)) (>= result_quality_score 0) (<= result_quality_score 100)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::pkce.verifyS256",
+            "app/security/authentication/oauth.faro",
+            "868",
+            "1567",
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::oauth_service.verifyAccessToken",
+            "app/security/authentication/oauth.faro",
+            "1814",
+            "2077",
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Authentication::OAuth::oauth_service.exchangeAuthorizationCode",
+            "app/security/authentication/oauth.faro",
+            "2081",
+            "2643",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (>= result_expires_in_sec 60) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Tokens::key_ring.mintSignedPair",
+            "app/security/tokens.faro",
+            "2698",
+            "2964",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "App::Security::Tokens::token_store.issueFreshCredentials",
+            "app/security/tokens.faro",
+            "6361",
+            "6638",
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result Int)) (not (and (=> (= in_tier 1) (and (>= result 10) (<= result 50))) (=> (= in_tier 0) (= result 0)) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_discount Int)\n(assert (>= in_discount 0))\n(assert (<= in_discount 50))\n(assert (and (>= in_discount 0) (<= in_discount 50)))\n(assert (forall ((result Int)) (not (and (= result in_discount) (>= result 0) (<= result 50)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_raw_subtotal_cents Int)\n(assert (>= in_raw_subtotal_cents 0))\n(assert (<= in_raw_subtotal_cents 10000000))\n(declare-const in_discount_pct Int)\n(assert (>= in_discount_pct 0))\n(assert (<= in_discount_pct 50))\n(assert (>= in_raw_subtotal_cents 0))\n(assert (and (>= in_discount_pct 0) (<= in_discount_pct 50)))\n(assert (>= in_raw_subtotal_cents 1))\n(assert (forall ((result_total_cents Int)) (not (and (>= result_total_cents 1) (<= result_total_cents in_raw_subtotal_cents) (>= result_total_cents 1) (<= result_total_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_sample_count Int)\n(assert (>= in_sample_count 1))\n(assert (<= in_sample_count 1000))\n(assert (>= in_sample_count 1))\n(assert (forall ((result_quality_score Int)) (not (and (and (>= result_quality_score 0) (<= result_quality_score 100)) (>= result_quality_score 0) (<= result_quality_score 100)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_verified Bool)) (not (= result_verified true))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (>= result_expires_in_sec 60) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_tier Int)\n(assert (>= in_tier 0))\n(assert (<= in_tier 1))\n(assert (forall ((result_expires_in_sec Int)) (not (and (and (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)) (>= result_expires_in_sec 60) (<= result_expires_in_sec 3600)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "f69056c51deb6c0a73a1fef92cbbc7895e8f9bcc60a79f76d0b9fb0c01e9bb31",
+        "solver": "z3"
+      }
+    ]
+  ]
+}

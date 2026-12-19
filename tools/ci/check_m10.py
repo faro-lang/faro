@@ -1,0 +1,152 @@
+"""Verify the frozen M10a suite without writing or regenerating expectations."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).parent / "m10"))
+from baseline import BASE
+from cases import SCHEDULE_PIN, DEADLINE_PIN, deadlines, portable_cases
+from compare import STUDIO_BASE, compare, due, check_gate, save_rows
+from execute import execute, executed_cases
+from historical import inventory as history
+from inventory import DATA, fields, items, schedule, verify_register
+from materialize import (ROOT, STUDIO, git, PROBE_PIN, STUDIO_PIN, digest, materialize, read,
+                         require, authenticated, regular_bytes)
+from mutations import faults, reject
+from portable import environment, sources
+
+REGISTRY_PIN = "24d2fb02204a012971a24a9ec00c521eb070f2490f19489b72779f8baf12dbce"
+
+
+def registry():
+    sources = [*DATA.glob("*.json"), *(DATA / "expected").rglob("*.json")]
+    return {str(p.relative_to(DATA)): digest(regular_bytes(p)) for p in sorted(sources)}
+
+
+def validate_schedule(rows, mirror=None):
+    registered = due(rows)
+    require(deadlines(rows) == DEADLINE_PIN, "changed deadline")
+    require(rows == schedule(mirror), "changed case or outcome")
+    return registered
+
+
+def baseline(repo, revision, studio):
+    require(revision == (STUDIO_BASE if studio else BASE), "stale baseline")
+    git(repo, "merge-base", "--is-ancestor", revision, "HEAD")
+    changed = git(repo, "diff", "--no-ext-diff", "--name-only", "-z", revision, "--").decode().split("\0")
+    tracked = git(repo, "ls-files", "-co", "--exclude-standard", "-z").decode().split("\0")
+    original = set(git(repo, "ls-tree", "-r", "--name-only", "-z", revision).decode().split("\0"))
+    for path in (set(changed) | (set(tracked) - original)) - {""}:
+        if studio:
+            # Git housekeeping and local agent instructions are not fixture inputs.
+            permitted = path == ".gitignore" or path.startswith((".agents/", "tools/m10/inputs/"))
+        else:
+            permitted = path.startswith(("tools/m10/", "tools/ci/m10/",
+                                         "crates/faro_engine/tests/support/m10/")) or path in {
+                "docs/roadmap/progress.md", "docs/roadmap/roadmap.md",
+                "docs/roadmap/milestones/m10.md", "docs/plans/m10a-implementation.review.md",
+                "docs/plans/m10-standard-library-migration.plan.md",
+                "docs/plans/m10-standard-library-migration.review.md",
+                "tools/ci/check_m10.py", "tools/ci/m10_determinism.sh", "Makefile",
+                "crates/faro_engine/src/parallel/probe.rs",
+                "crates/faro_engine/src/parallel/probe/work.rs",
+                "crates/faro_engine/tests/m10_catalogs.rs",
+            }
+        require(permitted, "unreviewed delta in sibling" if studio else f"unreviewed delta: {path}")
+    if not studio:
+        for path, sha in {
+            "Makefile": "bc1198083daa73d52bbe67110695bed97ea926e441b94dbf39511c6d75a6d0fe",
+            "crates/faro_engine/src/parallel/probe.rs": PROBE_PIN,
+        }.items():
+            require(digest((repo / path).read_bytes()) == sha, "unreviewed baseline edit")
+    return tracked
+
+
+def pair(out):
+    trusted = authenticated()
+    faro = trusted.cases
+    studio = authenticated(STUDIO, STUDIO_PIN).cases
+    for name, repo, revision in (("faro", ROOT, BASE), ("studio", STUDIO, STUDIO_BASE)):
+        paths = baseline(repo, revision, name == "studio")
+        hashes = {}
+        for path in sorted(filter(None, paths)):
+            p = repo / path
+            hashes[path] = digest(p.read_bytes()) if p.is_file() and not p.is_symlink() else None
+        (out / f"{name}.json").write_text(json.dumps(hashes))
+    require(len(studio) == 6 and len(faro) == 15, "missing mirror")
+    for case, files in studio.items():
+        if case.startswith("conformance-iam-"):
+            key = ".faro/app/security/iam.faro"
+            require(files[key] == faro["iam-showcase"][key], case)
+        else:
+            require(files == faro[case], case)
+    for cases in (faro, studio):
+        for files in cases.values():
+            root = materialize(files)
+            shutil.rmtree(root)
+    return trusted
+
+
+def controls(out):
+    mirror = pair(out)
+    require(digest(regular_bytes(DATA / "schedule.json")) == SCHEDULE_PIN, "schedule pin")
+    require(digest(json.dumps(registry(), sort_keys=True).encode()) == REGISTRY_PIN, "registry pin")
+    rows = read(DATA / "schedule.json")
+    owned = validate_schedule(rows, mirror)
+    require(fields() == read(DATA / "fields.json"), "04 field drift")
+    require(items(mirror) == read(DATA / "items.json"), "historical item drift")
+    require(history() == read(DATA / "history.json"), "trajectory drift")
+    manifest = read(DATA / "fixtures.json")
+    verify_register(manifest, mirror, rows)
+    commands = []
+    failures = faults(rows, lambda candidate: validate_schedule(candidate, mirror), manifest, commands)
+    failures.append(reject("stale base", baseline, ROOT, STUDIO_BASE, False))
+    check_gate("mutations", ["fault.1"] if set(read(DATA / "decisions.json")["fault.1"]) <= set(failures)
+               else [])
+    require(len(failures) == len(set(failures)) and len(failures) >= 30, "fault suite")
+    (out / "faults.json").write_text(json.dumps(failures))
+    (out / "negative-child.json").write_text(json.dumps(commands))
+    print(len(failures), "negative controls rejected", flush=True)
+    # R gates run separately. Their own drivers check their scheduled IDs.
+    return {key: owned[key] for key in portable_cases()}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--due", action="store_true", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--require-z3", action="store_true")
+    mode.add_argument("--without-solver", action="store_true")
+    args = parser.parse_args()
+    out = Path(tempfile.mkdtemp(prefix="m10-evidence-")).resolve()
+    print("M10 evidence", out, flush=True)
+    mode = "absent" if args.without_solver else "live"
+    with environment(absent=args.without_solver):
+        sources()
+        owned = controls(out)
+        if args.without_solver:
+            os.environ["CARGO_TARGET_DIR"] = str(ROOT / ".m9/m10/without-solver/target")
+        else:
+            os.environ.setdefault("CARGO_TARGET_DIR", str(ROOT / ".m9/m10/target"))
+        actual = execute(out / "due", mode, local=True)
+        require(set(owned) == executed_cases(actual, mode), "unexecuted case")
+        audit = read(out / "due/run.json")
+        rejected = read(out / "faults.json") + read(out / "due/rejected.json")
+        save_rows(out, audit["run"], mode,
+                  {"fault.1": (read(out / "negative-child.json"), {"rejected": rejected})})
+        sources()
+    oracle = read(DATA / "expected/audit/oracles.json")
+    compare(oracle, {key: status for rows in actual["oracles"]["rust"].values()
+                     for key, status, _ in rows})
+    compare(read(DATA / "expected/audit/isolation.json"),
+            {"default": actual["default"], "unified": actual["unified"],
+             "tests": sorted(owned["isolation"]["assertions"])})
+    print("M10a", len(owned), "executed cases plus fault.1, 150 snapshot and 240 paired syntax observations, no early credits", out)
+
+
+if __name__ == "__main__":
+    main()

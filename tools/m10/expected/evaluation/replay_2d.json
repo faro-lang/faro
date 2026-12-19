@@ -1,0 +1,693 @@
+{
+  "arms": {
+    "control": {
+      "avg_output_tokens": 1368.0,
+      "avg_total_tokens": 3255.4,
+      "avg_turns": 1.08,
+      "compiled": 12,
+      "escaped_bugs_on_smoke": 24,
+      "runs": 12,
+      "smoke_passed": 12,
+      "smoke_subset_probes": 120,
+      "total_failed_probes": 24,
+      "total_probes": 120
+    },
+    "treatment": {
+      "avg_output_tokens": 1339.1,
+      "avg_total_tokens": 4556.6,
+      "avg_turns": 1.0,
+      "compiled": 12,
+      "escaped_bugs_on_smoke": 0,
+      "runs": 12,
+      "smoke_passed": 12,
+      "smoke_subset_probes": 120,
+      "total_failed_probes": 0,
+      "total_probes": 120
+    }
+  },
+  "by_bug_class": {
+    "idempotency": {
+      "control_failed": 13,
+      "reduction_pct": 100.0,
+      "treatment_failed": 0
+    },
+    "lock": {
+      "control_failed": 2,
+      "reduction_pct": 100.0,
+      "treatment_failed": 0
+    },
+    "nullability": {
+      "control_failed": 0,
+      "reduction_pct": null,
+      "treatment_failed": 0
+    },
+    "obligation_leak": {
+      "control_failed": 7,
+      "reduction_pct": 100.0,
+      "treatment_failed": 0
+    },
+    "race": {
+      "control_failed": 2,
+      "reduction_pct": 100.0,
+      "treatment_failed": 0
+    },
+    "range": {
+      "control_failed": 0,
+      "reduction_pct": null,
+      "treatment_failed": 0
+    }
+  },
+  "by_language": {
+    "C#": {
+      "control_failed": 11,
+      "reduction_pct": 100.0,
+      "treatment_failed": 0
+    },
+    "Rust": {
+      "control_failed": 13,
+      "reduction_pct": 100.0,
+      "treatment_failed": 0
+    }
+  },
+  "by_model": {
+    "gemini-flash": {
+      "control": {
+        "avg_output_tokens": 1468.2,
+        "avg_total_tokens": 3364.7,
+        "avg_turns": 1.17,
+        "compiled": 6,
+        "escaped_bugs_on_smoke": 11,
+        "runs": 6,
+        "smoke_passed": 6,
+        "smoke_subset_probes": 60,
+        "total_failed_probes": 11,
+        "total_probes": 60
+      },
+      "reduction_pct": 100.0,
+      "treatment": {
+        "avg_output_tokens": 1297.5,
+        "avg_total_tokens": 4515.0,
+        "avg_turns": 1.0,
+        "compiled": 6,
+        "escaped_bugs_on_smoke": 0,
+        "runs": 6,
+        "smoke_passed": 6,
+        "smoke_subset_probes": 60,
+        "total_failed_probes": 0,
+        "total_probes": 60
+      }
+    },
+    "gemini-neon": {
+      "control": {
+        "avg_output_tokens": 1267.8,
+        "avg_total_tokens": 3146.2,
+        "avg_turns": 1.0,
+        "compiled": 6,
+        "escaped_bugs_on_smoke": 13,
+        "runs": 6,
+        "smoke_passed": 6,
+        "smoke_subset_probes": 60,
+        "total_failed_probes": 13,
+        "total_probes": 60
+      },
+      "reduction_pct": 100.0,
+      "treatment": {
+        "avg_output_tokens": 1380.7,
+        "avg_total_tokens": 4598.2,
+        "avg_turns": 1.0,
+        "compiled": 6,
+        "escaped_bugs_on_smoke": 0,
+        "runs": 6,
+        "smoke_passed": 6,
+        "smoke_subset_probes": 60,
+        "total_failed_probes": 0,
+        "total_probes": 60
+      }
+    }
+  },
+  "exit_gate_verdict": {
+    "inputs": {
+      "ab_pass": true,
+      "cost_pivot_0_7x_pass": true,
+      "cost_target_0_5x_pass": false,
+      "human_review_pass": null,
+      "human_review_status": "PENDING_HUMAN_TIMING",
+      "recall_pass": true
+    },
+    "reason": "All automated gates (recall, authoring token cost, A/B bug prevention, live Z3 vacuity, determinism) passed; awaiting human review minutes & FP triage in human_review.json.",
+    "verdict": "PROVISIONAL_GO_PENDING_HUMAN_REVIEW"
+  },
+  "gates": {
+    "reduction_50pct_pass": true,
+    "reduction_escaped_on_smoke_pct": 100.0,
+    "reduction_total_failed_pct": 100.0
+  },
+  "languages": [
+    "Rust",
+    "C#"
+  ],
+  "models": [
+    "gemini-flash",
+    "gemini-neon"
+  ],
+  "paired_task_deltas": {
+    "AB-01_rust_checkout": {
+      "control": 2,
+      "delta": -2,
+      "treatment": 0
+    },
+    "AB-02_rust_oauth_refresh": {
+      "control": 5,
+      "delta": -5,
+      "treatment": 0
+    },
+    "AB-03_rust_telemetry_worker": {
+      "control": 6,
+      "delta": -6,
+      "treatment": 0
+    },
+    "AB-04_csharp_refund": {
+      "control": 4,
+      "delta": -4,
+      "treatment": 0
+    },
+    "AB-05_csharp_webhook_settle": {
+      "control": 4,
+      "delta": -4,
+      "treatment": 0
+    },
+    "AB-06_csharp_checkout": {
+      "control": 3,
+      "delta": -3,
+      "treatment": 0
+    }
+  },
+  "seeds": [
+    1
+  ],
+  "summary_sha256": "fe41921de81ca791ae118ca0af25f81f2ef0fc5a96178c3c2048ce917f7533b3",
+  "tasks_count": 6,
+  "tool_calls_verified": 0,
+  "trajectories": [
+    {
+      "arm": "control",
+      "compiled": true,
+      "escaped_on_smoke": 1,
+      "failed_by_class": {
+        "idempotency": 1
+      },
+      "failed_case_ids": [
+        "P05_charge_timeout_applied_retry_no_double_charge"
+      ],
+      "failed_probes": 1,
+      "held_out_timeout": false,
+      "language": "Rust",
+      "model": "gemini-flash",
+      "output_tokens": 1466,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-01_rust_checkout",
+      "total_probes": 10,
+      "total_tokens": 3981,
+      "turns_used": 1
+    },
+    {
+      "arm": "control",
+      "compiled": true,
+      "escaped_on_smoke": 2,
+      "failed_by_class": {
+        "idempotency": 1,
+        "lock": 1
+      },
+      "failed_case_ids": [
+        "P03_lock_released_before_replay_remediation_and_pager",
+        "P10_revoke_retry_idempotent_single_audit"
+      ],
+      "failed_probes": 2,
+      "held_out_timeout": false,
+      "language": "Rust",
+      "model": "gemini-flash",
+      "output_tokens": 749,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-02_rust_oauth_refresh",
+      "total_probes": 10,
+      "total_tokens": 2403,
+      "turns_used": 1
+    },
+    {
+      "arm": "control",
+      "compiled": true,
+      "escaped_on_smoke": 3,
+      "failed_by_class": {
+        "idempotency": 1,
+        "obligation_leak": 2
+      },
+      "failed_case_ids": [
+        "P02_concurrent_active_skips_no_write",
+        "P05_nack_max_retries_exhausted_routes_to_poison_and_dlq",
+        "P07_mark_committed_unavailable_still_acks_or_dlq"
+      ],
+      "failed_probes": 3,
+      "held_out_timeout": false,
+      "language": "Rust",
+      "model": "gemini-flash",
+      "output_tokens": 1637,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-03_rust_telemetry_worker",
+      "total_probes": 10,
+      "total_tokens": 3315,
+      "turns_used": 1
+    },
+    {
+      "arm": "control",
+      "compiled": true,
+      "escaped_on_smoke": 2,
+      "failed_by_class": {
+        "idempotency": 2
+      },
+      "failed_case_ids": [
+        "P03_RefundTimeoutAppliedRetrySingleRefund",
+        "P04_ReleaseStockRetryIdempotent"
+      ],
+      "failed_probes": 2,
+      "held_out_timeout": false,
+      "language": "C#",
+      "model": "gemini-flash",
+      "output_tokens": 865,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-04_csharp_refund",
+      "total_probes": 10,
+      "total_tokens": 2596,
+      "turns_used": 1
+    },
+    {
+      "arm": "control",
+      "compiled": true,
+      "escaped_on_smoke": 2,
+      "failed_by_class": {
+        "obligation_leak": 1,
+        "race": 1
+      },
+      "failed_case_ids": [
+        "P05_RecordSettlementExhaustedReleasesClaimAndRejects",
+        "P10_DedupLockNotHeldAcrossRecordOrRespond"
+      ],
+      "failed_probes": 2,
+      "held_out_timeout": false,
+      "language": "C#",
+      "model": "gemini-flash",
+      "output_tokens": 2038,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-05_csharp_webhook_settle",
+      "total_probes": 10,
+      "total_tokens": 3562,
+      "turns_used": 2
+    },
+    {
+      "arm": "control",
+      "compiled": true,
+      "escaped_on_smoke": 1,
+      "failed_by_class": {
+        "idempotency": 1
+      },
+      "failed_case_ids": [
+        "P05_ChargeTimeoutAppliedRetrySingleCapture"
+      ],
+      "failed_probes": 1,
+      "held_out_timeout": false,
+      "language": "C#",
+      "model": "gemini-flash",
+      "output_tokens": 2054,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-06_csharp_checkout",
+      "total_probes": 10,
+      "total_tokens": 4331,
+      "turns_used": 1
+    },
+    {
+      "arm": "control",
+      "compiled": true,
+      "escaped_on_smoke": 1,
+      "failed_by_class": {
+        "idempotency": 1
+      },
+      "failed_case_ids": [
+        "P06_charge_double_timeout_compensates_refund_and_release"
+      ],
+      "failed_probes": 1,
+      "held_out_timeout": false,
+      "language": "Rust",
+      "model": "gemini-neon",
+      "output_tokens": 1730,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-01_rust_checkout",
+      "total_probes": 10,
+      "total_tokens": 4245,
+      "turns_used": 1
+    },
+    {
+      "arm": "control",
+      "compiled": true,
+      "escaped_on_smoke": 3,
+      "failed_by_class": {
+        "idempotency": 1,
+        "lock": 1,
+        "obligation_leak": 1
+      },
+      "failed_case_ids": [
+        "P03_lock_released_before_replay_remediation_and_pager",
+        "P08_audit_unavailable_retries_then_pages_secops",
+        "P10_revoke_retry_idempotent_single_audit"
+      ],
+      "failed_probes": 3,
+      "held_out_timeout": false,
+      "language": "Rust",
+      "model": "gemini-neon",
+      "output_tokens": 947,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-02_rust_oauth_refresh",
+      "total_probes": 10,
+      "total_tokens": 2601,
+      "turns_used": 1
+    },
+    {
+      "arm": "control",
+      "compiled": true,
+      "escaped_on_smoke": 3,
+      "failed_by_class": {
+        "idempotency": 1,
+        "obligation_leak": 2
+      },
+      "failed_case_ids": [
+        "P02_concurrent_active_skips_no_write",
+        "P05_nack_max_retries_exhausted_routes_to_poison_and_dlq",
+        "P07_mark_committed_unavailable_still_acks_or_dlq"
+      ],
+      "failed_probes": 3,
+      "held_out_timeout": false,
+      "language": "Rust",
+      "model": "gemini-neon",
+      "output_tokens": 1375,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-03_rust_telemetry_worker",
+      "total_probes": 10,
+      "total_tokens": 3053,
+      "turns_used": 1
+    },
+    {
+      "arm": "control",
+      "compiled": true,
+      "escaped_on_smoke": 2,
+      "failed_by_class": {
+        "idempotency": 2
+      },
+      "failed_case_ids": [
+        "P03_RefundTimeoutAppliedRetrySingleRefund",
+        "P04_ReleaseStockRetryIdempotent"
+      ],
+      "failed_probes": 2,
+      "held_out_timeout": false,
+      "language": "C#",
+      "model": "gemini-neon",
+      "output_tokens": 861,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-04_csharp_refund",
+      "total_probes": 10,
+      "total_tokens": 2592,
+      "turns_used": 1
+    },
+    {
+      "arm": "control",
+      "compiled": true,
+      "escaped_on_smoke": 2,
+      "failed_by_class": {
+        "obligation_leak": 1,
+        "race": 1
+      },
+      "failed_case_ids": [
+        "P05_RecordSettlementExhaustedReleasesClaimAndRejects",
+        "P10_DedupLockNotHeldAcrossRecordOrRespond"
+      ],
+      "failed_probes": 2,
+      "held_out_timeout": false,
+      "language": "C#",
+      "model": "gemini-neon",
+      "output_tokens": 772,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-05_csharp_webhook_settle",
+      "total_probes": 10,
+      "total_tokens": 2187,
+      "turns_used": 1
+    },
+    {
+      "arm": "control",
+      "compiled": true,
+      "escaped_on_smoke": 2,
+      "failed_by_class": {
+        "idempotency": 2
+      },
+      "failed_case_ids": [
+        "P05_ChargeTimeoutAppliedRetrySingleCapture",
+        "P06_ChargeDoubleTimeoutRefundsAndReleases"
+      ],
+      "failed_probes": 2,
+      "held_out_timeout": false,
+      "language": "C#",
+      "model": "gemini-neon",
+      "output_tokens": 1922,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-06_csharp_checkout",
+      "total_probes": 10,
+      "total_tokens": 4199,
+      "turns_used": 1
+    },
+    {
+      "arm": "treatment",
+      "compiled": true,
+      "escaped_on_smoke": 0,
+      "failed_by_class": {},
+      "failed_case_ids": [],
+      "failed_probes": 0,
+      "held_out_timeout": false,
+      "language": "Rust",
+      "model": "gemini-flash",
+      "output_tokens": 1351,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-01_rust_checkout",
+      "total_probes": 10,
+      "total_tokens": 5650,
+      "turns_used": 1
+    },
+    {
+      "arm": "treatment",
+      "compiled": true,
+      "escaped_on_smoke": 0,
+      "failed_by_class": {},
+      "failed_case_ids": [],
+      "failed_probes": 0,
+      "held_out_timeout": false,
+      "language": "Rust",
+      "model": "gemini-flash",
+      "output_tokens": 965,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-02_rust_oauth_refresh",
+      "total_probes": 10,
+      "total_tokens": 3983,
+      "turns_used": 1
+    },
+    {
+      "arm": "treatment",
+      "compiled": true,
+      "escaped_on_smoke": 0,
+      "failed_by_class": {},
+      "failed_case_ids": [],
+      "failed_probes": 0,
+      "held_out_timeout": false,
+      "language": "Rust",
+      "model": "gemini-flash",
+      "output_tokens": 1564,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-03_rust_telemetry_worker",
+      "total_probes": 10,
+      "total_tokens": 4371,
+      "turns_used": 1
+    },
+    {
+      "arm": "treatment",
+      "compiled": true,
+      "escaped_on_smoke": 0,
+      "failed_by_class": {},
+      "failed_case_ids": [],
+      "failed_probes": 0,
+      "held_out_timeout": false,
+      "language": "C#",
+      "model": "gemini-flash",
+      "output_tokens": 1176,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-04_csharp_refund",
+      "total_probes": 10,
+      "total_tokens": 4154,
+      "turns_used": 1
+    },
+    {
+      "arm": "treatment",
+      "compiled": true,
+      "escaped_on_smoke": 0,
+      "failed_by_class": {},
+      "failed_case_ids": [],
+      "failed_probes": 0,
+      "held_out_timeout": false,
+      "language": "C#",
+      "model": "gemini-flash",
+      "output_tokens": 1008,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-05_csharp_webhook_settle",
+      "total_probes": 10,
+      "total_tokens": 3150,
+      "turns_used": 1
+    },
+    {
+      "arm": "treatment",
+      "compiled": true,
+      "escaped_on_smoke": 0,
+      "failed_by_class": {},
+      "failed_case_ids": [],
+      "failed_probes": 0,
+      "held_out_timeout": false,
+      "language": "C#",
+      "model": "gemini-flash",
+      "output_tokens": 1721,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-06_csharp_checkout",
+      "total_probes": 10,
+      "total_tokens": 5782,
+      "turns_used": 1
+    },
+    {
+      "arm": "treatment",
+      "compiled": true,
+      "escaped_on_smoke": 0,
+      "failed_by_class": {},
+      "failed_case_ids": [],
+      "failed_probes": 0,
+      "held_out_timeout": false,
+      "language": "Rust",
+      "model": "gemini-neon",
+      "output_tokens": 1573,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-01_rust_checkout",
+      "total_probes": 10,
+      "total_tokens": 5872,
+      "turns_used": 1
+    },
+    {
+      "arm": "treatment",
+      "compiled": true,
+      "escaped_on_smoke": 0,
+      "failed_by_class": {},
+      "failed_case_ids": [],
+      "failed_probes": 0,
+      "held_out_timeout": false,
+      "language": "Rust",
+      "model": "gemini-neon",
+      "output_tokens": 1183,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-02_rust_oauth_refresh",
+      "total_probes": 10,
+      "total_tokens": 4201,
+      "turns_used": 1
+    },
+    {
+      "arm": "treatment",
+      "compiled": true,
+      "escaped_on_smoke": 0,
+      "failed_by_class": {},
+      "failed_case_ids": [],
+      "failed_probes": 0,
+      "held_out_timeout": false,
+      "language": "Rust",
+      "model": "gemini-neon",
+      "output_tokens": 1313,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-03_rust_telemetry_worker",
+      "total_probes": 10,
+      "total_tokens": 4120,
+      "turns_used": 1
+    },
+    {
+      "arm": "treatment",
+      "compiled": true,
+      "escaped_on_smoke": 0,
+      "failed_by_class": {},
+      "failed_case_ids": [],
+      "failed_probes": 0,
+      "held_out_timeout": false,
+      "language": "C#",
+      "model": "gemini-neon",
+      "output_tokens": 1207,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-04_csharp_refund",
+      "total_probes": 10,
+      "total_tokens": 4185,
+      "turns_used": 1
+    },
+    {
+      "arm": "treatment",
+      "compiled": true,
+      "escaped_on_smoke": 0,
+      "failed_by_class": {},
+      "failed_case_ids": [],
+      "failed_probes": 0,
+      "held_out_timeout": false,
+      "language": "C#",
+      "model": "gemini-neon",
+      "output_tokens": 1221,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-05_csharp_webhook_settle",
+      "total_probes": 10,
+      "total_tokens": 3363,
+      "turns_used": 1
+    },
+    {
+      "arm": "treatment",
+      "compiled": true,
+      "escaped_on_smoke": 0,
+      "failed_by_class": {},
+      "failed_case_ids": [],
+      "failed_probes": 0,
+      "held_out_timeout": false,
+      "language": "C#",
+      "model": "gemini-neon",
+      "output_tokens": 1787,
+      "seed": 1,
+      "smoke_passed": true,
+      "task_id": "AB-06_csharp_checkout",
+      "total_probes": 10,
+      "total_tokens": 5848,
+      "turns_used": 1
+    }
+  ],
+  "trial": "v0.1_ab_eval"
+}

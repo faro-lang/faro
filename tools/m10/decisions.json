@@ -1,0 +1,140 @@
+{
+  "current": "a",
+  "shipping": [
+    "0.2",
+    "0.2"
+  ],
+  "candidate": [
+    "0.3",
+    "0.3"
+  ],
+  "scope": "Historical controls only. Candidate observations must be independently reviewed before each due slice.",
+  "decisions": {
+    "D1A": "Reconstruct indexed inputs from pinned local Git commits outside discovery roots. Isolated workers use a verified read-only Faro export.",
+    "D2A": "Keep incomplete migration and the original checkout failure separate from the canonical repair.",
+    "D3A": "Model failures of paging, revocation escalation and solver recycling.",
+    "D4A": "Preserve public signatures, key identity and foreign keys. Review any unavoidable audience change."
+  },
+  "blocked": [
+    {
+      "owner": "g",
+      "subject": "inventory_holds.order_id",
+      "alternatives": [
+        "unique rejects duplicate 23505",
+        "no new constraint accepts both rows"
+      ]
+    },
+    {
+      "owner": "g",
+      "subject": "reconciliation_outbox.order_id",
+      "alternatives": [
+        "unique rejects duplicate 23505",
+        "no new constraint accepts both rows"
+      ]
+    },
+    {
+      "owner": "g",
+      "subject": "refresh_families.family_ref",
+      "alternatives": [
+        "unique rejects duplicate 23505",
+        "no new constraint accepts both rows"
+      ]
+    },
+    {
+      "owner": "g",
+      "subject": "checkout retry",
+      "alternatives": [
+        "unapplied timeout requires evidence of no debit",
+        "applied timeout requires actual compensation or valid handoff"
+      ]
+    },
+    {
+      "owner": "g",
+      "subject": "cleanup and transfer",
+      "alternatives": [
+        "successful discharge demonstrated on reachable path",
+        "unresolved duty remains a violation"
+      ]
+    },
+    {
+      "owner": "g",
+      "subject": "public signatures",
+      "alternatives": [
+        "equivalent key and FK verified",
+        "stop for explicit visibility review"
+      ]
+    },
+    {
+      "owner": "h",
+      "subject": "Trial 2C and 2D",
+      "alternatives": [
+        "human review confirms",
+        "human review rejects"
+      ]
+    }
+  ],
+  "absent_0_2_evidence": [
+    "applied remote effects",
+    "checked transfer intent",
+    "per-actor shared event policy",
+    "operational replay eligibility"
+  ],
+  "record_columns": [
+    "case",
+    "input_revision",
+    "implementation",
+    "pair",
+    "source_kind",
+    "owner",
+    "occurrence",
+    "entry",
+    "claim",
+    "trigger",
+    "actor",
+    "peer_direction",
+    "fault",
+    "override",
+    "requested",
+    "effective",
+    "bounds",
+    "solver",
+    "admitted",
+    "omitted",
+    "stop",
+    "reached",
+    "verdict",
+    "reasons",
+    "diagnostics",
+    "origins",
+    "witness",
+    "control",
+    "mutant",
+    "replay",
+    "command",
+    "status"
+  ],
+  "fault.1": [
+    "default",
+    "unified",
+    "stale run",
+    "witness"
+  ],
+  "census": {
+    "live": {
+      "default": "34f383959c2292cd05109b78f386aa40eb017eceaa44053111c236161e0b3b3b",
+      "staged": "47cb812336727b7428ead1a343034d92fe23b677e6e5d542525d35a4ad4495a4"
+    },
+    "absent": {
+      "default": "34f383959c2292cd05109b78f386aa40eb017eceaa44053111c236161e0b3b3b",
+      "staged": "47cb812336727b7428ead1a343034d92fe23b677e6e5d542525d35a4ad4495a4"
+    },
+    "supplement": {
+      "live": "0c08f3e7cff28bc671deb387b78b6d6893ebaa8d6c1288bdece4bf233739957b",
+      "absent": "70a7f02718fe37aee135906af0377d2aed50d97c4909167c2013c50bea1946bc",
+      "scripts": "2f61054d9bd3224063f6c05ab1e87fd5ddbfc1f2bd4b908e45b9ad9a66fa210d"
+    },
+    "benchmark": {
+      "bench": "2870b7514ba444fc2ac8275b8d84e2311aafccaa51022b8c11e47c488c82cb88"
+    }
+  }
+}

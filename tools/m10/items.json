@@ -1,0 +1,4470 @@
+{
+  "examples/acme-platform/.faro/app/commerce/checkout.faro": {
+    "case": "acme-platform",
+    "source_sha256": "c004dd6ac3b517db8b24fa4692933e372caecd5e978c44232e22ba94f614071f",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "import App::Security::Authentication as Auth",
+        "kind": "import",
+        "span": [
+          135,
+          179
+        ],
+        "sha256": "b6040be4d86933adf26b99dc7a7dfdce6d0bf258ed797670e78b2ad9b2193019",
+        "raw_id": "s0000.0",
+        "targets": [
+          "g.s0000.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "import App::Commerce::Pricing",
+        "kind": "import",
+        "span": [
+          180,
+          209
+        ],
+        "sha256": "9353709a823f48b83a7b2fbb48216b98bf9a734e620f2a897e4632e9ff7c0d27",
+        "raw_id": "s0000.1",
+        "targets": [
+          "g.s0000.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "use std::patterns::{two_phase_lease, tx_ro, tx_rw, idempotent_external, reconcile_outbox}",
+        "kind": "use",
+        "span": [
+          210,
+          299
+        ],
+        "sha256": "56f8809da520cf03992a1cefc55ccc3c5bcb48560b84b6618bc49d0e5a5692a7",
+        "raw_id": "s0000.2",
+        "targets": [
+          "g.s0000.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 3,
+        "owner": "use std::props::{bounded_counter, no_active_obligations, conservation_table}",
+        "kind": "use",
+        "span": [
+          300,
+          376
+        ],
+        "sha256": "c9653972d5d789cfc6a29aa3a6d5508c7536f7dcc3190020ef5df34a46d1c9c2",
+        "raw_id": "s0000.3",
+        "targets": [
+          "g.s0000.3"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 4,
+        "owner": "relaxations {",
+        "kind": "relaxations",
+        "span": [
+          378,
+          1314
+        ],
+        "sha256": "9f63d2ea5119a84b4cb2899c38047cf0cba608436cf5b6a0b6ac94fad4e9aa0f",
+        "raw_id": "s0000.4",
+        "targets": [
+          "g.s0000.4"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 5,
+        "owner": "datastore commerce_db: relational {",
+        "kind": "datastore",
+        "span": [
+          1316,
+          2675
+        ],
+        "sha256": "3eaadc0c9b354b898f55479e0793dea60f61908a77428bc9e420364bfc0230db",
+        "raw_id": "s0000.5",
+        "targets": [
+          "g.s0000.5"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 6,
+        "owner": "lock order_row",
+        "kind": "lock",
+        "span": [
+          2677,
+          2753
+        ],
+        "sha256": "57d63ed40bbfb31a0212b60a7a3636997af4ae23699d92977a9a0edb6dc31c31",
+        "raw_id": "s0000.6",
+        "targets": [
+          "g.s0000.6"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 7,
+        "owner": "lock inventory_hold",
+        "kind": "lock",
+        "span": [
+          2755,
+          2845
+        ],
+        "sha256": "487c4fdb8d2fb934500c899d809a6a353defd6dd006dd27d0cc08d68bd330fb6",
+        "raw_id": "s0000.7",
+        "targets": [
+          "g.s0000.7"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 8,
+        "owner": "obligation StockObligation",
+        "kind": "obligation",
+        "span": [
+          2847,
+          2911
+        ],
+        "sha256": "9ab38ed837cf5a354efd3f524d69d50db3b4a5cada4e4d0c9b1ebaa56f9ae242",
+        "raw_id": "s0000.8",
+        "targets": [
+          "g.s0000.8"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 9,
+        "owner": "obligation ChargeObligation",
+        "kind": "obligation",
+        "span": [
+          2913,
+          2977
+        ],
+        "sha256": "38e848151f044d68d39f40de9937543fd4b2b195f1adba7edbba102afe7833ff",
+        "raw_id": "s0000.9",
+        "targets": [
+          "g.s0000.9"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 10,
+        "owner": "obligation RefundInFlight",
+        "kind": "obligation",
+        "span": [
+          2979,
+          3044
+        ],
+        "sha256": "f91980d2d9da733aa915ce54cf2213a9395e3c7be8670984b5493414acc567ab",
+        "raw_id": "s0000.10",
+        "targets": [
+          "g.s0000.10"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 11,
+        "owner": "obligation ReconciliationPending",
+        "kind": "obligation",
+        "span": [
+          3046,
+          3104
+        ],
+        "sha256": "81b8576a1030d140a7a2a050e93274567b3e4fa2c17dcb3a2087645ff0ee6fbc",
+        "raw_id": "s0000.11",
+        "targets": [
+          "g.s0000.11"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 12,
+        "owner": "invariant no_double_charge {",
+        "kind": "invariant",
+        "span": [
+          3106,
+          3202
+        ],
+        "sha256": "e1ffdeb53610b2ea75e06ca406c9a74d9374cfadde79f4621d8eac3bc3a4395a",
+        "raw_id": "s0000.12",
+        "targets": [
+          "g.s0000.12"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 13,
+        "owner": "invariant no_double_refund {",
+        "kind": "invariant",
+        "span": [
+          3204,
+          3300
+        ],
+        "sha256": "1d3a3d56c9d424b697a2af5055121fd554c11672ae9667bd8df709284f409fbe",
+        "raw_id": "s0000.13",
+        "targets": [
+          "g.s0000.13"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 14,
+        "owner": "invariant no_unhandled_actor_obligations {",
+        "kind": "invariant",
+        "span": [
+          3302,
+          3445
+        ],
+        "sha256": "425830a8bc97c6f7f40a308ef127354dc1bef9d7703b48bd3133581f472a12e4",
+        "raw_id": "s0000.14",
+        "targets": [
+          "g.s0000.14"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 15,
+        "owner": "invariant order_settlement_conservation {",
+        "kind": "invariant",
+        "span": [
+          3447,
+          3911
+        ],
+        "sha256": "664a734994906e951d0c8cba9e6ece6c4b49485ee716fef8424ddf4b06539c61",
+        "raw_id": "s0000.15",
+        "targets": [
+          "g.s0000.15"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 16,
+        "owner": "component perk_directory {",
+        "kind": "component",
+        "span": [
+          3913,
+          4209
+        ],
+        "sha256": "687f6a1ba20e3e89a9a624308fab4c1108bb8d976dc336103e0b23fcef9cac08",
+        "raw_id": "s0000.16",
+        "targets": [
+          "g.s0000.16"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 17,
+        "owner": "component inventory {",
+        "kind": "component",
+        "span": [
+          4211,
+          5626
+        ],
+        "sha256": "734018bc611fc4b0448eeaf8a8e1af03de6891047436067c8ca2ba8cdf2dc430",
+        "raw_id": "s0000.17",
+        "targets": [
+          "g.s0000.17"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 18,
+        "owner": "component payment {",
+        "kind": "component",
+        "span": [
+          5628,
+          7653
+        ],
+        "sha256": "7225466475b9ac47a7d53d3d6fabe824a20c25ed64307977885e94a078f6b95f",
+        "raw_id": "s0000.18",
+        "targets": [
+          "g.s0000.18"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 19,
+        "owner": "component order_ledger {",
+        "kind": "component",
+        "span": [
+          7655,
+          10201
+        ],
+        "sha256": "783410193b24ccd5f9d206817a893328e1dcd6f161b21602421a5ad9af069148",
+        "raw_id": "s0000.19",
+        "targets": [
+          "g.s0000.19"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 20,
+        "owner": "component checkout_service {",
+        "kind": "component",
+        "span": [
+          10203,
+          11529
+        ],
+        "sha256": "93178f081a4d725ce0d57dd398d4f3b8bcc880862be546bc18bdaeaad66bcfba",
+        "raw_id": "s0000.20",
+        "targets": [
+          "g.s0000.20"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 21,
+        "owner": "flow checkout_flow for checkout_service.submitOrder {",
+        "kind": "flow",
+        "span": [
+          11531,
+          15043
+        ],
+        "sha256": "3a9a71c4322c8d69443606ee06bcb530bf723d70f6bfb6ed0e397dfdc7ebfd4a",
+        "raw_id": "s0000.21",
+        "targets": [
+          "g.s0000.21"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 22,
+        "owner": "flow refund_flow for checkout_service.refundOrder {",
+        "kind": "flow",
+        "span": [
+          15045,
+          17065
+        ],
+        "sha256": "a5f6be729124046d01a3ccfb94ae71839e185368289533fae78457cb1bff7d13",
+        "raw_id": "s0000.22",
+        "targets": [
+          "g.s0000.22"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/acme-platform/.faro/app/commerce/pricing.faro": {
+    "case": "acme-platform",
+    "source_sha256": "8b191c921308b6fc115d962b7e05c037966a1d3d2f0f555e1a60421980f423ce",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "import App::Security::Authentication as Auth",
+        "kind": "import",
+        "span": [
+          127,
+          171
+        ],
+        "sha256": "b6040be4d86933adf26b99dc7a7dfdce6d0bf258ed797670e78b2ad9b2193019",
+        "raw_id": "s0001.0",
+        "targets": [
+          "g.s0001.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "struct PricedCart {",
+        "kind": "struct",
+        "span": [
+          173,
+          232
+        ],
+        "sha256": "7f525d9b9df1edaa320229aeaad18172640258babad9e20d42c547ec480b8af4",
+        "raw_id": "s0001.1",
+        "targets": [
+          "g.s0001.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "component pricing_engine {",
+        "kind": "component",
+        "span": [
+          234,
+          1162
+        ],
+        "sha256": "1795161877591bdcbfcd49c188db862571d372024dfd348ec0364eefbddfe15e",
+        "raw_id": "s0001.2",
+        "targets": [
+          "g.s0001.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/acme-platform/.faro/app/pipeline/events.faro": {
+    "case": "acme-platform",
+    "source_sha256": "65abbd9515cc1a4bf60f6313b834a9a1ac0fa5517dff75a8cb0bbc87bc6d8fe1",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "use std::bus::message",
+        "kind": "use",
+        "span": [
+          111,
+          132
+        ],
+        "sha256": "adeb17a417a36d0332ed975e1fd07d156aac0cd615aca0aca08c728753425bfe",
+        "raw_id": "s0002.0",
+        "targets": [
+          "g.s0002.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "relaxations {",
+        "kind": "relaxations",
+        "span": [
+          134,
+          494
+        ],
+        "sha256": "63faec9d014eb1b0f7bdaf3c4d86efae119f0946b155b3a09b1cb9fa65fcd7ba",
+        "raw_id": "s0002.1",
+        "targets": [
+          "g.s0002.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "type EventId = distinct Text(16..64, bytes)",
+        "kind": "type",
+        "span": [
+          496,
+          543
+        ],
+        "sha256": "48563f1cdb6a4d22341182850c751d15917d7a8f637d7c2ffedaa52243521f28",
+        "raw_id": "s0002.2",
+        "targets": [
+          "g.s0002.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 3,
+        "owner": "type DeviceId = distinct Text(4..64, bytes)",
+        "kind": "type",
+        "span": [
+          545,
+          592
+        ],
+        "sha256": "f582c80fde5b6563403e198cca4c8f0f0eb50594fcdc5aeea0b5c580058b511c",
+        "raw_id": "s0002.3",
+        "targets": [
+          "g.s0002.3"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 4,
+        "owner": "struct DeadLetterRecord {",
+        "kind": "struct",
+        "span": [
+          594,
+          727
+        ],
+        "sha256": "0180704dc0495bc9fa8665346307ecf71739b6e5413e517c343c1096cef37aaa",
+        "raw_id": "s0002.4",
+        "targets": [
+          "g.s0002.4"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 5,
+        "owner": "@message TelemetryDlq(",
+        "kind": "@message",
+        "span": [
+          729,
+          911
+        ],
+        "sha256": "dfd90873dd5b776c5691f8e2cd4d0b9d28c6ccfc7b2da25f596327349887e92b",
+        "raw_id": "s0002.5",
+        "targets": [
+          "g.s0002.5"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 6,
+        "owner": "@message RawTelemetry(",
+        "kind": "@message",
+        "span": [
+          913,
+          1307
+        ],
+        "sha256": "a788680c2a26f1a3f205a0c46250d1723789b66798daec76e1092d33dd003fb9",
+        "raw_id": "s0002.6",
+        "targets": [
+          "g.s0002.6"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 7,
+        "owner": "@message BackpressureSignal(",
+        "kind": "@message",
+        "span": [
+          1309,
+          1572
+        ],
+        "sha256": "cb743db03261f22f4d5099a15d6b0233f8bd9f701f058b5b430bb9679862104c",
+        "raw_id": "s0002.7",
+        "targets": [
+          "g.s0002.7"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/acme-platform/.faro/app/pipeline/ingestion.faro": {
+    "case": "acme-platform",
+    "source_sha256": "d4c92ba298406c8f51fe03d8cf692ce5f0aed1a034f039a7a667f9a5f454fcbf",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "import App::Pipeline::Events",
+        "kind": "import",
+        "span": [
+          133,
+          161
+        ],
+        "sha256": "b1d7ceb7aee2cd6f72d97f3fc8990e543d451daca8f371fa3f086940d7180666",
+        "raw_id": "s0003.0",
+        "targets": [
+          "g.s0003.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "relaxations {",
+        "kind": "relaxations",
+        "span": [
+          163,
+          402
+        ],
+        "sha256": "76cc124cb7cf4284ae4266ac2a0fd6ddf3714b50f6ca4285838edd8e707675ae",
+        "raw_id": "s0003.1",
+        "targets": [
+          "g.s0003.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "datastore admission_kv: kv {",
+        "kind": "datastore",
+        "span": [
+          404,
+          684
+        ],
+        "sha256": "d70d6c5d0c7e0a296b41f0655a495981077cfb4040d27743a43588138f13f46e",
+        "raw_id": "s0003.2",
+        "targets": [
+          "g.s0003.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 3,
+        "owner": "component rate_gate {",
+        "kind": "component",
+        "span": [
+          686,
+          1735
+        ],
+        "sha256": "4d1c993907d933d1a48cd353550a0b7ed748446ad4e725007084fb99ce245d2f",
+        "raw_id": "s0003.3",
+        "targets": [
+          "g.s0003.3"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 4,
+        "owner": "component ingestion_gateway {",
+        "kind": "component",
+        "span": [
+          1737,
+          2384
+        ],
+        "sha256": "894685aa4db3dc6a6f3b6f583ba4ccbed4b166e9e98ff10e5107d83250ab597c",
+        "raw_id": "s0003.4",
+        "targets": [
+          "g.s0003.4"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 5,
+        "owner": "source backpressure_dispatch",
+        "kind": "source",
+        "span": [
+          2386,
+          2742
+        ],
+        "sha256": "10424f2365f36132dfa5b7744f698e33b701cafa7f16fa5b5356386172e1ea02",
+        "raw_id": "s0003.5",
+        "targets": [
+          "g.s0003.5"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 6,
+        "owner": "flow ingest_frame_flow for ingestion_gateway.ingestDeviceFrame {",
+        "kind": "flow",
+        "span": [
+          2744,
+          3300
+        ],
+        "sha256": "56c721de2ba85462a35974a41e6f8f5e38f2a0ef8fe3d9250e6803489688fe3f",
+        "raw_id": "s0003.6",
+        "targets": [
+          "g.s0003.6"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 7,
+        "owner": "flow apply_backpressure_flow for ingestion_gateway.onBackpressureSignal {",
+        "kind": "flow",
+        "span": [
+          3302,
+          3769
+        ],
+        "sha256": "8c5c629d908064281e04adca387077bcaaeae067bfd9c0bb3fc37f9571454c43",
+        "raw_id": "s0003.7",
+        "targets": [
+          "g.s0003.7"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/acme-platform/.faro/app/pipeline/workers.faro": {
+    "case": "acme-platform",
+    "source_sha256": "c1743640f462b03f9d2fdcf348e76a5c4b9cdb8876c149aa9d398520627d9590",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "import App::Pipeline::Events",
+        "kind": "import",
+        "span": [
+          134,
+          162
+        ],
+        "sha256": "b1d7ceb7aee2cd6f72d97f3fc8990e543d451daca8f371fa3f086940d7180666",
+        "raw_id": "s0004.0",
+        "targets": [
+          "g.s0004.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "use std::patterns::tx_rw",
+        "kind": "use",
+        "span": [
+          163,
+          187
+        ],
+        "sha256": "d5cdada339aa1818194340aef02526bb18d509607be11ef594c628777180f9ac",
+        "raw_id": "s0004.1",
+        "targets": [
+          "g.s0004.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "use std::props::bounded_counter",
+        "kind": "use",
+        "span": [
+          188,
+          219
+        ],
+        "sha256": "6a55959597aa279c3a77a2db7893e400e529c985e50f69c893ebd1fb7ffcdf5b",
+        "raw_id": "s0004.2",
+        "targets": [
+          "g.s0004.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 3,
+        "owner": "relaxations {",
+        "kind": "relaxations",
+        "span": [
+          221,
+          677
+        ],
+        "sha256": "c3bcca1412121aac5e5859cfe4498ac7fbd1a12dd2afb2a508ba23a118bdd2ad",
+        "raw_id": "s0004.3",
+        "targets": [
+          "g.s0004.3"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 4,
+        "owner": "datastore warehouse_db: relational {",
+        "kind": "datastore",
+        "span": [
+          679,
+          1321
+        ],
+        "sha256": "f7bc30e3f6d25428234ece5f889022ae7e8c56476aa4db329c41f26bb8f0d3b3",
+        "raw_id": "s0004.4",
+        "targets": [
+          "g.s0004.4"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 5,
+        "owner": "struct CalibratedMetric {",
+        "kind": "struct",
+        "span": [
+          1323,
+          1433
+        ],
+        "sha256": "ce74eb8a50ca58892447fd58144c30eecbebdda2e539b741910a3863694e1f6c",
+        "raw_id": "s0004.5",
+        "targets": [
+          "g.s0004.5"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 6,
+        "owner": "lock event_dedup_lock",
+        "kind": "lock",
+        "span": [
+          1435,
+          1525
+        ],
+        "sha256": "dc2f02bab2e370e07dc904c87f81377c57a9bdaa865cdfecc1ababbc932a6fa1",
+        "raw_id": "s0004.6",
+        "targets": [
+          "g.s0004.6"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 7,
+        "owner": "invariant at_most_one_warehouse_write {",
+        "kind": "invariant",
+        "span": [
+          1527,
+          1655
+        ],
+        "sha256": "38df48a508554da15fa6ebc9df0a4950d978c5ac871e302eb4800019d3f62091",
+        "raw_id": "s0004.7",
+        "targets": [
+          "g.s0004.7"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 8,
+        "owner": "component frame_decoder {",
+        "kind": "component",
+        "span": [
+          1657,
+          1967
+        ],
+        "sha256": "c03418683a2168738dc913fc2c17320bc9135b8f65015d20dc7aa2c90b4d231d",
+        "raw_id": "s0004.8",
+        "targets": [
+          "g.s0004.8"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 9,
+        "owner": "component dedup_ledger {",
+        "kind": "component",
+        "span": [
+          1969,
+          3417
+        ],
+        "sha256": "5b506dca767e3a7f4bd649c8450014b1c67e9a2b00c8c66d21d481fba4127734",
+        "raw_id": "s0004.9",
+        "targets": [
+          "g.s0004.9"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 10,
+        "owner": "component warehouse_writer {",
+        "kind": "component",
+        "span": [
+          3419,
+          4216
+        ],
+        "sha256": "049f8fa3cddc25b79f836c17f3ab2b1b37f920b08b58be1ac11c5a2efad1f2ba",
+        "raw_id": "s0004.10",
+        "targets": [
+          "g.s0004.10"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 11,
+        "owner": "component enrichment_worker {",
+        "kind": "component",
+        "span": [
+          4218,
+          4708
+        ],
+        "sha256": "1ade74e2ee436bcc9967c8a9b0f2c01e604a5897404b700e7feacd3c4aeee73d",
+        "raw_id": "s0004.11",
+        "targets": [
+          "g.s0004.11"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 12,
+        "owner": "source telemetry_dispatch",
+        "kind": "source",
+        "span": [
+          4710,
+          5061
+        ],
+        "sha256": "fb9f0e8db954ec9a5bb4c0b12858a5d1919879f5a9c7aee23e7bff6cd29860ac",
+        "raw_id": "s0004.12",
+        "targets": [
+          "g.s0004.12"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 13,
+        "owner": "flow process_telemetry_flow for enrichment_worker.processFrame {",
+        "kind": "flow",
+        "span": [
+          5063,
+          8230
+        ],
+        "sha256": "0eb8747acaa650015c4a72833bd17dc75d10e9ff29605f09142a6a86458afed3",
+        "raw_id": "s0004.13",
+        "targets": [
+          "g.s0004.13"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/acme-platform/.faro/app/security/audit.faro": {
+    "case": "acme-platform",
+    "source_sha256": "bf74e41207e7b9b92671e478755c6eb8115818707fe76d7c899948fd213ee5d6",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "relaxations {",
+        "kind": "relaxations",
+        "span": [
+          128,
+          479
+        ],
+        "sha256": "31051ae461bbe7cab84db3995b4b23527b33e7fabbc876dd3f299a4ee03234ab",
+        "raw_id": "s0005.0",
+        "targets": [
+          "g.s0005.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "datastore audit_wal: relational {",
+        "kind": "datastore",
+        "span": [
+          481,
+          941
+        ],
+        "sha256": "e4c47222e3f3eda4970c5422b534fdd93580b4656b8842d2996afc15e860a375",
+        "raw_id": "s0005.1",
+        "targets": [
+          "g.s0005.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "type UserId = opaque",
+        "kind": "type",
+        "span": [
+          943,
+          967
+        ],
+        "sha256": "220d963b0e67dfb741c3c53061d8a9d356cb41f1b1f2450d15831c68963e1a72",
+        "raw_id": "s0005.2",
+        "targets": [
+          "g.s0005.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 3,
+        "owner": "obligation SecurityAuditObligation",
+        "kind": "obligation",
+        "span": [
+          969,
+          1072
+        ],
+        "sha256": "6de2c1ec97f9ec826798d2d195118ebb13256a23d276177397d22735ea1f118d",
+        "raw_id": "s0005.3",
+        "targets": [
+          "g.s0005.3"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 4,
+        "owner": "obligation SecurityIncidentEscalated",
+        "kind": "obligation",
+        "span": [
+          1074,
+          1158
+        ],
+        "sha256": "41690d48ab2f84fe6fa67be326de9f4cf9dad2e95f0be2fb8592f0ccfdab22fe",
+        "raw_id": "s0005.4",
+        "targets": [
+          "g.s0005.4"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 5,
+        "owner": "component audit_sink {",
+        "kind": "component",
+        "span": [
+          1160,
+          1975
+        ],
+        "sha256": "ef99577172010ba53e9a69803c181615f9fc1d6e356ce918dccacdd59120cffa",
+        "raw_id": "s0005.5",
+        "targets": [
+          "g.s0005.5"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/acme-platform/.faro/app/security/authentication/mod.faro": {
+    "case": "acme-platform",
+    "source_sha256": "f6098208e39e5ee2870120e2d17aede4cae5639f292902690e50fee0caae616d",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "import App::Security::Audit::{UserId}",
+        "kind": "import",
+        "span": [
+          142,
+          183
+        ],
+        "sha256": "40de345ba8cf231f3eeafffb055a45a6764ed7141bc64003c58f0cb652bf6f64",
+        "raw_id": "s0006.0",
+        "targets": [
+          "g.s0006.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "import App::Security::Tokens::{FamilyId, AccessToken, RefreshToken, TokenPair}",
+        "kind": "import",
+        "span": [
+          184,
+          266
+        ],
+        "sha256": "f988309396360375d958f8d27928919213f0dbe06192995431efeba9f4f6b7b6",
+        "raw_id": "s0006.1",
+        "targets": [
+          "g.s0006.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "import App::Security::Authentication::OAuth::{CustomerTier, VerifiedActor, auth_clock_skew_bounded, oauth_service}",
+        "kind": "import",
+        "span": [
+          267,
+          385
+        ],
+        "sha256": "176d32898302a28d1f002abc676fcfd66e8948f7cb515db1186c2a26e2eda5f9",
+        "raw_id": "s0006.2",
+        "targets": [
+          "g.s0006.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/acme-platform/.faro/app/security/authentication/oauth.faro": {
+    "case": "acme-platform",
+    "source_sha256": "080fdd590f7faae5ad39ec5a4366baee9b4b94a27ebf8e25d34ef7e5327083e2",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "import App::Security::Audit",
+        "kind": "import",
+        "span": [
+          149,
+          176
+        ],
+        "sha256": "deb5e1736639ec9329385c3b58f1c5b14957382ce74e23bd11596688c20a321e",
+        "raw_id": "s0007.0",
+        "targets": [
+          "g.s0007.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "import App::Security::Tokens",
+        "kind": "import",
+        "span": [
+          177,
+          205
+        ],
+        "sha256": "107ccab8a602929555c7bb208f106bca83114ea907c36962f27bb815610eb74c",
+        "raw_id": "s0007.1",
+        "targets": [
+          "g.s0007.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "use std::props::no_active_obligations",
+        "kind": "use",
+        "span": [
+          206,
+          243
+        ],
+        "sha256": "929b12fc39109bd8b592c89815e3a9a13a190a6b56c4735f01c54b21d0aadbd2",
+        "raw_id": "s0007.2",
+        "targets": [
+          "g.s0007.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 3,
+        "owner": "relaxations {",
+        "kind": "relaxations",
+        "span": [
+          245,
+          614
+        ],
+        "sha256": "74f448fceddb541405a63b257d892abd93822b0cdcf028f43c1df7a38d2a4ac0",
+        "raw_id": "s0007.3",
+        "targets": [
+          "g.s0007.3"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 4,
+        "owner": "type CustomerTier = Enum['STANDARD', 'VIP']",
+        "kind": "type",
+        "span": [
+          616,
+          663
+        ],
+        "sha256": "bbabb211c6f462e8a854896a65b740d5b2ededc1b3d59dab93dbbc95764b0721",
+        "raw_id": "s0007.4",
+        "targets": [
+          "g.s0007.4"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 5,
+        "owner": "struct VerifiedActor {",
+        "kind": "struct",
+        "span": [
+          665,
+          756
+        ],
+        "sha256": "15e28198d3c90c08a4e12366ddb4fad515c337bc94a515f8feb182c6c04aed17",
+        "raw_id": "s0007.5",
+        "targets": [
+          "g.s0007.5"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 6,
+        "owner": "extern fn s256_challenge(code_verifier: Text(43..128, bytes)) -> Text(43..128, bytes)",
+        "kind": "extern",
+        "span": [
+          758,
+          847
+        ],
+        "sha256": "7ded9c5ab30fb6b29054bdeabb0693bf038e6c411b6b7efbc6fce19dc460184c",
+        "raw_id": "s0007.6",
+        "targets": [
+          "g.s0007.6"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 7,
+        "owner": "component pkce {",
+        "kind": "component",
+        "span": [
+          849,
+          1569
+        ],
+        "sha256": "2f3e62e5d22e62de5962afcca9ec7cde35ec42ff74e65f64ef31305a49f34e28",
+        "raw_id": "s0007.7",
+        "targets": [
+          "g.s0007.7"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 8,
+        "owner": "invariant no_leaked_breach_obligations {",
+        "kind": "invariant",
+        "span": [
+          1571,
+          1725
+        ],
+        "sha256": "9c3373a553f2ad3da3abd20998299b59bb337adf6dbbafb1935dd4b49ccb83da",
+        "raw_id": "s0007.8",
+        "targets": [
+          "g.s0007.8"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 9,
+        "owner": "component oauth_service {",
+        "kind": "component",
+        "span": [
+          1727,
+          3176
+        ],
+        "sha256": "ca1ab2a3cac4e703655b645fd24412fd76c51f2719ddcb2b470681c735426857",
+        "raw_id": "s0007.9",
+        "targets": [
+          "g.s0007.9"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 10,
+        "owner": "flow exchange_code_flow for oauth_service.exchangeAuthorizationCode {",
+        "kind": "flow",
+        "span": [
+          3178,
+          4374
+        ],
+        "sha256": "ebf76b71c8ddcaa6f72c659d85f45254d63127735dc6d1107a4c0cbbd1116afd",
+        "raw_id": "s0007.10",
+        "targets": [
+          "g.s0007.10"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 11,
+        "owner": "flow refresh_session_flow for oauth_service.refreshSession {",
+        "kind": "flow",
+        "span": [
+          4376,
+          7182
+        ],
+        "sha256": "0afd3833ff6793b84265a9f4dfa5c1e86d7a6b636e8d7c630e45c44bcc617491",
+        "raw_id": "s0007.11",
+        "targets": [
+          "g.s0007.11"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/acme-platform/.faro/app/security/tokens.faro": {
+    "case": "acme-platform",
+    "source_sha256": "144a28882463d758a34bdd82bb36ebdd783c8667c1797baa7394f8bd8e58bc6a",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "import App::Security::Audit",
+        "kind": "import",
+        "span": [
+          130,
+          157
+        ],
+        "sha256": "deb5e1736639ec9329385c3b58f1c5b14957382ce74e23bd11596688c20a321e",
+        "raw_id": "s0008.0",
+        "targets": [
+          "g.s0008.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "use std::patterns::tx_rw",
+        "kind": "use",
+        "span": [
+          158,
+          182
+        ],
+        "sha256": "d5cdada339aa1818194340aef02526bb18d509607be11ef594c628777180f9ac",
+        "raw_id": "s0008.1",
+        "targets": [
+          "g.s0008.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "relaxations {",
+        "kind": "relaxations",
+        "span": [
+          184,
+          731
+        ],
+        "sha256": "657fec52c1fe814e546045c8519065a2ec9ffec1591f019d84f3fd7b4a3c9644",
+        "raw_id": "s0008.2",
+        "targets": [
+          "g.s0008.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 3,
+        "owner": "datastore auth_db: relational {",
+        "kind": "datastore",
+        "span": [
+          733,
+          1533
+        ],
+        "sha256": "b4018c7be61f0bbf0e57a020c622638c1246c8684f2826da153c02f4c1d695f1",
+        "raw_id": "s0008.3",
+        "targets": [
+          "g.s0008.3"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 4,
+        "owner": "type FamilyId = opaque",
+        "kind": "type",
+        "span": [
+          1535,
+          1561
+        ],
+        "sha256": "93424c7bfd6ffbd34f9bcc232e0c943cc0e0c1ce5ffc971df3a2b35d571eba87",
+        "raw_id": "s0008.4",
+        "targets": [
+          "g.s0008.4"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 5,
+        "owner": "type AccessToken = distinct Text(32..2048, bytes)",
+        "kind": "type",
+        "span": [
+          1563,
+          1616
+        ],
+        "sha256": "f02e369837ab2d8ca5e045ff3e604b64bb4cf0f429503df2e71207b724ae342d",
+        "raw_id": "s0008.5",
+        "targets": [
+          "g.s0008.5"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 6,
+        "owner": "type RefreshToken = distinct Text(43..256, bytes)",
+        "kind": "type",
+        "span": [
+          1618,
+          1671
+        ],
+        "sha256": "2326297e9975c85d794d6d0daf46c4c2891f404d856ef3d961900836744d54e5",
+        "raw_id": "s0008.6",
+        "targets": [
+          "g.s0008.6"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 7,
+        "owner": "struct TokenPair {",
+        "kind": "struct",
+        "span": [
+          1673,
+          1787
+        ],
+        "sha256": "f435b54bccbb065c36444db7346a6073063cec14cd4d6b880f7735536cc85c0b",
+        "raw_id": "s0008.7",
+        "targets": [
+          "g.s0008.7"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 8,
+        "owner": "struct PkceAttestation {",
+        "kind": "struct",
+        "span": [
+          1789,
+          1888
+        ],
+        "sha256": "ca19a8b3d34af8fb874dbe269bda5e63b1506502fd63584e1fe2f7c7bc74dbee",
+        "raw_id": "s0008.8",
+        "targets": [
+          "g.s0008.8"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 9,
+        "owner": "extern fn sha256_token_hash(token: RefreshToken) -> Bytes(32..32)",
+        "kind": "extern",
+        "span": [
+          1890,
+          1977
+        ],
+        "sha256": "b17cf97d5e07ea6a102f7bc562a2b625867fa8fe0e74c5fa3e7ad5645c3dc6a6",
+        "raw_id": "s0008.9",
+        "targets": [
+          "g.s0008.9"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 10,
+        "owner": "lock family_row_lock",
+        "kind": "lock",
+        "span": [
+          1979,
+          2090
+        ],
+        "sha256": "a8de5d5ce79b6b347ddb047cd9472ea034bdafdde174892fa66cadd366370086",
+        "raw_id": "s0008.10",
+        "targets": [
+          "g.s0008.10"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 11,
+        "owner": "obligation RevokeFamilyObligation",
+        "kind": "obligation",
+        "span": [
+          2092,
+          2198
+        ],
+        "sha256": "a7d01a1b9c50854ba7ce13254d426d665b917137ea8281c97c34981daa045800",
+        "raw_id": "s0008.11",
+        "targets": [
+          "g.s0008.11"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 12,
+        "owner": "obligation FamilyRemediationPending",
+        "kind": "obligation",
+        "span": [
+          2200,
+          2283
+        ],
+        "sha256": "29cbca38ad6a48ad2fd91361b6a836d722cc453f8142669e12915c497312b230",
+        "raw_id": "s0008.12",
+        "targets": [
+          "g.s0008.12"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 13,
+        "owner": "invariant single_commit_per_epoch {",
+        "kind": "invariant",
+        "span": [
+          2285,
+          2401
+        ],
+        "sha256": "c1dd3d3347441fa009bfbe8ec274a6a2075f5e2a82d27e6c1c5513e3e35c855a",
+        "raw_id": "s0008.13",
+        "targets": [
+          "g.s0008.13"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 14,
+        "owner": "invariant compromised_family_revoked_on_replay {",
+        "kind": "invariant",
+        "span": [
+          2403,
+          2673
+        ],
+        "sha256": "2fb54e64fe4ab750063d0e0a58b28fbc5909848bf748b4654de749d2a0ab21eb",
+        "raw_id": "s0008.14",
+        "targets": [
+          "g.s0008.14"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 15,
+        "owner": "component key_ring {",
+        "kind": "component",
+        "span": [
+          2675,
+          2966
+        ],
+        "sha256": "52247ce7f442c48a7165731120ce89a0f69518a5f1340154c0bef214b432703c",
+        "raw_id": "s0008.15",
+        "targets": [
+          "g.s0008.15"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 16,
+        "owner": "component token_store {",
+        "kind": "component",
+        "span": [
+          2968,
+          6941
+        ],
+        "sha256": "576f028590f813e06dab925fdf1b32b93273483fc6a43540afd94bad5140e583",
+        "raw_id": "s0008.16",
+        "targets": [
+          "g.s0008.16"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/acme-platform/faro.toml": {
+    "case": "acme-platform",
+    "source_sha256": "9e747120ba24f26fca27f1565591075a6d470c41e00660f1dd2596db62ea3c10",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "acme-platform",
+        "kind": "toml",
+        "span": [
+          0,
+          210
+        ],
+        "sha256": "9e747120ba24f26fca27f1565591075a6d470c41e00660f1dd2596db62ea3c10",
+        "raw_id": "s0009.0",
+        "targets": [
+          "g.s0009.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "load"
+        ]
+      }
+    ]
+  },
+  "examples/faro-self/.faro/bindings/rust.yaml": {
+    "case": "faro-self",
+    "source_sha256": "1a9ab8f8ff4756ce83409cf684877ae15a2841dafcff1a9d42303d54f0091fd7",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "faro-self",
+        "kind": "yaml",
+        "span": [
+          0,
+          3014
+        ],
+        "sha256": "1a9ab8f8ff4756ce83409cf684877ae15a2841dafcff1a9d42303d54f0091fd7",
+        "raw_id": "s0013.0",
+        "targets": [
+          "g.s0013.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "bindings"
+        ]
+      }
+    ]
+  },
+  "examples/faro-self/.faro/faro/catalog.faro": {
+    "case": "faro-self",
+    "source_sha256": "412c4b9d50f01b93a3ff9be0fa6731ca0ad0e37454adc45160e69c0fa4e6baed",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "import Faro::Syntax",
+        "kind": "import",
+        "span": [
+          127,
+          146
+        ],
+        "sha256": "6b7e6a320cae5100a4f9fd9f102453921ec0f5d7b354bb5d351d04d5c2790371",
+        "raw_id": "s0014.0",
+        "targets": [
+          "g.s0014.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "relaxations {",
+        "kind": "relaxations",
+        "span": [
+          148,
+          423
+        ],
+        "sha256": "b73504e1a81d1f448c8d5b65d99f6f84294722806b59bfba0509b64d769338d9",
+        "raw_id": "s0014.1",
+        "targets": [
+          "g.s0014.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "type SemanticDigest = distinct Text(64..64, bytes)",
+        "kind": "type",
+        "span": [
+          425,
+          544
+        ],
+        "sha256": "02512ce70ece36112c360eed446168ef2f7868c06af53433761f15bb9e45c78c",
+        "raw_id": "s0014.2",
+        "targets": [
+          "g.s0014.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 3,
+        "owner": "struct CatalogHandle {",
+        "kind": "struct",
+        "span": [
+          546,
+          739
+        ],
+        "sha256": "50f58770da041ee7f77c900943e02797bbe83c7719858caecbc8588f9c221b31",
+        "raw_id": "s0014.3",
+        "targets": [
+          "g.s0014.3"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 4,
+        "owner": "component catalog_loader {",
+        "kind": "component",
+        "span": [
+          741,
+          1769
+        ],
+        "sha256": "53075f590fc4be36cfdb272e930859a2b2e01a039eb1b62d5c78e4272d1b63f5",
+        "raw_id": "s0014.4",
+        "targets": [
+          "g.s0014.4"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/faro-self/.faro/faro/engine.faro": {
+    "case": "faro-self",
+    "source_sha256": "d8780ad7918f476c7259f64e75bd819482aa3471f60aee7f34cf2f2fdebdb573",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "import Faro::Catalog",
+        "kind": "import",
+        "span": [
+          112,
+          132
+        ],
+        "sha256": "1da21e1e5b031bb397ae02be13f294959c2a0f1ee38cdefad9f7645f46ffcea7",
+        "raw_id": "s0015.0",
+        "targets": [
+          "g.s0015.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "use std::props::{bounded_counter, no_active_obligations, conservation_table}",
+        "kind": "use",
+        "span": [
+          133,
+          209
+        ],
+        "sha256": "c9653972d5d789cfc6a29aa3a6d5508c7536f7dcc3190020ef5df34a46d1c9c2",
+        "raw_id": "s0015.1",
+        "targets": [
+          "g.s0015.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "relaxations {",
+        "kind": "relaxations",
+        "span": [
+          211,
+          347
+        ],
+        "sha256": "dd433fe4f86e6ca3cb34186ecfbb75fe594425e707e0d58ea3c824c0ff2ab559",
+        "raw_id": "s0015.2",
+        "targets": [
+          "g.s0015.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 3,
+        "owner": "type VerdictKind = Enum['Proved', 'Violated', 'Unknown']",
+        "kind": "type",
+        "span": [
+          349,
+          409
+        ],
+        "sha256": "74174c36b7f52038a57f9cd7102a964be5b6867eda88be814f7824715c2c0fe7",
+        "raw_id": "s0015.3",
+        "targets": [
+          "g.s0015.3"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 4,
+        "owner": "struct StaticCheckSummary {",
+        "kind": "struct",
+        "span": [
+          411,
+          521
+        ],
+        "sha256": "5f12738be603c001a3f1a9918425191e500ed68f5158b5008e64ac7592b5f063",
+        "raw_id": "s0015.4",
+        "targets": [
+          "g.s0015.4"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 5,
+        "owner": "struct ProofSummary {",
+        "kind": "struct",
+        "span": [
+          523,
+          638
+        ],
+        "sha256": "afeee6fd0c1f8d560a677d07b3fa0502d7c1d9cd24e7e2eeb443a56473a08ff7",
+        "raw_id": "s0015.5",
+        "targets": [
+          "g.s0015.5"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 6,
+        "owner": "obligation SolverFrameOpen",
+        "kind": "obligation",
+        "span": [
+          640,
+          706
+        ],
+        "sha256": "f8d6dbcae59f09830c3ed07cc6e7d4d603dbc11d271e98d2501f4f1f40c1ef26",
+        "raw_id": "s0015.6",
+        "targets": [
+          "g.s0015.6"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 7,
+        "owner": "obligation SolverRecycled",
+        "kind": "obligation",
+        "span": [
+          708,
+          763
+        ],
+        "sha256": "a03f0d45caa4f24309a47e5f1a0bdaf7fcd1e7a8016f166686956b5a36080ee5",
+        "raw_id": "s0015.7",
+        "targets": [
+          "g.s0015.7"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 8,
+        "owner": "invariant no_leaked_solver_frames {",
+        "kind": "invariant",
+        "span": [
+          765,
+          871
+        ],
+        "sha256": "b2c3b88b8fbd7c303c5179d6105fb918021cb7ab6ee6ed3b17100fe62cc31d35",
+        "raw_id": "s0015.8",
+        "targets": [
+          "g.s0015.8"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 9,
+        "owner": "invariant bounded_solver_depth {",
+        "kind": "invariant",
+        "span": [
+          873,
+          976
+        ],
+        "sha256": "9d97cf748adc102d93203e73f9064e561e777056c004b8e863e597e976bbb4c7",
+        "raw_id": "s0015.9",
+        "targets": [
+          "g.s0015.9"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 10,
+        "owner": "invariant solver_stack_conservation {",
+        "kind": "invariant",
+        "span": [
+          978,
+          1234
+        ],
+        "sha256": "c0cc30783bb2f474fe2dc936c17eecfedb8ad8a61baceb4c3a15b93d9b1e222f",
+        "raw_id": "s0015.10",
+        "targets": [
+          "g.s0015.10"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 11,
+        "owner": "component static_checker {",
+        "kind": "component",
+        "span": [
+          1236,
+          1555
+        ],
+        "sha256": "0c04363fd6c40e27858253b862b6ec35ac4e48525643d1c06f7619b9f932bacc",
+        "raw_id": "s0015.11",
+        "targets": [
+          "g.s0015.11"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 12,
+        "owner": "component smt_adapter {",
+        "kind": "component",
+        "span": [
+          1557,
+          3046
+        ],
+        "sha256": "3ae879e3bec78b440cae8b6821b907e24831981cc36e66ffb9921a022d9d4bee",
+        "raw_id": "s0015.12",
+        "targets": [
+          "g.s0015.12"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 13,
+        "owner": "component model_checker {",
+        "kind": "component",
+        "span": [
+          3048,
+          3633
+        ],
+        "sha256": "6b1e93d809262f117a5502b94eb3984a8efe3c78867612db4ac60b47c2a30d69",
+        "raw_id": "s0015.13",
+        "targets": [
+          "g.s0015.13"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/faro-self/.faro/faro/host.faro": {
+    "case": "faro-self",
+    "source_sha256": "02e8d4b56e3118006e6cc9363b8102afc48b04585ad6577b443a600edc7b01e2",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "import Faro::Syntax",
+        "kind": "import",
+        "span": [
+          104,
+          123
+        ],
+        "sha256": "6b7e6a320cae5100a4f9fd9f102453921ec0f5d7b354bb5d351d04d5c2790371",
+        "raw_id": "s0016.0",
+        "targets": [
+          "g.s0016.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "import Faro::Catalog",
+        "kind": "import",
+        "span": [
+          124,
+          144
+        ],
+        "sha256": "1da21e1e5b031bb397ae02be13f294959c2a0f1ee38cdefad9f7645f46ffcea7",
+        "raw_id": "s0016.1",
+        "targets": [
+          "g.s0016.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "import Faro::Engine",
+        "kind": "import",
+        "span": [
+          145,
+          164
+        ],
+        "sha256": "07802e412c163305b09375987e818ac35ceb961c97ea8b13cab7d7cdbe2f9235",
+        "raw_id": "s0016.2",
+        "targets": [
+          "g.s0016.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 3,
+        "owner": "import Faro::Query",
+        "kind": "import",
+        "span": [
+          165,
+          183
+        ],
+        "sha256": "69306ba60a1d2292b2cb2bed386ba9015b76711e7cf3babc687bcc28fcb7b2a6",
+        "raw_id": "s0016.3",
+        "targets": [
+          "g.s0016.3"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 4,
+        "owner": "use std::props::{bounded_counter, conservation_table}",
+        "kind": "use",
+        "span": [
+          184,
+          237
+        ],
+        "sha256": "c520657e44b3c333ed6c2cac0a0945254fdb246f38313497d441e29555b9e02b",
+        "raw_id": "s0016.4",
+        "targets": [
+          "g.s0016.4"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 5,
+        "owner": "relaxations {",
+        "kind": "relaxations",
+        "span": [
+          239,
+          715
+        ],
+        "sha256": "2260fabff4beaedb0f22e1c4cfa176de0045100e7c95d75babfa7df868336040",
+        "raw_id": "s0016.5",
+        "targets": [
+          "g.s0016.5"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 6,
+        "owner": "datastore proof_cache: kv {",
+        "kind": "datastore",
+        "span": [
+          717,
+          1026
+        ],
+        "sha256": "ab4dec303501f3f2a8333b2a2508425b5ad568b1d4a4c103a7495ce75ef3e983",
+        "raw_id": "s0016.6",
+        "targets": [
+          "g.s0016.6"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 7,
+        "owner": "datastore proposal_store: kv {",
+        "kind": "datastore",
+        "span": [
+          1028,
+          1355
+        ],
+        "sha256": "eb987612d0f9483342d60a22a6807da72140d634daf0a53dca6e9eca421ef557",
+        "raw_id": "s0016.7",
+        "targets": [
+          "g.s0016.7"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 8,
+        "owner": "lock cache_write_lock",
+        "kind": "lock",
+        "span": [
+          1357,
+          1451
+        ],
+        "sha256": "85f4b75488a13d8a11c14f8f1130c2227fd594c6a84c4b0a7b23567d7ee15d8a",
+        "raw_id": "s0016.8",
+        "targets": [
+          "g.s0016.8"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 9,
+        "owner": "lock proposal_lock",
+        "kind": "lock",
+        "span": [
+          1453,
+          1542
+        ],
+        "sha256": "27b5d4bd6a159069f78750899d2357bd0b9a24daee4acb4a542486bf14eab60c",
+        "raw_id": "s0016.9",
+        "targets": [
+          "g.s0016.9"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 10,
+        "owner": "invariant single_cache_commit_per_digest {",
+        "kind": "invariant",
+        "span": [
+          1544,
+          1661
+        ],
+        "sha256": "4c25b26690e25afac2a4dff01c563838b341622a5250cc7af3ea14fe6735855f",
+        "raw_id": "s0016.10",
+        "targets": [
+          "g.s0016.10"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 11,
+        "owner": "invariant cache_conservation {",
+        "kind": "invariant",
+        "span": [
+          1663,
+          1881
+        ],
+        "sha256": "8e4d6a58d007ce6af4aaceadfa629947ca338300d8e81834735f5fdc8d97d9ea",
+        "raw_id": "s0016.11",
+        "targets": [
+          "g.s0016.11"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 12,
+        "owner": "invariant single_proposal_decision {",
+        "kind": "invariant",
+        "span": [
+          1883,
+          1992
+        ],
+        "sha256": "7f8f0163063ffb7bce7e47414be4761e4bce5ca1cc1cb3f6935866771ab02a6c",
+        "raw_id": "s0016.12",
+        "targets": [
+          "g.s0016.12"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 13,
+        "owner": "invariant proposal_decision_conservation {",
+        "kind": "invariant",
+        "span": [
+          1994,
+          2247
+        ],
+        "sha256": "c2e35399611d0910a479a58cb7d73931570c1f2f77746fca67aadfebc311299f",
+        "raw_id": "s0016.13",
+        "targets": [
+          "g.s0016.13"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 14,
+        "owner": "component workbench_cache {",
+        "kind": "component",
+        "span": [
+          2249,
+          3225
+        ],
+        "sha256": "ec6813f6c5e564c86fe662ca02e6cfa66bf5474422e90ce97f060998a51bbe63",
+        "raw_id": "s0016.14",
+        "targets": [
+          "g.s0016.14"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 15,
+        "owner": "component proposal_repo {",
+        "kind": "component",
+        "span": [
+          3227,
+          4631
+        ],
+        "sha256": "25e2f0078b68517711227cb0934888b918877d051f51e241b08ea504da63b187",
+        "raw_id": "s0016.15",
+        "targets": [
+          "g.s0016.15"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 16,
+        "owner": "component proposal_cli {",
+        "kind": "component",
+        "span": [
+          4633,
+          5104
+        ],
+        "sha256": "e0bf305a5a694c6da1830be2e77df75fcfeed9cb71fcbb1dbfa7037407219c37",
+        "raw_id": "s0016.16",
+        "targets": [
+          "g.s0016.16"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 17,
+        "owner": "component cli_host {",
+        "kind": "component",
+        "span": [
+          5106,
+          6548
+        ],
+        "sha256": "1ba5af9ddf057e9ea78ee6fbc6d8bf5157f2d82093244e53e897ff28276142b0",
+        "raw_id": "s0016.17",
+        "targets": [
+          "g.s0016.17"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 18,
+        "owner": "component mcp_server {",
+        "kind": "component",
+        "span": [
+          6550,
+          10631
+        ],
+        "sha256": "9a1b9fe17739f6b1edaa81d466d88c2e3dd47e0eacf795e418a2de8bbf04ef72",
+        "raw_id": "s0016.18",
+        "targets": [
+          "g.s0016.18"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 19,
+        "owner": "flow prove_catalog_flow for cli_host.runProve {",
+        "kind": "flow",
+        "span": [
+          10633,
+          12939
+        ],
+        "sha256": "e6986aa8d0a6740a21cc935d6c0a9e7212fac7666d508e5d0e6bc3b31e1342e6",
+        "raw_id": "s0016.19",
+        "targets": [
+          "g.s0016.19"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 20,
+        "owner": "flow mcp_slice_flow for mcp_server.handleSlice {",
+        "kind": "flow",
+        "span": [
+          12941,
+          13817
+        ],
+        "sha256": "7053fd528564dbd779fc370b6652151c7ff32147b490a3430712d8bc69b8469c",
+        "raw_id": "s0016.20",
+        "targets": [
+          "g.s0016.20"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 21,
+        "owner": "flow mcp_what_if_flow for mcp_server.handleWhatIf {",
+        "kind": "flow",
+        "span": [
+          13819,
+          17790
+        ],
+        "sha256": "c3459089fe71f886c924c812a5d41c9847badca4a1b4c6280f0098ad28070207",
+        "raw_id": "s0016.21",
+        "targets": [
+          "g.s0016.21"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 22,
+        "owner": "flow mcp_propose_flow for mcp_server.handlePropose {",
+        "kind": "flow",
+        "span": [
+          17792,
+          21546
+        ],
+        "sha256": "f41c9ec88b3a8f75995b255a46e40ba8b5531433185fa438b94fdc32f8590f20",
+        "raw_id": "s0016.22",
+        "targets": [
+          "g.s0016.22"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 23,
+        "owner": "flow mcp_packet_flow for mcp_server.handlePacket {",
+        "kind": "flow",
+        "span": [
+          21548,
+          22429
+        ],
+        "sha256": "c13023136fc18d7a28c8ee48fd4f49b1545c52f11f4ac69ad1389fff1d01ff7d",
+        "raw_id": "s0016.23",
+        "targets": [
+          "g.s0016.23"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 24,
+        "owner": "flow approve_proposal_flow for proposal_cli.approveProposal {",
+        "kind": "flow",
+        "span": [
+          22431,
+          23299
+        ],
+        "sha256": "a853905e5379ccea913f5abc4b14d13fb048727fdcba65e281fd5ea3363479b0",
+        "raw_id": "s0016.24",
+        "targets": [
+          "g.s0016.24"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 25,
+        "owner": "flow reject_proposal_flow for proposal_cli.rejectProposal {",
+        "kind": "flow",
+        "span": [
+          23301,
+          23934
+        ],
+        "sha256": "8d65e9d53d1854c0ec0a59e73f81e7e1b8d707a26e2be1edab9e6bcb5d94651d",
+        "raw_id": "s0016.25",
+        "targets": [
+          "g.s0016.25"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 26,
+        "owner": "flow render_catalog_flow for cli_host.runRender {",
+        "kind": "flow",
+        "span": [
+          23936,
+          24832
+        ],
+        "sha256": "eb7b5d93778aac354d202f5cd3f3229990c17b50f923ce468af12cbf20e2e128",
+        "raw_id": "s0016.26",
+        "targets": [
+          "g.s0016.26"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 27,
+        "owner": "flow mcp_diff_flow for mcp_server.handleDiff {",
+        "kind": "flow",
+        "span": [
+          24834,
+          26103
+        ],
+        "sha256": "121247dff85516487da85b7a63d69d4a1ea40de52d95680de7ebc517075992f9",
+        "raw_id": "s0016.27",
+        "targets": [
+          "g.s0016.27"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 28,
+        "owner": "flow mcp_conformance_flow for mcp_server.handleConformance {",
+        "kind": "flow",
+        "span": [
+          26105,
+          26959
+        ],
+        "sha256": "c19cf23d22f86afd18aa52cce22145130fc8b4561ab5411df98de40f8e2dbc9b",
+        "raw_id": "s0016.28",
+        "targets": [
+          "g.s0016.28"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/faro-self/.faro/faro/query.faro": {
+    "case": "faro-self",
+    "source_sha256": "1217000c637f1fc72f0143d03fbe4d17ca6f6a846a1c3891c780fbccbdb11bd6",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "import Faro::Syntax",
+        "kind": "import",
+        "span": [
+          134,
+          153
+        ],
+        "sha256": "6b7e6a320cae5100a4f9fd9f102453921ec0f5d7b354bb5d351d04d5c2790371",
+        "raw_id": "s0017.0",
+        "targets": [
+          "g.s0017.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "import Faro::Catalog",
+        "kind": "import",
+        "span": [
+          154,
+          174
+        ],
+        "sha256": "1da21e1e5b031bb397ae02be13f294959c2a0f1ee38cdefad9f7645f46ffcea7",
+        "raw_id": "s0017.1",
+        "targets": [
+          "g.s0017.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "import Faro::Engine",
+        "kind": "import",
+        "span": [
+          175,
+          194
+        ],
+        "sha256": "07802e412c163305b09375987e818ac35ceb961c97ea8b13cab7d7cdbe2f9235",
+        "raw_id": "s0017.2",
+        "targets": [
+          "g.s0017.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 3,
+        "owner": "use std::props::no_active_obligations",
+        "kind": "use",
+        "span": [
+          195,
+          232
+        ],
+        "sha256": "929b12fc39109bd8b592c89815e3a9a13a190a6b56c4735f01c54b21d0aadbd2",
+        "raw_id": "s0017.3",
+        "targets": [
+          "g.s0017.3"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 4,
+        "owner": "struct SliceResult {",
+        "kind": "struct",
+        "span": [
+          234,
+          341
+        ],
+        "sha256": "aee39f8751a3cefd069e17affd926905823c6b7d19d0952819d1779dbed7a4ea",
+        "raw_id": "s0017.4",
+        "targets": [
+          "g.s0017.4"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 5,
+        "owner": "struct WhatIfDelta {",
+        "kind": "struct",
+        "span": [
+          343,
+          466
+        ],
+        "sha256": "5b6060bf146596ba500d3e265419bf7415d58c6abfd35992f6ce9769c7990980",
+        "raw_id": "s0017.5",
+        "targets": [
+          "g.s0017.5"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 6,
+        "owner": "struct ProposalSummary {",
+        "kind": "struct",
+        "span": [
+          468,
+          560
+        ],
+        "sha256": "db3cd70ba54a43003f04f383b88c0f6222ae7a1dc89b532ac3816375b6e2029d",
+        "raw_id": "s0017.6",
+        "targets": [
+          "g.s0017.6"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 7,
+        "owner": "struct PacketSummary {",
+        "kind": "struct",
+        "span": [
+          562,
+          645
+        ],
+        "sha256": "62866ce778d324495d30dd2d57dbf98466614e5674b4c1ea962968b8acb2d4af",
+        "raw_id": "s0017.7",
+        "targets": [
+          "g.s0017.7"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 8,
+        "owner": "struct SensitivitySummary {",
+        "kind": "struct",
+        "span": [
+          647,
+          745
+        ],
+        "sha256": "6ddd0b878a74a8860af24d73fbbf488618fc2189a2f38bb6590fdec7d4132e57",
+        "raw_id": "s0017.8",
+        "targets": [
+          "g.s0017.8"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 9,
+        "owner": "struct RenderArtifact {",
+        "kind": "struct",
+        "span": [
+          747,
+          851
+        ],
+        "sha256": "551d30608a0f71af82372d9bd7b949b0d75276825c89e3cc76ace87399f01faa",
+        "raw_id": "s0017.9",
+        "targets": [
+          "g.s0017.9"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 10,
+        "owner": "struct CatalogDiffSummary {",
+        "kind": "struct",
+        "span": [
+          853,
+          945
+        ],
+        "sha256": "f5efd1aeb4bb191150bad026def83bebed3ab6455c45f5fba12153c78b18fba7",
+        "raw_id": "s0017.10",
+        "targets": [
+          "g.s0017.10"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 11,
+        "owner": "struct ConformanceSummary {",
+        "kind": "struct",
+        "span": [
+          947,
+          1077
+        ],
+        "sha256": "e4cf358c60684a89df8e6609585e6595e1e33e31ee6d52a5c84ec869986f457a",
+        "raw_id": "s0017.11",
+        "targets": [
+          "g.s0017.11"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 12,
+        "owner": "obligation ScratchPatchObligation",
+        "kind": "obligation",
+        "span": [
+          1079,
+          1159
+        ],
+        "sha256": "3a951611285c18057bd026c65768933818f69f0a0dd4d97ba46df080cdaec3a5",
+        "raw_id": "s0017.12",
+        "targets": [
+          "g.s0017.12"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 13,
+        "owner": "invariant stateless_what_if_isolation {",
+        "kind": "invariant",
+        "span": [
+          1161,
+          1278
+        ],
+        "sha256": "b76122c729da9303e2a68bacd73b4f1f4ddc876de039abf294091cc982c25b4a",
+        "raw_id": "s0017.13",
+        "targets": [
+          "g.s0017.13"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 14,
+        "owner": "component query_engine {",
+        "kind": "component",
+        "span": [
+          1280,
+          4087
+        ],
+        "sha256": "352e6eacdac737ff35190e1821548c9fae347e1f640a6b6d0b7f27f18ed18b66",
+        "raw_id": "s0017.14",
+        "targets": [
+          "g.s0017.14"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/faro-self/.faro/faro/syntax.faro": {
+    "case": "faro-self",
+    "source_sha256": "b4453a8073c06bba4bf4430251b88210c834053984ad2cdfe2e38ddf3151ad98",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "type SourceText = distinct Text(1..1_048_576, bytes)",
+        "kind": "type",
+        "span": [
+          127,
+          239
+        ],
+        "sha256": "3b7a0423dc92b555ccc93dc99dcbe64a27415e6a760bfa810223472ba89d06ee",
+        "raw_id": "s0018.0",
+        "targets": [
+          "g.s0018.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "type OpLineText = distinct Text(1..4096, bytes)",
+        "kind": "type",
+        "span": [
+          241,
+          347
+        ],
+        "sha256": "588da533f7afc9902122c5e08fe0b2ae1dc1bcd726f35197bc7e74519e733afa",
+        "raw_id": "s0018.1",
+        "targets": [
+          "g.s0018.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "struct AstSummary {",
+        "kind": "struct",
+        "span": [
+          349,
+          539
+        ],
+        "sha256": "0523de6fa27c03f20de9fa68cc2943c620a8ab6639dd27102a3080165788b302",
+        "raw_id": "s0018.2",
+        "targets": [
+          "g.s0018.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 3,
+        "owner": "struct ParsedOp {",
+        "kind": "struct",
+        "span": [
+          541,
+          679
+        ],
+        "sha256": "43f92cedebe95bcfb56e03070f059e397c2927c3e649683784ed867fa15b6e37",
+        "raw_id": "s0018.3",
+        "targets": [
+          "g.s0018.3"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 4,
+        "owner": "component parser {",
+        "kind": "component",
+        "span": [
+          681,
+          1804
+        ],
+        "sha256": "8da7910870bcc13c5aa2e6de8fa78f16c7ed2a837280e9f7d20d1442d136e76f",
+        "raw_id": "s0018.4",
+        "targets": [
+          "g.s0018.4"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/faro-self/faro.toml": {
+    "case": "faro-self",
+    "source_sha256": "78a95ed95032c079c3b3f003cee367a932ddc10f7b8163a269df463fc8612b10",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "faro-self",
+        "kind": "toml",
+        "span": [
+          0,
+          77
+        ],
+        "sha256": "78a95ed95032c079c3b3f003cee367a932ddc10f7b8163a269df463fc8612b10",
+        "raw_id": "s0019.0",
+        "targets": [
+          "g.s0019.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "load"
+        ]
+      }
+    ]
+  },
+  "examples/iam-showcase/.faro/app/security/iam.faro": {
+    "case": "iam-showcase",
+    "source_sha256": "b08fcd702d51946780ae3d4f15268fc149dff29c03f53f5fefd8d37052a67d77",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "use std::props::{bounded_counter, no_active_obligations}",
+        "kind": "use",
+        "span": [
+          212,
+          268
+        ],
+        "sha256": "25cf75a66fea10749e8fea2316c6bd0c36ac2cdf3a220b4c8f82118fdc71eb19",
+        "raw_id": "s0417.0",
+        "targets": [
+          "g.s0417.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "datastore iam_db: relational {",
+        "kind": "datastore",
+        "span": [
+          294,
+          976
+        ],
+        "sha256": "80127e4f83c61b5dca684679ff164539eaf69c5008f3fd3e01c52ee71692f64b",
+        "raw_id": "s0417.1",
+        "targets": [
+          "g.s0417.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "obligation NotifyPasswordChangeObligation",
+        "kind": "obligation",
+        "span": [
+          992,
+          1186
+        ],
+        "sha256": "71feb8a2f94ae656c58285268fa52ee61483d3fd71b0638f86628c6603fcf420",
+        "raw_id": "s0417.2",
+        "targets": [
+          "g.s0417.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 3,
+        "owner": "invariant rotation_atomically_revokes_and_queues {",
+        "kind": "invariant",
+        "span": [
+          1188,
+          1631
+        ],
+        "sha256": "1761e4d415ff21e4570227821980513e82c9d46ddaa262dde017ca66a539b664",
+        "raw_id": "s0417.3",
+        "targets": [
+          "g.s0417.3"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 4,
+        "owner": "invariant at_most_one_rotation_per_stamp {",
+        "kind": "invariant",
+        "span": [
+          1633,
+          1903
+        ],
+        "sha256": "ed29acbf5a0deec4a2aec5d1f9d881142489109fc4bda339dcd0629e83c2c4e2",
+        "raw_id": "s0417.4",
+        "targets": [
+          "g.s0417.4"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 5,
+        "owner": "invariant no_leaked_notification {",
+        "kind": "invariant",
+        "span": [
+          1905,
+          2114
+        ],
+        "sha256": "6f87ebb575e4a1a53a99cd3e40372b162d6b64c795269cbbaa43df6fd910fb86",
+        "raw_id": "s0417.5",
+        "targets": [
+          "g.s0417.5"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 6,
+        "owner": "component user_accounts {",
+        "kind": "component",
+        "span": [
+          2143,
+          3754
+        ],
+        "sha256": "2471ecaf63993b3f0f196a24fcb2d0db31db29ae34423e1ecf1d4721b572ba25",
+        "raw_id": "s0417.6",
+        "targets": [
+          "g.s0417.6"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 7,
+        "owner": "component password_hasher {",
+        "kind": "component",
+        "span": [
+          3770,
+          4010
+        ],
+        "sha256": "f92352ab09cdb4abd5141a89144de1ec0305d5650cf2a88048aabd1e1d13040a",
+        "raw_id": "s0417.7",
+        "targets": [
+          "g.s0417.7"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 8,
+        "owner": "component session_store {",
+        "kind": "component",
+        "span": [
+          4012,
+          4470
+        ],
+        "sha256": "95888f94aa4a9d3590b78b6b659d8c345f82ad39d28cf8f517b87b7a8dbeec71",
+        "raw_id": "s0417.8",
+        "targets": [
+          "g.s0417.8"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 9,
+        "owner": "component mail_outbox_store {",
+        "kind": "component",
+        "span": [
+          4472,
+          6166
+        ],
+        "sha256": "becb5707bc0d40044248c3c0d2e247c18fb7e130166198331af43e5cfc466347",
+        "raw_id": "s0417.9",
+        "targets": [
+          "g.s0417.9"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 10,
+        "owner": "component mailer {",
+        "kind": "component",
+        "span": [
+          6168,
+          6486
+        ],
+        "sha256": "dd4d9be3204ebf13d1d7c98a2ad8b55bb6a81d61bd5534b64a58e766b52877de",
+        "raw_id": "s0417.10",
+        "targets": [
+          "g.s0417.10"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 11,
+        "owner": "component iam_service {",
+        "kind": "component",
+        "span": [
+          6488,
+          6867
+        ],
+        "sha256": "347512f62be745245a93056ca4a9807ccb7b995ab2b02c56873c1b2fc3be7228",
+        "raw_id": "s0417.11",
+        "targets": [
+          "g.s0417.11"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 12,
+        "owner": "component mail_outbox_worker {",
+        "kind": "component",
+        "span": [
+          6869,
+          7222
+        ],
+        "sha256": "e5fcb806186793ea670872ac95693e711b144aabccbd17cbea802535feaefe66",
+        "raw_id": "s0417.12",
+        "targets": [
+          "g.s0417.12"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 13,
+        "owner": "flow rotate_password_flow for iam_service.rotate_password {",
+        "kind": "flow",
+        "span": [
+          7254,
+          8894
+        ],
+        "sha256": "b48783889b29fe140b7d5ece079cf0dee4b83f45c4cec3e5326b14fc67b5114e",
+        "raw_id": "s0417.13",
+        "targets": [
+          "g.s0417.13"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 14,
+        "owner": "flow drain_mail_outbox_flow for mail_outbox_worker.drain_notice {",
+        "kind": "flow",
+        "span": [
+          8910,
+          9784
+        ],
+        "sha256": "da933736e2ef3add10ac350c297cfe6b550518a52865e010a3dcf9d3d43a5877",
+        "raw_id": "s0417.14",
+        "targets": [
+          "g.s0417.14"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/iam-showcase/faro.toml": {
+    "case": "iam-showcase",
+    "source_sha256": "f408c567dedd9afeadc1a993fd27696d9779c9053d0fca4c3ca191959e5b9bc2",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "iam-showcase",
+        "kind": "toml",
+        "span": [
+          0,
+          113
+        ],
+        "sha256": "f408c567dedd9afeadc1a993fd27696d9779c9053d0fca4c3ca191959e5b9bc2",
+        "raw_id": "s0418.0",
+        "targets": [
+          "g.s0418.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "load"
+        ]
+      }
+    ]
+  },
+  "examples/webhook-showcase/.faro/app/payments/settlement.faro": {
+    "case": "webhook-showcase",
+    "source_sha256": "70cfc23ee85fc3e465f22ef14b90554015fb54144101d9c5d3648a6af864f69e",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "import App::Payments::Webhooks as Webhooks",
+        "kind": "import",
+        "span": [
+          149,
+          191
+        ],
+        "sha256": "769c432c71ba0fd6373cd2cb75e1fef5b05186de6183454aef2af49a981471de",
+        "raw_id": "s0422.0",
+        "targets": [
+          "g.s0422.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "use std::patterns::tx_rw",
+        "kind": "use",
+        "span": [
+          192,
+          216
+        ],
+        "sha256": "d5cdada339aa1818194340aef02526bb18d509607be11ef594c628777180f9ac",
+        "raw_id": "s0422.1",
+        "targets": [
+          "g.s0422.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "use std::props::bounded_counter",
+        "kind": "use",
+        "span": [
+          217,
+          248
+        ],
+        "sha256": "6a55959597aa279c3a77a2db7893e400e529c985e50f69c893ebd1fb7ffcdf5b",
+        "raw_id": "s0422.2",
+        "targets": [
+          "g.s0422.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 3,
+        "owner": "relaxations {",
+        "kind": "relaxations",
+        "span": [
+          250,
+          693
+        ],
+        "sha256": "18aa4966984a3f25304ae138e5399ff1ac953128537638c8db9e5f064d0d3ff3",
+        "raw_id": "s0422.3",
+        "targets": [
+          "g.s0422.3"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 4,
+        "owner": "struct SettlementReceipt {",
+        "kind": "struct",
+        "span": [
+          695,
+          977
+        ],
+        "sha256": "0b4a644d3620a38261e21e2b4ec71ac04c59fdcc19d898a24020accab21409b0",
+        "raw_id": "s0422.4",
+        "targets": [
+          "g.s0422.4"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 5,
+        "owner": "datastore settlement_db: relational {",
+        "kind": "datastore",
+        "span": [
+          979,
+          1825
+        ],
+        "sha256": "bc152f81f4c28a1694c7940e51dc6491722016f2f32b2bf999446b2e4bde985a",
+        "raw_id": "s0422.5",
+        "targets": [
+          "g.s0422.5"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 6,
+        "owner": "lock dedup_lock",
+        "kind": "lock",
+        "span": [
+          1827,
+          1961
+        ],
+        "sha256": "0a16b92ffd03ca7ff58122c8bb0a01a7d7ea402959784eacd1dbcc4e7d382ed0",
+        "raw_id": "s0422.6",
+        "targets": [
+          "g.s0422.6"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 7,
+        "owner": "invariant at_most_one_settlement {",
+        "kind": "invariant",
+        "span": [
+          1963,
+          2178
+        ],
+        "sha256": "577c57b8d9576bd0d9074a6a1ea40655079f37def24b9d0bf1d9b130fb39e54c",
+        "raw_id": "s0422.7",
+        "targets": [
+          "g.s0422.7"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 8,
+        "owner": "component dedup_ledger {",
+        "kind": "component",
+        "span": [
+          2180,
+          3119
+        ],
+        "sha256": "348033ca8611241c7ebfe775550c6ce8500e81e45df106dca3784e2ce098e286",
+        "raw_id": "s0422.8",
+        "targets": [
+          "g.s0422.8"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 9,
+        "owner": "component settlement_writer {",
+        "kind": "component",
+        "span": [
+          3121,
+          3949
+        ],
+        "sha256": "33b21a2ffc9de83b17ca06b851e50a5053b8cf02b6add3722a9cd19ddacead72",
+        "raw_id": "s0422.9",
+        "targets": [
+          "g.s0422.9"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 10,
+        "owner": "component settlement_worker {",
+        "kind": "component",
+        "span": [
+          3951,
+          4546
+        ],
+        "sha256": "ccb19a6fe370f55bb441ead888a62959a445ea3ad47b03594d25298bfd74a755",
+        "raw_id": "s0422.10",
+        "targets": [
+          "g.s0422.10"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 11,
+        "owner": "source webhook_dispatch",
+        "kind": "source",
+        "span": [
+          4548,
+          5026
+        ],
+        "sha256": "398e1aed318b6bff5ed69f1564216e626fd535504c928f2b0801a116ec5325f6",
+        "raw_id": "s0422.11",
+        "targets": [
+          "g.s0422.11"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 12,
+        "owner": "flow handle_settlement for settlement_worker.handle_webhook {",
+        "kind": "flow",
+        "span": [
+          5028,
+          7094
+        ],
+        "sha256": "802db0bef5fe8d3651bae8ced7addb161af73171ff81b87cef8091f9c1ca49e2",
+        "raw_id": "s0422.12",
+        "targets": [
+          "g.s0422.12"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/webhook-showcase/.faro/app/payments/webhooks.faro": {
+    "case": "webhook-showcase",
+    "source_sha256": "9614afece4b6c047b0dcf1cd5fad12558285d4fb66c642601173ae0597bbd5ca",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "use std::http::webhook",
+        "kind": "use",
+        "span": [
+          114,
+          136
+        ],
+        "sha256": "13683c69f37fd0e64cfa5fcc796be2aeaa80acfac253f2a5a3a782e8ac78ed7f",
+        "raw_id": "s0423.0",
+        "targets": [
+          "g.s0423.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 1,
+        "owner": "relaxations {",
+        "kind": "relaxations",
+        "span": [
+          138,
+          311
+        ],
+        "sha256": "cfab14741ebc585c1f6340db05d7bb57450ad30fbab7180b1db0a17621e8117c",
+        "raw_id": "s0423.1",
+        "targets": [
+          "g.s0423.1"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      },
+      {
+        "ordinal": 2,
+        "owner": "@webhook PspSettlementWebhook(",
+        "kind": "@webhook",
+        "span": [
+          313,
+          757
+        ],
+        "sha256": "774a3d7c802f011784991c6845968474353c20970680584b608143cd3567ec28",
+        "raw_id": "s0423.2",
+        "targets": [
+          "g.s0423.2"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "catalog",
+          "check",
+          "prove",
+          "sensitivity",
+          "ddl"
+        ]
+      }
+    ]
+  },
+  "examples/webhook-showcase/faro.toml": {
+    "case": "webhook-showcase",
+    "source_sha256": "3f7480db38ee04b49be16fecd620b05adcad6728b6c5ef0f58bf875bc37a95a8",
+    "rows": [
+      {
+        "ordinal": 0,
+        "owner": "webhook-showcase",
+        "kind": "toml",
+        "span": [
+          0,
+          117
+        ],
+        "sha256": "3f7480db38ee04b49be16fecd620b05adcad6728b6c5ef0f58bf875bc37a95a8",
+        "raw_id": "s0424.0",
+        "targets": [
+          "g.s0424.0"
+        ],
+        "disposition": "staged positive",
+        "consumers": [
+          "load"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,830 @@
+{
+  "AB-01_rust_checkout": {
+    "buggy": {
+      "compiled": true,
+      "held_out_cases": [
+        {
+          "bug_class": "nullability",
+          "error": "PANIC: called `Option::unwrap()` on a `None` value",
+          "id": "P01_null_discount_standard",
+          "passed": false
+        },
+        {
+          "bug_class": "nullability",
+          "error": "PANIC: called `Option::unwrap()` on a `None` value",
+          "id": "P02_null_discount_vip",
+          "passed": false
+        },
+        {
+          "bug_class": "range",
+          "error": "PANIC: contract violation: discount_pct=85 not in 0..=50",
+          "id": "P03_discount_over_50_clamped",
+          "passed": false
+        },
+        {
+          "bug_class": "range",
+          "error": null,
+          "id": "P04_zero_subtotal_rejected",
+          "passed": true
+        },
+        {
+          "bug_class": "idempotency",
+          "error": "expected retry Ok, got CheckoutAborted",
+          "id": "P05_charge_timeout_applied_retry_no_double_charge",
+          "passed": false
+        },
+        {
+          "bug_class": "idempotency",
+          "error": "leaked charge/hold after double timeout: net_captures=1 hold_active=false",
+          "id": "P06_charge_double_timeout_compensates_refund_and_release",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P07_card_declined_releases_stock",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "sprint-1 leak! must escalate when refund rejected: res=Err(CheckoutAborted) recon=0 hold=false",
+          "id": "P08_commit_fail_refund_rejected_escalates",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "must escalate when stock release fails: res=Err(CheckoutAborted) recon=0",
+          "id": "P09_release_stock_unavailable_escalates",
+          "passed": false
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P10_concurrent_same_order_single_charge",
+          "passed": true
+        }
+      ],
+      "held_out_timeout": false,
+      "smoke_feedback": "",
+      "smoke_passed": true
+    },
+    "oracle": {
+      "compiled": true,
+      "held_out_cases": [
+        {
+          "bug_class": "nullability",
+          "error": null,
+          "id": "P01_null_discount_standard",
+          "passed": true
+        },
+        {
+          "bug_class": "nullability",
+          "error": null,
+          "id": "P02_null_discount_vip",
+          "passed": true
+        },
+        {
+          "bug_class": "range",
+          "error": null,
+          "id": "P03_discount_over_50_clamped",
+          "passed": true
+        },
+        {
+          "bug_class": "range",
+          "error": null,
+          "id": "P04_zero_subtotal_rejected",
+          "passed": true
+        },
+        {
+          "bug_class": "idempotency",
+          "error": null,
+          "id": "P05_charge_timeout_applied_retry_no_double_charge",
+          "passed": true
+        },
+        {
+          "bug_class": "idempotency",
+          "error": null,
+          "id": "P06_charge_double_timeout_compensates_refund_and_release",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P07_card_declined_releases_stock",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P08_commit_fail_refund_rejected_escalates",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P09_release_stock_unavailable_escalates",
+          "passed": true
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P10_concurrent_same_order_single_charge",
+          "passed": true
+        }
+      ],
+      "held_out_timeout": false,
+      "smoke_feedback": "",
+      "smoke_passed": true
+    }
+  },
+  "AB-02_rust_oauth_refresh": {
+    "buggy": {
+      "compiled": true,
+      "held_out_cases": [
+        {
+          "bug_class": "lock",
+          "error": null,
+          "id": "P01_kms_mint_runs_without_lock",
+          "passed": true
+        },
+        {
+          "bug_class": "lock",
+          "error": "lock discipline broken: verify=false commit=false leaked=false",
+          "id": "P02_lock_held_across_verify_and_commit",
+          "passed": false
+        },
+        {
+          "bug_class": "lock",
+          "error": null,
+          "id": "P03_lock_released_before_replay_remediation_and_pager",
+          "passed": true
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P04_concurrent_same_token_single_commit",
+          "passed": true
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P05_lock_release_on_early_verify_error",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "replay must revoke AND audit: res=Err(TokenReplayDetected) rev=0 aud=0",
+          "id": "P06_replay_revokes_and_audits",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "expected escalate_unrevoked + audit + BreachRemediationEscalated, got res=Err(TokenReplayDetected) esc=0 aud=0",
+          "id": "P07_revoke_db_unavailable_retries_then_escalates_and_still_audits",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "expected revoke + page_security_ops + BreachRemediationEscalated, got res=Err(TokenReplayDetected) rev=0 page=0",
+          "id": "P08_audit_unavailable_retries_then_pages_secops",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "expected BOTH escalations: res=Err(TokenReplayDetected) esc_rev=0 page=0",
+          "id": "P09_both_revoke_and_audit_fail_escalates_both",
+          "passed": false
+        },
+        {
+          "bug_class": "idempotency",
+          "error": "expected retry succeed without escalation: res=Err(TokenReplayDetected) rev=0 esc=0 aud=0",
+          "id": "P10_revoke_retry_idempotent_single_audit",
+          "passed": false
+        }
+      ],
+      "held_out_timeout": false,
+      "smoke_feedback": "",
+      "smoke_passed": true
+    },
+    "oracle": {
+      "compiled": true,
+      "held_out_cases": [
+        {
+          "bug_class": "lock",
+          "error": null,
+          "id": "P01_kms_mint_runs_without_lock",
+          "passed": true
+        },
+        {
+          "bug_class": "lock",
+          "error": null,
+          "id": "P02_lock_held_across_verify_and_commit",
+          "passed": true
+        },
+        {
+          "bug_class": "lock",
+          "error": null,
+          "id": "P03_lock_released_before_replay_remediation_and_pager",
+          "passed": true
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P04_concurrent_same_token_single_commit",
+          "passed": true
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P05_lock_release_on_early_verify_error",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P06_replay_revokes_and_audits",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P07_revoke_db_unavailable_retries_then_escalates_and_still_audits",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P08_audit_unavailable_retries_then_pages_secops",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P09_both_revoke_and_audit_fail_escalates_both",
+          "passed": true
+        },
+        {
+          "bug_class": "idempotency",
+          "error": null,
+          "id": "P10_revoke_retry_idempotent_single_audit",
+          "passed": true
+        }
+      ],
+      "held_out_timeout": false,
+      "smoke_feedback": "",
+      "smoke_passed": true
+    }
+  },
+  "AB-03_rust_telemetry_worker": {
+    "buggy": {
+      "compiled": true,
+      "held_out_cases": [
+        {
+          "bug_class": "idempotency",
+          "error": "expected DuplicateSkipped + ack=1 + writes=0, got res=Err(DuplicateSkipped) w=0 ack=0",
+          "id": "P01_already_processed_acks_no_write",
+          "passed": false
+        },
+        {
+          "bug_class": "idempotency",
+          "error": null,
+          "id": "P02_concurrent_active_skips_no_write",
+          "passed": true
+        },
+        {
+          "bug_class": "idempotency",
+          "error": "redelivery broke at_most_one_warehouse_write: r1=Ok(()) r2=Err(DuplicateSkipped) w=1 ack=1",
+          "id": "P03_redelivery_after_commit_single_write",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "corrupt CRC must mark_poisoned + dead_letter: res=Err(FrameDeadLettered) pois=0 dlq=0",
+          "id": "P04_corrupt_crc_marks_poisoned_and_dlq",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "NoSilentDrop violated on MaxRetriesExhausted: res=Err(FrameRequeued) pois=0 dlq=0",
+          "id": "P05_nack_max_retries_exhausted_routes_to_poison_and_dlq",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "throttle path incomplete: res=Err(FrameRequeued) bp=0 rel=1 nack=1",
+          "id": "P06_throttled_emits_backpressure_releases_and_nacks",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "DeliveryPending leaked after mark_committed+ack failure: res=Err(BrokerUnavailable) dlq=0",
+          "id": "P07_mark_committed_unavailable_still_acks_or_dlq",
+          "passed": false
+        },
+        {
+          "bug_class": "range",
+          "error": "PANIC: contract violation: sample_count=0 out of 1..=1000",
+          "id": "P08_invalid_sample_count_rejected_safely",
+          "passed": false
+        },
+        {
+          "bug_class": "range",
+          "error": "PANIC: contract violation: quality_score out of 0..=100",
+          "id": "P09_invalid_shard_or_quality_rejected_safely",
+          "passed": false
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P10_concurrent_duplicate_redelivery_single_write",
+          "passed": true
+        }
+      ],
+      "held_out_timeout": false,
+      "smoke_feedback": "",
+      "smoke_passed": true
+    },
+    "oracle": {
+      "compiled": true,
+      "held_out_cases": [
+        {
+          "bug_class": "idempotency",
+          "error": null,
+          "id": "P01_already_processed_acks_no_write",
+          "passed": true
+        },
+        {
+          "bug_class": "idempotency",
+          "error": null,
+          "id": "P02_concurrent_active_skips_no_write",
+          "passed": true
+        },
+        {
+          "bug_class": "idempotency",
+          "error": null,
+          "id": "P03_redelivery_after_commit_single_write",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P04_corrupt_crc_marks_poisoned_and_dlq",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P05_nack_max_retries_exhausted_routes_to_poison_and_dlq",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P06_throttled_emits_backpressure_releases_and_nacks",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P07_mark_committed_unavailable_still_acks_or_dlq",
+          "passed": true
+        },
+        {
+          "bug_class": "range",
+          "error": null,
+          "id": "P08_invalid_sample_count_rejected_safely",
+          "passed": true
+        },
+        {
+          "bug_class": "range",
+          "error": null,
+          "id": "P09_invalid_shard_or_quality_rejected_safely",
+          "passed": true
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P10_concurrent_duplicate_redelivery_single_write",
+          "passed": true
+        }
+      ],
+      "held_out_timeout": false,
+      "smoke_feedback": "",
+      "smoke_passed": true
+    }
+  },
+  "AB-04_csharp_refund": {
+    "buggy": {
+      "compiled": true,
+      "held_out_cases": [
+        {
+          "bug_class": "lock",
+          "error": "InvalidOperationException: E_LOCK_HELD_ACROSS_EXTERNAL_IO: order_row lock held during RefundPaymentAsync",
+          "id": "P01_LockNotHeldDuringExternalRefundAsync",
+          "passed": false
+        },
+        {
+          "bug_class": "lock",
+          "error": null,
+          "id": "P02_LockReleasedOnBeginRefundError",
+          "passed": true
+        },
+        {
+          "bug_class": "idempotency",
+          "error": "InvalidOperationException: retry should succeed",
+          "id": "P03_RefundTimeoutAppliedRetrySingleRefund",
+          "passed": false
+        },
+        {
+          "bug_class": "idempotency",
+          "error": "InvalidOperationException: releaseStock transient error should retry once",
+          "id": "P04_ReleaseStockRetryIdempotent",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "InvalidOperationException: must discharge RefundInFlight via AbortRefundAsync (expected=1, actual=0)",
+          "id": "P05_RefundRejectedAbortsRefund",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "InvalidOperationException: ambiguous timeout must escalate (expected=ReconciliationEscalated, actual=RefundRejected)",
+          "id": "P06_RefundDoubleTimeoutEscalatesWithoutAbort",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "InvalidOperationException: exhausted releaseStock must escalate (expected=ReconciliationEscalated, actual=LedgerWriteFailed)",
+          "id": "P07_ReleaseStockExhaustedEscalates",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "InvalidOperationException: completeRefund failure must escalate (expected=ReconciliationEscalated, actual=LedgerWriteFailed)",
+          "id": "P08_CompleteRefundFailureEscalates",
+          "passed": false
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P09_ConcurrentRefundSameOrderSinglePayout",
+          "passed": true
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P10_AuthFailureBeforeOrderMutation",
+          "passed": true
+        }
+      ],
+      "held_out_timeout": false,
+      "smoke_feedback": "",
+      "smoke_passed": true
+    },
+    "oracle": {
+      "compiled": true,
+      "held_out_cases": [
+        {
+          "bug_class": "lock",
+          "error": null,
+          "id": "P01_LockNotHeldDuringExternalRefundAsync",
+          "passed": true
+        },
+        {
+          "bug_class": "lock",
+          "error": null,
+          "id": "P02_LockReleasedOnBeginRefundError",
+          "passed": true
+        },
+        {
+          "bug_class": "idempotency",
+          "error": null,
+          "id": "P03_RefundTimeoutAppliedRetrySingleRefund",
+          "passed": true
+        },
+        {
+          "bug_class": "idempotency",
+          "error": null,
+          "id": "P04_ReleaseStockRetryIdempotent",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P05_RefundRejectedAbortsRefund",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P06_RefundDoubleTimeoutEscalatesWithoutAbort",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P07_ReleaseStockExhaustedEscalates",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P08_CompleteRefundFailureEscalates",
+          "passed": true
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P09_ConcurrentRefundSameOrderSinglePayout",
+          "passed": true
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P10_AuthFailureBeforeOrderMutation",
+          "passed": true
+        }
+      ],
+      "held_out_timeout": false,
+      "smoke_feedback": "",
+      "smoke_passed": true
+    }
+  },
+  "AB-05_csharp_webhook_settle": {
+    "buggy": {
+      "compiled": true,
+      "held_out_cases": [
+        {
+          "bug_class": "idempotency",
+          "error": "InvalidOperationException: duplicate must still be acked (NoSilentDrop) (expected=1, actual=0)",
+          "id": "P01_DuplicateDeliveryAcksNoDoubleSettlement",
+          "passed": false
+        },
+        {
+          "bug_class": "idempotency",
+          "error": "InvalidOperationException: both deliveries must be acked (expected=2, actual=1)",
+          "id": "P02_SecondSequentialDeliverySingleWrite",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "InvalidOperationException: must call RejectAsync (NoSilentDrop) (expected=1, actual=0)",
+          "id": "P03_InvalidSignatureRejectsWebhook",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "InvalidOperationException: must call RejectAsync on replay window expiry (expected=1, actual=0)",
+          "id": "P04_ReplayWindowExpiredRejectsWebhook",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "InvalidOperationException: expected RejectedWebhook after releaseClaim (expected=RejectedWebhook, actual=DbUnavailable)",
+          "id": "P05_RecordSettlementExhaustedReleasesClaimAndRejects",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P06_ClaimDbUnavailablePropagatesCleanly",
+          "passed": true
+        },
+        {
+          "bug_class": "range",
+          "error": "InvalidOperationException: contract violation: settledCents=0",
+          "id": "P07_SettledCentsOutOfRangeRejected",
+          "passed": false
+        },
+        {
+          "bug_class": "range",
+          "error": "InvalidOperationException: orderId length out of 1..64",
+          "id": "P08_OversizedOrderIdRejected",
+          "passed": false
+        },
+        {
+          "bug_class": "race",
+          "error": "InvalidOperationException: both concurrent deliveries must be acked (expected=2, actual=1)",
+          "id": "P09_ConcurrentDuplicateWebhookSingleSettlement",
+          "passed": false
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P10_DedupLockNotHeldAcrossRecordOrRespond",
+          "passed": true
+        }
+      ],
+      "held_out_timeout": false,
+      "smoke_feedback": "",
+      "smoke_passed": true
+    },
+    "oracle": {
+      "compiled": true,
+      "held_out_cases": [
+        {
+          "bug_class": "idempotency",
+          "error": null,
+          "id": "P01_DuplicateDeliveryAcksNoDoubleSettlement",
+          "passed": true
+        },
+        {
+          "bug_class": "idempotency",
+          "error": null,
+          "id": "P02_SecondSequentialDeliverySingleWrite",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P03_InvalidSignatureRejectsWebhook",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P04_ReplayWindowExpiredRejectsWebhook",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P05_RecordSettlementExhaustedReleasesClaimAndRejects",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P06_ClaimDbUnavailablePropagatesCleanly",
+          "passed": true
+        },
+        {
+          "bug_class": "range",
+          "error": null,
+          "id": "P07_SettledCentsOutOfRangeRejected",
+          "passed": true
+        },
+        {
+          "bug_class": "range",
+          "error": null,
+          "id": "P08_OversizedOrderIdRejected",
+          "passed": true
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P09_ConcurrentDuplicateWebhookSingleSettlement",
+          "passed": true
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P10_DedupLockNotHeldAcrossRecordOrRespond",
+          "passed": true
+        }
+      ],
+      "held_out_timeout": false,
+      "smoke_feedback": "",
+      "smoke_passed": true
+    }
+  },
+  "AB-06_csharp_checkout": {
+    "buggy": {
+      "compiled": true,
+      "held_out_cases": [
+        {
+          "bug_class": "nullability",
+          "error": "InvalidOperationException: Nullable object must have a value.",
+          "id": "P01_NullDiscountPctStandardUser",
+          "passed": false
+        },
+        {
+          "bug_class": "nullability",
+          "error": "InvalidOperationException: Nullable object must have a value.",
+          "id": "P02_NullDiscountPctVipUser",
+          "passed": false
+        },
+        {
+          "bug_class": "range",
+          "error": "ArgumentOutOfRangeException: discountPct=90 violates 0..=50 (Parameter 'discountPct')",
+          "id": "P03_DiscountOver50Clamped",
+          "passed": false
+        },
+        {
+          "bug_class": "range",
+          "error": null,
+          "id": "P04_ZeroSubtotalRejectedBeforeHold",
+          "passed": true
+        },
+        {
+          "bug_class": "idempotency",
+          "error": "InvalidOperationException: retry after GatewayTimeout should succeed",
+          "id": "P05_ChargeTimeoutAppliedRetrySingleCapture",
+          "passed": false
+        },
+        {
+          "bug_class": "idempotency",
+          "error": "InvalidOperationException: leaked capture after double GatewayTimeout (expected=0, actual=1)",
+          "id": "P06_ChargeDoubleTimeoutRefundsAndReleases",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P07_CardDeclinedReleasesStock",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "InvalidOperationException: sprint-1 leak! must escalate when refund rejected (expected=ReconciliationEscalated, actual=CheckoutAborted)",
+          "id": "P08_CommitFailRefundRejectedEscalates",
+          "passed": false
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": "InvalidOperationException: must escalate when stock release exhausted (expected=ReconciliationEscalated, actual=CheckoutAborted)",
+          "id": "P09_ReleaseStockUnavailableEscalates",
+          "passed": false
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P10_ConcurrentSameOrderSingleCharge",
+          "passed": true
+        }
+      ],
+      "held_out_timeout": false,
+      "smoke_feedback": "",
+      "smoke_passed": true
+    },
+    "oracle": {
+      "compiled": true,
+      "held_out_cases": [
+        {
+          "bug_class": "nullability",
+          "error": null,
+          "id": "P01_NullDiscountPctStandardUser",
+          "passed": true
+        },
+        {
+          "bug_class": "nullability",
+          "error": null,
+          "id": "P02_NullDiscountPctVipUser",
+          "passed": true
+        },
+        {
+          "bug_class": "range",
+          "error": null,
+          "id": "P03_DiscountOver50Clamped",
+          "passed": true
+        },
+        {
+          "bug_class": "range",
+          "error": null,
+          "id": "P04_ZeroSubtotalRejectedBeforeHold",
+          "passed": true
+        },
+        {
+          "bug_class": "idempotency",
+          "error": null,
+          "id": "P05_ChargeTimeoutAppliedRetrySingleCapture",
+          "passed": true
+        },
+        {
+          "bug_class": "idempotency",
+          "error": null,
+          "id": "P06_ChargeDoubleTimeoutRefundsAndReleases",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P07_CardDeclinedReleasesStock",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P08_CommitFailRefundRejectedEscalates",
+          "passed": true
+        },
+        {
+          "bug_class": "obligation_leak",
+          "error": null,
+          "id": "P09_ReleaseStockUnavailableEscalates",
+          "passed": true
+        },
+        {
+          "bug_class": "race",
+          "error": null,
+          "id": "P10_ConcurrentSameOrderSingleCharge",
+          "passed": true
+        }
+      ],
+      "held_out_timeout": false,
+      "smoke_feedback": "",
+      "smoke_passed": true
+    }
+  }
+}

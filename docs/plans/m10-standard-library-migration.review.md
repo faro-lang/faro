@@ -1,0 +1,149 @@
+## Verdict
+
+Sound with fixes, pending resolution of the staging, proof-evidence and migration blockers below and the three open choices.
+
+## Findings
+
+1. **[Major] Checked-in mirrors can become live catalogs.** D1A and the file tree (lines 41, 88–89) put real manifests under `tools/m10/inputs/`. The shipping discovery walk checks every visited directory for `faro.toml`, and neither `tools` nor `inputs` is excluded (`crates/faro_engine/src/catalog/discover_core.rs:10–21,99–107`). A workspace rooted at either checkout can discover incompatible candidates or duplicate names. Store inert source bytes with an explicit logical-path index, including renamed manifests, or choose D1B. Materialize only outside discovered roots. Compare shipping discovery, catalog selection and truncation before and after staging, including a workspace rooted above both checkouts. Do not change production discovery to accommodate the harness.
+
+2. **[Major] The catalog migration register skips an earlier visibility blocker.** The staged resolver exposes type references except opaque `Id` operands (`candidate/references.rs:185–187`), inherits column and parameter audiences (`candidate/headers.rs:306–317`) and checks exported dependencies (`candidate/binding.rs:594–649`). ACME's public `orders.hold_id` references private `inventory_holds` through `Fk`. IAM's public `rotate_password` and `drain_notice` signatures reference private `iam_db.users.user_id`. These need explicit rejection and repair controls before the six-error ACME test or the valid IAM comparisons. Inventory all four trees for this class. Review a public value type or equivalent non-exposing signature where valid and an appropriately scoped schema or API change where required. Preserve nominal key identity, FK semantics and intended audiences. Never silently widen a private schema or loosen the resolver.
+
+3. **[Major] The plan promises checked solver assignments without a mechanism to obtain them.** M10c requires validated typed model values, actual predecessor feasibility and realizability evidence. `check/smt_solver.rs:9–16,34–39,141–179` returns a status-only `Sat`, reads one response line and has no model or value facility. `check/e2_interval/checked.rs:314–327` currently maps satisfiability directly to a conclusion. The file tree omits the solver adapter. Choose an explicit staged evidence path. Either derive a deterministic assignment independently and validate it against the complete typed prefix, or add a framed, bounded model/value query to the existing solver and validate its response. Specify supported terms for the actual checkout prefix, including record projections, option absence, `unwrap_or`, `min`/`max`, tier predicates and guarded outcomes. Pin satisfiable-but-malformed, partial, contradictory, unavailable and restart controls. Prevent different valid solver models from changing portable witness bytes.
+
+4. **[Major] M10c–e lack an executable admission and budget contract for the new state space.** The current compiler rejects entire entries on preflight gaps, mixed policies, guarded outcomes and retry modifiers (`candidate/evidence/input.rs`, `input/ports.rs:75–92`, `check/e3/model/checked.rs:146–180`). M10c proposes an optional context, but does not specify which omissions block construction, which remove only an edge, how omitted edges affect dependent claims, or how symbolic histories and combinations are bounded before successor allocation. A port with many independent external effects can generate exponentially many combinations before the BFS state cap helps. Lock a finite operational state representation, checked enumeration and counters, ownership of the transition context, failure classifications and per-claim propagation. Include an adversarial large-resource case, a loop revisiting an operation with different retry history and a supported failure beside an unsupported branch. Require independent failures to survive without certifying absent behavior.
+
+5. **[Major] The mandatory ACME branch can disappear behind an earlier witness.** `check/e3/explore/invariants.rs:200–202,238–240` and `explore/mod.rs:287–322` deduplicate by invariant or obligation identity. M10f's requirement to retain simultaneous hits does not guarantee that the exact unapplied-timeout → decline path survives a different earlier hit for the same property. The same issue affects bug-specific evaluation when only the first counterexample is retained. Add an exact path replay or bounded witness-selection mechanism over the unfiltered successor relation for the **unmodified** model as well as mutants. Give the two checkout failures a shared execution identifier and verify both against that single terminal state. Seed an earlier unrelated failure and require the designated witness to remain independently retrievable. Keep the aggregate, scope and original search bounds unchanged.
+
+6. **[Major] The lift and replay consumers do not have a specified route into the staged assessment.** The only new public method (line 147) accepts `Scope`, `ClaimRequest` and `ProofOptions`. None carries an override or a selected mutation. `CheckedModel::lift` returns `Facts`, and `with_lift` consumes a model only under `cfg(test)` (`candidate/core.rs:259–279`). The existing `Assessment` borrows its model. A scratch model local to a call cannot outlive that call. Define either an owning staged scratch handle with borrowed assessment, or private module-test execution returning scoped detached records for the driver. Specify the request and result types, authority checks, invalid-variant representation, override identity, mutation ordering and replay evidence. Exercise this real path from the evaluation runner. Keep production what-if and sensitivity integration in M11.
+
+7. **[Major] The release commands cannot verify the promised benchmark work.** `make bench` reports the last three state counts and checks only that they are positive (`benches/latency.rs:112–116,153–161`). The release test command on line 346 runs the small detector fixture unless `M9P_RUN` is set (`src/parallel/probe.rs:401–415`). Neither command establishes three fresh proofs, 21 entry completions and the solver work on every warm request. Add a separate exact release invocation of `parallel::probe::measure` with the required `M9P_*` environment for the adopted native policy, and a comparator for the observed sample records. Require 1/1 executed, distinct primaries, expected live solver identity and queries, full state vectors and no warm baseline execution. Keep the ordinary benchmark and existing adoption decision separate. Register the new benchmark with `harness = false` as well as `required-features`.
+
+8. **[Major] The SQL and cross-platform checks require infrastructure absent from the execution plan.** Lines 221 and 295 require actual duplicate inserts, while the DDL emitter generates PostgreSQL SQL and the gates name no isolated database runner or SQL fixtures. The existing Docker recipe (`tools/ci/verify_linux_determinism.sh:22–43`) uses a floating image and distribution Z3, copies only selected paths and lacks the specifications and sibling checkout. The baseline already documents different native and Linux solver versions. Define a disposable, pinned PostgreSQL test path with exact expected outcomes for all three reviewed uniqueness sites and control for unrelated constraints. For determinism, enumerate the portable subset, required input paths, pinned Linux and native tool identities, repeated runs and separation from local-only sibling checks. Keep actual solver identity in evidence. A substituted solver or missing registered case must fail the relevant comparison.
+
+9. **[Major] Historical replay is specified more strictly than the command verifies.** `make verify-eval` obtains line summaries and uses a shared `/tmp/faro_v01_auth_report.json`. `tools/v01_eval/score_ab.py:187–261,412–452` accepts available run files, checks a prompt reference only when present and prints a shortened digest in line mode. The proposed staged authoring invocation does not establish exact historical per-trajectory agreement or the new prompt-construction check. Add explicit driver commands using isolated paths and full JSON for each historical cohort, pin the complete task/arm/seed/model inventory and prompt/run hashes independently, and compare all 96 outcomes and six oracles. Include missing prompt, duplicate trajectory and changed later-turn controls. Name the isolated prompt generator and its input/output contract. Preserve the historical score and human-review records.
+
+10. **[Minor] Disclosure and slice deadlines need narrower wording.** Line 184 says hidden edits cannot affect visible flags, while 04 requires preserving the full aggregate and presence of unresolved work even when all identifying details are withheld. Limit the equality test to edits that leave authorized facts and the required safe summary unchanged. Add a genuine private failure that must change the safe summary without revealing its cause. Also distinguish the internal evidence required by c–e from f's public disclosure and replay checks, and specify how integrated tests obtain materialized fixtures under ordinary staged Cargo, coverage and hidden-solver runs before the driver executes. Record those deadlines and the §7b contract statuses in the final consistency pass.
+
+## Missed or underexplored
+
+- The plan correctly preserves 22 invariant identities and 30 original entry pairs. Several proposed mutants change model rules that `vacuity::generate_mutants` cannot currently express. Specify how the new mutation descriptors update both the compiled model and its operational side data. Check pre/post differences and all unchanged relationships before replay.
+- Approval modeling needs a concrete guarded contract for the candidate decision. The current `verifyCasAndVerdict` signature in `examples/faro-self/.faro/faro/host.faro` has only `proposal_id` and `force`. Enumerate the modeled evidence, ownership, review, validation, verdict and explicit unknown-acceptance inputs and their allowed transitions. A collection of unconstrained error tags cannot establish refusal of a bypass.
+- Preserve the exact old expanded declarations, SQL and assumption evidence required by 04's migration section at the initial baseline. Identify which observations come from existing engine APIs and which need a test-only adapter. The dynamic source inventory in M10a also needs concrete interception points and a finite definition of completeness for generated inputs.
+- This read-only critique covers Faro `39f1d9d`, Studio `0e25b7c`, the planning changes and draft SHA-256 `b478ca95528feced0f38eb29ce1b0b2b7ed1bca28fd367767fbfd989401d0710`. No build, test, formatter, benchmark or release gate ran. Historical results remain historical.
+
+## Path options
+
+### A — Inert mirrors and explicit failure paths (recommended)
+
+- Choose D1A with inert filenames and an indexed, hash-checked materializer. Review whole inputs and current spans directly. Pay the additional storage cost.
+- Choose D2A with a separately reviewed repair and immutable failing regression. Require evidence for both applied and unapplied timeouts, including valid compensation or handoff. Preserve every remaining unknown or violation.
+- Choose D3A by default for each real external operation, with explicit environmental failures and handling. This requires more model and handler changes but gives stronger fault and recovery controls.
+- Add the operational admission, scratch ownership, exact witness and gate corrections above before declaring readiness.
+
+### B — Exact patches and a failure-led example
+
+- Choose D1B with exact base and output hashes, confined temporary roots, zero fuzz and complete post-materialization comparisons. Review smaller source diffs at the cost of more substantial materializer testing.
+- Choose D2B if teaching the checkout defect is the desired default. Preserve the separately proved positive control and repair, with explicit expectations for all candidate consumers.
+- Choose D3B only for individually evidenced infallible operations. Require the exact direct contract and positive premise at every selected site, plus the inactive caller's unknown. Keep ordinary modeled failure for every other operation.
+- Retain the same proof, migration and gate corrections. These choices do not reduce the evidence required for M10.
+
+## Questions for you
+
+- For D1, do you prefer inert whole-source mirrors or exact patches?
+- For D2, should the candidate checkout example lead with the reviewed repair or the demonstrated failure?
+- For D3, should pager, revocation and solver recycling all model environmental errors, or does any specific operation have an independently justified infallibility contract?
+- Where existing public signatures expose narrower declarations, should migration preserve the documented public API through a reviewed non-exposing value type where equivalent, or explicitly change the declaration audience? Record any unavoidable API or visibility change before accepting its fixture.
+
+---
+
+## Independent verification and readiness
+
+**Verdict — not ready.** One reproducible gate mismatch remains. The four accepted decisions stand. Correct the historical digest procedure and reverify that change before recording GO.
+
+Reviewed `docs/plans/m10-standard-library-migration.plan.md` at SHA-256 `10f7f1ba7cd78987d1b9b61ffdfce67b16783820551f9393960cbe8cdf9db791` against `docs/plans/m10-standard-library-migration.review.md` at `5cd0ba1c`, Faro `39f1d9d`, Studio `0e25b7c`, milestone `3c548c8c`, progress `ff34fb8b` and roadmap `0ee32ecb`.
+
+| Finding | Status | Evidence |
+|---|---|---|
+| 1 | Resolved in design | M10a isolates indexed inert sources, verifies reconstructed bytes and compares discovery, caps and selection. |
+| 2 | Resolved in design | M10b/g isolate exposure errors before argument checks. D4A tests nominal identity, recursive keys and immediate FK enforcement, with review required for unavoidable changes. |
+| 3 | Resolved in design | M10c uses framed status queries, deterministic typed assignments, complete prefix evaluation, exact unsatisfiability and protocol fault controls. |
+| 4 | Resolved in design | M10c–e separate construction, transition omissions and dependent claims. Checked limits precede allocation and include adversarial branching and retry history. |
+| 5 | Resolved in design | M10f/g retrieve designated paths before deduplication, including both failures on one original checkout execution. D2A retains this regression alongside the canonical repair. |
+| 6 | Resolved in design | M10f/h specify scratch ownership, authority, detached records, mutation ordering and the module-test driver used by evaluation. |
+| 7 | Resolved in design | The release command matches `parallel/probe.rs` selectors and sample labels. `parallel/observer.rs` exposes the required slots, proof keys and solver records. The comparator covers every warm sample. |
+| 8 | Resolved in design | M10b/g/i specify isolated PostgreSQL transactions, constraint-specific outcomes, platform pins, repeated portable comparisons and local-only checks. |
+| 9 | **Partial, blocking** | The scorer and prompt-generator arguments exist. The frozen files contain 96 distinct trajectories and 97 turns, including 2D's second AB-05 control turn. The specified sort order disagrees with all four digest pins. |
+| 10 | Resolved in design | Ordinary Cargo fixture access, c–e internal evidence, f disclosure deadlines and safe-summary changes are explicit. |
+
+### Required correction
+
+**[Major] Historical gate fails on unchanged inputs.** Plan line 455 sorts the complete `<sha256>  <F-relative path>` lines by UTF-8 bytes. That produces prefixes `b6409639`, `380b7171`, `5bc55b3e` and `74952a80` for 2A–2D. Sorting **paths first** reproduces all four published digests exactly. Preserve the pins. Specify sorting the 17 F-relative paths by UTF-8 bytes, then emitting the lowercase hash, two spaces, path and LF in that order, then hashing the concatenation. Include a control that rejects sorting by hash.
+
+### Nonblocking clarifications
+
+- **[Minor]** At line 145 use `WorkbenchPool::resolve_session_with_cwd` for omitted and ambiguous selectors and `E_DISCOVERY_INCOMPLETE`. `Catalog::resolve_within_roots` handles one explicit path. The selection branches live in `query/pool/mod.rs:444–505,622–681`.
+- **[Minor]** At line 356 narrow the guard prohibition to `env_err`. Guarded logic errors remain valid under 04's outcome rules and necessary for the approval model at line 360.
+
+The additional critique points are covered by typed mutation and side-data comparisons, guarded approval and publication predicates, the historical expansion and SQL adapter, and the finite producer census. D3A covers all three explicit failure channels and retains unresolved obligations.
+
+The example, milestone scope, file ownership, reuse map, eight discriminators, quality gates and two fresh independent reviews are present. All eight §7b slots are Accepted or Provisional. Per-site intent remains a fixture acceptance prerequisite. No additional soundness, authority or host-boundary blocker was identified.
+
+This was a read-only source and data review. No build, test, formatter, benchmark, database or release gate ran. Planning readiness cannot authorize implementation.
+
+---
+
+## Final independent readiness verification
+
+**GO — ready to implement.** No planning blockers remain.
+
+Verified `docs/plans/m10-standard-library-migration.plan.md` at SHA-256 `a48b15d5314007b25d37b36fbd9d719c094ca1d1a8768ee65135937f6944b8c0` against the original critique `5cd0ba1c`, milestone `44f3a8e8`, progress `ff34fb8b`, roadmap `0ee32ecb`, Faro `39f1d9d` and Studio `0e25b7c`.
+
+- **Historical replay resolved.** Independently recomputed all four published digests from 17 files per cohort using UTF-8 path order. Hash ordering produced four distinct mismatches, confirming the negative control.
+- **Selector ownership resolved.** M10a now distinguishes explicit path resolution from `WorkbenchPool::resolve_session_with_cwd` selection, ambiguity and incomplete discovery. This matches `query/pool/mod.rs:444–505,622–681`.
+- **Guard rules resolved.** D3A rejects guarded `env_err` with `E_ENV_GUARD` while preserving guarded `logic_err` application decisions, consistent with 04's outcome rules.
+
+The revised dispositions and milestone §4 capture all three corrections. The earlier verification remains applicable to unchanged areas. All ten critique findings and additional design points are resolved at planning level. All eight §7b contracts are Accepted or Provisional. Per-site owner evidence remains mandatory before accepting the corresponding fixtures.
+
+This read-only review included source inspection and digest recomputation. No build, test, formatter, benchmark or release gate ran. Implementation requires separate authorization.
+
+The hashes above identify the snapshots before recording the verdict. Subsequent edits append these verification records and update planning status and handoff links only. The [plan dispositions](m10-standard-library-migration.plan.md#review-dispositions-and-contract-status) track the changes separately.
+
+## Option A independent plan review
+
+The following report covers the [pinned Git amendment](m10-standard-library-migration.plan.md#option-a--pinned-git-inputs) at plan SHA-256 `0dd8557a2039612c1d08de97df2bd21f19dd361352a6731bcb9ea1d4dc715400` before recording status.
+
+## Verdict
+
+**Sound. GO for the M10a storage revision only.** Reviewed the unstaged delta to Faro `docs/plans/m10-standard-library-migration.plan.md` and `docs/roadmap/milestones/m10.md` against the staged plan, `docs/plans/m10-standard-library-migration.review.md`, `docs/plans/m10a-implementation.review.md`, 04 §migration and the staged harness. No blocking design gaps. M10a exit still requires new gate evidence and independent review of the final code.
+
+## Findings
+
+1. **[Minor] Preserve the worker selection explicitly.** `portable.py:89–95` clears the environment and `execute.py:296` drops all `M10_*` values. Pass the validated export path explicitly across both boundaries and only to designated worker children. Exercise wrong, absent and corrupt exports while valid working sources are present.
+2. **[Minor] Account for the staged Faro payloads.** `portable.py:123–129` inventories cached and untracked paths. Removing the 425 staged additions only from disk leaves missing files in that inventory. Remove just those superseded additions from the proposed changes as well, preserving both indexes and unrelated edits. Verify the resulting source inventory before repinning.
+3. **[Minor] Align the handoff.** `docs/roadmap/progress.md` still directs the next session to recheck only the five corrected files, and `roadmap.md:6` says implementation pending. Include the storage delta and distinguish the previous mirror evidence from final exit.
+
+## Missed or underexplored
+
+- Apply the same read-only Git restrictions to the existing ancestry, discovery and census Git calls. In particular `baseline.py` uses `git archive` four times. Replacement refs must not alter independent evidence.
+- `cases.py:142–151` and `inventory.py:205–225` read numbered plan lines. The current amendment preserves them. Append further review notes without shifting the registered lines.
+- Independently compared every raw blob in both pinned commits with the current copies and reviewed length and SHA-256. All **425 Faro files in 15 cases and 24 Studio files in 6 cases matched**, all mode `100644`. Both index digests match. No build, test, formatter or Git mutation ran.
+
+## Path options
+
+### A — Verified host export and local Git reconstruction (recommended)
+
+Keep the accepted design. Explicitly propagate the export to the isolated workers, preserve strict source checks, and retain the independent Git and export controls under `fault.1`.
+
+### B — Reconstruct inside each worker
+
+Requires Git objects and Git tooling inside isolated workers, conflicting with the approved offline contract. Reject.
+
+## Questions for you
+
+None. All eight applicable contract slots remain Accepted or Provisional. No changes to language semantics, proof outcomes or Studio ownership are required.
+
+### Coordinator dispositions
+
+1. The host supplies a separate verified export to both workers. The isolated environment and Cargo invocation explicitly pass the worker path. Ordinary checkouts reject it. See [materialization](../../tools/ci/m10/materialize.py) and [worker checks](../../tools/ci/m10/portable.py).
+2. Compared both indexes with the pinned blobs and removed only the 425 Faro and 24 Studio payloads. The portable inventory now covers 658 files. The semantic schedule is unchanged.
+3. [Progress](../roadmap/progress.md) and the [implementation report](m10a-implementation.review.md) distinguish the original mirror attempt from the Git revision. The amendment changes storage only. M10b remains outside scope.

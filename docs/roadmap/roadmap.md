@@ -3,14 +3,14 @@
 | | |
 |---|---|
 | **Updated** | 2026-12-16 · roadmap revision 1.5 |
-| **Current** | M0–M8 complete. See the [locked v0.3 specification](../lang/04-faro-v0.3-syntax-spec.md) and [M8e review](milestones/m8.md#m8e-review-evidence). [Progress and handoff](progress.md) |
+| **Current** | M0–[M9](milestones/m9.md) complete. [M10](milestones/m10.md) M10a complete with pinned Git inputs. See the [locked v0.3 specification](../lang/04-faro-v0.3-syntax-spec.md) and [M8e review](milestones/m8.md#m8e-review-evidence). [Progress and handoff](progress.md) |
 | **Baseline** | [v0.2 language specification](../lang/03-faro-v0.2-syntax-spec.md) · [repository rules](../../AGENTS.md) · [history](#changelog) |
 
 ## M8–M20 roadmap
 
 The next three phases answer different questions. Can authors share policies without losing sight of their effective settings? Can Faro model technology-specific behavior while keeping proofs reproducible? Can it find faults that teams miss in real systems?
 
-Release numbers are candidate boundaries. Sizes (M, L, XL) indicate relative effort. Plan one milestone at a time using the [milestone format](milestones/README.md). See the [M9 implementation plan](milestones/m9.md). M10–M20 remain high level. The [definition of done](#2-definition-of-done-every-milestone) continues to apply to implementation work.
+Release numbers are candidate boundaries. Sizes (M, L, XL) indicate relative effort. Plan one milestone at a time using the [milestone format](milestones/README.md). See the [reviewed M10 implementation plan](../plans/m10-standard-library-migration.plan.md). M11–M20 remain high level. The [definition of done](#2-definition-of-done-every-milestone) continues to apply to implementation work.
 
 ### Design references
 
@@ -30,7 +30,7 @@ Use the [decision index](../architecture/decisions/README.md) for accepted choic
 |---|---|---|
 | **[M8 — Language specification](milestones/m8.md)** | M | Complete. See [review evidence](milestones/m8.md#m8e-review-evidence). |
 | **M9 — Named attribute sets** | L | Parse, format, resolve and expand typed, composable `attrs` with defaults, aliases, provenance and deterministic diagnostics. Inline and equivalent composed declarations agree on effective behavior. Reject implicit opt-ins and invalid destination values. |
-| **M10 — Standard library migration** | M | Apply the argument and attribute conventions across `std::patterns`, `std::bus`, `std::http` and `std::props`. Stage catalog and fixture migrations, check every audited field and explain verdict changes. Retire superseded forms at the coordinated cutover. |
+| **[M10 — Standard library migration](milestones/m10.md)** | M | Apply the argument and attribute conventions across `std::patterns`, `std::bus`, `std::http` and `std::props`. Stage catalog and fixture migrations, check every audited field and explain verdict changes. Retire superseded forms at the coordinated cutover. |
 | **M11 — Toolchain and ecosystem** | M | Expose effective attributes, visibility-filtered origins, edit ownership and affected consumers in CLI, MCP, LSP, Studio and queries including `what-if`, `slice` and `packet`. Validate editor grammars, Learn examples and migration guidance together. |
 
 **M8 is done when** the reviewed v0.3 specification, attribute audit, reference examples, diagnostics matrix and cutover plan agree, all language forks are resolved, and M9 can be planned without guessing how a declaration expands.

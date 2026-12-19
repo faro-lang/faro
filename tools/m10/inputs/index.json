@@ -1,0 +1,3827 @@
+[
+  {
+    "case": "acme-platform",
+    "path": ".faro/app/commerce/checkout.faro",
+    "source": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "group": "examples",
+    "length": 17066,
+    "sha256": "c004dd6ac3b517db8b24fa4692933e372caecd5e978c44232e22ba94f614071f",
+    "id": "s0000"
+  },
+  {
+    "case": "acme-platform",
+    "path": ".faro/app/commerce/pricing.faro",
+    "source": "examples/acme-platform/.faro/app/commerce/pricing.faro",
+    "group": "examples",
+    "length": 1163,
+    "sha256": "8b191c921308b6fc115d962b7e05c037966a1d3d2f0f555e1a60421980f423ce",
+    "id": "s0001"
+  },
+  {
+    "case": "acme-platform",
+    "path": ".faro/app/pipeline/events.faro",
+    "source": "examples/acme-platform/.faro/app/pipeline/events.faro",
+    "group": "examples",
+    "length": 1573,
+    "sha256": "65abbd9515cc1a4bf60f6313b834a9a1ac0fa5517dff75a8cb0bbc87bc6d8fe1",
+    "id": "s0002"
+  },
+  {
+    "case": "acme-platform",
+    "path": ".faro/app/pipeline/ingestion.faro",
+    "source": "examples/acme-platform/.faro/app/pipeline/ingestion.faro",
+    "group": "examples",
+    "length": 3770,
+    "sha256": "d4c92ba298406c8f51fe03d8cf692ce5f0aed1a034f039a7a667f9a5f454fcbf",
+    "id": "s0003"
+  },
+  {
+    "case": "acme-platform",
+    "path": ".faro/app/pipeline/workers.faro",
+    "source": "examples/acme-platform/.faro/app/pipeline/workers.faro",
+    "group": "examples",
+    "length": 8231,
+    "sha256": "c1743640f462b03f9d2fdcf348e76a5c4b9cdb8876c149aa9d398520627d9590",
+    "id": "s0004"
+  },
+  {
+    "case": "acme-platform",
+    "path": ".faro/app/security/audit.faro",
+    "source": "examples/acme-platform/.faro/app/security/audit.faro",
+    "group": "examples",
+    "length": 1976,
+    "sha256": "bf74e41207e7b9b92671e478755c6eb8115818707fe76d7c899948fd213ee5d6",
+    "id": "s0005"
+  },
+  {
+    "case": "acme-platform",
+    "path": ".faro/app/security/authentication/mod.faro",
+    "source": "examples/acme-platform/.faro/app/security/authentication/mod.faro",
+    "group": "examples",
+    "length": 386,
+    "sha256": "f6098208e39e5ee2870120e2d17aede4cae5639f292902690e50fee0caae616d",
+    "id": "s0006"
+  },
+  {
+    "case": "acme-platform",
+    "path": ".faro/app/security/authentication/oauth.faro",
+    "source": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+    "group": "examples",
+    "length": 7183,
+    "sha256": "080fdd590f7faae5ad39ec5a4366baee9b4b94a27ebf8e25d34ef7e5327083e2",
+    "id": "s0007"
+  },
+  {
+    "case": "acme-platform",
+    "path": ".faro/app/security/tokens.faro",
+    "source": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "group": "examples",
+    "length": 6942,
+    "sha256": "144a28882463d758a34bdd82bb36ebdd783c8667c1797baa7394f8bd8e58bc6a",
+    "id": "s0008"
+  },
+  {
+    "case": "acme-platform",
+    "path": "faro.toml",
+    "source": "examples/acme-platform/faro.toml",
+    "group": "examples",
+    "length": 210,
+    "sha256": "9e747120ba24f26fca27f1565591075a6d470c41e00660f1dd2596db62ea3c10",
+    "id": "s0009"
+  },
+  {
+    "case": "bench",
+    "path": "crates/faro_engine/benches/latency.rs",
+    "source": "crates/faro_engine/benches/latency.rs",
+    "group": "bench",
+    "length": 8736,
+    "sha256": "1ce5de7713b8f39f60a7de178ac042098259987d5231ceff2c1e0b1e37fa2cb7",
+    "id": "s0010"
+  },
+  {
+    "case": "bench",
+    "path": "crates/faro_engine/benches/m9.rs",
+    "source": "crates/faro_engine/benches/m9.rs",
+    "group": "bench",
+    "length": 15629,
+    "sha256": "d38a357e53e65e675f1242bc2126106f71869de267e1e96a146005fd528df5f6",
+    "id": "s0011"
+  },
+  {
+    "case": "bench",
+    "path": "crates/faro_engine/benches/m9/workload.rs",
+    "source": "crates/faro_engine/benches/m9/workload.rs",
+    "group": "bench",
+    "length": 5799,
+    "sha256": "4e24cf1fb1882b22a41c2014de1018749d80691e9ed6c6328ea6882e71b4df97",
+    "id": "s0012"
+  },
+  {
+    "case": "faro-self",
+    "path": ".faro/bindings/rust.yaml",
+    "source": "examples/faro-self/.faro/bindings/rust.yaml",
+    "group": "examples",
+    "length": 3014,
+    "sha256": "1a9ab8f8ff4756ce83409cf684877ae15a2841dafcff1a9d42303d54f0091fd7",
+    "id": "s0013"
+  },
+  {
+    "case": "faro-self",
+    "path": ".faro/faro/catalog.faro",
+    "source": "examples/faro-self/.faro/faro/catalog.faro",
+    "group": "examples",
+    "length": 1770,
+    "sha256": "412c4b9d50f01b93a3ff9be0fa6731ca0ad0e37454adc45160e69c0fa4e6baed",
+    "id": "s0014"
+  },
+  {
+    "case": "faro-self",
+    "path": ".faro/faro/engine.faro",
+    "source": "examples/faro-self/.faro/faro/engine.faro",
+    "group": "examples",
+    "length": 3634,
+    "sha256": "d8780ad7918f476c7259f64e75bd819482aa3471f60aee7f34cf2f2fdebdb573",
+    "id": "s0015"
+  },
+  {
+    "case": "faro-self",
+    "path": ".faro/faro/host.faro",
+    "source": "examples/faro-self/.faro/faro/host.faro",
+    "group": "examples",
+    "length": 26960,
+    "sha256": "02e8d4b56e3118006e6cc9363b8102afc48b04585ad6577b443a600edc7b01e2",
+    "id": "s0016"
+  },
+  {
+    "case": "faro-self",
+    "path": ".faro/faro/query.faro",
+    "source": "examples/faro-self/.faro/faro/query.faro",
+    "group": "examples",
+    "length": 4088,
+    "sha256": "1217000c637f1fc72f0143d03fbe4d17ca6f6a846a1c3891c780fbccbdb11bd6",
+    "id": "s0017"
+  },
+  {
+    "case": "faro-self",
+    "path": ".faro/faro/syntax.faro",
+    "source": "examples/faro-self/.faro/faro/syntax.faro",
+    "group": "examples",
+    "length": 1805,
+    "sha256": "b4453a8073c06bba4bf4430251b88210c834053984ad2cdfe2e38ddf3151ad98",
+    "id": "s0018"
+  },
+  {
+    "case": "faro-self",
+    "path": "faro.toml",
+    "source": "examples/faro-self/faro.toml",
+    "group": "examples",
+    "length": 77,
+    "sha256": "78a95ed95032c079c3b3f003cee367a932ddc10f7b8163a269df463fc8612b10",
+    "id": "s0019"
+  },
+  {
+    "case": "first-spec",
+    "path": ".faro/app/coupons.faro",
+    "source": "learn/snippets/first-spec/.faro/app/coupons.faro",
+    "group": "learn",
+    "length": 2862,
+    "sha256": "a1ea321fd21b64b2ce3aae0b18fe56a5b2ebeaf91fa195c84fec78ff02c48b74",
+    "id": "s0020"
+  },
+  {
+    "case": "first-spec",
+    "path": "faro.toml",
+    "source": "learn/snippets/first-spec/faro.toml",
+    "group": "learn",
+    "length": 75,
+    "sha256": "f0e7a610ccc283b043acdc08ffd956c135d6f361ca99ff468a8c659670eaec81",
+    "id": "s0021"
+  },
+  {
+    "case": "first-spec-buggy",
+    "path": ".faro/app/coupons.faro",
+    "source": "learn/snippets/first-spec-buggy/.faro/app/coupons.faro",
+    "group": "learn",
+    "length": 2439,
+    "sha256": "499a09ebb2a120bdc6e931babaa12858614a7cccd1a242667e61dc61906be0c9",
+    "id": "s0022"
+  },
+  {
+    "case": "first-spec-buggy",
+    "path": "expect_violated.txt",
+    "source": "learn/snippets/first-spec-buggy/expect_violated.txt",
+    "group": "learn",
+    "length": 21,
+    "sha256": "e08df6a6b1ef9fe546d40bed034401e30615d6faaa5382c93d5b1d5ae6a99b48",
+    "id": "s0023"
+  },
+  {
+    "case": "first-spec-buggy",
+    "path": "faro.toml",
+    "source": "learn/snippets/first-spec-buggy/faro.toml",
+    "group": "learn",
+    "length": 81,
+    "sha256": "21f48abcec2496d5f47bdf7eb43eaaa6a709e894f62bfd0890d9bbe16b0e5e63",
+    "id": "s0024"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/src/cmd_bench.rs",
+    "source": "crates/faro_cli/src/cmd_bench.rs",
+    "group": "fixtures",
+    "length": 14109,
+    "sha256": "b2546d50bc2a84ab1af8a24fbbd591d62b51dcb0017295bc35770aa076cf2519",
+    "id": "s0025"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/src/cmd_conformance.rs",
+    "source": "crates/faro_cli/src/cmd_conformance.rs",
+    "group": "fixtures",
+    "length": 7613,
+    "sha256": "520c1890846cae606b4742ce65c734ad467bfcc51b12d53d424d557887ea6c21",
+    "id": "s0026"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/src/cmd_core.rs",
+    "source": "crates/faro_cli/src/cmd_core.rs",
+    "group": "fixtures",
+    "length": 23951,
+    "sha256": "f26b343845cff48a209fe6b8eedc1d983193502e85e31e38aa3aafe027ecdf16",
+    "id": "s0027"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/src/cmd_diff.rs",
+    "source": "crates/faro_cli/src/cmd_diff.rs",
+    "group": "fixtures",
+    "length": 4347,
+    "sha256": "831758af9a82a29e56828d800c405f8dba4cf3e3ab151ae54a6ecc89dafbc7ae",
+    "id": "s0028"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/src/cmd_guide.rs",
+    "source": "crates/faro_cli/src/cmd_guide.rs",
+    "group": "fixtures",
+    "length": 2700,
+    "sha256": "6bf735a87fa5bf871b6164dde6853098891c3b5e18c70f29e1b01550858f77d3",
+    "id": "s0029"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/src/cmd_proposal.rs",
+    "source": "crates/faro_cli/src/cmd_proposal.rs",
+    "group": "fixtures",
+    "length": 18044,
+    "sha256": "ae8325b6fb76a8f78994945c33143a02d2c5a64d6b41862d62be9ba1cacff863",
+    "id": "s0030"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/src/cmd_query.rs",
+    "source": "crates/faro_cli/src/cmd_query.rs",
+    "group": "fixtures",
+    "length": 29490,
+    "sha256": "dc9b9bb137efb924e8bda56b612cd2a511b14f1622103b4fb44445e5920ff1d6",
+    "id": "s0031"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/src/cmd_render.rs",
+    "source": "crates/faro_cli/src/cmd_render.rs",
+    "group": "fixtures",
+    "length": 12700,
+    "sha256": "bf89092a4afaed904e6175039628297a6bf7df03caf10be143ce31f13bd59a43",
+    "id": "s0032"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/src/lib.rs",
+    "source": "crates/faro_cli/src/lib.rs",
+    "group": "fixtures",
+    "length": 101965,
+    "sha256": "64d374b3daa412d8db640aa8df590bf57bf676dbece74942476ceb3c9746fb7b",
+    "id": "s0033"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/src/lsp/mod.rs",
+    "source": "crates/faro_cli/src/lsp/mod.rs",
+    "group": "fixtures",
+    "length": 12694,
+    "sha256": "88d8be2198a43eaf524b9397c66fbb5408295e630fb991f2c113c4affabdffcc",
+    "id": "s0034"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/src/lsp/protocol.rs",
+    "source": "crates/faro_cli/src/lsp/protocol.rs",
+    "group": "fixtures",
+    "length": 19517,
+    "sha256": "ec0d4f64d7aa67f6d0f628fe82aa4f4bca79a2026923c80f6d5a8f5a608a4266",
+    "id": "s0035"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/src/main.rs",
+    "source": "crates/faro_cli/src/main.rs",
+    "group": "fixtures",
+    "length": 214,
+    "sha256": "a94f4640de81cfb1bf58f2f6868921c1f9a3ba5989be793f3f3be58addfeb5ed",
+    "id": "s0036"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/src/mcp/mod.rs",
+    "source": "crates/faro_cli/src/mcp/mod.rs",
+    "group": "fixtures",
+    "length": 28117,
+    "sha256": "08658d64b08fc7387901b6421cd72adea350307bf4918bd88971666521511785",
+    "id": "s0037"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/src/mcp/parse.rs",
+    "source": "crates/faro_cli/src/mcp/parse.rs",
+    "group": "fixtures",
+    "length": 24518,
+    "sha256": "15d326d055827b243da6574dbe441edb66791abc66b4ff896b88630c66c1d926",
+    "id": "s0038"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/src/mcp/schema.rs",
+    "source": "crates/faro_cli/src/mcp/schema.rs",
+    "group": "fixtures",
+    "length": 9234,
+    "sha256": "2cb8d0e0e027b2cb5ab000c27d86f6b99a739385b0e2eff622caf18456791c1d",
+    "id": "s0039"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/src/uri.rs",
+    "source": "crates/faro_cli/src/uri.rs",
+    "group": "fixtures",
+    "length": 4888,
+    "sha256": "2dbd04da30a545b0280d2625954eea09b0313ef5600f489c75d70b2fe4430b15",
+    "id": "s0040"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/tests/lsp_stdio.rs",
+    "source": "crates/faro_cli/tests/lsp_stdio.rs",
+    "group": "fixtures",
+    "length": 23607,
+    "sha256": "c779b7a726f688a6328106ff87cb2fb7a8a8d025caf89e926569bfe1198efaff",
+    "id": "s0041"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/tests/m9_shipping.rs",
+    "source": "crates/faro_cli/tests/m9_shipping.rs",
+    "group": "fixtures",
+    "length": 2357,
+    "sha256": "d9e9e13bc545b044bd4aca99f430620ec9f1e62d2bcca9ca68337a548f693584",
+    "id": "s0042"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_cli/tests/mcp_guide_and_multi_root.rs",
+    "source": "crates/faro_cli/tests/mcp_guide_and_multi_root.rs",
+    "group": "fixtures",
+    "length": 32799,
+    "sha256": "091305183de04e53b1e4ed2f4476b469d6e0dbc371c601fbc5b62a30c5df1f07",
+    "id": "s0043"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/bindings/mod.rs",
+    "source": "crates/faro_engine/src/bindings/mod.rs",
+    "group": "fixtures",
+    "length": 15601,
+    "sha256": "6db63529849fbf1e67a8b692a2b6abe7d007f64f0f8d698dadf59e648b80b730",
+    "id": "s0044"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/bindings/schema.rs",
+    "source": "crates/faro_engine/src/bindings/schema.rs",
+    "group": "fixtures",
+    "length": 16273,
+    "sha256": "7eb0365c359acf5cb7df9495deecb4ea3d4ad2754593522376d927ac3f54248c",
+    "id": "s0045"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/bindings/validate.rs",
+    "source": "crates/faro_engine/src/bindings/validate.rs",
+    "group": "fixtures",
+    "length": 5592,
+    "sha256": "841fb9a22e745d046c852e2087b44efd71d62a238e1a53b666b8e64706212bd5",
+    "id": "s0046"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/bindings/yaml.rs",
+    "source": "crates/faro_engine/src/bindings/yaml.rs",
+    "group": "fixtures",
+    "length": 23034,
+    "sha256": "f8805adeb9d65e0110043aa9600ece2ea983842fd3a90e1ce50db1a2df9a719a",
+    "id": "s0047"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/activation.rs",
+    "source": "crates/faro_engine/src/candidate/activation.rs",
+    "group": "fixtures",
+    "length": 12201,
+    "sha256": "e4cd6665b7b525f6d748944303a515df8d50b85aa6ed4f990cd2a04e7e370474",
+    "id": "s0048"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/binding.rs",
+    "source": "crates/faro_engine/src/candidate/binding.rs",
+    "group": "fixtures",
+    "length": 24629,
+    "sha256": "998d8be13643a96109b8412737bebf2a07a803a0ec45ec345e2ba649e0cb20ce",
+    "id": "s0049"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/binding_evidence.rs",
+    "source": "crates/faro_engine/src/candidate/binding_evidence.rs",
+    "group": "fixtures",
+    "length": 23407,
+    "sha256": "b36a7c1484b0b8f05186663b14d92f3d24d1530f800abcb875799e6eebfab558",
+    "id": "s0050"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/binding_tests.rs",
+    "source": "crates/faro_engine/src/candidate/binding_tests.rs",
+    "group": "fixtures",
+    "length": 39734,
+    "sha256": "f9bd3db41c5e42b30f480fb838b714de606366dc0fb10ff6e01379c5c899efe0",
+    "id": "s0051"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/budget.rs",
+    "source": "crates/faro_engine/src/candidate/budget.rs",
+    "group": "fixtures",
+    "length": 14374,
+    "sha256": "0a36d968dc6cfa8af44778e98e402308930b2c57e9055be472a192ce486d2f84",
+    "id": "s0052"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/calls.rs",
+    "source": "crates/faro_engine/src/candidate/calls.rs",
+    "group": "fixtures",
+    "length": 23588,
+    "sha256": "3f21efbdc26a5b5358ed5d1eff42de0d24326cf40bdf4061f5ec9203ff130b5f",
+    "id": "s0053"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/calls/bounds.rs",
+    "source": "crates/faro_engine/src/candidate/calls/bounds.rs",
+    "group": "fixtures",
+    "length": 4532,
+    "sha256": "ba3ea0484d7110ae64c0e089fe36fa35357e7da825099e331aa39dde45c9ede3",
+    "id": "s0054"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/calls/static_checks.rs",
+    "source": "crates/faro_engine/src/candidate/calls/static_checks.rs",
+    "group": "fixtures",
+    "length": 18295,
+    "sha256": "bd09363ed24f76712f09b840872778083101172225d1106cd4dc008b75dd6877",
+    "id": "s0055"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/calls/types.rs",
+    "source": "crates/faro_engine/src/candidate/calls/types.rs",
+    "group": "fixtures",
+    "length": 13445,
+    "sha256": "81ab7d0f8b108c7eaba53b79b6fdc10d0213c934d6d5e920397aadf35cf6ca66",
+    "id": "s0056"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/claims.rs",
+    "source": "crates/faro_engine/src/candidate/claims.rs",
+    "group": "fixtures",
+    "length": 4611,
+    "sha256": "98ab493b063107de101f451d5f7e9345b815e7356caba1d1d79efe8fbf78955c",
+    "id": "s0057"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/consent.rs",
+    "source": "crates/faro_engine/src/candidate/consent.rs",
+    "group": "fixtures",
+    "length": 10088,
+    "sha256": "609fec0516b59d3a97c998b8c4eddb0e8565172fff0ae95d4915ee39fdcceb75",
+    "id": "s0058"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/contexts_evidence.rs",
+    "source": "crates/faro_engine/src/candidate/contexts_evidence.rs",
+    "group": "fixtures",
+    "length": 9981,
+    "sha256": "3c06a7d110acac38804dafa70e6771fd461ba93468bbecbae0537556784be7c8",
+    "id": "s0059"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/contexts_evidence/actors.rs",
+    "source": "crates/faro_engine/src/candidate/contexts_evidence/actors.rs",
+    "group": "fixtures",
+    "length": 21279,
+    "sha256": "8a96b39f6d63a4a3beb776a6078f9a7c348dff63aa3a7538dad63e55c565a82c",
+    "id": "s0060"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/contexts_evidence/fields.rs",
+    "source": "crates/faro_engine/src/candidate/contexts_evidence/fields.rs",
+    "group": "fixtures",
+    "length": 12937,
+    "sha256": "56c71c534f67069ddf96223339ee035892cb5fc6cc9f599add8c554544a6ad6e",
+    "id": "s0061"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/core.rs",
+    "source": "crates/faro_engine/src/candidate/core.rs",
+    "group": "fixtures",
+    "length": 10484,
+    "sha256": "aaf10236536b26a39814039fb67ea739413bd1f1f7c63f7b387f2a424df1f4af",
+    "id": "s0062"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/core/edges.rs",
+    "source": "crates/faro_engine/src/candidate/core/edges.rs",
+    "group": "fixtures",
+    "length": 14623,
+    "sha256": "ada2a22c3c74a37a960de8078f44c6d969355ab0eb422fdeb9ce0fb9d4c531d2",
+    "id": "s0063"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/core/flows.rs",
+    "source": "crates/faro_engine/src/candidate/core/flows.rs",
+    "group": "fixtures",
+    "length": 12035,
+    "sha256": "a6c6a526ceb1254fcf14a01b6df0e777e0bdf294ada5cbbdbe84b6283b83583c",
+    "id": "s0064"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/core/lock_depth.rs",
+    "source": "crates/faro_engine/src/candidate/core/lock_depth.rs",
+    "group": "fixtures",
+    "length": 9856,
+    "sha256": "f4e4d57e88dd28b2be813433e0a1b2019ec228a3bdcd83f2c5421016e05a9c49",
+    "id": "s0065"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/cycles.rs",
+    "source": "crates/faro_engine/src/candidate/cycles.rs",
+    "group": "fixtures",
+    "length": 5003,
+    "sha256": "7c95481f89d526bb954e07b40daaa2324ecc0e4595b3873ba5600c8dd2c2bc9f",
+    "id": "s0066"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/dependencies.rs",
+    "source": "crates/faro_engine/src/candidate/dependencies.rs",
+    "group": "fixtures",
+    "length": 10857,
+    "sha256": "38f8421a08a06a6b791d39ca60a1474ff49d22c0c1f0a7f11bb3d0feb9b8812c",
+    "id": "s0067"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/destination.rs",
+    "source": "crates/faro_engine/src/candidate/destination.rs",
+    "group": "fixtures",
+    "length": 24242,
+    "sha256": "2402bb9606ad26a4cecdd4802b20e5e5ff94bcdce0e07899dac2c3d19d2e34f9",
+    "id": "s0068"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/destination_tests.rs",
+    "source": "crates/faro_engine/src/candidate/destination_tests.rs",
+    "group": "fixtures",
+    "length": 27126,
+    "sha256": "66d184edf0054c8eb5b8416ff1aec9be5a2d87e947cf8c5da9ca92f4b28eec5a",
+    "id": "s0069"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/destinations_evidence.rs",
+    "source": "crates/faro_engine/src/candidate/destinations_evidence.rs",
+    "group": "fixtures",
+    "length": 2734,
+    "sha256": "805c989fc139798cfcf21a7ba74db8ee5821be5dadb272b7c364f9e631583a05",
+    "id": "s0070"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/destinations_evidence/challenges.rs",
+    "source": "crates/faro_engine/src/candidate/destinations_evidence/challenges.rs",
+    "group": "fixtures",
+    "length": 11356,
+    "sha256": "498218f16037945b609f4fed124b6c0c5362b8558317f1d6f518a58fcfe72de8",
+    "id": "s0071"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/destinations_evidence/constructors.rs",
+    "source": "crates/faro_engine/src/candidate/destinations_evidence/constructors.rs",
+    "group": "fixtures",
+    "length": 16113,
+    "sha256": "cb232ab3eb135a9f10db86088011171b021bca1265b6d83b529324d5234e64f5",
+    "id": "s0072"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/destinations_evidence/private.rs",
+    "source": "crates/faro_engine/src/candidate/destinations_evidence/private.rs",
+    "group": "fixtures",
+    "length": 12122,
+    "sha256": "3ae5eaa6b39448762efb5eda14ab29830f03c7e99dd3ed029b71534023860a61",
+    "id": "s0073"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/destinations_evidence/products.rs",
+    "source": "crates/faro_engine/src/candidate/destinations_evidence/products.rs",
+    "group": "fixtures",
+    "length": 14527,
+    "sha256": "e614a0cd00a3e17b9431cfb5167a2225f0759d744a15ebc38cb6bb16180ef2d0",
+    "id": "s0074"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/destinations_evidence/repairs.rs",
+    "source": "crates/faro_engine/src/candidate/destinations_evidence/repairs.rs",
+    "group": "fixtures",
+    "length": 13511,
+    "sha256": "7ad582c0f06e65f3b9d7c74de8b37195e36277c28590d869c56fc900a03dd32a",
+    "id": "s0075"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/destinations_evidence/values.rs",
+    "source": "crates/faro_engine/src/candidate/destinations_evidence/values.rs",
+    "group": "fixtures",
+    "length": 12730,
+    "sha256": "0370db749b475aa822b456dc7837059e4e92db8fe28721aea5c12833cc98903e",
+    "id": "s0076"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/diagnostics.rs",
+    "source": "crates/faro_engine/src/candidate/diagnostics.rs",
+    "group": "fixtures",
+    "length": 16251,
+    "sha256": "ad41f74490129253e809175ec44df9272f457e2d396a2ebf4035d4e121225195",
+    "id": "s0077"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/effective.rs",
+    "source": "crates/faro_engine/src/candidate/effective.rs",
+    "group": "fixtures",
+    "length": 13310,
+    "sha256": "b26746bfa348cb4ddec580db1dd929c914a6e29822a1c45a0a78b540134e0956",
+    "id": "s0078"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/evidence.rs",
+    "source": "crates/faro_engine/src/candidate/evidence.rs",
+    "group": "fixtures",
+    "length": 23878,
+    "sha256": "8c1de9fa9acb41a15df72a160e528e9ef59307fb212abfa086f00b2591d7b8be",
+    "id": "s0079"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/evidence/contracts.rs",
+    "source": "crates/faro_engine/src/candidate/evidence/contracts.rs",
+    "group": "fixtures",
+    "length": 12619,
+    "sha256": "61b9aec2d7c730af6c3cf9f0dba24b2817b29e210f3eda2b6a9a039620cec0d6",
+    "id": "s0080"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/evidence/input.rs",
+    "source": "crates/faro_engine/src/candidate/evidence/input.rs",
+    "group": "fixtures",
+    "length": 16270,
+    "sha256": "871a0cd614d37d2fc9c5331c626f357c8a25de053d0d8a96e1b8af72a8277b27",
+    "id": "s0081"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/evidence/input/machines.rs",
+    "source": "crates/faro_engine/src/candidate/evidence/input/machines.rs",
+    "group": "fixtures",
+    "length": 15353,
+    "sha256": "71d8ef55d2e542cdc1143c93098349fa85d74398d6d63ef3029a22431804dbc2",
+    "id": "s0082"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/evidence/input/ports.rs",
+    "source": "crates/faro_engine/src/candidate/evidence/input/ports.rs",
+    "group": "fixtures",
+    "length": 7295,
+    "sha256": "6443829a6aec3bfe2a33f605ef65f4cbf5198f76eb233000c536bec83367ec3e",
+    "id": "s0083"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/evidence/input/predicates.rs",
+    "source": "crates/faro_engine/src/candidate/evidence/input/predicates.rs",
+    "group": "fixtures",
+    "length": 8294,
+    "sha256": "81b8435377075f16a63c577e3e8931eff4a37cb56b8fa699ac15f24549fcb1ef",
+    "id": "s0084"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/evidence/input/scope.rs",
+    "source": "crates/faro_engine/src/candidate/evidence/input/scope.rs",
+    "group": "fixtures",
+    "length": 7747,
+    "sha256": "32aa49febe147b55aaf49c1d027ac4ca7f755b23d504e08527be03522a12f6b5",
+    "id": "s0085"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/evidence/runtime.rs",
+    "source": "crates/faro_engine/src/candidate/evidence/runtime.rs",
+    "group": "fixtures",
+    "length": 7165,
+    "sha256": "5e543a51fe92aa655036d43162d121148931aab049eabc5a080e17aba3c2865c",
+    "id": "s0086"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/evidence/structural.rs",
+    "source": "crates/faro_engine/src/candidate/evidence/structural.rs",
+    "group": "fixtures",
+    "length": 3860,
+    "sha256": "df246547d7f3d082774fd7e34105fcaec50c537e840be956b421779bc92bb395",
+    "id": "s0087"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/expansion_evidence.rs",
+    "source": "crates/faro_engine/src/candidate/expansion_evidence.rs",
+    "group": "fixtures",
+    "length": 7358,
+    "sha256": "f55a5286ef73210ff4ddfb7ca7f5056a0df0e6fcd98749f0986d1a480d505354",
+    "id": "s0088"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/expansion_evidence/controls.rs",
+    "source": "crates/faro_engine/src/candidate/expansion_evidence/controls.rs",
+    "group": "fixtures",
+    "length": 11474,
+    "sha256": "2a34fd57af52359997477d4e4be3ea4d322816c90875cdb2b255b6e0db2439d2",
+    "id": "s0089"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/expansion_evidence/failures.rs",
+    "source": "crates/faro_engine/src/candidate/expansion_evidence/failures.rs",
+    "group": "fixtures",
+    "length": 12882,
+    "sha256": "0c9d07cbd48725a30c19e2c1af6908b606efac3a7035e30f128c22a02f0b2705",
+    "id": "s0090"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/expansion_evidence/links.rs",
+    "source": "crates/faro_engine/src/candidate/expansion_evidence/links.rs",
+    "group": "fixtures",
+    "length": 13179,
+    "sha256": "6b7d5a3d205b669a9e48fd44e41cc0974a327a3a583bb147aba82542b859b7d0",
+    "id": "s0091"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/expansion_evidence/values.rs",
+    "source": "crates/faro_engine/src/candidate/expansion_evidence/values.rs",
+    "group": "fixtures",
+    "length": 21462,
+    "sha256": "37ef14984316e3a1c40b202d53e3c84d46e0859bc3101f8add5a4ade96516e19",
+    "id": "s0092"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/failure.rs",
+    "source": "crates/faro_engine/src/candidate/failure.rs",
+    "group": "fixtures",
+    "length": 16004,
+    "sha256": "88cde25292e635e616004229a31c6708fc2ab2fa483052ccce394ff89c5425d8",
+    "id": "s0093"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/graph.rs",
+    "source": "crates/faro_engine/src/candidate/graph.rs",
+    "group": "fixtures",
+    "length": 29857,
+    "sha256": "af549338ffee7777b05698fb5ff9a37d181903c3b829e76074ebf186b80599d1",
+    "id": "s0094"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/headers.rs",
+    "source": "crates/faro_engine/src/candidate/headers.rs",
+    "group": "fixtures",
+    "length": 28776,
+    "sha256": "c3500c47ff52a25d1363a300b4243dc59027b0da2f9d7d36cabf03b8ea084203",
+    "id": "s0095"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/hooks_evidence.rs",
+    "source": "crates/faro_engine/src/candidate/hooks_evidence.rs",
+    "group": "fixtures",
+    "length": 338,
+    "sha256": "30abeae799cf96a6a8ea1c2668a9ff245b79a6e269caeb758f8ac781d7065f66",
+    "id": "s0096"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/identity.rs",
+    "source": "crates/faro_engine/src/candidate/identity.rs",
+    "group": "fixtures",
+    "length": 10663,
+    "sha256": "683e6d74796d711c833d62b862d1ccb55bc3d080ecd5364f274752c897746ba1",
+    "id": "s0097"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/identity_evidence.rs",
+    "source": "crates/faro_engine/src/candidate/identity_evidence.rs",
+    "group": "fixtures",
+    "length": 1909,
+    "sha256": "48ddb3c4bafd1e7476e6355b273a7649094f66a27220b80873b88bce1387fc25",
+    "id": "s0098"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/inspection.rs",
+    "source": "crates/faro_engine/src/candidate/inspection.rs",
+    "group": "fixtures",
+    "length": 14323,
+    "sha256": "7a60007da18f30eb8eb7a1b92801bf0e84147571ec9ee5d698b0aa78f2e8da33",
+    "id": "s0099"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/inspection/access.rs",
+    "source": "crates/faro_engine/src/candidate/inspection/access.rs",
+    "group": "fixtures",
+    "length": 6935,
+    "sha256": "9be0899d2074d33dbc5099a494f37f96a2a36a3bd5c74313a544a68ce613051d",
+    "id": "s0100"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/inspection/api.rs",
+    "source": "crates/faro_engine/src/candidate/inspection/api.rs",
+    "group": "fixtures",
+    "length": 12408,
+    "sha256": "eab70c4b0b25d66005b8f4667e75a3ae0912e0351cbcc407abac763efa961f88",
+    "id": "s0101"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/inspection/diagnostics.rs",
+    "source": "crates/faro_engine/src/candidate/inspection/diagnostics.rs",
+    "group": "fixtures",
+    "length": 8255,
+    "sha256": "6ec41ed53d146c5f7bdd7e506275405989be04e82836d33b421d5a677b1aee5a",
+    "id": "s0102"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/inspection/proof.rs",
+    "source": "crates/faro_engine/src/candidate/inspection/proof.rs",
+    "group": "fixtures",
+    "length": 15826,
+    "sha256": "57fec9f3c0ecb8b36a62065cd2d6fc3eab858ee5cf773bf1f840f84a29c8bb44",
+    "id": "s0103"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/inspection/settings.rs",
+    "source": "crates/faro_engine/src/candidate/inspection/settings.rs",
+    "group": "fixtures",
+    "length": 17623,
+    "sha256": "8b11a3e92b5c8e67f17498bc0102444e0d7fe09b009c3e1839567bd667474dcf",
+    "id": "s0104"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/inspection/tests.rs",
+    "source": "crates/faro_engine/src/candidate/inspection/tests.rs",
+    "group": "fixtures",
+    "length": 21996,
+    "sha256": "863b5cdeb64da6c8eec06d0f6b0a908bd2931a01d3efed2b69a71a218eebc20a",
+    "id": "s0105"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/library.rs",
+    "source": "crates/faro_engine/src/candidate/library.rs",
+    "group": "fixtures",
+    "length": 22989,
+    "sha256": "42b80be0512669ec6310480adf43c7eea02ff00d9cf02d8b9c4454c92634353f",
+    "id": "s0106"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/mod.rs",
+    "source": "crates/faro_engine/src/candidate/mod.rs",
+    "group": "fixtures",
+    "length": 4743,
+    "sha256": "6a796a44d755bbdd56d31d24dd16df34abcdfa88d247beacbb1fcd48a68f2391",
+    "id": "s0107"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/origins.rs",
+    "source": "crates/faro_engine/src/candidate/origins.rs",
+    "group": "fixtures",
+    "length": 6948,
+    "sha256": "abb1e6e368345352fbb79b4244111059dc82becd30e9851be6d956801caab3f2",
+    "id": "s0108"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/parameters.rs",
+    "source": "crates/faro_engine/src/candidate/parameters.rs",
+    "group": "fixtures",
+    "length": 10448,
+    "sha256": "400a234aee277641c76a8808ff48253075f84505e32c1adf9c4ae0e0594d0002",
+    "id": "s0109"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/preflight_evidence.rs",
+    "source": "crates/faro_engine/src/candidate/preflight_evidence.rs",
+    "group": "fixtures",
+    "length": 34129,
+    "sha256": "86f4425e446e7a9be4ed227936e4ae1152b4fff8c85f2cbacc8a9c93e6fb83a8",
+    "id": "s0110"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/products.rs",
+    "source": "crates/faro_engine/src/candidate/products.rs",
+    "group": "fixtures",
+    "length": 17058,
+    "sha256": "49325ccea7928a8c46b1c2147b6a67409971e13fb919cca0a18d6bd98aa4a512",
+    "id": "s0111"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/products/contracts.rs",
+    "source": "crates/faro_engine/src/candidate/products/contracts.rs",
+    "group": "fixtures",
+    "length": 6604,
+    "sha256": "2444edf71dbbc0a5df305a97035120b3460f6b6ec3f7c7493422e18784b09e64",
+    "id": "s0112"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/projections.rs",
+    "source": "crates/faro_engine/src/candidate/projections.rs",
+    "group": "fixtures",
+    "length": 8757,
+    "sha256": "af06ebfc51c9e620bf17580c4c4d136ec71834308ae29c70d4a7f188e74215ea",
+    "id": "s0113"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/proof_evidence.rs",
+    "source": "crates/faro_engine/src/candidate/proof_evidence.rs",
+    "group": "fixtures",
+    "length": 35198,
+    "sha256": "e1a9f708974550c673c0283049624051e69350fb477593a01eef2cfc95329d82",
+    "id": "s0114"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/proof_evidence/corrections.rs",
+    "source": "crates/faro_engine/src/candidate/proof_evidence/corrections.rs",
+    "group": "fixtures",
+    "length": 32394,
+    "sha256": "4fbd71200dd9cd2628fded7b534d5617a8a965c8ae7118521297561164c40853",
+    "id": "s0115"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/properties.rs",
+    "source": "crates/faro_engine/src/candidate/properties.rs",
+    "group": "fixtures",
+    "length": 18644,
+    "sha256": "788e7c0b492bae63889266a555f9966e381b1e32939b2b3548fdf6998a28bc59",
+    "id": "s0116"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/receivers.rs",
+    "source": "crates/faro_engine/src/candidate/receivers.rs",
+    "group": "fixtures",
+    "length": 28214,
+    "sha256": "7793eb7d29f263a5aa0ab0bdcbc948af379f180efc25727861db1ec542e54017",
+    "id": "s0117"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/recovery.rs",
+    "source": "crates/faro_engine/src/candidate/recovery.rs",
+    "group": "fixtures",
+    "length": 7772,
+    "sha256": "33e6f20c7a44055d6df884320929dbdf359a7a5fdcec68ced3e2c407157e9ecc",
+    "id": "s0118"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/references.rs",
+    "source": "crates/faro_engine/src/candidate/references.rs",
+    "group": "fixtures",
+    "length": 15214,
+    "sha256": "fd03840940d8fb29738d651f42479e67fbf378ee2081fcdffde4097cce5748aa",
+    "id": "s0119"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/refresh.rs",
+    "source": "crates/faro_engine/src/candidate/refresh.rs",
+    "group": "fixtures",
+    "length": 6874,
+    "sha256": "5c79ad9ea8d79384c53e3669e79dbc39383a45ece6b5fa33d91008d847bde743",
+    "id": "s0120"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/refresh/cases.rs",
+    "source": "crates/faro_engine/src/candidate/refresh/cases.rs",
+    "group": "fixtures",
+    "length": 8921,
+    "sha256": "2ae91a56a0918a5284fd6c7db8dfa51201acb07ddce7da37a66c22ea1fe4848c",
+    "id": "s0121"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/refresh/impact.rs",
+    "source": "crates/faro_engine/src/candidate/refresh/impact.rs",
+    "group": "fixtures",
+    "length": 12401,
+    "sha256": "86f4e43870933bede61a836d078aad5b34c7fd13fdea86f9e1d0e86ca57287b1",
+    "id": "s0122"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/refresh/model.rs",
+    "source": "crates/faro_engine/src/candidate/refresh/model.rs",
+    "group": "fixtures",
+    "length": 14449,
+    "sha256": "ccd6bd78ba3933caa38e4a691d86fc59320eb7f019e6d7d15c4ec282234ffa9e",
+    "id": "s0123"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/refresh/policy.rs",
+    "source": "crates/faro_engine/src/candidate/refresh/policy.rs",
+    "group": "fixtures",
+    "length": 16508,
+    "sha256": "9678a3231e0e1b2a690b1b0c7348ef76c6a4606be6f1f2c43cbf6ed385a6334b",
+    "id": "s0124"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/refresh/tests.rs",
+    "source": "crates/faro_engine/src/candidate/refresh/tests.rs",
+    "group": "fixtures",
+    "length": 35459,
+    "sha256": "b16b4e6f47578f78220c7fb3b18620c79e3cdab206248ccaa3b1093f00fe2355",
+    "id": "s0125"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/refresh/verification.rs",
+    "source": "crates/faro_engine/src/candidate/refresh/verification.rs",
+    "group": "fixtures",
+    "length": 6437,
+    "sha256": "fc463f9c8f87acf82c349ef9b8ba2a1425f6f5679e06f9fb1f0d1268fb20d287",
+    "id": "s0126"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/regressions.rs",
+    "source": "crates/faro_engine/src/candidate/regressions.rs",
+    "group": "fixtures",
+    "length": 24065,
+    "sha256": "5996e75268bc7ab2c30cfeb00e3a4ae15491e2f790ff5c2911987567580d5130",
+    "id": "s0127"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/routes.rs",
+    "source": "crates/faro_engine/src/candidate/routes.rs",
+    "group": "fixtures",
+    "length": 25192,
+    "sha256": "b19431e2d0b6247d771c4b9687750c02bb8dee283a10584126eaace787467cd3",
+    "id": "s0128"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/scope_evidence.rs",
+    "source": "crates/faro_engine/src/candidate/scope_evidence.rs",
+    "group": "fixtures",
+    "length": 1722,
+    "sha256": "c9d66721215574aef84daefc69090fed1576a4e642cc3a2b696af76ec0df653a",
+    "id": "s0129"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/selectors.rs",
+    "source": "crates/faro_engine/src/candidate/selectors.rs",
+    "group": "fixtures",
+    "length": 32202,
+    "sha256": "36e7ea7c1b0ec78919cfe6a42f46b31ffbeb59783a740e603834e457a8987583",
+    "id": "s0130"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/signatures.rs",
+    "source": "crates/faro_engine/src/candidate/signatures.rs",
+    "group": "fixtures",
+    "length": 27182,
+    "sha256": "0dd50255b7b372665a9759c825a36efc6547e4a68e5e11e3dcd480b56251fc88",
+    "id": "s0131"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/snapshot_evidence.rs",
+    "source": "crates/faro_engine/src/candidate/snapshot_evidence.rs",
+    "group": "fixtures",
+    "length": 8299,
+    "sha256": "bde92bc795e5670fa8a634c33b91dd6b22b69965b7c80958b29b2a4d288a90b0",
+    "id": "s0132"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/static_tests.rs",
+    "source": "crates/faro_engine/src/candidate/static_tests.rs",
+    "group": "fixtures",
+    "length": 15622,
+    "sha256": "d18bb225b4f1e217549198a88fd98786b4f7faa6d3e3092060d5d85aba35294c",
+    "id": "s0133"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/substitute.rs",
+    "source": "crates/faro_engine/src/candidate/substitute.rs",
+    "group": "fixtures",
+    "length": 29566,
+    "sha256": "0f1e0d645ee3792ac4d6f43fec55505323e17e49da2b2239c4872821b6715164",
+    "id": "s0134"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/view_tests.rs",
+    "source": "crates/faro_engine/src/candidate/view_tests.rs",
+    "group": "fixtures",
+    "length": 15565,
+    "sha256": "e01ada5284d274a7dd79c78f7cba6e3f7ab4d079fcc0bdcaee58ee3def8c4b6c",
+    "id": "s0135"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/view_tests/chains.rs",
+    "source": "crates/faro_engine/src/candidate/view_tests/chains.rs",
+    "group": "fixtures",
+    "length": 11361,
+    "sha256": "54e081e9db7626a8aa6050014519a472b85acfe3cc4d45a398b1e2867866fdbc",
+    "id": "s0136"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/candidate/view_tests/proofs.rs",
+    "source": "crates/faro_engine/src/candidate/view_tests/proofs.rs",
+    "group": "fixtures",
+    "length": 8452,
+    "sha256": "29e2a305fa1256ec78903e4f09d8d7d883875deb8a46de32c5b645a0a4338832",
+    "id": "s0137"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/catalog/discover_core.rs",
+    "source": "crates/faro_engine/src/catalog/discover_core.rs",
+    "group": "fixtures",
+    "length": 14685,
+    "sha256": "e2cf6b871588800beabe189e0fcaf5f52118213256a0e237dd3e7cdc41bb5f6a",
+    "id": "s0138"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/catalog/manifest.rs",
+    "source": "crates/faro_engine/src/catalog/manifest.rs",
+    "group": "fixtures",
+    "length": 16705,
+    "sha256": "825cafabf34f5d9f6e290ba4e55d4638e25d118277ac08745c19287432e2e1b2",
+    "id": "s0139"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/catalog/mod.rs",
+    "source": "crates/faro_engine/src/catalog/mod.rs",
+    "group": "fixtures",
+    "length": 26266,
+    "sha256": "5c76494af632d9e41661de249412f306b1ab60eb0ea56e55410c7498d62d90c9",
+    "id": "s0140"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/catalog/overlay.rs",
+    "source": "crates/faro_engine/src/catalog/overlay.rs",
+    "group": "fixtures",
+    "length": 19080,
+    "sha256": "baebc6ac75a716fbdcc5c22e0772e71bf556cf3ce5ff7a05ca2f8c03a6f19576",
+    "id": "s0141"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/catalog/snapshot.rs",
+    "source": "crates/faro_engine/src/catalog/snapshot.rs",
+    "group": "fixtures",
+    "length": 15025,
+    "sha256": "d08884091cb5773ebbd5853260df48b747ff210cfff6e53dc0494699d30dd2db",
+    "id": "s0142"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/catalog/versions.rs",
+    "source": "crates/faro_engine/src/catalog/versions.rs",
+    "group": "fixtures",
+    "length": 12633,
+    "sha256": "09aa223344b0da947f852ef99e796aa8f935099f100ba64d277294a04c79d252",
+    "id": "s0143"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e0_resolve/collect.rs",
+    "source": "crates/faro_engine/src/check/e0_resolve/collect.rs",
+    "group": "fixtures",
+    "length": 26258,
+    "sha256": "c56be796fa0ac7f45685f222aa4ac8411754efc258089db75137110883b876fd",
+    "id": "s0144"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e0_resolve/flows.rs",
+    "source": "crates/faro_engine/src/check/e0_resolve/flows.rs",
+    "group": "fixtures",
+    "length": 26899,
+    "sha256": "36d7e10e97e5c22cfbe4f09a814a32f76b876ed6c0381e865469064a32fbc1c3",
+    "id": "s0145"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e0_resolve/flows_cfg.rs",
+    "source": "crates/faro_engine/src/check/e0_resolve/flows_cfg.rs",
+    "group": "fixtures",
+    "length": 18810,
+    "sha256": "68b77c4d0c17d37368cb8dbce91ab351dba5bed8fac186453c3e7d9c4d535b1a",
+    "id": "s0146"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e0_resolve/mod.rs",
+    "source": "crates/faro_engine/src/check/e0_resolve/mod.rs",
+    "group": "fixtures",
+    "length": 17380,
+    "sha256": "68b34fd6e637252783e830d7f6e30706ec52811c6e2837d58d551350bf7b77f4",
+    "id": "s0147"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e0_resolve/ports.rs",
+    "source": "crates/faro_engine/src/check/e0_resolve/ports.rs",
+    "group": "fixtures",
+    "length": 23402,
+    "sha256": "e8fea73b3c7ec44e8f2ee34ec2ec4d2efe4a2f953fc2c7c53200c4fb0cc77274",
+    "id": "s0148"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e0_resolve/relaxations.rs",
+    "source": "crates/faro_engine/src/check/e0_resolve/relaxations.rs",
+    "group": "fixtures",
+    "length": 14219,
+    "sha256": "be5e84e43feea14bc2605a7bfc947f5c2731dfa8d9b2cf33e4b760c8eab23614",
+    "id": "s0149"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e0_resolve/visibility.rs",
+    "source": "crates/faro_engine/src/check/e0_resolve/visibility.rs",
+    "group": "fixtures",
+    "length": 21607,
+    "sha256": "d645fd6aebc303f758cc65d4047af1173b6ba5c620b15c34e6a0f8de0c1f8e40",
+    "id": "s0150"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e0_resolve/visibility_comp.rs",
+    "source": "crates/faro_engine/src/check/e0_resolve/visibility_comp.rs",
+    "group": "fixtures",
+    "length": 11867,
+    "sha256": "d30a3bf65792b53c7814c81c3889890b0036807f544f90767fc0dbbdbab20cea",
+    "id": "s0151"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e0_resolve/visibility_helpers.rs",
+    "source": "crates/faro_engine/src/check/e0_resolve/visibility_helpers.rs",
+    "group": "fixtures",
+    "length": 14335,
+    "sha256": "af503e42e604042fc715c36bb63ee559ab2c87ef031899795d01c3fa13187f61",
+    "id": "s0152"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e1_graph.rs",
+    "source": "crates/faro_engine/src/check/e1_graph.rs",
+    "group": "fixtures",
+    "length": 24584,
+    "sha256": "197efb26d136b38520557fa413ad485826540caee5068b8d58bc0ae86bd6273b",
+    "id": "s0153"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e2_interval/checked.rs",
+    "source": "crates/faro_engine/src/check/e2_interval/checked.rs",
+    "group": "fixtures",
+    "length": 10585,
+    "sha256": "8ec6c6c5d89f5b15dbb0187e9a94f63a06c584ce3b97b53669e3256880fb8c90",
+    "id": "s0154"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e2_interval/eval.rs",
+    "source": "crates/faro_engine/src/check/e2_interval/eval.rs",
+    "group": "fixtures",
+    "length": 28694,
+    "sha256": "ebfad6732c5d6b754d5cf7bbecb0bf10967f2f166c7a9f57b2ce0285548f9512",
+    "id": "s0155"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e2_interval/flows.rs",
+    "source": "crates/faro_engine/src/check/e2_interval/flows.rs",
+    "group": "fixtures",
+    "length": 29558,
+    "sha256": "6621301d41350d904805a7899d4c137179797c0b49f9af439aa23b24d67eba95",
+    "id": "s0156"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e2_interval/mod.rs",
+    "source": "crates/faro_engine/src/check/e2_interval/mod.rs",
+    "group": "fixtures",
+    "length": 24845,
+    "sha256": "31a8a2c8592a113d880106b7919c2dc063c5e5d1d903c2ed064016b4dc4e6021",
+    "id": "s0157"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e2_interval/ports.rs",
+    "source": "crates/faro_engine/src/check/e2_interval/ports.rs",
+    "group": "fixtures",
+    "length": 29531,
+    "sha256": "93278b13abb1d14a4c12cdb50686d26a67e6bef4dca269dd9d617409b2274b57",
+    "id": "s0158"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e2_interval/refine.rs",
+    "source": "crates/faro_engine/src/check/e2_interval/refine.rs",
+    "group": "fixtures",
+    "length": 24732,
+    "sha256": "89f312b600f678a8250e7c5d38b1f7cc30a9e729221910a94e4e6ed41c66db85",
+    "id": "s0159"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e2_interval/requires.rs",
+    "source": "crates/faro_engine/src/check/e2_interval/requires.rs",
+    "group": "fixtures",
+    "length": 25675,
+    "sha256": "19b326e81ae7f213ba0096db1d979f2c53bdb99a033734fdec0d21343e4e7f1c",
+    "id": "s0160"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e2_interval/type_checks.rs",
+    "source": "crates/faro_engine/src/check/e2_interval/type_checks.rs",
+    "group": "fixtures",
+    "length": 11084,
+    "sha256": "a7955f559aceae1570b9ab4f511a94de41f3bfdd3518f3bdb6aa33b307e2310c",
+    "id": "s0161"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e2_smt/encode.rs",
+    "source": "crates/faro_engine/src/check/e2_smt/encode.rs",
+    "group": "fixtures",
+    "length": 25447,
+    "sha256": "1e54a8d2138b2bd08d40a17dbb563dfc53decd289aac69a860f9bf7d6a766f58",
+    "id": "s0162"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e2_smt/mod.rs",
+    "source": "crates/faro_engine/src/check/e2_smt/mod.rs",
+    "group": "fixtures",
+    "length": 19078,
+    "sha256": "f2d9f9f76a708aa2597813bc3ae198dee8e40daf3f8a6d12a758771dd708cc24",
+    "id": "s0163"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/explore/actor.rs",
+    "source": "crates/faro_engine/src/check/e3/explore/actor.rs",
+    "group": "fixtures",
+    "length": 11333,
+    "sha256": "1dd174fea70cdbe4e4c0a8774bbb53f6b33b8376e1e6ae3b3c19bab8d5d5223f",
+    "id": "s0164"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/explore/actor_locks.rs",
+    "source": "crates/faro_engine/src/check/e3/explore/actor_locks.rs",
+    "group": "fixtures",
+    "length": 4914,
+    "sha256": "2b4be3bbf6043269e24e316fb09a40ebdf1c4f1a345d9439cd5ea01bed7b6a6d",
+    "id": "s0165"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/explore/actor_outcomes.rs",
+    "source": "crates/faro_engine/src/check/e3/explore/actor_outcomes.rs",
+    "group": "fixtures",
+    "length": 27662,
+    "sha256": "a10a38bfcc1248066fb59813018acd3bd8d39f2a7a22ff9702cb1a564fb4a796",
+    "id": "s0166"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/explore/actor_outcomes_env.rs",
+    "source": "crates/faro_engine/src/check/e3/explore/actor_outcomes_env.rs",
+    "group": "fixtures",
+    "length": 14921,
+    "sha256": "36030bf9bddd3de80bc61a1d626edc24bfcf840e9746cb7cbaa4d1042460ccfe",
+    "id": "s0167"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/explore/actor_tx.rs",
+    "source": "crates/faro_engine/src/check/e3/explore/actor_tx.rs",
+    "group": "fixtures",
+    "length": 24642,
+    "sha256": "74e919a8ed5d3ed339f84f373e847d064477d645a9b1256774db1f21c7440262",
+    "id": "s0168"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/explore/actor_tx_iso.rs",
+    "source": "crates/faro_engine/src/check/e3/explore/actor_tx_iso.rs",
+    "group": "fixtures",
+    "length": 11859,
+    "sha256": "f5e2e18bcf2647671dca2c9c72bf6f47b76de647345ba662cb2e72b0a1456fc7",
+    "id": "s0169"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/explore/audit.rs",
+    "source": "crates/faro_engine/src/check/e3/explore/audit.rs",
+    "group": "fixtures",
+    "length": 5101,
+    "sha256": "6848ddd7205fe1578165639f40cbcf0c1934e91ff3049758fbe8e137cd3c61d3",
+    "id": "s0170"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/explore/eval_pred.rs",
+    "source": "crates/faro_engine/src/check/e3/explore/eval_pred.rs",
+    "group": "fixtures",
+    "length": 10205,
+    "sha256": "af92f1b7abb837e68ec15c5bfa0fa59dd1a54a2517ad26c6aa8d8af7aac9c922",
+    "id": "s0171"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/explore/invariants.rs",
+    "source": "crates/faro_engine/src/check/e3/explore/invariants.rs",
+    "group": "fixtures",
+    "length": 20036,
+    "sha256": "f68eccad92a60487feea3b88396dd96802023218ee8a031dbaf4d3e554a757c6",
+    "id": "s0172"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/explore/mod.rs",
+    "source": "crates/faro_engine/src/check/e3/explore/mod.rs",
+    "group": "fixtures",
+    "length": 32428,
+    "sha256": "ffbb891f68be4089b63998bb170e51a98d3d0ec0bbf27505a6e6294833d2c144",
+    "id": "s0173"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/explore/scenarios.rs",
+    "source": "crates/faro_engine/src/check/e3/explore/scenarios.rs",
+    "group": "fixtures",
+    "length": 32722,
+    "sha256": "d0e7f3bdcb8c41bfde89edfd589b5f64308d96c4e622027f289f696bdc18bee7",
+    "id": "s0174"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/explore/sources.rs",
+    "source": "crates/faro_engine/src/check/e3/explore/sources.rs",
+    "group": "fixtures",
+    "length": 19610,
+    "sha256": "6d03296b4f5820235feb7e9cc57b8809ac309789259b9ed0e8f25423888ee8f0",
+    "id": "s0175"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/explore/sources_redeliver.rs",
+    "source": "crates/faro_engine/src/check/e3/explore/sources_redeliver.rs",
+    "group": "fixtures",
+    "length": 11752,
+    "sha256": "8b872b253306dd9406aeb91c112549a69e93ece537b2bc91d0c75f6eac587908",
+    "id": "s0176"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/explore/trace_scenarios.rs",
+    "source": "crates/faro_engine/src/check/e3/explore/trace_scenarios.rs",
+    "group": "fixtures",
+    "length": 20186,
+    "sha256": "e26278892d06a8ef7ffb727185edaad97c655a1c1069cf8751d08667ac03a306",
+    "id": "s0177"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/explore/trace_snapshot.rs",
+    "source": "crates/faro_engine/src/check/e3/explore/trace_snapshot.rs",
+    "group": "fixtures",
+    "length": 5321,
+    "sha256": "06d84e9cc7e809d8f76eb51aae4ae5c439ad2676832ee68dedb29b6f79543b82",
+    "id": "s0178"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/mod.rs",
+    "source": "crates/faro_engine/src/check/e3/mod.rs",
+    "group": "fixtures",
+    "length": 12690,
+    "sha256": "3ccbb47d6dfa63b4629de3ab12b40b0731230edbb39801d2b2e8820dcfd0f545",
+    "id": "s0179"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/model/checked.rs",
+    "source": "crates/faro_engine/src/check/e3/model/checked.rs",
+    "group": "fixtures",
+    "length": 10296,
+    "sha256": "a60e58f4e024eba6990707bcade7defc34b7c1faea4212d8e4729b017a3549d2",
+    "id": "s0180"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/model/contracts.rs",
+    "source": "crates/faro_engine/src/check/e3/model/contracts.rs",
+    "group": "fixtures",
+    "length": 23222,
+    "sha256": "262bd0360958ef1260c4784659f384aea9026f96cd0532942a03774063151f9e",
+    "id": "s0181"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/model/flows.rs",
+    "source": "crates/faro_engine/src/check/e3/model/flows.rs",
+    "group": "fixtures",
+    "length": 34524,
+    "sha256": "8d8a30e9347abca164237a1d5c96122bd266f2e676bc6d0e1ed5d8d2e121780d",
+    "id": "s0182"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/model/helpers.rs",
+    "source": "crates/faro_engine/src/check/e3/model/helpers.rs",
+    "group": "fixtures",
+    "length": 18395,
+    "sha256": "ea41914c454fdae369b5218b5226511e5f1fa36d39fe64202a4a728cc8fa9bce",
+    "id": "s0183"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/model/mod.rs",
+    "source": "crates/faro_engine/src/check/e3/model/mod.rs",
+    "group": "fixtures",
+    "length": 29480,
+    "sha256": "c9623bc38731d9be585d5b2f1b1608f58442be86f8f40d61097a01b4d67d4e4f",
+    "id": "s0184"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/model/pred.rs",
+    "source": "crates/faro_engine/src/check/e3/model/pred.rs",
+    "group": "fixtures",
+    "length": 24996,
+    "sha256": "bfe475edc896ac0d46fcc0ce451cac95204b366b20ef3395bc4a7862462284f6",
+    "id": "s0185"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/model/primitives.rs",
+    "source": "crates/faro_engine/src/check/e3/model/primitives.rs",
+    "group": "fixtures",
+    "length": 22972,
+    "sha256": "85e6652d4ccafa4c81be5fb3d0b76a107e34cc6236d5c692b1d307afc00f5849",
+    "id": "s0186"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/model/primitives_ports.rs",
+    "source": "crates/faro_engine/src/check/e3/model/primitives_ports.rs",
+    "group": "fixtures",
+    "length": 15972,
+    "sha256": "89e95a1afac49ae69077f1946329c6086e0218581554485b52d52105c05b01ad",
+    "id": "s0187"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/model/sources.rs",
+    "source": "crates/faro_engine/src/check/e3/model/sources.rs",
+    "group": "fixtures",
+    "length": 15329,
+    "sha256": "9c877a91c5ae496531e85a5cf6b6446aa8534205933b903aedcd64ac5be88d79",
+    "id": "s0188"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/parallel_tests.rs",
+    "source": "crates/faro_engine/src/check/e3/parallel_tests.rs",
+    "group": "fixtures",
+    "length": 11889,
+    "sha256": "d526b600465c5085ebbbc077012678f57fff8494910f5dd72a8412c779df520c",
+    "id": "s0189"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/e3/vacuity.rs",
+    "source": "crates/faro_engine/src/check/e3/vacuity.rs",
+    "group": "fixtures",
+    "length": 14569,
+    "sha256": "29acdce17fcf06ed83f5e90c707f340e868f4d541b217d30e7eeff7c325a5206",
+    "id": "s0190"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/graph_cycles.rs",
+    "source": "crates/faro_engine/src/check/graph_cycles.rs",
+    "group": "fixtures",
+    "length": 1931,
+    "sha256": "30f60806480072c8576ae46db8ecfaf6a38a04e30110feba781b2547f5e0a285",
+    "id": "s0191"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/interval.rs",
+    "source": "crates/faro_engine/src/check/interval.rs",
+    "group": "fixtures",
+    "length": 3511,
+    "sha256": "50a9ad5c8feff55fa15296814ae0edcff49711540d53e70962227aceca7a37d4",
+    "id": "s0192"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/mod.rs",
+    "source": "crates/faro_engine/src/check/mod.rs",
+    "group": "fixtures",
+    "length": 11081,
+    "sha256": "2cb0df172be36e478a121e7b9096641fad2ee009e1db6827980b05169e88f9e4",
+    "id": "s0193"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/check/smt_solver.rs",
+    "source": "crates/faro_engine/src/check/smt_solver.rs",
+    "group": "fixtures",
+    "length": 6097,
+    "sha256": "7a6c5e8c9028d6b6ab3e461e5065954b6b085ffa0a8926338c45246f23ad314b",
+    "id": "s0194"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/conformance/eval.rs",
+    "source": "crates/faro_engine/src/conformance/eval.rs",
+    "group": "fixtures",
+    "length": 37372,
+    "sha256": "aa0cddaba7d6d69fe38f034719c99129610cb3ed341330e7d4229ed25098f4c9",
+    "id": "s0195"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/conformance/eval_flow.rs",
+    "source": "crates/faro_engine/src/conformance/eval_flow.rs",
+    "group": "fixtures",
+    "length": 16489,
+    "sha256": "fe481b29e082f01304a156cca7e2cf8203f7e972c1fc4c0b175c8a30fed4fb46",
+    "id": "s0196"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/conformance/facts.rs",
+    "source": "crates/faro_engine/src/conformance/facts.rs",
+    "group": "fixtures",
+    "length": 30005,
+    "sha256": "11c8d2bfc3b1577f8ca024fbec58674bacd964c6f43f5f07befcbd86a4fc7b34",
+    "id": "s0197"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/conformance/mod.rs",
+    "source": "crates/faro_engine/src/conformance/mod.rs",
+    "group": "fixtures",
+    "length": 12708,
+    "sha256": "263e2a8ab7ab145edd756e24803ab5cc24cad73b8a4e601be1006f46cedec564",
+    "id": "s0198"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/conformance/render.rs",
+    "source": "crates/faro_engine/src/conformance/render.rs",
+    "group": "fixtures",
+    "length": 10849,
+    "sha256": "892926196996ca0cb53f81f5dc74b71725d55ea6f808cb2aea7d57f04f5a6c7a",
+    "id": "s0199"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/expand/file.rs",
+    "source": "crates/faro_engine/src/expand/file.rs",
+    "group": "fixtures",
+    "length": 23521,
+    "sha256": "614786171f9f3dcde4ba2e6f3bfbbe727bbca861b2e67e41991a61a8d4d383ad",
+    "id": "s0200"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/expand/macro_validate.rs",
+    "source": "crates/faro_engine/src/expand/macro_validate.rs",
+    "group": "fixtures",
+    "length": 10864,
+    "sha256": "358e27112cf3fea03a3d44e0f0d8c6812f2f52e5284d80b12f866ae577a0d36e",
+    "id": "s0201"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/expand/macros.rs",
+    "source": "crates/faro_engine/src/expand/macros.rs",
+    "group": "fixtures",
+    "length": 16381,
+    "sha256": "b4d6596bc460a343ebb73105b824b09e791895d238e22c0003bdd8e8a61a37ec",
+    "id": "s0202"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/expand/macros_bus.rs",
+    "source": "crates/faro_engine/src/expand/macros_bus.rs",
+    "group": "fixtures",
+    "length": 13572,
+    "sha256": "32bbfa452e7e6bfe1979174dd66ecb3f6d22a761dc78a54870abd055ae4a8f61",
+    "id": "s0203"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/expand/mod.rs",
+    "source": "crates/faro_engine/src/expand/mod.rs",
+    "group": "fixtures",
+    "length": 12717,
+    "sha256": "0024386cf46dfdaa4ca8953b48fd0028c61bb82c7109795cdc7e749d4ea69b4e",
+    "id": "s0204"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/expand/patterns.rs",
+    "source": "crates/faro_engine/src/expand/patterns.rs",
+    "group": "fixtures",
+    "length": 12849,
+    "sha256": "0c9c7bf501d424f91993df2e2aeb3f46ab6d9d9d5a31012fa082efd3cdb4eb33",
+    "id": "s0205"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/expand/port_attrs.rs",
+    "source": "crates/faro_engine/src/expand/port_attrs.rs",
+    "group": "fixtures",
+    "length": 15174,
+    "sha256": "40c4f056d3345a40fdfd45e24102622144e4bd5ea8e207cbad05fbca399dd7fb",
+    "id": "s0206"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/ide/completion/members.rs",
+    "source": "crates/faro_engine/src/ide/completion/members.rs",
+    "group": "fixtures",
+    "length": 18431,
+    "sha256": "355765eacdb0853d5ecde349de020f883ac221d65d63afa280200be58d8a2dec",
+    "id": "s0207"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/ide/completion/mod.rs",
+    "source": "crates/faro_engine/src/ide/completion/mod.rs",
+    "group": "fixtures",
+    "length": 13736,
+    "sha256": "961578a3fe695f959e11592add77d1e7ac59d899477fe8247c53f0e182075790",
+    "id": "s0208"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/ide/completion/scan.rs",
+    "source": "crates/faro_engine/src/ide/completion/scan.rs",
+    "group": "fixtures",
+    "length": 17446,
+    "sha256": "a0061d919c251f9768b24a5566b0a8c4fdef95d5c689805cb9a98ed0c33fea45",
+    "id": "s0209"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/ide/hover.rs",
+    "source": "crates/faro_engine/src/ide/hover.rs",
+    "group": "fixtures",
+    "length": 17066,
+    "sha256": "19e65266e8036f7b834a69ccbe56f5c833e8262a2c10450a31bbad414342b86f",
+    "id": "s0210"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/ide/mod.rs",
+    "source": "crates/faro_engine/src/ide/mod.rs",
+    "group": "fixtures",
+    "length": 9195,
+    "sha256": "2158fad8fd57015db719b563dc4bd49fc7ddc0973ddd53de2e38591eacb663b5",
+    "id": "s0211"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/ide/navigation.rs",
+    "source": "crates/faro_engine/src/ide/navigation.rs",
+    "group": "fixtures",
+    "length": 28037,
+    "sha256": "ad35d47a63c2db626cd903f54ae5572bb9bcff751f3910a3a46a86a1468cdcac",
+    "id": "s0212"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/ide/semantic_tokens.rs",
+    "source": "crates/faro_engine/src/ide/semantic_tokens.rs",
+    "group": "fixtures",
+    "length": 11085,
+    "sha256": "c01e7af12cf909f78ac4a12390d010e561293e965d258dac9c44231f99e5cc78",
+    "id": "s0213"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/ide/workspace.rs",
+    "source": "crates/faro_engine/src/ide/workspace.rs",
+    "group": "fixtures",
+    "length": 25108,
+    "sha256": "df11d4e48db442b59d2c4f7ebc6f2883261195f4bcee639e70d67a53cfca279a",
+    "id": "s0214"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/json.rs",
+    "source": "crates/faro_engine/src/json.rs",
+    "group": "fixtures",
+    "length": 16611,
+    "sha256": "9b7565e22003a0837c9026f44eb342c03d37de73c643b572d5cb52b2391f1a81",
+    "id": "s0215"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/lib.rs",
+    "source": "crates/faro_engine/src/lib.rs",
+    "group": "fixtures",
+    "length": 2362,
+    "sha256": "b10aad3565e8c5c34217cfce451a48e0cea4514c839df2be591481b7c65d0d66",
+    "id": "s0216"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/parallel.rs",
+    "source": "crates/faro_engine/src/parallel.rs",
+    "group": "fixtures",
+    "length": 10061,
+    "sha256": "4e433e8616f06e902382d96d8753f9aa9954d790f0290ab78934df791deceace",
+    "id": "s0217"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/parallel/observer.rs",
+    "source": "crates/faro_engine/src/parallel/observer.rs",
+    "group": "fixtures",
+    "length": 15753,
+    "sha256": "a4538c07db8fa70c6418c0eb576d3262d302907ba9677a0f60a5886f7173748a",
+    "id": "s0218"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/parallel/probe.rs",
+    "source": "crates/faro_engine/src/parallel/probe.rs",
+    "group": "fixtures",
+    "length": 20697,
+    "sha256": "675020b36d54931623cefa4b602dceb2fb6dd5a6cc6d4d596a3b8975e0ee891e",
+    "id": "s0219"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/parallel/subprocess.rs",
+    "source": "crates/faro_engine/src/parallel/subprocess.rs",
+    "group": "fixtures",
+    "length": 10227,
+    "sha256": "dc5883489918adafa98172c3e93fbf578091cb5236adf20ec9836334fb4ce19d",
+    "id": "s0220"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/parallel/tests.rs",
+    "source": "crates/faro_engine/src/parallel/tests.rs",
+    "group": "fixtures",
+    "length": 20503,
+    "sha256": "04aadee0fc0c564abc0b5f09e6fcdc268309abcae37f754f46f67e9836eebb49",
+    "id": "s0221"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/diff/compare.rs",
+    "source": "crates/faro_engine/src/query/diff/compare.rs",
+    "group": "fixtures",
+    "length": 20320,
+    "sha256": "cfa0714883a13664b75357262683d8f38bd3119da2776260e51bb8d61c3073e1",
+    "id": "s0222"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/diff/mod.rs",
+    "source": "crates/faro_engine/src/query/diff/mod.rs",
+    "group": "fixtures",
+    "length": 12070,
+    "sha256": "ba8bda4b2704256ae285fac7dc0060115cdf89ac2db8c8b157479ef576bf310b",
+    "id": "s0223"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/diff/render.rs",
+    "source": "crates/faro_engine/src/query/diff/render.rs",
+    "group": "fixtures",
+    "length": 29455,
+    "sha256": "c79400982a767976acd74c4a49fde1236a6bbb1fa303d8b885379d3cb5e2d1c2",
+    "id": "s0224"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/mod.rs",
+    "source": "crates/faro_engine/src/query/mod.rs",
+    "group": "fixtures",
+    "length": 10210,
+    "sha256": "ee2e90f1beaae08b4ead4a38a4634f8fd605527e8478ec4d953fb317a428e825",
+    "id": "s0225"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/packet/bindings.rs",
+    "source": "crates/faro_engine/src/query/packet/bindings.rs",
+    "group": "fixtures",
+    "length": 4633,
+    "sha256": "ee78b7f8bdf862d3db577f11345045bb3fdedc9f882a1fc8b59e319feeaeacee",
+    "id": "s0226"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/packet/blueprint.rs",
+    "source": "crates/faro_engine/src/query/packet/blueprint.rs",
+    "group": "fixtures",
+    "length": 12026,
+    "sha256": "1b78fd3c9b429a6c9dea98795d102fc87f5e3dc30a60f4f35e5cd3ea98db7ef8",
+    "id": "s0227"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/packet/checklist.rs",
+    "source": "crates/faro_engine/src/query/packet/checklist.rs",
+    "group": "fixtures",
+    "length": 13805,
+    "sha256": "76fe0e7a77dd52ca0879865901f10ab6ca24530c00f99ff0b30f5c774c09b631",
+    "id": "s0228"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/packet/ddl.rs",
+    "source": "crates/faro_engine/src/query/packet/ddl.rs",
+    "group": "fixtures",
+    "length": 22104,
+    "sha256": "2d64469b18058b93219af30c10e11461f75eb446990ea10f0c7dfe66557bae6e",
+    "id": "s0229"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/packet/ddl_types.rs",
+    "source": "crates/faro_engine/src/query/packet/ddl_types.rs",
+    "group": "fixtures",
+    "length": 27307,
+    "sha256": "3142be9ac0f28bf703ab1de0a3672a12a95820501b04612575a8d91ac20c7bd1",
+    "id": "s0230"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/packet/helpers.rs",
+    "source": "crates/faro_engine/src/query/packet/helpers.rs",
+    "group": "fixtures",
+    "length": 5290,
+    "sha256": "e18bf5c6b55de33ed7e975c287f3dc8159d2f5fed6b630dbec91415c9ad0cd4c",
+    "id": "s0231"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/packet/mod.rs",
+    "source": "crates/faro_engine/src/query/packet/mod.rs",
+    "group": "fixtures",
+    "length": 11812,
+    "sha256": "98da41e1649e170a4f8d8547fd507b41726fc548a86e9260e537aedc25388051",
+    "id": "s0232"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/packet/render.rs",
+    "source": "crates/faro_engine/src/query/packet/render.rs",
+    "group": "fixtures",
+    "length": 26425,
+    "sha256": "2382c5a3007f766e0e8ad05fe60315c4d6b1db1e86c7b2b541392da2555eb7be",
+    "id": "s0233"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/packet/scenarios.rs",
+    "source": "crates/faro_engine/src/query/packet/scenarios.rs",
+    "group": "fixtures",
+    "length": 18371,
+    "sha256": "52e699b6845dab4b87b3dce43d3d84ef6fa38980b4cb6ba37560c5cb39892694",
+    "id": "s0234"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/packet/subject.rs",
+    "source": "crates/faro_engine/src/query/packet/subject.rs",
+    "group": "fixtures",
+    "length": 31277,
+    "sha256": "c5f76853808bf6d3873a1085fbabf86d54d19eaf77faac1cd7290c82b2a93b46",
+    "id": "s0235"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/packet/work_package.rs",
+    "source": "crates/faro_engine/src/query/packet/work_package.rs",
+    "group": "fixtures",
+    "length": 10673,
+    "sha256": "632dce1ad20e2cb07215c662743f3f186265d332b3f957616ee6d461b66eacde",
+    "id": "s0236"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/packet/work_package_members.rs",
+    "source": "crates/faro_engine/src/query/packet/work_package_members.rs",
+    "group": "fixtures",
+    "length": 11254,
+    "sha256": "14580a9e53afa7f49ff874c71bde74e104bfaf5d71885f5018f9a4d37b94a4d0",
+    "id": "s0237"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/patch/add.rs",
+    "source": "crates/faro_engine/src/query/patch/add.rs",
+    "group": "fixtures",
+    "length": 27448,
+    "sha256": "933ddf82de75c02906b1f6827bd0fd244113cfb9d8daa4c21ed9c58bcde815da",
+    "id": "s0238"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/patch/add_like.rs",
+    "source": "crates/faro_engine/src/query/patch/add_like.rs",
+    "group": "fixtures",
+    "length": 8792,
+    "sha256": "8525b2545885c0b347afc08b93f12f90bdaad1424196b268db4a024d016c0259",
+    "id": "s0239"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/patch/del.rs",
+    "source": "crates/faro_engine/src/query/patch/del.rs",
+    "group": "fixtures",
+    "length": 23889,
+    "sha256": "c07c674f32494f0d041a3e4c0ad9f385e0d7fa4f7ce8d0a6000e71a611bd3985",
+    "id": "s0240"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/patch/helpers.rs",
+    "source": "crates/faro_engine/src/query/patch/helpers.rs",
+    "group": "fixtures",
+    "length": 21392,
+    "sha256": "f944304e527ddbd2cfa63ee71adfa48c169c3579a0e3aa2bffe16042b59bbf2a",
+    "id": "s0241"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/patch/mod.rs",
+    "source": "crates/faro_engine/src/query/patch/mod.rs",
+    "group": "fixtures",
+    "length": 12857,
+    "sha256": "889fb95e8522628c8eb10ab2306c19185fddb393228e17ec11a01fb09f369a3c",
+    "id": "s0242"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/patch/resolve.rs",
+    "source": "crates/faro_engine/src/query/patch/resolve.rs",
+    "group": "fixtures",
+    "length": 17932,
+    "sha256": "c7284448529cdb28cdda5e243c0d6fcb4438b625bc081eb47134f845c5904428",
+    "id": "s0243"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/patch/set_port.rs",
+    "source": "crates/faro_engine/src/query/patch/set_port.rs",
+    "group": "fixtures",
+    "length": 9791,
+    "sha256": "d920025e4f09f518cbb281aef59d47cf9c86bb077dbdce0b4a383e7fbbbda78b",
+    "id": "s0244"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/patch/set_step.rs",
+    "source": "crates/faro_engine/src/query/patch/set_step.rs",
+    "group": "fixtures",
+    "length": 10185,
+    "sha256": "f29092b03c4263a5de0796bf8f682f1a225f1952f8fdfc09880c659523838a2c",
+    "id": "s0245"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/patch/set_top.rs",
+    "source": "crates/faro_engine/src/query/patch/set_top.rs",
+    "group": "fixtures",
+    "length": 29770,
+    "sha256": "22f5ed24a22e32a33e6e452a14c3bf37ef819fc85dcc856c619d3d3d65a1f608",
+    "id": "s0246"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/pool/mod.rs",
+    "source": "crates/faro_engine/src/query/pool/mod.rs",
+    "group": "fixtures",
+    "length": 24753,
+    "sha256": "eea6cfb2cfef5f104700ebe183c4f5d9caa7d4fa88a3b7cb6fed0fde2e188e89",
+    "id": "s0247"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/pool/render.rs",
+    "source": "crates/faro_engine/src/query/pool/render.rs",
+    "group": "fixtures",
+    "length": 11520,
+    "sha256": "5c2d1888d27aeb8f40c21ef3f3dc87515f7dfd23c319acd2b9ed31b17f0d16f8",
+    "id": "s0248"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/propose/decide.rs",
+    "source": "crates/faro_engine/src/query/propose/decide.rs",
+    "group": "fixtures",
+    "length": 20400,
+    "sha256": "beb34d8d055e76203a3d4b19e687433014937628766dce587b4af2389b0568ad",
+    "id": "s0249"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/propose/diff.rs",
+    "source": "crates/faro_engine/src/query/propose/diff.rs",
+    "group": "fixtures",
+    "length": 17310,
+    "sha256": "8cdb393bc44957dae59fffba4bfb8a77cefd7a2a5ba15b628d6148717cf8f1e8",
+    "id": "s0250"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/propose/mod.rs",
+    "source": "crates/faro_engine/src/query/propose/mod.rs",
+    "group": "fixtures",
+    "length": 16935,
+    "sha256": "4e9beb30cd1cd481d5b02e33d0d60692220e538db2a93ef62b8ca1bce372fc51",
+    "id": "s0251"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/propose/render.rs",
+    "source": "crates/faro_engine/src/query/propose/render.rs",
+    "group": "fixtures",
+    "length": 20797,
+    "sha256": "50b2469c6ae09bc6956957330dda3e0d6691a8a7b012ac60e8717914bd1c2701",
+    "id": "s0252"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/propose/save_what_if.rs",
+    "source": "crates/faro_engine/src/query/propose/save_what_if.rs",
+    "group": "fixtures",
+    "length": 7179,
+    "sha256": "1a020da77f33c41d1ed42dab5f1b02fcca8642b61bc78696b7fba2dbb266a8b9",
+    "id": "s0253"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/propose/store.rs",
+    "source": "crates/faro_engine/src/query/propose/store.rs",
+    "group": "fixtures",
+    "length": 32885,
+    "sha256": "909481ab8f6ffe99915e1f99799064ec30bca5df4e26af247171e38467d756ac",
+    "id": "s0254"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/propose/workflow.rs",
+    "source": "crates/faro_engine/src/query/propose/workflow.rs",
+    "group": "fixtures",
+    "length": 20849,
+    "sha256": "7c3397d04b776a9658a4146ea8b1966b52ccdc9e335826e7f1b1d5cf89a766db",
+    "id": "s0255"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/refs/mod.rs",
+    "source": "crates/faro_engine/src/query/refs/mod.rs",
+    "group": "fixtures",
+    "length": 21698,
+    "sha256": "58717400cb6265ddca09cbf3806444fea589454a3739180b9ca0949c67f0ec88",
+    "id": "s0256"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/refs/walk_decls.rs",
+    "source": "crates/faro_engine/src/query/refs/walk_decls.rs",
+    "group": "fixtures",
+    "length": 23213,
+    "sha256": "c80275baf14482bc6067c349d272b91e1ea4751017c34d22fa83e97b6b9fa613",
+    "id": "s0257"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/refs/walk_exprs.rs",
+    "source": "crates/faro_engine/src/query/refs/walk_exprs.rs",
+    "group": "fixtures",
+    "length": 27956,
+    "sha256": "f5db20637de24090d1e4ae5e0ab754e192517addc298fd8734077ca74adac2e6",
+    "id": "s0258"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/extract.rs",
+    "source": "crates/faro_engine/src/query/render/extract.rs",
+    "group": "fixtures",
+    "length": 9674,
+    "sha256": "c0d9ebaa8fb119d520e341ad0886fe1af1c2c6f5755b601433435060b653223d",
+    "id": "s0259"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/extract_banner.rs",
+    "source": "crates/faro_engine/src/query/render/extract_banner.rs",
+    "group": "fixtures",
+    "length": 8905,
+    "sha256": "a991cac91eb322f5c429d9b852a968f61acb589a002966ef572d973024e54717",
+    "id": "s0260"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/extract_cex.rs",
+    "source": "crates/faro_engine/src/query/render/extract_cex.rs",
+    "group": "fixtures",
+    "length": 16670,
+    "sha256": "4dacd583138e2f60520e0562a3af3b6ff2778e9fbbf1d0726587b6d591d1a56e",
+    "id": "s0261"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/extract_contracts.rs",
+    "source": "crates/faro_engine/src/query/render/extract_contracts.rs",
+    "group": "fixtures",
+    "length": 26121,
+    "sha256": "5e270dbc79a15f68fd0ad6fde5250de1260741a308656742b48882406dc685af",
+    "id": "s0262"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/extract_flows.rs",
+    "source": "crates/faro_engine/src/query/render/extract_flows.rs",
+    "group": "fixtures",
+    "length": 24593,
+    "sha256": "9ec8eb2a9536d186b1144a63507d57b191e6597a890f28894cd6ee0dee7d198e",
+    "id": "s0263"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/extract_lifelines.rs",
+    "source": "crates/faro_engine/src/query/render/extract_lifelines.rs",
+    "group": "fixtures",
+    "length": 6843,
+    "sha256": "134a0118e941cc34a21ffbc7e6391acc578d16cc798b274081c6e48a6374a70f",
+    "id": "s0264"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/extract_machines.rs",
+    "source": "crates/faro_engine/src/query/render/extract_machines.rs",
+    "group": "fixtures",
+    "length": 12619,
+    "sha256": "5f00640cf6d0a42043a6a95da8a5d5bd2f4862faebd2801bdfb4d97198654daf",
+    "id": "s0265"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/extract_sanitize.rs",
+    "source": "crates/faro_engine/src/query/render/extract_sanitize.rs",
+    "group": "fixtures",
+    "length": 394,
+    "sha256": "e74612ccda39aba41f1514aae8519621170ab976017f6d672ce99e93372c6c98",
+    "id": "s0266"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/extract_scope.rs",
+    "source": "crates/faro_engine/src/query/render/extract_scope.rs",
+    "group": "fixtures",
+    "length": 5755,
+    "sha256": "19109a562c97c9d7af0d9b5d99fdad2d62009204b342cc2e449a485ecf1f3225",
+    "id": "s0267"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/extract_scope_diag.rs",
+    "source": "crates/faro_engine/src/query/render/extract_scope_diag.rs",
+    "group": "fixtures",
+    "length": 2188,
+    "sha256": "8eb9a036ef41ad5112a8885a150a73627c0080c1b63c1d749fe16dcbe2ccd9aa",
+    "id": "s0268"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/extract_topology.rs",
+    "source": "crates/faro_engine/src/query/render/extract_topology.rs",
+    "group": "fixtures",
+    "length": 16324,
+    "sha256": "0b1e13c33c1782c708d378bf9959691675a7dd17e735fb8edcacf48c46392e84",
+    "id": "s0269"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/html.rs",
+    "source": "crates/faro_engine/src/query/render/html.rs",
+    "group": "fixtures",
+    "length": 9037,
+    "sha256": "094b1c33472092a67efdb5b9a5a50dd04040b459c857b9e29b59aa430212651e",
+    "id": "s0270"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/html_failures.rs",
+    "source": "crates/faro_engine/src/query/render/html_failures.rs",
+    "group": "fixtures",
+    "length": 3196,
+    "sha256": "58dc3918b0a0c4ce6802beb2464b483737b042f41eb108ddac5160df071db205",
+    "id": "s0271"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/html_sections.rs",
+    "source": "crates/faro_engine/src/query/render/html_sections.rs",
+    "group": "fixtures",
+    "length": 8766,
+    "sha256": "3dfdcd9ef58207b9868c6fc042ff4bd272d65af36686b76d981ab5ee377b2b95",
+    "id": "s0272"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/mermaid.rs",
+    "source": "crates/faro_engine/src/query/render/mermaid.rs",
+    "group": "fixtures",
+    "length": 11900,
+    "sha256": "8d59cdfcc1c709bd4a1500426e9b173725dbf045f4887730451acd81328c5d02",
+    "id": "s0273"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/mod.rs",
+    "source": "crates/faro_engine/src/query/render/mod.rs",
+    "group": "fixtures",
+    "length": 12773,
+    "sha256": "f6b7797ee301a66fadc22e65f7c5a7221bed190b2a83263d14c2b7fb5d2f8ba7",
+    "id": "s0274"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/model.rs",
+    "source": "crates/faro_engine/src/query/render/model.rs",
+    "group": "fixtures",
+    "length": 24173,
+    "sha256": "3fb062e6872ddcbd2ea6caddcd58a11bf2f188168171e811ba2025ab1cef9dac",
+    "id": "s0275"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render/svg.rs",
+    "source": "crates/faro_engine/src/query/render/svg.rs",
+    "group": "fixtures",
+    "length": 16670,
+    "sha256": "aeef2bdd4ef60b9e1ed17ee41633d60bf9e385d3687eca9a2515faaaa8008d02",
+    "id": "s0276"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render_shared/html_assets.rs",
+    "source": "crates/faro_engine/src/query/render_shared/html_assets.rs",
+    "group": "fixtures",
+    "length": 15973,
+    "sha256": "7131084224446314c028a9c12ad4a41fd705d76477ceb85e858580be872c3852",
+    "id": "s0277"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render_shared/layout.rs",
+    "source": "crates/faro_engine/src/query/render_shared/layout.rs",
+    "group": "fixtures",
+    "length": 15913,
+    "sha256": "996c7998b4a1ec33e0ef02fa3c7f012480d6fd689540a874b9cbc7c52cef6c0c",
+    "id": "s0278"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/render_shared/mod.rs",
+    "source": "crates/faro_engine/src/query/render_shared/mod.rs",
+    "group": "fixtures",
+    "length": 407,
+    "sha256": "353becf692fd5614b3e2ba37c4438c29a162c5d2afad33db87623ca6c69dc05a",
+    "id": "s0279"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/scoped.rs",
+    "source": "crates/faro_engine/src/query/scoped.rs",
+    "group": "fixtures",
+    "length": 15821,
+    "sha256": "20e17599a7445f12669b6bc50c773f3b57c2fe792bc39e9e4df43e81ccdc67fc",
+    "id": "s0280"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/sensitivity/exercised.rs",
+    "source": "crates/faro_engine/src/query/sensitivity/exercised.rs",
+    "group": "fixtures",
+    "length": 3573,
+    "sha256": "c312dff19f56b08778f6780d8cc38e3a9f9355ee4e49417406c6b4d8e731f4d1",
+    "id": "s0281"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/sensitivity/mod.rs",
+    "source": "crates/faro_engine/src/query/sensitivity/mod.rs",
+    "group": "fixtures",
+    "length": 27121,
+    "sha256": "1e6f940f019c920415f03ffecffbc34bf9dba3b17b3e18c2129be6b498f36e6f",
+    "id": "s0282"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/sensitivity/render.rs",
+    "source": "crates/faro_engine/src/query/sensitivity/render.rs",
+    "group": "fixtures",
+    "length": 9902,
+    "sha256": "ad8a64f7c36c39a4f59fe81056e45c4523272288e8dc32da0721b31c8ea6bf93",
+    "id": "s0283"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/sensitivity/sanitize.rs",
+    "source": "crates/faro_engine/src/query/sensitivity/sanitize.rs",
+    "group": "fixtures",
+    "length": 7983,
+    "sha256": "633a6c98c660b5d375fffbc2c8ca6f124dbf29e4b2b02e64ce98592288d744a2",
+    "id": "s0284"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/sensitivity/sites.rs",
+    "source": "crates/faro_engine/src/query/sensitivity/sites.rs",
+    "group": "fixtures",
+    "length": 20233,
+    "sha256": "2c17378b38b68c03685869b5b5e2f6ec0a090f1513953fadfaec7e0180eb1470",
+    "id": "s0285"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/session.rs",
+    "source": "crates/faro_engine/src/query/session.rs",
+    "group": "fixtures",
+    "length": 9404,
+    "sha256": "6cb42fb246a584aa655294e3a8dacf6894747ed8359339efaa9c4970a598a62c",
+    "id": "s0286"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/slice/graph.rs",
+    "source": "crates/faro_engine/src/query/slice/graph.rs",
+    "group": "fixtures",
+    "length": 21392,
+    "sha256": "addafee82cb5b8af1793158e7dbeeb06df8ebe981752e044d80bd5568a7b4286",
+    "id": "s0287"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/slice/graph_members.rs",
+    "source": "crates/faro_engine/src/query/slice/graph_members.rs",
+    "group": "fixtures",
+    "length": 8834,
+    "sha256": "dde8dee2371dcb51014f813c7ef63ce07d67369613cee8e6aee77c256267336d",
+    "id": "s0288"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/slice/index.rs",
+    "source": "crates/faro_engine/src/query/slice/index.rs",
+    "group": "fixtures",
+    "length": 27723,
+    "sha256": "2c912b186c1b5495689b8c00848311fc61a507ead5983b26e5d0ab5750bde5a1",
+    "id": "s0289"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/slice/mod.rs",
+    "source": "crates/faro_engine/src/query/slice/mod.rs",
+    "group": "fixtures",
+    "length": 19094,
+    "sha256": "070037b7a90deb7e0880ab937f5a72de379b42094f6e3251239888316e42ed87",
+    "id": "s0290"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/slice/query.rs",
+    "source": "crates/faro_engine/src/query/slice/query.rs",
+    "group": "fixtures",
+    "length": 20578,
+    "sha256": "2e422e266496da25bde8ed7432c7dcd53d56f1690e801d21a3005ebcc54cd1fe",
+    "id": "s0291"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/slice/render.rs",
+    "source": "crates/faro_engine/src/query/slice/render.rs",
+    "group": "fixtures",
+    "length": 20684,
+    "sha256": "90b48536c8ad6609bb09c6bb8ec8e2c4e907d4340025c92b1769284de37334b2",
+    "id": "s0292"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/slice/resolve.rs",
+    "source": "crates/faro_engine/src/query/slice/resolve.rs",
+    "group": "fixtures",
+    "length": 13568,
+    "sha256": "1d75a3e4cad306a364eb5ef71ac5f1f9d6b7271d5ecd17fc1747f8244374dbea",
+    "id": "s0293"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/what_if/assumptions.rs",
+    "source": "crates/faro_engine/src/query/what_if/assumptions.rs",
+    "group": "fixtures",
+    "length": 17977,
+    "sha256": "5d76352745cbf2873c0f56d59bf48e238ffb3f18d1f509b3f7452df38643bd51",
+    "id": "s0294"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/what_if/core_extract.rs",
+    "source": "crates/faro_engine/src/query/what_if/core_extract.rs",
+    "group": "fixtures",
+    "length": 18509,
+    "sha256": "31d57eed2055bf00c18c658f4e1e99e0a8dbbee5d43368a26717e42d5a4ac490",
+    "id": "s0295"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/what_if/core_extract_checks.rs",
+    "source": "crates/faro_engine/src/query/what_if/core_extract_checks.rs",
+    "group": "fixtures",
+    "length": 16758,
+    "sha256": "f5aba3bb9e35c817dc1e4adc49fc0f68dfcd09f85082694981b658d41650dbe6",
+    "id": "s0296"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/what_if/core_vis.rs",
+    "source": "crates/faro_engine/src/query/what_if/core_vis.rs",
+    "group": "fixtures",
+    "length": 1264,
+    "sha256": "185179e68cce3dcb42e35f87b7c8f47a2985aa6fd00e0ab1fe56f38cc24d2e43",
+    "id": "s0297"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/what_if/eval.rs",
+    "source": "crates/faro_engine/src/query/what_if/eval.rs",
+    "group": "fixtures",
+    "length": 25952,
+    "sha256": "40750a39e73bdfc22f179adabc30feeb95efa328b954db4d03fd10a4490ab643",
+    "id": "s0298"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/what_if/eval_sanitize.rs",
+    "source": "crates/faro_engine/src/query/what_if/eval_sanitize.rs",
+    "group": "fixtures",
+    "length": 10872,
+    "sha256": "f5505970d8fe85dd0925ef37c5243c686264cddb7167f56c1febc5d8aab88ccf",
+    "id": "s0299"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/what_if/lift.rs",
+    "source": "crates/faro_engine/src/query/what_if/lift.rs",
+    "group": "fixtures",
+    "length": 17775,
+    "sha256": "c7b323180b3f590d08a9e5f51a59e045f1256be117414987e4f9f616fdb08b2e",
+    "id": "s0300"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/what_if/lift_add.rs",
+    "source": "crates/faro_engine/src/query/what_if/lift_add.rs",
+    "group": "fixtures",
+    "length": 7193,
+    "sha256": "05431f4d5ca5fe110d80ff2f0551e9c7a34ab0e16e32605a878406a347ddd075",
+    "id": "s0301"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/what_if/mod.rs",
+    "source": "crates/faro_engine/src/query/what_if/mod.rs",
+    "group": "fixtures",
+    "length": 26467,
+    "sha256": "6f72d66c7106c60139549dac630a2ba044ddc1bf607e26e97c4ba2885ede3eae",
+    "id": "s0302"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/what_if/parallel_tests.rs",
+    "source": "crates/faro_engine/src/query/what_if/parallel_tests.rs",
+    "group": "fixtures",
+    "length": 18033,
+    "sha256": "fcaad3dfa8f059351354562628afff6cd37b7cb43ffa374d2f5eaa8a2f1f783d",
+    "id": "s0303"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/what_if/render.rs",
+    "source": "crates/faro_engine/src/query/what_if/render.rs",
+    "group": "fixtures",
+    "length": 21738,
+    "sha256": "71146a775dd65a2436a6dd65eb8a8887bd12f96a81521dd8e3718867541d098e",
+    "id": "s0304"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/what_if/render_json.rs",
+    "source": "crates/faro_engine/src/query/what_if/render_json.rs",
+    "group": "fixtures",
+    "length": 16620,
+    "sha256": "5899a5fec419c0c7db1286040e6aa644f1283c522812068148785503a8e84994",
+    "id": "s0305"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/what_if/repairs.rs",
+    "source": "crates/faro_engine/src/query/what_if/repairs.rs",
+    "group": "fixtures",
+    "length": 23231,
+    "sha256": "0941b83b474cc69c0e0a4ec079944ca834aee046f7a9458da860a41cd8891661",
+    "id": "s0306"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/what_if/repairs_cfg.rs",
+    "source": "crates/faro_engine/src/query/what_if/repairs_cfg.rs",
+    "group": "fixtures",
+    "length": 6654,
+    "sha256": "3a4eaad89832e9ca18bdfc8629f4414357eafe541d251805d64c688b8bd99999",
+    "id": "s0307"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/src/query/what_if/repairs_types.rs",
+    "source": "crates/faro_engine/src/query/what_if/repairs_types.rs",
+    "group": "fixtures",
+    "length": 29284,
+    "sha256": "8d52e17d7238a3a69a5997035d4a1a474ca2f5df766121510ea1519cc8e08f45",
+    "id": "s0308"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/catalog_check_expand.rs",
+    "source": "crates/faro_engine/tests/catalog_check_expand.rs",
+    "group": "fixtures",
+    "length": 8217,
+    "sha256": "4bd26eda38bdff9ae16749c4ba55fc7a1edb81a10a99caf00e3fa28c6df2bc88",
+    "id": "s0309"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/guide_and_pool.rs",
+    "source": "crates/faro_engine/tests/guide_and_pool.rs",
+    "group": "fixtures",
+    "length": 31950,
+    "sha256": "245b305f7db75b253f7844431cc097b62be6822fca0ba363de778f5a481e04dc",
+    "id": "s0310"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/ide_engine.rs",
+    "source": "crates/faro_engine/tests/ide_engine.rs",
+    "group": "fixtures",
+    "length": 26315,
+    "sha256": "8191943f80565de7233d2d911b8368f849cc286cc34109bc2879262124bcd356",
+    "id": "s0311"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/m2d_review_regressions.rs",
+    "source": "crates/faro_engine/tests/m2d_review_regressions.rs",
+    "group": "fixtures",
+    "length": 37963,
+    "sha256": "af9f72e5372ecc7fa16f9f4eb7ce4292441df1c0a5c3994876d3b170479186db",
+    "id": "s0312"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/m3_sql_e3.rs",
+    "source": "crates/faro_engine/tests/m3_sql_e3.rs",
+    "group": "fixtures",
+    "length": 71528,
+    "sha256": "9c8938dd440f1fa60fba6c9a3a899d4ff5e253bbb88168767ba644277a01e32d",
+    "id": "s0313"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/m9_binding.rs",
+    "source": "crates/faro_engine/tests/m9_binding.rs",
+    "group": "fixtures",
+    "length": 385,
+    "sha256": "364c13e34b1afe18629b1dede64f993faae85745df990d99174589b4351243e1",
+    "id": "s0314"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/m9_contexts.rs",
+    "source": "crates/faro_engine/tests/m9_contexts.rs",
+    "group": "fixtures",
+    "length": 1124,
+    "sha256": "8af42b040e84397c7cfcb7f7bea0b19f6c4372348193044ee9c5aadd83404a4e",
+    "id": "s0315"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/m9_destinations.rs",
+    "source": "crates/faro_engine/tests/m9_destinations.rs",
+    "group": "fixtures",
+    "length": 357,
+    "sha256": "77b3cd6e879da9a7bda49ad475763cf40d7378b8748e43251eaa2af62fd5fe5f",
+    "id": "s0316"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/m9_expansion.rs",
+    "source": "crates/faro_engine/tests/m9_expansion.rs",
+    "group": "fixtures",
+    "length": 1092,
+    "sha256": "15c937fd0dd98e7afbd7cfa93fdefa085b0e456d5f72645d6d63a1a832851d9d",
+    "id": "s0317"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/m9_hooks.rs",
+    "source": "crates/faro_engine/tests/m9_hooks.rs",
+    "group": "fixtures",
+    "length": 343,
+    "sha256": "ff820796841584f18fa8436d4d22a3726179d86bb562f97738352ee31e5d95bd",
+    "id": "s0318"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/m9_identity.rs",
+    "source": "crates/faro_engine/tests/m9_identity.rs",
+    "group": "fixtures",
+    "length": 1087,
+    "sha256": "d9a2906d181247ed425424c80708b0841454339dc5ab077f4dc843b4dbb3f803",
+    "id": "s0319"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/m9_isolation.rs",
+    "source": "crates/faro_engine/tests/m9_isolation.rs",
+    "group": "fixtures",
+    "length": 2880,
+    "sha256": "cd7bec924628a419b7796b945d4583cf4fc7d906334968738d40f70ca17e9ece",
+    "id": "s0320"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/m9_preflight.rs",
+    "source": "crates/faro_engine/tests/m9_preflight.rs",
+    "group": "fixtures",
+    "length": 390,
+    "sha256": "26d784fbfa309e514cd4a35731e1892db3ad0a9c0370e7d39935665898fdada3",
+    "id": "s0321"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/m9_proof.rs",
+    "source": "crates/faro_engine/tests/m9_proof.rs",
+    "group": "fixtures",
+    "length": 1090,
+    "sha256": "f82245795030f8ec6949c1a6659b760508516e00d4a8966d98f62e7ed4d71d4f",
+    "id": "s0322"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/m9_scope.rs",
+    "source": "crates/faro_engine/tests/m9_scope.rs",
+    "group": "fixtures",
+    "length": 914,
+    "sha256": "6a36e58ef76a07189bfc46ae4c0593ac6d1f0583e1f9040a0b96f6b66925d8af",
+    "id": "s0323"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/m9_snapshot.rs",
+    "source": "crates/faro_engine/tests/m9_snapshot.rs",
+    "group": "fixtures",
+    "length": 1775,
+    "sha256": "0ab1379e72fc84d43a59f972f27527065ca390b2e14d9e022b939d09f1dd9170",
+    "id": "s0324"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/propose_and_packet.rs",
+    "source": "crates/faro_engine/tests/propose_and_packet.rs",
+    "group": "fixtures",
+    "length": 10801,
+    "sha256": "fa29b3c9e1fdf57ac761af98a1c8b350569c3688d6d52002fe7657ed9c57d777",
+    "id": "s0325"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/prove_and_mutants.rs",
+    "source": "crates/faro_engine/tests/prove_and_mutants.rs",
+    "group": "fixtures",
+    "length": 8442,
+    "sha256": "cd365811689617eea3cc3dd2b6d8265b648d18a089b67920b2c6bf32f32786fe",
+    "id": "s0326"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/query_and_what_if.rs",
+    "source": "crates/faro_engine/tests/query_and_what_if.rs",
+    "group": "fixtures",
+    "length": 4909,
+    "sha256": "e8871821ef337081e99862348c2275e744d5e8892067b83c0569705ce2e79b8d",
+    "id": "s0327"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/render_html_mermaid.rs",
+    "source": "crates/faro_engine/tests/render_html_mermaid.rs",
+    "group": "fixtures",
+    "length": 5284,
+    "sha256": "383676b87d5754563cc9d023930fd4e86e0619878e80fc30633ffdeb97f8df0d",
+    "id": "s0328"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/repairs_and_sensitivity.rs",
+    "source": "crates/faro_engine/tests/repairs_and_sensitivity.rs",
+    "group": "fixtures",
+    "length": 3793,
+    "sha256": "6ca97e6b1f76df909bb78d4dab66e6724877e0139aea3a4fa4f55f6b680bca14",
+    "id": "s0329"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/studio_bridge.rs",
+    "source": "crates/faro_engine/tests/studio_bridge.rs",
+    "group": "fixtures",
+    "length": 17945,
+    "sha256": "b2d8140a8c26fb4140484fddbefa8e5d1a9badb4449997317806bdf2750fdfda",
+    "id": "s0330"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/binding/cases.rs",
+    "source": "crates/faro_engine/tests/support/binding/cases.rs",
+    "group": "fixtures",
+    "length": 6770,
+    "sha256": "200dfbde9988daaeed5824230712ac7be9980bbd3db6a06fbc09231915552723",
+    "id": "s0331"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/binding/fields.rs",
+    "source": "crates/faro_engine/tests/support/binding/fields.rs",
+    "group": "fixtures",
+    "length": 8260,
+    "sha256": "7169497ba9c88f07e4cf1e874b2a908a26c550ec43b6d50bf8dcb32cd3d7cb26",
+    "id": "s0332"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/binding/parameters.rs",
+    "source": "crates/faro_engine/tests/support/binding/parameters.rs",
+    "group": "fixtures",
+    "length": 9621,
+    "sha256": "ddb6b5bd2f1ae787d09bea3fc82317d8f1ae907988342c0509061990cfe5f11d",
+    "id": "s0333"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/binding/routes.rs",
+    "source": "crates/faro_engine/tests/support/binding/routes.rs",
+    "group": "fixtures",
+    "length": 13210,
+    "sha256": "c3a4e471a564c8ed4e866a453a5a5ff24ccacc1b08e9219f70d6dccdf49baf5d",
+    "id": "s0334"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/contexts/cases.rs",
+    "source": "crates/faro_engine/tests/support/contexts/cases.rs",
+    "group": "fixtures",
+    "length": 9402,
+    "sha256": "3aee71f0eefca919f219a5d00e72604ce86417ea34682b842ac1ba229983a82a",
+    "id": "s0335"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/contexts/fixtures.rs",
+    "source": "crates/faro_engine/tests/support/contexts/fixtures.rs",
+    "group": "fixtures",
+    "length": 10213,
+    "sha256": "db2ee3f2ec83febebeb1758da007cb4333fdb1a2531c3cd3231c3c148b7d5a7d",
+    "id": "s0336"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/destination/common.rs",
+    "source": "crates/faro_engine/tests/support/destination/common.rs",
+    "group": "fixtures",
+    "length": 8172,
+    "sha256": "d8d4aac24a296f6673c66144fd648274bf2b8c9a6ebbac36a1ad48f8a0f979bf",
+    "id": "s0337"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/destination/destinations.rs",
+    "source": "crates/faro_engine/tests/support/destination/destinations.rs",
+    "group": "fixtures",
+    "length": 2245,
+    "sha256": "08d2c86d7de7c24c07be139092ef12f7002a60b616646d0d70e883c73eb301fa",
+    "id": "s0338"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/destination/fixtures.rs",
+    "source": "crates/faro_engine/tests/support/destination/fixtures.rs",
+    "group": "fixtures",
+    "length": 21901,
+    "sha256": "85a1d7214a910ef557dc698dc051e99f4c06e95b739411a00eceb749740206fb",
+    "id": "s0339"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/destination/hooks.rs",
+    "source": "crates/faro_engine/tests/support/destination/hooks.rs",
+    "group": "fixtures",
+    "length": 92,
+    "sha256": "ddafcd9b2dd9676320565d099425dc22d497dc4639fefc7f3fc1ff0ad9436525",
+    "id": "s0340"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/destination/public.rs",
+    "source": "crates/faro_engine/tests/support/destination/public.rs",
+    "group": "fixtures",
+    "length": 849,
+    "sha256": "d5f65676377b0d11b20303a23bcb003f1f35f1bf42fa4f4754069154fcb14a22",
+    "id": "s0341"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/expansion/cases.rs",
+    "source": "crates/faro_engine/tests/support/expansion/cases.rs",
+    "group": "fixtures",
+    "length": 13385,
+    "sha256": "10e3f800d3552cd5f46685f7f4cfe8fdf7049b65854e0b1c550eabb29b2c0d00",
+    "id": "s0342"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/expansion/fields.rs",
+    "source": "crates/faro_engine/tests/support/expansion/fields.rs",
+    "group": "fixtures",
+    "length": 7856,
+    "sha256": "331d35fe35ec82fc68ad7d7996c88da38f8d200ab03088d3c50f478c50ccfaf1",
+    "id": "s0343"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/inspection/common.rs",
+    "source": "crates/faro_engine/tests/support/inspection/common.rs",
+    "group": "fixtures",
+    "length": 1323,
+    "sha256": "c7bda3ef9cf915e7a514c1d45ab1f02db21f0d8a128b56fbc5390d09096235cf",
+    "id": "s0344"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/inspection/example.rs",
+    "source": "crates/faro_engine/tests/support/inspection/example.rs",
+    "group": "fixtures",
+    "length": 7515,
+    "sha256": "a23462140ec3f4b5232da3b120f58675e81a92f81c8cf3b16b99beb702ab2f2e",
+    "id": "s0345"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/inspection/identity.rs",
+    "source": "crates/faro_engine/tests/support/inspection/identity.rs",
+    "group": "fixtures",
+    "length": 13129,
+    "sha256": "f31a6afed6f62c7374568de9229a7cf8f1b71f11f81904cb65057ead70b62358",
+    "id": "s0346"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/inspection/integration.rs",
+    "source": "crates/faro_engine/tests/support/inspection/integration.rs",
+    "group": "fixtures",
+    "length": 6482,
+    "sha256": "f24cf468f1a25e69e2b3b807292a416d936d8be5fa71c642acb7f8b1d1538aae",
+    "id": "s0347"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/inspection/scope.rs",
+    "source": "crates/faro_engine/tests/support/inspection/scope.rs",
+    "group": "fixtures",
+    "length": 16704,
+    "sha256": "9457c0cad3abae5d994f8f8b8ece7472453046e368b48bc08c1edf1d5ccf39e9",
+    "id": "s0348"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/m9_snapshot.rs",
+    "source": "crates/faro_engine/tests/support/m9_snapshot.rs",
+    "group": "fixtures",
+    "length": 31093,
+    "sha256": "b59e38fef0c90513aeb6892f40bcf1d66dca8c69f03ae269dade0a5a527c3fe5",
+    "id": "s0349"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/preflight/cases.rs",
+    "source": "crates/faro_engine/tests/support/preflight/cases.rs",
+    "group": "fixtures",
+    "length": 3060,
+    "sha256": "4e0ddd3e21828b66c70c09d60397b7b4d801af2addecf076747ef7a9e85e1163",
+    "id": "s0350"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/preflight/cost.rs",
+    "source": "crates/faro_engine/tests/support/preflight/cost.rs",
+    "group": "fixtures",
+    "length": 4385,
+    "sha256": "3df76566b72af6ae370fb9a10deba1804f20d5bf43276494dc56a49fde9b6fac",
+    "id": "s0351"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/preflight/routes.rs",
+    "source": "crates/faro_engine/tests/support/preflight/routes.rs",
+    "group": "fixtures",
+    "length": 7996,
+    "sha256": "e86a6f2f4c15751d5c132f947c956a6ac58638d5f3f7e5c5eadb43fdfb2d7e53",
+    "id": "s0352"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/proof/cases.rs",
+    "source": "crates/faro_engine/tests/support/proof/cases.rs",
+    "group": "fixtures",
+    "length": 12891,
+    "sha256": "fcf67978926b1a4221d708ed2a34344386db7a9cf73eeb936cf0aaa6eacefb47",
+    "id": "s0353"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/proof/dispatch.rs",
+    "source": "crates/faro_engine/tests/support/proof/dispatch.rs",
+    "group": "fixtures",
+    "length": 9862,
+    "sha256": "c3c6561f0c394e4f178ad688796d0d0dd967ba8fd8c67d71fc09fb9c861136ba",
+    "id": "s0354"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/public_views.rs",
+    "source": "crates/faro_engine/tests/support/public_views.rs",
+    "group": "fixtures",
+    "length": 513,
+    "sha256": "a5d4c7e758616452e9c53af5cb68907e7a9cd34432d9fcd0c559f9cdb81f01d7",
+    "id": "s0355"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/support/views.rs",
+    "source": "crates/faro_engine/tests/support/views.rs",
+    "group": "fixtures",
+    "length": 5455,
+    "sha256": "9e850484ab9948a05de86f6934ec10239e1bc68e926a35bf45990adf68e91261",
+    "id": "s0356"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_bindings_and_conformance.rs",
+    "source": "crates/faro_engine/tests/v02_bindings_and_conformance.rs",
+    "group": "fixtures",
+    "length": 38630,
+    "sha256": "d72824bdc2a564fa7ce08e557aae4f16a0d22bf4df13c7e32c2432a2edc74c07",
+    "id": "s0357"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_diff.rs",
+    "source": "crates/faro_engine/tests/v02_diff.rs",
+    "group": "fixtures",
+    "length": 56308,
+    "sha256": "3b867766f1eac996799cf9e247ac494ebf8af0087128f2876d272dbcdfb72225",
+    "id": "s0358"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_e2_e3.rs",
+    "source": "crates/faro_engine/tests/v02_e2_e3.rs",
+    "group": "fixtures",
+    "length": 174457,
+    "sha256": "8af3947f812b8b6a09c840ae39f541cedd628fdeb9a9e18511d74eec3ee56e5c",
+    "id": "s0359"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_expand_e0_e1.rs",
+    "source": "crates/faro_engine/tests/v02_expand_e0_e1.rs",
+    "group": "fixtures",
+    "length": 49570,
+    "sha256": "26960bbac7c601bfc55893e0bfbd4d4de1cf1c180cd2b131b41ffff2a5a90065",
+    "id": "s0360"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_query_deep_coverage_a.rs",
+    "source": "crates/faro_engine/tests/v02_query_deep_coverage_a.rs",
+    "group": "fixtures",
+    "length": 19464,
+    "sha256": "c7d193d728533c9531ba89130f499a221132a33c50211ad2d78d29b5ebb1a707",
+    "id": "s0361"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_query_deep_coverage_b.rs",
+    "source": "crates/faro_engine/tests/v02_query_deep_coverage_b.rs",
+    "group": "fixtures",
+    "length": 21904,
+    "sha256": "b1bbefdc5a0f3de25d4fdf9d58faad7c6767a1fe7284815e5b97b2e4a7d3d9aa",
+    "id": "s0362"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_query_deep_coverage_c.rs",
+    "source": "crates/faro_engine/tests/v02_query_deep_coverage_c.rs",
+    "group": "fixtures",
+    "length": 20772,
+    "sha256": "70d6676612f5515338025e9fe7e0ec58fb6faa260db3caec6b1088bf9f9828a9",
+    "id": "s0363"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_query_deep_coverage_d.rs",
+    "source": "crates/faro_engine/tests/v02_query_deep_coverage_d.rs",
+    "group": "fixtures",
+    "length": 23852,
+    "sha256": "256ed3bb93ae18f7abdb8a56492d46bd9cad3662534e60bd99a3ca13bfa32575",
+    "id": "s0364"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_query_deep_coverage_e.rs",
+    "source": "crates/faro_engine/tests/v02_query_deep_coverage_e.rs",
+    "group": "fixtures",
+    "length": 22631,
+    "sha256": "29f4b4c7207c42ad44cc1d3081734fde515d8035467c09a1553bcf24b7e1efc7",
+    "id": "s0365"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_query_deep_coverage_f.rs",
+    "source": "crates/faro_engine/tests/v02_query_deep_coverage_f.rs",
+    "group": "fixtures",
+    "length": 16306,
+    "sha256": "0a26ad6de21a3c586d06d0539e1fbf4b7c8a92497b7c4e54158fe71ed6da4665",
+    "id": "s0366"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_query_deep_coverage_g.rs",
+    "source": "crates/faro_engine/tests/v02_query_deep_coverage_g.rs",
+    "group": "fixtures",
+    "length": 13958,
+    "sha256": "3cddd99acec7751eba4167fc9ab342aebc94ac4b9d7187241c3378b1b7026eff",
+    "id": "s0367"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_query_deep_coverage_h.rs",
+    "source": "crates/faro_engine/tests/v02_query_deep_coverage_h.rs",
+    "group": "fixtures",
+    "length": 14151,
+    "sha256": "2e79cd7b045cf6336b802d5b85f1855d8464e0d89690b42baefe3fa78e5f7b73",
+    "id": "s0368"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_query_deep_coverage_i.rs",
+    "source": "crates/faro_engine/tests/v02_query_deep_coverage_i.rs",
+    "group": "fixtures",
+    "length": 17407,
+    "sha256": "a412ca92c97ac6c0cd8882437d56208f99bd3be464898c46dcd0192827aec8a2",
+    "id": "s0369"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_query_deep_coverage_j.rs",
+    "source": "crates/faro_engine/tests/v02_query_deep_coverage_j.rs",
+    "group": "fixtures",
+    "length": 39403,
+    "sha256": "c8212a989d9af1747025abfd0bb984290ffa1d21902aeca2721894af8a1de040",
+    "id": "s0370"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_query_deep_coverage_k.rs",
+    "source": "crates/faro_engine/tests/v02_query_deep_coverage_k.rs",
+    "group": "fixtures",
+    "length": 21161,
+    "sha256": "0aa73843724fd6bbf2c370d1ee9f73add8257d9ad0dcdb3b414577d15aef331d",
+    "id": "s0371"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_query_ide.rs",
+    "source": "crates/faro_engine/tests/v02_query_ide.rs",
+    "group": "fixtures",
+    "length": 46933,
+    "sha256": "d89653bd6a3bc0ec1f641b9450fc25e31ff61ce868882ab34f0c90d621770c67",
+    "id": "s0372"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_query_patch_whatif.rs",
+    "source": "crates/faro_engine/tests/v02_query_patch_whatif.rs",
+    "group": "fixtures",
+    "length": 19145,
+    "sha256": "91cbbdae283e16339cce6ad6841b3aefb20b757a57934ad138c34f984a6a6f81",
+    "id": "s0373"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_query_propose_pool_ide.rs",
+    "source": "crates/faro_engine/tests/v02_query_propose_pool_ide.rs",
+    "group": "fixtures",
+    "length": 20673,
+    "sha256": "d3d14bf0c10c643ff346a6d47dd62d569a35f74e51a643cd5d6829cff3ec0b27",
+    "id": "s0374"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_engine/tests/v02_query_slice_packet_render.rs",
+    "source": "crates/faro_engine/tests/v02_query_slice_packet_render.rs",
+    "group": "fixtures",
+    "length": 15552,
+    "sha256": "f17b34cb08a01e6e78914473be23b9359d762cd98c3cf2e1a1366b9c9d282b8c",
+    "id": "s0375"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/diag.rs",
+    "source": "crates/faro_syntax/src/diag.rs",
+    "group": "fixtures",
+    "length": 9593,
+    "sha256": "7c578d9cf74b9f9fbc013daf9fbf7ce2b0379cabe3b855b9bf89cd4898d08e20",
+    "id": "s0376"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/fmt/authored.rs",
+    "source": "crates/faro_syntax/src/fmt/authored.rs",
+    "group": "fixtures",
+    "length": 24135,
+    "sha256": "5b5737ccd7064a1695204e450411a9689f336d4d9a0ecebd73dfa7f923c2352e",
+    "id": "s0377"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/fmt/decls.rs",
+    "source": "crates/faro_syntax/src/fmt/decls.rs",
+    "group": "fixtures",
+    "length": 25805,
+    "sha256": "ac3238dd081e60254e63da3a586d78328dfd5cf20affbe79273e912b98424d12",
+    "id": "s0378"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/fmt/flows.rs",
+    "source": "crates/faro_syntax/src/fmt/flows.rs",
+    "group": "fixtures",
+    "length": 10548,
+    "sha256": "0adaf394337f54ff7c1bc5590bb549d305d8f7fb1d1df2aa5cc0cce01131e422",
+    "id": "s0379"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/fmt/mod.rs",
+    "source": "crates/faro_syntax/src/fmt/mod.rs",
+    "group": "fixtures",
+    "length": 22014,
+    "sha256": "5177918faf5dfd58ea4e31cb1a4d47ea51784b9c1452125cbf9ce436c8085923",
+    "id": "s0380"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/lib.rs",
+    "source": "crates/faro_syntax/src/lib.rs",
+    "group": "fixtures",
+    "length": 1705,
+    "sha256": "47f506a663af0acc150e2d31f2f7fb968150c232373067d69d02e4299a0d4ad7",
+    "id": "s0381"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/syntax/ast.rs",
+    "source": "crates/faro_syntax/src/syntax/ast.rs",
+    "group": "fixtures",
+    "length": 17203,
+    "sha256": "8e83cde0e84b7c3b4c3ead36356148b3771c9ba38b4841919a4605a879850cdf",
+    "id": "s0382"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/syntax/ast_flow.rs",
+    "source": "crates/faro_syntax/src/syntax/ast_flow.rs",
+    "group": "fixtures",
+    "length": 4302,
+    "sha256": "90a056e5aa3526d0338652b78a5d12ec2c46d55946ea023fb49b5224b60ead55",
+    "id": "s0383"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/syntax/authored.rs",
+    "source": "crates/faro_syntax/src/syntax/authored.rs",
+    "group": "fixtures",
+    "length": 9826,
+    "sha256": "d5971c033882176fec4da2b0cc6394ef7c2ccea8786299b76a6b0e99a0acde5b",
+    "id": "s0384"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/syntax/expr.rs",
+    "source": "crates/faro_syntax/src/syntax/expr.rs",
+    "group": "fixtures",
+    "length": 25942,
+    "sha256": "53918e25e9159a3eb60fc84ec3b3a7e55c4123229d17e221e749896eaa7a8542",
+    "id": "s0385"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/syntax/lexer.rs",
+    "source": "crates/faro_syntax/src/syntax/lexer.rs",
+    "group": "fixtures",
+    "length": 15442,
+    "sha256": "12575c47f8a38163523824c76c23d6fa7039ebc7b9727be891dbfe6585481d7f",
+    "id": "s0386"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/syntax/mod.rs",
+    "source": "crates/faro_syntax/src/syntax/mod.rs",
+    "group": "fixtures",
+    "length": 1671,
+    "sha256": "d3935ec8773bdb1c2b4130b342ea8e7ba2be85793f445c3127cca488aba0b31b",
+    "id": "s0387"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/syntax/opline.rs",
+    "source": "crates/faro_syntax/src/syntax/opline.rs",
+    "group": "fixtures",
+    "length": 19336,
+    "sha256": "919e8cfc0a16525ae006641034bc185475227c38f45eb545640148ed5748ace5",
+    "id": "s0388"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/syntax/parser/decls.rs",
+    "source": "crates/faro_syntax/src/syntax/parser/decls.rs",
+    "group": "fixtures",
+    "length": 11443,
+    "sha256": "0f0b53dec2025ea449e38f0461050b153398ac52b32523e7b9b6095966cedb70",
+    "id": "s0389"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/syntax/parser/flows.rs",
+    "source": "crates/faro_syntax/src/syntax/parser/flows.rs",
+    "group": "fixtures",
+    "length": 18384,
+    "sha256": "6eb8f2ad618a56613fb4c2f183304ba61b2c09d8497ae7200707725e28b4621a",
+    "id": "s0390"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/syntax/parser/mod.rs",
+    "source": "crates/faro_syntax/src/syntax/parser/mod.rs",
+    "group": "fixtures",
+    "length": 25748,
+    "sha256": "f9c16234ed1618610cd7e653b955d7ef690a81db62ba0f5526989b571bd2ea0b",
+    "id": "s0391"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/syntax/parser/policy.rs",
+    "source": "crates/faro_syntax/src/syntax/parser/policy.rs",
+    "group": "fixtures",
+    "length": 21086,
+    "sha256": "add869bda8ffe4ea1f9adae15b034c70c4111509168cfe9e7f94a65d34984226",
+    "id": "s0392"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/syntax/parser/ports_machines.rs",
+    "source": "crates/faro_syntax/src/syntax/parser/ports_machines.rs",
+    "group": "fixtures",
+    "length": 19681,
+    "sha256": "61ad4b9f4a7db829dc1371a6ef81add7cfdf0bf51e728bee82b669fddc9a2c58",
+    "id": "s0393"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/syntax/parser/schemas_types.rs",
+    "source": "crates/faro_syntax/src/syntax/parser/schemas_types.rs",
+    "group": "fixtures",
+    "length": 9589,
+    "sha256": "78bd74d992f84154f5a550e55d417d2dc4849fc041ad5e567a67cd953ed5ab2a",
+    "id": "s0394"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/syntax/parser/settings.rs",
+    "source": "crates/faro_syntax/src/syntax/parser/settings.rs",
+    "group": "fixtures",
+    "length": 9570,
+    "sha256": "fb30c8dd95d59e0498e0b1006defa121ed961f523376f266bbffa5f27e7dfd15",
+    "id": "s0395"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/syntax/policy_op.rs",
+    "source": "crates/faro_syntax/src/syntax/policy_op.rs",
+    "group": "fixtures",
+    "length": 7304,
+    "sha256": "5d21d2d68cfb0cd71565eea4eb0a703599238e68c031f43c2bdd93fbcf0b4183",
+    "id": "s0396"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/src/syntax/token.rs",
+    "source": "crates/faro_syntax/src/syntax/token.rs",
+    "group": "fixtures",
+    "length": 7098,
+    "sha256": "1492bf958ee886119b7072bc4a90734df7c1eb309605fd7681677b614f0d561b",
+    "id": "s0397"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/tests/m9_oracle.rs",
+    "source": "crates/faro_syntax/tests/m9_oracle.rs",
+    "group": "fixtures",
+    "length": 4208,
+    "sha256": "4861c5c8c61f907a6f972f649cfe4e7384c382158ca9b16bc4e8b830ed193760",
+    "id": "s0398"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/tests/m9_syntax.rs",
+    "source": "crates/faro_syntax/tests/m9_syntax.rs",
+    "group": "fixtures",
+    "length": 66359,
+    "sha256": "1fd7589899dc44df404ecbbcd54fd4448db20eaad70030c9bcce2eca1ed47cda",
+    "id": "s0399"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/tests/syntax_and_fmt.rs",
+    "source": "crates/faro_syntax/tests/syntax_and_fmt.rs",
+    "group": "fixtures",
+    "length": 4941,
+    "sha256": "d5733261cbfc909f7014f8e67207ca0bea00b94f65d533a6b73282e2e1327a72",
+    "id": "s0400"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/tests/v02_lexer_and_ast.rs",
+    "source": "crates/faro_syntax/tests/v02_lexer_and_ast.rs",
+    "group": "fixtures",
+    "length": 23262,
+    "sha256": "8c83302d378ee060a4ee01003d1e6cbedaba2bb554bf4d5d9b1037dbaf098178",
+    "id": "s0401"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/tests/v02_opline_and_fmt.rs",
+    "source": "crates/faro_syntax/tests/v02_opline_and_fmt.rs",
+    "group": "fixtures",
+    "length": 18017,
+    "sha256": "13bff67783fd70dae120e0a35b3647c846463e7dccd7c1648dfba037560cc1f1",
+    "id": "s0402"
+  },
+  {
+    "case": "fixtures",
+    "path": "crates/faro_syntax/tests/v02_parser.rs",
+    "source": "crates/faro_syntax/tests/v02_parser.rs",
+    "group": "fixtures",
+    "length": 29673,
+    "sha256": "9163f6ff389d86e69825cbeadfad81c3314b3c87f7b6d7ec5c619daf010d6790",
+    "id": "s0403"
+  },
+  {
+    "case": "fixtures",
+    "path": "docs/lang/03-faro-v0.2-syntax-spec.md",
+    "source": "docs/lang/03-faro-v0.2-syntax-spec.md",
+    "group": "fixtures",
+    "length": 68198,
+    "sha256": "cc16228bc98a01d9e77eee34fe1172d6de5340d6442ed26a86713b16e2a4761a",
+    "id": "s0404"
+  },
+  {
+    "case": "fixtures",
+    "path": "docs/lang/04-faro-v0.3-syntax-spec.md",
+    "source": "docs/lang/04-faro-v0.3-syntax-spec.md",
+    "group": "fixtures",
+    "length": 264067,
+    "sha256": "cefa8ff54c6dd0e29204cfcb1843f2a6927cca4af371972b2e99caeab211b8d4",
+    "id": "s0405"
+  },
+  {
+    "case": "flow1_v1_session_reaper",
+    "path": ".faro/app/session/reaper.faro",
+    "source": "tools/v01_eval/authoring/specs/flow1_v1_session_reaper/.faro/app/session/reaper.faro",
+    "group": "trial1",
+    "length": 16832,
+    "sha256": "2cad86ab94058be5a1ca0149bcd366ca74433687990842716d29ad727d7536ed",
+    "id": "s0406"
+  },
+  {
+    "case": "flow1_v1_session_reaper",
+    "path": "faro.toml",
+    "source": "tools/v01_eval/authoring/specs/flow1_v1_session_reaper/faro.toml",
+    "group": "trial1",
+    "length": 82,
+    "sha256": "e9b69dfecc3d79b5220bc93e7a36c5a912abbe7883f337f8a8226ddca7e3c1e7",
+    "id": "s0407"
+  },
+  {
+    "case": "flow2_oss_csharp_wolverine_outbox",
+    "path": ".faro/app/outbox.faro",
+    "source": "tools/v01_eval/authoring/specs/flow2_oss_csharp_wolverine_outbox/.faro/app/outbox.faro",
+    "group": "trial1",
+    "length": 9271,
+    "sha256": "aa73fed05d003fd0017f6c733e870b5502ba34a07e234465a50875622d824c12",
+    "id": "s0408"
+  },
+  {
+    "case": "flow2_oss_csharp_wolverine_outbox",
+    "path": "faro.toml",
+    "source": "tools/v01_eval/authoring/specs/flow2_oss_csharp_wolverine_outbox/faro.toml",
+    "group": "trial1",
+    "length": 84,
+    "sha256": "f897de4c74d522ccc0e3b4cfe87145a8b663da5cced85428e80d0c17a55f1043",
+    "id": "s0409"
+  },
+  {
+    "case": "flow3_oss_rust_hyperswitch_payouts",
+    "path": ".faro/app/payouts.faro",
+    "source": "tools/v01_eval/authoring/specs/flow3_oss_rust_hyperswitch_payouts/.faro/app/payouts.faro",
+    "group": "trial1",
+    "length": 8439,
+    "sha256": "8a2efc4634c1cd6c19b599145452225d6ecb8cde9bb334904ee3173da2d503c5",
+    "id": "s0410"
+  },
+  {
+    "case": "flow3_oss_rust_hyperswitch_payouts",
+    "path": "faro.toml",
+    "source": "tools/v01_eval/authoring/specs/flow3_oss_rust_hyperswitch_payouts/faro.toml",
+    "group": "trial1",
+    "length": 87,
+    "sha256": "2d1a110b8b4263f5022e4b3053f1a38b76d8e9424d6ad694857fd58b4c2a7e3e",
+    "id": "s0411"
+  },
+  {
+    "case": "guide",
+    "path": "crates/faro_engine/src/query/guide/content.rs",
+    "source": "crates/faro_engine/src/query/guide/content.rs",
+    "group": "guide",
+    "length": 12544,
+    "sha256": "aa8b4501c4c71c6e7a57820c3d781f4e6a130407c64572c937afbb31acec30e4",
+    "id": "s0412"
+  },
+  {
+    "case": "guide",
+    "path": "crates/faro_engine/src/query/guide/mod.rs",
+    "source": "crates/faro_engine/src/query/guide/mod.rs",
+    "group": "guide",
+    "length": 11581,
+    "sha256": "53ef1c50205cc2896def430875f2ba9c85d78d9ded8259b9b4963d1916bff297",
+    "id": "s0413"
+  },
+  {
+    "case": "iam-race-buggy",
+    "path": ".faro/app/iam.faro",
+    "source": "learn/snippets/iam-race-buggy/.faro/app/iam.faro",
+    "group": "learn",
+    "length": 2432,
+    "sha256": "2385cef495a39fce73f38fec827753250d5787d200ffb7a8627fa27f6d695da6",
+    "id": "s0414"
+  },
+  {
+    "case": "iam-race-buggy",
+    "path": "expect_violated.txt",
+    "source": "learn/snippets/iam-race-buggy/expect_violated.txt",
+    "group": "learn",
+    "length": 21,
+    "sha256": "e08df6a6b1ef9fe546d40bed034401e30615d6faaa5382c93d5b1d5ae6a99b48",
+    "id": "s0415"
+  },
+  {
+    "case": "iam-race-buggy",
+    "path": "faro.toml",
+    "source": "learn/snippets/iam-race-buggy/faro.toml",
+    "group": "learn",
+    "length": 82,
+    "sha256": "cd4574fc259c67b7a70b73aabc87cba58b6ecbfa0ce378fb22990f35ab4c747a",
+    "id": "s0416"
+  },
+  {
+    "case": "iam-showcase",
+    "path": ".faro/app/security/iam.faro",
+    "source": "examples/iam-showcase/.faro/app/security/iam.faro",
+    "group": "examples",
+    "length": 9785,
+    "sha256": "b08fcd702d51946780ae3d4f15268fc149dff29c03f53f5fefd8d37052a67d77",
+    "id": "s0417"
+  },
+  {
+    "case": "iam-showcase",
+    "path": "faro.toml",
+    "source": "examples/iam-showcase/faro.toml",
+    "group": "examples",
+    "length": 113,
+    "sha256": "f408c567dedd9afeadc1a993fd27696d9779c9053d0fca4c3ca191959e5b9bc2",
+    "id": "s0418"
+  },
+  {
+    "case": "payment-saga",
+    "path": ".faro/app/orders/saga.faro",
+    "source": "learn/snippets/payment-saga/.faro/app/orders/saga.faro",
+    "group": "learn",
+    "length": 6775,
+    "sha256": "86f830839fb43cf70b03346402de6f2d7475b2effdce701d76bc33ad304d081b",
+    "id": "s0419"
+  },
+  {
+    "case": "payment-saga",
+    "path": "faro.toml",
+    "source": "learn/snippets/payment-saga/faro.toml",
+    "group": "learn",
+    "length": 80,
+    "sha256": "ab06946fb55e823308647df9b8222393a9a65d4d7719bf29b0b47341c8b9e290",
+    "id": "s0420"
+  },
+  {
+    "case": "probe",
+    "path": "tools/ci/verify_gates.py",
+    "source": "tools/ci/verify_gates.py",
+    "group": "probe",
+    "length": 16776,
+    "sha256": "665f51e234f55fe4cb0d264f61f442b36c8b604083e47f3310b6800255898436",
+    "id": "s0421"
+  },
+  {
+    "case": "webhook-showcase",
+    "path": ".faro/app/payments/settlement.faro",
+    "source": "examples/webhook-showcase/.faro/app/payments/settlement.faro",
+    "group": "examples",
+    "length": 7095,
+    "sha256": "70cfc23ee85fc3e465f22ef14b90554015fb54144101d9c5d3648a6af864f69e",
+    "id": "s0422"
+  },
+  {
+    "case": "webhook-showcase",
+    "path": ".faro/app/payments/webhooks.faro",
+    "source": "examples/webhook-showcase/.faro/app/payments/webhooks.faro",
+    "group": "examples",
+    "length": 758,
+    "sha256": "9614afece4b6c047b0dcf1cd5fad12558285d4fb66c642601173ae0597bbd5ca",
+    "id": "s0423"
+  },
+  {
+    "case": "webhook-showcase",
+    "path": "faro.toml",
+    "source": "examples/webhook-showcase/faro.toml",
+    "group": "examples",
+    "length": 117,
+    "sha256": "3f7480db38ee04b49be16fecd620b05adcad6728b6c5ef0f58bf875bc37a95a8",
+    "id": "s0424"
+  }
+]

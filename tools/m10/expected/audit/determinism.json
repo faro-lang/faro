@@ -1,0 +1,19 @@
+[
+  "24581d035065c54e8ef42c620a98f5c960a1ddd1a18c023cec2f0cbcfa8bf61e  artifact:acme-platform/target-app_commerce_che-eb6e9963.scenarios.json",
+  "435e6aa5bec919d2b06c587aef21c69df795141d8bfd1d62860f23802aacdd23  artifact:acme-platform/target-app_commerce_che-eb6e9963.sql",
+  "1563d53bb280240cad38632cb859a3da865842ca6479de30c754589ac0adbffb  artifact:acme-platform/target-app_commerce_che-eb6e9963.work_package.json",
+  "309f214b6fdcb7353242058c0a297ee78f894db624422b7e1adc3c54d2dd6da4  artifact:iam-showcase/target-app_security_iam-89a437f5.sql",
+  "414552e3b717483cb07d1afc488dcb4cd64dfa54eef20424b459567ff5daa094  stdout:conformance:faro-self",
+  "6216ddce19dfbc2904d2f093fee2db3a809821dd3a92e3ab4403fc3500f73c97  stdout:diff:iam-vs-webhook",
+  "bc54634dd7081f1d6ba0d7140b2d449352567afcfd568ca82855bbb60d391905  stdout:packet:acme-checklist",
+  "a3cf335ce3441e21b8f55ade94d2b12bac9e9079400aec705d021002322554b9  stdout:packet:acme-ddl",
+  "3a0aab88f7e235ffccae044c4cf6cb1dc3c8d295d0ef2221d503c0f7867c828f  stdout:packet:acme-scenarios",
+  "4321ea04567898d44c1722775725e2650c4111a44e53b35edf54efb5cddcb456  stdout:packet:acme-work_package",
+  "c39fdfa4f9bd9ee6011473f8ee3baea4c368effbad11e2f99cf4e25dcc3ac60c  stdout:packet:iam-ddl",
+  "34bb83e603773b76ea26637aad6a76953bda26be79d5196a667bda8e1131da99  stdout:prove:acme-platform",
+  "ae55db5e115e0b01f57be5bdf218100e1d28259ade9c7c9229a254d27ceb624a  stdout:prove:faro-self",
+  "7eaf7cafd354564617d0ba2082f2d380389ee72bb1d6aaf5528660378977e32c  stdout:prove:iam-showcase",
+  "fd517365737c7851a8ff4ca63084ebc8aea336acdb9d3fb462553c6e681d9922  stdout:prove:webhook-showcase",
+  "0186d2d068828faf101c68c9e2100d551a5b692eb742b77553433576ac596b57  stdout:slice:acme-checkout",
+  "cf402f7f39e1f8fac31c23772863856d5e17abde72b83669d72e1e5eb90270ec  stdout:what-if:acme-prove"
+]

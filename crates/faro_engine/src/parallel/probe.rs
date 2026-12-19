@@ -1,4 +1,5 @@
 //! Release-only paired measurements and ordinary collector regressions.
+mod work;
 use super::observer::{self, Record, Sample};
 use crate::{
     catalog::Catalog,
@@ -253,6 +254,7 @@ impl Run {
 
     fn emit(&self, label: &str, ns: u128, public: &str, s: &Sample) -> String {
         let rows = s.records();
+        work::emit(label, ns, &rows);
         let events = if self.enabled {
             assert!(!rows.is_empty());
             for row in &rows {

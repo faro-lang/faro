@@ -1,0 +1,2675 @@
+{
+  "public": {
+    "cold": "f61f796b01745b5a634cf15bdc90998061ab181adce75953a4d3fa1b1f861b17",
+    "prime": "771696fd4299c8732d40104197a5d45511ec12057549d71b5b90dc445fe18b40",
+    "first": "4e5b22bb3cc8ad66f141ade0d3e4cee40e4577f9931281ccefcde1ca876f88e9",
+    "warmup0": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "warmup1": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "0": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "1": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "2": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "3": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "4": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "5": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "6": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "7": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "8": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "9": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "10": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "11": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "12": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "13": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "14": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "15": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "16": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "17": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "18": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "19": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "20": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "21": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "22": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "23": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "24": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "25": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "26": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "27": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "28": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493",
+    "29": "a101d5ef975e02264e73c617f12ecd05db9d409571a74606deca9c8acf199493"
+  },
+  "work": [
+    [
+      {
+        "digest": "47278b6353f01857e154aa0e13cb2f1cc35b1b1c07b4de698ad1b76bec289bc6",
+        "flows": [
+          [
+            "Faro::Host::prove_catalog_flow",
+            "35",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_slice_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_what_if_flow",
+            "1372",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_propose_flow",
+            "47",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_packet_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::approve_proposal_flow",
+            "42",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::reject_proposal_flow",
+            "22",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::render_catalog_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_diff_flow",
+            "24",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_conformance_flow",
+            "14",
+            "PROVED"
+          ]
+        ],
+        "index": "0",
+        "launched": true,
+        "name": "",
+        "occurrence": "0",
+        "ops": [],
+        "options": [
+          "100000",
+          "12",
+          false,
+          false,
+          "4096",
+          true
+        ],
+        "queries": [
+          [
+            "Faro::Catalog::catalog_loader.loadCatalog",
+            "faro/catalog.faro",
+            "903",
+            "1352",
+            "(set-logic LIA)\n(assert (forall ((result_namespace_count Int)) (not (and (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Catalog::catalog_loader.expandLibraries",
+            "faro/catalog.faro",
+            "1356",
+            "1767",
+            "(set-logic LIA)\n(assert (forall ((result_expanded Bool) (result_namespace_count Int)) (not (and (= result_expanded true) (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Engine::static_checker.runE0E1E2a",
+            "faro/engine.faro",
+            "1303",
+            "1553",
+            "(set-logic LIA)\n(assert (forall ((result_error_count Int) (result_passed Bool)) (not (and (= result_passed true) (= result_error_count 0) (>= result_error_count 0) (<= result_error_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Engine::model_checker.exploreBfs",
+            "faro/engine.faro",
+            "3105",
+            "3631",
+            "(set-logic LIA)\n(declare-const in_max_states Int)\n(assert (>= in_max_states 1))\n(assert (<= in_max_states 100000))\n(declare-const in_check_vacuity Bool)\n(assert (and (>= in_max_states 1) (<= in_max_states 100000)))\n(assert (>= in_max_states 1))\n(assert (forall ((result_states_explored Int)) (not (and (>= result_states_explored 0) (<= result_states_explored in_max_states) (>= result_states_explored 0) (<= result_states_explored 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.sliceCatalog",
+            "faro/query.faro",
+            "1408",
+            "1773",
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_tokens_used Int)) (not (and (>= result_tokens_used 0) (<= result_tokens_used in_max_tokens) (>= result_tokens_used 0) (<= result_tokens_used 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.computeDelta",
+            "faro/query.faro",
+            "2159",
+            "2329",
+            "(set-logic LIA)\n(assert (forall ((result_regressions Int)) (not (and (>= result_regressions 0) (>= result_regressions 0) (<= result_regressions 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.buildProposal",
+            "faro/query.faro",
+            "2333",
+            "2573",
+            "(set-logic LIA)\n(assert (forall ((result_block_count Int) (result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_block_count 0) (>= result_block_count 0) (<= result_block_count 1000) (>= result_normative_changes 0) (<= result_normative_changes 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.buildPacket",
+            "faro/query.faro",
+            "2577",
+            "2930",
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_item_count Int) (result_scenario_count Int)) (not (and (>= result_item_count 0) (>= result_scenario_count 0) (>= result_item_count 0) (<= result_item_count 256) (>= result_scenario_count 0) (<= result_scenario_count 32)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.rankAssumptions",
+            "faro/query.faro",
+            "2934",
+            "3199",
+            "(set-logic LIA)\n(assert (forall ((result_load_bearing_count Int) (result_unmodeled_count Int)) (not (and (>= result_load_bearing_count 0) (>= result_unmodeled_count 0) (>= result_load_bearing_count 0) (<= result_load_bearing_count 256) (>= result_unmodeled_count 0) (<= result_unmodeled_count 256)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.renderCatalog",
+            "faro/query.faro",
+            "3203",
+            "3478",
+            "(set-logic LIA)\n(declare-const in_include_proof Bool)\n(assert (forall ((result_byte_count Int) (result_lens_count Int)) (not (and (>= result_byte_count 1) (and (>= result_lens_count 1) (<= result_lens_count 3)) (>= result_byte_count 1) (<= result_byte_count 10000000) (>= result_lens_count 1) (<= result_lens_count 3)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.diffCatalogs",
+            "faro/query.faro",
+            "3482",
+            "3786",
+            "(set-logic LIA)\n(assert (forall ((result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_normative_changes 0) (<= result_normative_changes 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.checkConformance",
+            "faro/query.faro",
+            "3790",
+            "4085",
+            "(set-logic LIA)\n(assert (forall ((result_checked_count Int) (result_unknown_count Int) (result_violated_count Int)) (not (and (>= result_checked_count 0) (>= result_violated_count 0) (>= result_unknown_count 0) (>= result_checked_count 0) (<= result_checked_count 10000) (>= result_unknown_count 0) (<= result_unknown_count 10000) (>= result_violated_count 0) (<= result_violated_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Syntax::parser.parseFile",
+            "faro/syntax.faro",
+            "794",
+            "1167",
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 1048576))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_parse_ok Bool) (result_token_count Int)) (not (and (= result_parse_ok true) (>= result_token_count 1) (>= result_token_count 1) (<= result_token_count 200000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Syntax::parser.parseOpLine",
+            "faro/syntax.faro",
+            "1171",
+            "1531",
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 4096))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_target_segments Int) (result_valid Bool)) (not (and (= result_valid true) (>= result_target_segments 1) (>= result_target_segments 1) (<= result_target_segments 16)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(assert (forall ((result_namespace_count Int)) (not (and (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_expanded Bool) (result_namespace_count Int)) (not (and (= result_expanded true) (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_error_count Int) (result_passed Bool)) (not (and (= result_passed true) (= result_error_count 0) (>= result_error_count 0) (<= result_error_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_states Int)\n(assert (>= in_max_states 1))\n(assert (<= in_max_states 100000))\n(declare-const in_check_vacuity Bool)\n(assert (and (>= in_max_states 1) (<= in_max_states 100000)))\n(assert (>= in_max_states 1))\n(assert (forall ((result_states_explored Int)) (not (and (>= result_states_explored 0) (<= result_states_explored in_max_states) (>= result_states_explored 0) (<= result_states_explored 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_tokens_used Int)) (not (and (>= result_tokens_used 0) (<= result_tokens_used in_max_tokens) (>= result_tokens_used 0) (<= result_tokens_used 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_regressions Int)) (not (and (>= result_regressions 0) (>= result_regressions 0) (<= result_regressions 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_block_count Int) (result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_block_count 0) (>= result_block_count 0) (<= result_block_count 1000) (>= result_normative_changes 0) (<= result_normative_changes 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_item_count Int) (result_scenario_count Int)) (not (and (>= result_item_count 0) (>= result_scenario_count 0) (>= result_item_count 0) (<= result_item_count 256) (>= result_scenario_count 0) (<= result_scenario_count 32)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_load_bearing_count Int) (result_unmodeled_count Int)) (not (and (>= result_load_bearing_count 0) (>= result_unmodeled_count 0) (>= result_load_bearing_count 0) (<= result_load_bearing_count 256) (>= result_unmodeled_count 0) (<= result_unmodeled_count 256)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_include_proof Bool)\n(assert (forall ((result_byte_count Int) (result_lens_count Int)) (not (and (>= result_byte_count 1) (and (>= result_lens_count 1) (<= result_lens_count 3)) (>= result_byte_count 1) (<= result_byte_count 10000000) (>= result_lens_count 1) (<= result_lens_count 3)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_normative_changes 0) (<= result_normative_changes 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_checked_count Int) (result_unknown_count Int) (result_violated_count Int)) (not (and (>= result_checked_count 0) (>= result_violated_count 0) (>= result_unknown_count 0) (>= result_checked_count 0) (<= result_checked_count 10000) (>= result_unknown_count 0) (<= result_unknown_count 10000) (>= result_violated_count 0) (<= result_violated_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 1048576))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_parse_ok Bool) (result_token_count Int)) (not (and (= result_parse_ok true) (>= result_token_count 1) (>= result_token_count 1) (<= result_token_count 200000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 4096))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_target_segments Int) (result_valid Bool)) (not (and (= result_valid true) (>= result_target_segments 1) (>= result_target_segments 1) (<= result_target_segments 16)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "prime",
+        "scratch": "",
+        "solver": "z3"
+      }
+    ],
+    [
+      {
+        "digest": "47278b6353f01857e154aa0e13cb2f1cc35b1b1c07b4de698ad1b76bec289bc6",
+        "flows": [
+          [
+            "Faro::Host::prove_catalog_flow",
+            "35",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_slice_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_what_if_flow",
+            "1372",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_propose_flow",
+            "47",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_packet_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::approve_proposal_flow",
+            "42",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::reject_proposal_flow",
+            "22",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::render_catalog_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_diff_flow",
+            "24",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_conformance_flow",
+            "14",
+            "PROVED"
+          ]
+        ],
+        "index": "0",
+        "launched": true,
+        "name": "",
+        "occurrence": "0",
+        "ops": [],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "Faro::Catalog::catalog_loader.loadCatalog",
+            "faro/catalog.faro",
+            "903",
+            "1352",
+            "(set-logic LIA)\n(assert (forall ((result_namespace_count Int)) (not (and (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Catalog::catalog_loader.expandLibraries",
+            "faro/catalog.faro",
+            "1356",
+            "1767",
+            "(set-logic LIA)\n(assert (forall ((result_expanded Bool) (result_namespace_count Int)) (not (and (= result_expanded true) (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Engine::static_checker.runE0E1E2a",
+            "faro/engine.faro",
+            "1303",
+            "1553",
+            "(set-logic LIA)\n(assert (forall ((result_error_count Int) (result_passed Bool)) (not (and (= result_passed true) (= result_error_count 0) (>= result_error_count 0) (<= result_error_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Engine::model_checker.exploreBfs",
+            "faro/engine.faro",
+            "3105",
+            "3631",
+            "(set-logic LIA)\n(declare-const in_max_states Int)\n(assert (>= in_max_states 1))\n(assert (<= in_max_states 100000))\n(declare-const in_check_vacuity Bool)\n(assert (and (>= in_max_states 1) (<= in_max_states 100000)))\n(assert (>= in_max_states 1))\n(assert (forall ((result_states_explored Int)) (not (and (>= result_states_explored 0) (<= result_states_explored in_max_states) (>= result_states_explored 0) (<= result_states_explored 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.sliceCatalog",
+            "faro/query.faro",
+            "1408",
+            "1773",
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_tokens_used Int)) (not (and (>= result_tokens_used 0) (<= result_tokens_used in_max_tokens) (>= result_tokens_used 0) (<= result_tokens_used 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.computeDelta",
+            "faro/query.faro",
+            "2159",
+            "2329",
+            "(set-logic LIA)\n(assert (forall ((result_regressions Int)) (not (and (>= result_regressions 0) (>= result_regressions 0) (<= result_regressions 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.buildProposal",
+            "faro/query.faro",
+            "2333",
+            "2573",
+            "(set-logic LIA)\n(assert (forall ((result_block_count Int) (result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_block_count 0) (>= result_block_count 0) (<= result_block_count 1000) (>= result_normative_changes 0) (<= result_normative_changes 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.buildPacket",
+            "faro/query.faro",
+            "2577",
+            "2930",
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_item_count Int) (result_scenario_count Int)) (not (and (>= result_item_count 0) (>= result_scenario_count 0) (>= result_item_count 0) (<= result_item_count 256) (>= result_scenario_count 0) (<= result_scenario_count 32)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.rankAssumptions",
+            "faro/query.faro",
+            "2934",
+            "3199",
+            "(set-logic LIA)\n(assert (forall ((result_load_bearing_count Int) (result_unmodeled_count Int)) (not (and (>= result_load_bearing_count 0) (>= result_unmodeled_count 0) (>= result_load_bearing_count 0) (<= result_load_bearing_count 256) (>= result_unmodeled_count 0) (<= result_unmodeled_count 256)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.renderCatalog",
+            "faro/query.faro",
+            "3203",
+            "3478",
+            "(set-logic LIA)\n(declare-const in_include_proof Bool)\n(assert (forall ((result_byte_count Int) (result_lens_count Int)) (not (and (>= result_byte_count 1) (and (>= result_lens_count 1) (<= result_lens_count 3)) (>= result_byte_count 1) (<= result_byte_count 10000000) (>= result_lens_count 1) (<= result_lens_count 3)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.diffCatalogs",
+            "faro/query.faro",
+            "3482",
+            "3786",
+            "(set-logic LIA)\n(assert (forall ((result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_normative_changes 0) (<= result_normative_changes 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.checkConformance",
+            "faro/query.faro",
+            "3790",
+            "4085",
+            "(set-logic LIA)\n(assert (forall ((result_checked_count Int) (result_unknown_count Int) (result_violated_count Int)) (not (and (>= result_checked_count 0) (>= result_violated_count 0) (>= result_unknown_count 0) (>= result_checked_count 0) (<= result_checked_count 10000) (>= result_unknown_count 0) (<= result_unknown_count 10000) (>= result_violated_count 0) (<= result_violated_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Syntax::parser.parseFile",
+            "faro/syntax.faro",
+            "794",
+            "1167",
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 1048576))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_parse_ok Bool) (result_token_count Int)) (not (and (= result_parse_ok true) (>= result_token_count 1) (>= result_token_count 1) (<= result_token_count 200000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Syntax::parser.parseOpLine",
+            "faro/syntax.faro",
+            "1171",
+            "1531",
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 4096))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_target_segments Int) (result_valid Bool)) (not (and (= result_valid true) (>= result_target_segments 1) (>= result_target_segments 1) (<= result_target_segments 16)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(assert (forall ((result_namespace_count Int)) (not (and (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_expanded Bool) (result_namespace_count Int)) (not (and (= result_expanded true) (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_error_count Int) (result_passed Bool)) (not (and (= result_passed true) (= result_error_count 0) (>= result_error_count 0) (<= result_error_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_states Int)\n(assert (>= in_max_states 1))\n(assert (<= in_max_states 100000))\n(declare-const in_check_vacuity Bool)\n(assert (and (>= in_max_states 1) (<= in_max_states 100000)))\n(assert (>= in_max_states 1))\n(assert (forall ((result_states_explored Int)) (not (and (>= result_states_explored 0) (<= result_states_explored in_max_states) (>= result_states_explored 0) (<= result_states_explored 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_tokens_used Int)) (not (and (>= result_tokens_used 0) (<= result_tokens_used in_max_tokens) (>= result_tokens_used 0) (<= result_tokens_used 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_regressions Int)) (not (and (>= result_regressions 0) (>= result_regressions 0) (<= result_regressions 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_block_count Int) (result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_block_count 0) (>= result_block_count 0) (<= result_block_count 1000) (>= result_normative_changes 0) (<= result_normative_changes 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_item_count Int) (result_scenario_count Int)) (not (and (>= result_item_count 0) (>= result_scenario_count 0) (>= result_item_count 0) (<= result_item_count 256) (>= result_scenario_count 0) (<= result_scenario_count 32)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_load_bearing_count Int) (result_unmodeled_count Int)) (not (and (>= result_load_bearing_count 0) (>= result_unmodeled_count 0) (>= result_load_bearing_count 0) (<= result_load_bearing_count 256) (>= result_unmodeled_count 0) (<= result_unmodeled_count 256)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_include_proof Bool)\n(assert (forall ((result_byte_count Int) (result_lens_count Int)) (not (and (>= result_byte_count 1) (and (>= result_lens_count 1) (<= result_lens_count 3)) (>= result_byte_count 1) (<= result_byte_count 10000000) (>= result_lens_count 1) (<= result_lens_count 3)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_normative_changes 0) (<= result_normative_changes 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_checked_count Int) (result_unknown_count Int) (result_violated_count Int)) (not (and (>= result_checked_count 0) (>= result_violated_count 0) (>= result_unknown_count 0) (>= result_checked_count 0) (<= result_checked_count 10000) (>= result_unknown_count 0) (<= result_unknown_count 10000) (>= result_violated_count 0) (<= result_violated_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 1048576))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_parse_ok Bool) (result_token_count Int)) (not (and (= result_parse_ok true) (>= result_token_count 1) (>= result_token_count 1) (<= result_token_count 200000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 4096))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_target_segments Int) (result_valid Bool)) (not (and (= result_valid true) (>= result_target_segments 1) (>= result_target_segments 1) (<= result_target_segments 16)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "baseline",
+        "scratch": "",
+        "solver": "z3"
+      },
+      {
+        "digest": "47278b6353f01857e154aa0e13cb2f1cc35b1b1c07b4de698ad1b76bec289bc6",
+        "flows": [
+          [
+            "Faro::Host::prove_catalog_flow",
+            "35",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_slice_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_what_if_flow",
+            "1372",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_propose_flow",
+            "47",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_packet_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::approve_proposal_flow",
+            "42",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::reject_proposal_flow",
+            "22",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::render_catalog_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_diff_flow",
+            "24",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_conformance_flow",
+            "14",
+            "PROVED"
+          ]
+        ],
+        "index": "0",
+        "launched": true,
+        "name": "v1",
+        "occurrence": "0",
+        "ops": [
+          "set Faro::Host::prove_catalog_flow.description = Parallel probe 0"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "Faro::Catalog::catalog_loader.loadCatalog",
+            "faro/catalog.faro",
+            "903",
+            "1352",
+            "(set-logic LIA)\n(assert (forall ((result_namespace_count Int)) (not (and (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Catalog::catalog_loader.expandLibraries",
+            "faro/catalog.faro",
+            "1356",
+            "1767",
+            "(set-logic LIA)\n(assert (forall ((result_expanded Bool) (result_namespace_count Int)) (not (and (= result_expanded true) (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Engine::static_checker.runE0E1E2a",
+            "faro/engine.faro",
+            "1303",
+            "1553",
+            "(set-logic LIA)\n(assert (forall ((result_error_count Int) (result_passed Bool)) (not (and (= result_passed true) (= result_error_count 0) (>= result_error_count 0) (<= result_error_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Engine::model_checker.exploreBfs",
+            "faro/engine.faro",
+            "3105",
+            "3631",
+            "(set-logic LIA)\n(declare-const in_max_states Int)\n(assert (>= in_max_states 1))\n(assert (<= in_max_states 100000))\n(declare-const in_check_vacuity Bool)\n(assert (and (>= in_max_states 1) (<= in_max_states 100000)))\n(assert (>= in_max_states 1))\n(assert (forall ((result_states_explored Int)) (not (and (>= result_states_explored 0) (<= result_states_explored in_max_states) (>= result_states_explored 0) (<= result_states_explored 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.sliceCatalog",
+            "faro/query.faro",
+            "1408",
+            "1773",
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_tokens_used Int)) (not (and (>= result_tokens_used 0) (<= result_tokens_used in_max_tokens) (>= result_tokens_used 0) (<= result_tokens_used 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.computeDelta",
+            "faro/query.faro",
+            "2159",
+            "2329",
+            "(set-logic LIA)\n(assert (forall ((result_regressions Int)) (not (and (>= result_regressions 0) (>= result_regressions 0) (<= result_regressions 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.buildProposal",
+            "faro/query.faro",
+            "2333",
+            "2573",
+            "(set-logic LIA)\n(assert (forall ((result_block_count Int) (result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_block_count 0) (>= result_block_count 0) (<= result_block_count 1000) (>= result_normative_changes 0) (<= result_normative_changes 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.buildPacket",
+            "faro/query.faro",
+            "2577",
+            "2930",
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_item_count Int) (result_scenario_count Int)) (not (and (>= result_item_count 0) (>= result_scenario_count 0) (>= result_item_count 0) (<= result_item_count 256) (>= result_scenario_count 0) (<= result_scenario_count 32)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.rankAssumptions",
+            "faro/query.faro",
+            "2934",
+            "3199",
+            "(set-logic LIA)\n(assert (forall ((result_load_bearing_count Int) (result_unmodeled_count Int)) (not (and (>= result_load_bearing_count 0) (>= result_unmodeled_count 0) (>= result_load_bearing_count 0) (<= result_load_bearing_count 256) (>= result_unmodeled_count 0) (<= result_unmodeled_count 256)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.renderCatalog",
+            "faro/query.faro",
+            "3203",
+            "3478",
+            "(set-logic LIA)\n(declare-const in_include_proof Bool)\n(assert (forall ((result_byte_count Int) (result_lens_count Int)) (not (and (>= result_byte_count 1) (and (>= result_lens_count 1) (<= result_lens_count 3)) (>= result_byte_count 1) (<= result_byte_count 10000000) (>= result_lens_count 1) (<= result_lens_count 3)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.diffCatalogs",
+            "faro/query.faro",
+            "3482",
+            "3786",
+            "(set-logic LIA)\n(assert (forall ((result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_normative_changes 0) (<= result_normative_changes 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.checkConformance",
+            "faro/query.faro",
+            "3790",
+            "4085",
+            "(set-logic LIA)\n(assert (forall ((result_checked_count Int) (result_unknown_count Int) (result_violated_count Int)) (not (and (>= result_checked_count 0) (>= result_violated_count 0) (>= result_unknown_count 0) (>= result_checked_count 0) (<= result_checked_count 10000) (>= result_unknown_count 0) (<= result_unknown_count 10000) (>= result_violated_count 0) (<= result_violated_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Syntax::parser.parseFile",
+            "faro/syntax.faro",
+            "794",
+            "1167",
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 1048576))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_parse_ok Bool) (result_token_count Int)) (not (and (= result_parse_ok true) (>= result_token_count 1) (>= result_token_count 1) (<= result_token_count 200000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Syntax::parser.parseOpLine",
+            "faro/syntax.faro",
+            "1171",
+            "1531",
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 4096))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_target_segments Int) (result_valid Bool)) (not (and (= result_valid true) (>= result_target_segments 1) (>= result_target_segments 1) (<= result_target_segments 16)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(assert (forall ((result_namespace_count Int)) (not (and (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_expanded Bool) (result_namespace_count Int)) (not (and (= result_expanded true) (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_error_count Int) (result_passed Bool)) (not (and (= result_passed true) (= result_error_count 0) (>= result_error_count 0) (<= result_error_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_states Int)\n(assert (>= in_max_states 1))\n(assert (<= in_max_states 100000))\n(declare-const in_check_vacuity Bool)\n(assert (and (>= in_max_states 1) (<= in_max_states 100000)))\n(assert (>= in_max_states 1))\n(assert (forall ((result_states_explored Int)) (not (and (>= result_states_explored 0) (<= result_states_explored in_max_states) (>= result_states_explored 0) (<= result_states_explored 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_tokens_used Int)) (not (and (>= result_tokens_used 0) (<= result_tokens_used in_max_tokens) (>= result_tokens_used 0) (<= result_tokens_used 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_regressions Int)) (not (and (>= result_regressions 0) (>= result_regressions 0) (<= result_regressions 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_block_count Int) (result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_block_count 0) (>= result_block_count 0) (<= result_block_count 1000) (>= result_normative_changes 0) (<= result_normative_changes 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_item_count Int) (result_scenario_count Int)) (not (and (>= result_item_count 0) (>= result_scenario_count 0) (>= result_item_count 0) (<= result_item_count 256) (>= result_scenario_count 0) (<= result_scenario_count 32)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_load_bearing_count Int) (result_unmodeled_count Int)) (not (and (>= result_load_bearing_count 0) (>= result_unmodeled_count 0) (>= result_load_bearing_count 0) (<= result_load_bearing_count 256) (>= result_unmodeled_count 0) (<= result_unmodeled_count 256)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_include_proof Bool)\n(assert (forall ((result_byte_count Int) (result_lens_count Int)) (not (and (>= result_byte_count 1) (and (>= result_lens_count 1) (<= result_lens_count 3)) (>= result_byte_count 1) (<= result_byte_count 10000000) (>= result_lens_count 1) (<= result_lens_count 3)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_normative_changes 0) (<= result_normative_changes 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_checked_count Int) (result_unknown_count Int) (result_violated_count Int)) (not (and (>= result_checked_count 0) (>= result_violated_count 0) (>= result_unknown_count 0) (>= result_checked_count 0) (<= result_checked_count 10000) (>= result_unknown_count 0) (<= result_unknown_count 10000) (>= result_violated_count 0) (<= result_violated_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 1048576))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_parse_ok Bool) (result_token_count Int)) (not (and (= result_parse_ok true) (>= result_token_count 1) (>= result_token_count 1) (<= result_token_count 200000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 4096))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_target_segments Int) (result_valid Bool)) (not (and (= result_valid true) (>= result_target_segments 1) (>= result_target_segments 1) (<= result_target_segments 16)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "47278b6353f01857e154aa0e13cb2f1cc35b1b1c07b4de698ad1b76bec289bc6",
+        "solver": "z3"
+      },
+      {
+        "digest": "47278b6353f01857e154aa0e13cb2f1cc35b1b1c07b4de698ad1b76bec289bc6",
+        "flows": [
+          [
+            "Faro::Host::prove_catalog_flow",
+            "35",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_slice_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_what_if_flow",
+            "1372",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_propose_flow",
+            "47",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_packet_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::approve_proposal_flow",
+            "42",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::reject_proposal_flow",
+            "22",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::render_catalog_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_diff_flow",
+            "24",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_conformance_flow",
+            "14",
+            "PROVED"
+          ]
+        ],
+        "index": "1",
+        "launched": true,
+        "name": "v2",
+        "occurrence": "0",
+        "ops": [
+          "set Faro::Host::prove_catalog_flow.description = Parallel probe 1"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "Faro::Catalog::catalog_loader.loadCatalog",
+            "faro/catalog.faro",
+            "903",
+            "1352",
+            "(set-logic LIA)\n(assert (forall ((result_namespace_count Int)) (not (and (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Catalog::catalog_loader.expandLibraries",
+            "faro/catalog.faro",
+            "1356",
+            "1767",
+            "(set-logic LIA)\n(assert (forall ((result_expanded Bool) (result_namespace_count Int)) (not (and (= result_expanded true) (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Engine::static_checker.runE0E1E2a",
+            "faro/engine.faro",
+            "1303",
+            "1553",
+            "(set-logic LIA)\n(assert (forall ((result_error_count Int) (result_passed Bool)) (not (and (= result_passed true) (= result_error_count 0) (>= result_error_count 0) (<= result_error_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Engine::model_checker.exploreBfs",
+            "faro/engine.faro",
+            "3105",
+            "3631",
+            "(set-logic LIA)\n(declare-const in_max_states Int)\n(assert (>= in_max_states 1))\n(assert (<= in_max_states 100000))\n(declare-const in_check_vacuity Bool)\n(assert (and (>= in_max_states 1) (<= in_max_states 100000)))\n(assert (>= in_max_states 1))\n(assert (forall ((result_states_explored Int)) (not (and (>= result_states_explored 0) (<= result_states_explored in_max_states) (>= result_states_explored 0) (<= result_states_explored 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.sliceCatalog",
+            "faro/query.faro",
+            "1408",
+            "1773",
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_tokens_used Int)) (not (and (>= result_tokens_used 0) (<= result_tokens_used in_max_tokens) (>= result_tokens_used 0) (<= result_tokens_used 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.computeDelta",
+            "faro/query.faro",
+            "2159",
+            "2329",
+            "(set-logic LIA)\n(assert (forall ((result_regressions Int)) (not (and (>= result_regressions 0) (>= result_regressions 0) (<= result_regressions 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.buildProposal",
+            "faro/query.faro",
+            "2333",
+            "2573",
+            "(set-logic LIA)\n(assert (forall ((result_block_count Int) (result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_block_count 0) (>= result_block_count 0) (<= result_block_count 1000) (>= result_normative_changes 0) (<= result_normative_changes 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.buildPacket",
+            "faro/query.faro",
+            "2577",
+            "2930",
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_item_count Int) (result_scenario_count Int)) (not (and (>= result_item_count 0) (>= result_scenario_count 0) (>= result_item_count 0) (<= result_item_count 256) (>= result_scenario_count 0) (<= result_scenario_count 32)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.rankAssumptions",
+            "faro/query.faro",
+            "2934",
+            "3199",
+            "(set-logic LIA)\n(assert (forall ((result_load_bearing_count Int) (result_unmodeled_count Int)) (not (and (>= result_load_bearing_count 0) (>= result_unmodeled_count 0) (>= result_load_bearing_count 0) (<= result_load_bearing_count 256) (>= result_unmodeled_count 0) (<= result_unmodeled_count 256)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.renderCatalog",
+            "faro/query.faro",
+            "3203",
+            "3478",
+            "(set-logic LIA)\n(declare-const in_include_proof Bool)\n(assert (forall ((result_byte_count Int) (result_lens_count Int)) (not (and (>= result_byte_count 1) (and (>= result_lens_count 1) (<= result_lens_count 3)) (>= result_byte_count 1) (<= result_byte_count 10000000) (>= result_lens_count 1) (<= result_lens_count 3)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.diffCatalogs",
+            "faro/query.faro",
+            "3482",
+            "3786",
+            "(set-logic LIA)\n(assert (forall ((result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_normative_changes 0) (<= result_normative_changes 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.checkConformance",
+            "faro/query.faro",
+            "3790",
+            "4085",
+            "(set-logic LIA)\n(assert (forall ((result_checked_count Int) (result_unknown_count Int) (result_violated_count Int)) (not (and (>= result_checked_count 0) (>= result_violated_count 0) (>= result_unknown_count 0) (>= result_checked_count 0) (<= result_checked_count 10000) (>= result_unknown_count 0) (<= result_unknown_count 10000) (>= result_violated_count 0) (<= result_violated_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Syntax::parser.parseFile",
+            "faro/syntax.faro",
+            "794",
+            "1167",
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 1048576))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_parse_ok Bool) (result_token_count Int)) (not (and (= result_parse_ok true) (>= result_token_count 1) (>= result_token_count 1) (<= result_token_count 200000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Syntax::parser.parseOpLine",
+            "faro/syntax.faro",
+            "1171",
+            "1531",
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 4096))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_target_segments Int) (result_valid Bool)) (not (and (= result_valid true) (>= result_target_segments 1) (>= result_target_segments 1) (<= result_target_segments 16)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(assert (forall ((result_namespace_count Int)) (not (and (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_expanded Bool) (result_namespace_count Int)) (not (and (= result_expanded true) (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_error_count Int) (result_passed Bool)) (not (and (= result_passed true) (= result_error_count 0) (>= result_error_count 0) (<= result_error_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_states Int)\n(assert (>= in_max_states 1))\n(assert (<= in_max_states 100000))\n(declare-const in_check_vacuity Bool)\n(assert (and (>= in_max_states 1) (<= in_max_states 100000)))\n(assert (>= in_max_states 1))\n(assert (forall ((result_states_explored Int)) (not (and (>= result_states_explored 0) (<= result_states_explored in_max_states) (>= result_states_explored 0) (<= result_states_explored 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_tokens_used Int)) (not (and (>= result_tokens_used 0) (<= result_tokens_used in_max_tokens) (>= result_tokens_used 0) (<= result_tokens_used 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_regressions Int)) (not (and (>= result_regressions 0) (>= result_regressions 0) (<= result_regressions 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_block_count Int) (result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_block_count 0) (>= result_block_count 0) (<= result_block_count 1000) (>= result_normative_changes 0) (<= result_normative_changes 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_item_count Int) (result_scenario_count Int)) (not (and (>= result_item_count 0) (>= result_scenario_count 0) (>= result_item_count 0) (<= result_item_count 256) (>= result_scenario_count 0) (<= result_scenario_count 32)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_load_bearing_count Int) (result_unmodeled_count Int)) (not (and (>= result_load_bearing_count 0) (>= result_unmodeled_count 0) (>= result_load_bearing_count 0) (<= result_load_bearing_count 256) (>= result_unmodeled_count 0) (<= result_unmodeled_count 256)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_include_proof Bool)\n(assert (forall ((result_byte_count Int) (result_lens_count Int)) (not (and (>= result_byte_count 1) (and (>= result_lens_count 1) (<= result_lens_count 3)) (>= result_byte_count 1) (<= result_byte_count 10000000) (>= result_lens_count 1) (<= result_lens_count 3)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_normative_changes 0) (<= result_normative_changes 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_checked_count Int) (result_unknown_count Int) (result_violated_count Int)) (not (and (>= result_checked_count 0) (>= result_violated_count 0) (>= result_unknown_count 0) (>= result_checked_count 0) (<= result_checked_count 10000) (>= result_unknown_count 0) (<= result_unknown_count 10000) (>= result_violated_count 0) (<= result_violated_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 1048576))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_parse_ok Bool) (result_token_count Int)) (not (and (= result_parse_ok true) (>= result_token_count 1) (>= result_token_count 1) (<= result_token_count 200000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 4096))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_target_segments Int) (result_valid Bool)) (not (and (= result_valid true) (>= result_target_segments 1) (>= result_target_segments 1) (<= result_target_segments 16)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "47278b6353f01857e154aa0e13cb2f1cc35b1b1c07b4de698ad1b76bec289bc6",
+        "solver": "z3"
+      },
+      {
+        "digest": "47278b6353f01857e154aa0e13cb2f1cc35b1b1c07b4de698ad1b76bec289bc6",
+        "flows": [
+          [
+            "Faro::Host::prove_catalog_flow",
+            "35",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_slice_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_what_if_flow",
+            "1372",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_propose_flow",
+            "47",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_packet_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::approve_proposal_flow",
+            "42",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::reject_proposal_flow",
+            "22",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::render_catalog_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_diff_flow",
+            "24",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_conformance_flow",
+            "14",
+            "PROVED"
+          ]
+        ],
+        "index": "2",
+        "launched": true,
+        "name": "v3",
+        "occurrence": "0",
+        "ops": [
+          "set Faro::Host::prove_catalog_flow.description = Parallel probe 2"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "Faro::Catalog::catalog_loader.loadCatalog",
+            "faro/catalog.faro",
+            "903",
+            "1352",
+            "(set-logic LIA)\n(assert (forall ((result_namespace_count Int)) (not (and (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Catalog::catalog_loader.expandLibraries",
+            "faro/catalog.faro",
+            "1356",
+            "1767",
+            "(set-logic LIA)\n(assert (forall ((result_expanded Bool) (result_namespace_count Int)) (not (and (= result_expanded true) (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Engine::static_checker.runE0E1E2a",
+            "faro/engine.faro",
+            "1303",
+            "1553",
+            "(set-logic LIA)\n(assert (forall ((result_error_count Int) (result_passed Bool)) (not (and (= result_passed true) (= result_error_count 0) (>= result_error_count 0) (<= result_error_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Engine::model_checker.exploreBfs",
+            "faro/engine.faro",
+            "3105",
+            "3631",
+            "(set-logic LIA)\n(declare-const in_max_states Int)\n(assert (>= in_max_states 1))\n(assert (<= in_max_states 100000))\n(declare-const in_check_vacuity Bool)\n(assert (and (>= in_max_states 1) (<= in_max_states 100000)))\n(assert (>= in_max_states 1))\n(assert (forall ((result_states_explored Int)) (not (and (>= result_states_explored 0) (<= result_states_explored in_max_states) (>= result_states_explored 0) (<= result_states_explored 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.sliceCatalog",
+            "faro/query.faro",
+            "1408",
+            "1773",
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_tokens_used Int)) (not (and (>= result_tokens_used 0) (<= result_tokens_used in_max_tokens) (>= result_tokens_used 0) (<= result_tokens_used 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.computeDelta",
+            "faro/query.faro",
+            "2159",
+            "2329",
+            "(set-logic LIA)\n(assert (forall ((result_regressions Int)) (not (and (>= result_regressions 0) (>= result_regressions 0) (<= result_regressions 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.buildProposal",
+            "faro/query.faro",
+            "2333",
+            "2573",
+            "(set-logic LIA)\n(assert (forall ((result_block_count Int) (result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_block_count 0) (>= result_block_count 0) (<= result_block_count 1000) (>= result_normative_changes 0) (<= result_normative_changes 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.buildPacket",
+            "faro/query.faro",
+            "2577",
+            "2930",
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_item_count Int) (result_scenario_count Int)) (not (and (>= result_item_count 0) (>= result_scenario_count 0) (>= result_item_count 0) (<= result_item_count 256) (>= result_scenario_count 0) (<= result_scenario_count 32)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.rankAssumptions",
+            "faro/query.faro",
+            "2934",
+            "3199",
+            "(set-logic LIA)\n(assert (forall ((result_load_bearing_count Int) (result_unmodeled_count Int)) (not (and (>= result_load_bearing_count 0) (>= result_unmodeled_count 0) (>= result_load_bearing_count 0) (<= result_load_bearing_count 256) (>= result_unmodeled_count 0) (<= result_unmodeled_count 256)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.renderCatalog",
+            "faro/query.faro",
+            "3203",
+            "3478",
+            "(set-logic LIA)\n(declare-const in_include_proof Bool)\n(assert (forall ((result_byte_count Int) (result_lens_count Int)) (not (and (>= result_byte_count 1) (and (>= result_lens_count 1) (<= result_lens_count 3)) (>= result_byte_count 1) (<= result_byte_count 10000000) (>= result_lens_count 1) (<= result_lens_count 3)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.diffCatalogs",
+            "faro/query.faro",
+            "3482",
+            "3786",
+            "(set-logic LIA)\n(assert (forall ((result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_normative_changes 0) (<= result_normative_changes 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.checkConformance",
+            "faro/query.faro",
+            "3790",
+            "4085",
+            "(set-logic LIA)\n(assert (forall ((result_checked_count Int) (result_unknown_count Int) (result_violated_count Int)) (not (and (>= result_checked_count 0) (>= result_violated_count 0) (>= result_unknown_count 0) (>= result_checked_count 0) (<= result_checked_count 10000) (>= result_unknown_count 0) (<= result_unknown_count 10000) (>= result_violated_count 0) (<= result_violated_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Syntax::parser.parseFile",
+            "faro/syntax.faro",
+            "794",
+            "1167",
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 1048576))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_parse_ok Bool) (result_token_count Int)) (not (and (= result_parse_ok true) (>= result_token_count 1) (>= result_token_count 1) (<= result_token_count 200000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Syntax::parser.parseOpLine",
+            "faro/syntax.faro",
+            "1171",
+            "1531",
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 4096))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_target_segments Int) (result_valid Bool)) (not (and (= result_valid true) (>= result_target_segments 1) (>= result_target_segments 1) (<= result_target_segments 16)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(assert (forall ((result_namespace_count Int)) (not (and (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_expanded Bool) (result_namespace_count Int)) (not (and (= result_expanded true) (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_error_count Int) (result_passed Bool)) (not (and (= result_passed true) (= result_error_count 0) (>= result_error_count 0) (<= result_error_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_states Int)\n(assert (>= in_max_states 1))\n(assert (<= in_max_states 100000))\n(declare-const in_check_vacuity Bool)\n(assert (and (>= in_max_states 1) (<= in_max_states 100000)))\n(assert (>= in_max_states 1))\n(assert (forall ((result_states_explored Int)) (not (and (>= result_states_explored 0) (<= result_states_explored in_max_states) (>= result_states_explored 0) (<= result_states_explored 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_tokens_used Int)) (not (and (>= result_tokens_used 0) (<= result_tokens_used in_max_tokens) (>= result_tokens_used 0) (<= result_tokens_used 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_regressions Int)) (not (and (>= result_regressions 0) (>= result_regressions 0) (<= result_regressions 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_block_count Int) (result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_block_count 0) (>= result_block_count 0) (<= result_block_count 1000) (>= result_normative_changes 0) (<= result_normative_changes 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_item_count Int) (result_scenario_count Int)) (not (and (>= result_item_count 0) (>= result_scenario_count 0) (>= result_item_count 0) (<= result_item_count 256) (>= result_scenario_count 0) (<= result_scenario_count 32)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_load_bearing_count Int) (result_unmodeled_count Int)) (not (and (>= result_load_bearing_count 0) (>= result_unmodeled_count 0) (>= result_load_bearing_count 0) (<= result_load_bearing_count 256) (>= result_unmodeled_count 0) (<= result_unmodeled_count 256)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_include_proof Bool)\n(assert (forall ((result_byte_count Int) (result_lens_count Int)) (not (and (>= result_byte_count 1) (and (>= result_lens_count 1) (<= result_lens_count 3)) (>= result_byte_count 1) (<= result_byte_count 10000000) (>= result_lens_count 1) (<= result_lens_count 3)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_normative_changes 0) (<= result_normative_changes 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_checked_count Int) (result_unknown_count Int) (result_violated_count Int)) (not (and (>= result_checked_count 0) (>= result_violated_count 0) (>= result_unknown_count 0) (>= result_checked_count 0) (<= result_checked_count 10000) (>= result_unknown_count 0) (<= result_unknown_count 10000) (>= result_violated_count 0) (<= result_violated_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 1048576))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_parse_ok Bool) (result_token_count Int)) (not (and (= result_parse_ok true) (>= result_token_count 1) (>= result_token_count 1) (<= result_token_count 200000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 4096))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_target_segments Int) (result_valid Bool)) (not (and (= result_valid true) (>= result_target_segments 1) (>= result_target_segments 1) (<= result_target_segments 16)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "47278b6353f01857e154aa0e13cb2f1cc35b1b1c07b4de698ad1b76bec289bc6",
+        "solver": "z3"
+      }
+    ],
+    [
+      {
+        "digest": "47278b6353f01857e154aa0e13cb2f1cc35b1b1c07b4de698ad1b76bec289bc6",
+        "flows": [
+          [
+            "Faro::Host::prove_catalog_flow",
+            "35",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_slice_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_what_if_flow",
+            "1372",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_propose_flow",
+            "47",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_packet_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::approve_proposal_flow",
+            "42",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::reject_proposal_flow",
+            "22",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::render_catalog_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_diff_flow",
+            "24",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_conformance_flow",
+            "14",
+            "PROVED"
+          ]
+        ],
+        "index": "0",
+        "launched": true,
+        "name": "v1",
+        "occurrence": "0",
+        "ops": [
+          "set Faro::Host::prove_catalog_flow.description = Parallel probe 0"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "Faro::Catalog::catalog_loader.loadCatalog",
+            "faro/catalog.faro",
+            "903",
+            "1352",
+            "(set-logic LIA)\n(assert (forall ((result_namespace_count Int)) (not (and (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Catalog::catalog_loader.expandLibraries",
+            "faro/catalog.faro",
+            "1356",
+            "1767",
+            "(set-logic LIA)\n(assert (forall ((result_expanded Bool) (result_namespace_count Int)) (not (and (= result_expanded true) (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Engine::static_checker.runE0E1E2a",
+            "faro/engine.faro",
+            "1303",
+            "1553",
+            "(set-logic LIA)\n(assert (forall ((result_error_count Int) (result_passed Bool)) (not (and (= result_passed true) (= result_error_count 0) (>= result_error_count 0) (<= result_error_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Engine::model_checker.exploreBfs",
+            "faro/engine.faro",
+            "3105",
+            "3631",
+            "(set-logic LIA)\n(declare-const in_max_states Int)\n(assert (>= in_max_states 1))\n(assert (<= in_max_states 100000))\n(declare-const in_check_vacuity Bool)\n(assert (and (>= in_max_states 1) (<= in_max_states 100000)))\n(assert (>= in_max_states 1))\n(assert (forall ((result_states_explored Int)) (not (and (>= result_states_explored 0) (<= result_states_explored in_max_states) (>= result_states_explored 0) (<= result_states_explored 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.sliceCatalog",
+            "faro/query.faro",
+            "1408",
+            "1773",
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_tokens_used Int)) (not (and (>= result_tokens_used 0) (<= result_tokens_used in_max_tokens) (>= result_tokens_used 0) (<= result_tokens_used 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.computeDelta",
+            "faro/query.faro",
+            "2159",
+            "2329",
+            "(set-logic LIA)\n(assert (forall ((result_regressions Int)) (not (and (>= result_regressions 0) (>= result_regressions 0) (<= result_regressions 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.buildProposal",
+            "faro/query.faro",
+            "2333",
+            "2573",
+            "(set-logic LIA)\n(assert (forall ((result_block_count Int) (result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_block_count 0) (>= result_block_count 0) (<= result_block_count 1000) (>= result_normative_changes 0) (<= result_normative_changes 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.buildPacket",
+            "faro/query.faro",
+            "2577",
+            "2930",
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_item_count Int) (result_scenario_count Int)) (not (and (>= result_item_count 0) (>= result_scenario_count 0) (>= result_item_count 0) (<= result_item_count 256) (>= result_scenario_count 0) (<= result_scenario_count 32)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.rankAssumptions",
+            "faro/query.faro",
+            "2934",
+            "3199",
+            "(set-logic LIA)\n(assert (forall ((result_load_bearing_count Int) (result_unmodeled_count Int)) (not (and (>= result_load_bearing_count 0) (>= result_unmodeled_count 0) (>= result_load_bearing_count 0) (<= result_load_bearing_count 256) (>= result_unmodeled_count 0) (<= result_unmodeled_count 256)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.renderCatalog",
+            "faro/query.faro",
+            "3203",
+            "3478",
+            "(set-logic LIA)\n(declare-const in_include_proof Bool)\n(assert (forall ((result_byte_count Int) (result_lens_count Int)) (not (and (>= result_byte_count 1) (and (>= result_lens_count 1) (<= result_lens_count 3)) (>= result_byte_count 1) (<= result_byte_count 10000000) (>= result_lens_count 1) (<= result_lens_count 3)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.diffCatalogs",
+            "faro/query.faro",
+            "3482",
+            "3786",
+            "(set-logic LIA)\n(assert (forall ((result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_normative_changes 0) (<= result_normative_changes 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.checkConformance",
+            "faro/query.faro",
+            "3790",
+            "4085",
+            "(set-logic LIA)\n(assert (forall ((result_checked_count Int) (result_unknown_count Int) (result_violated_count Int)) (not (and (>= result_checked_count 0) (>= result_violated_count 0) (>= result_unknown_count 0) (>= result_checked_count 0) (<= result_checked_count 10000) (>= result_unknown_count 0) (<= result_unknown_count 10000) (>= result_violated_count 0) (<= result_violated_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Syntax::parser.parseFile",
+            "faro/syntax.faro",
+            "794",
+            "1167",
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 1048576))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_parse_ok Bool) (result_token_count Int)) (not (and (= result_parse_ok true) (>= result_token_count 1) (>= result_token_count 1) (<= result_token_count 200000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Syntax::parser.parseOpLine",
+            "faro/syntax.faro",
+            "1171",
+            "1531",
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 4096))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_target_segments Int) (result_valid Bool)) (not (and (= result_valid true) (>= result_target_segments 1) (>= result_target_segments 1) (<= result_target_segments 16)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(assert (forall ((result_namespace_count Int)) (not (and (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_expanded Bool) (result_namespace_count Int)) (not (and (= result_expanded true) (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_error_count Int) (result_passed Bool)) (not (and (= result_passed true) (= result_error_count 0) (>= result_error_count 0) (<= result_error_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_states Int)\n(assert (>= in_max_states 1))\n(assert (<= in_max_states 100000))\n(declare-const in_check_vacuity Bool)\n(assert (and (>= in_max_states 1) (<= in_max_states 100000)))\n(assert (>= in_max_states 1))\n(assert (forall ((result_states_explored Int)) (not (and (>= result_states_explored 0) (<= result_states_explored in_max_states) (>= result_states_explored 0) (<= result_states_explored 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_tokens_used Int)) (not (and (>= result_tokens_used 0) (<= result_tokens_used in_max_tokens) (>= result_tokens_used 0) (<= result_tokens_used 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_regressions Int)) (not (and (>= result_regressions 0) (>= result_regressions 0) (<= result_regressions 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_block_count Int) (result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_block_count 0) (>= result_block_count 0) (<= result_block_count 1000) (>= result_normative_changes 0) (<= result_normative_changes 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_item_count Int) (result_scenario_count Int)) (not (and (>= result_item_count 0) (>= result_scenario_count 0) (>= result_item_count 0) (<= result_item_count 256) (>= result_scenario_count 0) (<= result_scenario_count 32)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_load_bearing_count Int) (result_unmodeled_count Int)) (not (and (>= result_load_bearing_count 0) (>= result_unmodeled_count 0) (>= result_load_bearing_count 0) (<= result_load_bearing_count 256) (>= result_unmodeled_count 0) (<= result_unmodeled_count 256)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_include_proof Bool)\n(assert (forall ((result_byte_count Int) (result_lens_count Int)) (not (and (>= result_byte_count 1) (and (>= result_lens_count 1) (<= result_lens_count 3)) (>= result_byte_count 1) (<= result_byte_count 10000000) (>= result_lens_count 1) (<= result_lens_count 3)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_normative_changes 0) (<= result_normative_changes 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_checked_count Int) (result_unknown_count Int) (result_violated_count Int)) (not (and (>= result_checked_count 0) (>= result_violated_count 0) (>= result_unknown_count 0) (>= result_checked_count 0) (<= result_checked_count 10000) (>= result_unknown_count 0) (<= result_unknown_count 10000) (>= result_violated_count 0) (<= result_violated_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 1048576))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_parse_ok Bool) (result_token_count Int)) (not (and (= result_parse_ok true) (>= result_token_count 1) (>= result_token_count 1) (<= result_token_count 200000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 4096))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_target_segments Int) (result_valid Bool)) (not (and (= result_valid true) (>= result_target_segments 1) (>= result_target_segments 1) (<= result_target_segments 16)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "47278b6353f01857e154aa0e13cb2f1cc35b1b1c07b4de698ad1b76bec289bc6",
+        "solver": "z3"
+      },
+      {
+        "digest": "47278b6353f01857e154aa0e13cb2f1cc35b1b1c07b4de698ad1b76bec289bc6",
+        "flows": [
+          [
+            "Faro::Host::prove_catalog_flow",
+            "35",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_slice_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_what_if_flow",
+            "1372",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_propose_flow",
+            "47",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_packet_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::approve_proposal_flow",
+            "42",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::reject_proposal_flow",
+            "22",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::render_catalog_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_diff_flow",
+            "24",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_conformance_flow",
+            "14",
+            "PROVED"
+          ]
+        ],
+        "index": "1",
+        "launched": true,
+        "name": "v2",
+        "occurrence": "0",
+        "ops": [
+          "set Faro::Host::prove_catalog_flow.description = Parallel probe 1"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "Faro::Catalog::catalog_loader.loadCatalog",
+            "faro/catalog.faro",
+            "903",
+            "1352",
+            "(set-logic LIA)\n(assert (forall ((result_namespace_count Int)) (not (and (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Catalog::catalog_loader.expandLibraries",
+            "faro/catalog.faro",
+            "1356",
+            "1767",
+            "(set-logic LIA)\n(assert (forall ((result_expanded Bool) (result_namespace_count Int)) (not (and (= result_expanded true) (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Engine::static_checker.runE0E1E2a",
+            "faro/engine.faro",
+            "1303",
+            "1553",
+            "(set-logic LIA)\n(assert (forall ((result_error_count Int) (result_passed Bool)) (not (and (= result_passed true) (= result_error_count 0) (>= result_error_count 0) (<= result_error_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Engine::model_checker.exploreBfs",
+            "faro/engine.faro",
+            "3105",
+            "3631",
+            "(set-logic LIA)\n(declare-const in_max_states Int)\n(assert (>= in_max_states 1))\n(assert (<= in_max_states 100000))\n(declare-const in_check_vacuity Bool)\n(assert (and (>= in_max_states 1) (<= in_max_states 100000)))\n(assert (>= in_max_states 1))\n(assert (forall ((result_states_explored Int)) (not (and (>= result_states_explored 0) (<= result_states_explored in_max_states) (>= result_states_explored 0) (<= result_states_explored 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.sliceCatalog",
+            "faro/query.faro",
+            "1408",
+            "1773",
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_tokens_used Int)) (not (and (>= result_tokens_used 0) (<= result_tokens_used in_max_tokens) (>= result_tokens_used 0) (<= result_tokens_used 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.computeDelta",
+            "faro/query.faro",
+            "2159",
+            "2329",
+            "(set-logic LIA)\n(assert (forall ((result_regressions Int)) (not (and (>= result_regressions 0) (>= result_regressions 0) (<= result_regressions 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.buildProposal",
+            "faro/query.faro",
+            "2333",
+            "2573",
+            "(set-logic LIA)\n(assert (forall ((result_block_count Int) (result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_block_count 0) (>= result_block_count 0) (<= result_block_count 1000) (>= result_normative_changes 0) (<= result_normative_changes 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.buildPacket",
+            "faro/query.faro",
+            "2577",
+            "2930",
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_item_count Int) (result_scenario_count Int)) (not (and (>= result_item_count 0) (>= result_scenario_count 0) (>= result_item_count 0) (<= result_item_count 256) (>= result_scenario_count 0) (<= result_scenario_count 32)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.rankAssumptions",
+            "faro/query.faro",
+            "2934",
+            "3199",
+            "(set-logic LIA)\n(assert (forall ((result_load_bearing_count Int) (result_unmodeled_count Int)) (not (and (>= result_load_bearing_count 0) (>= result_unmodeled_count 0) (>= result_load_bearing_count 0) (<= result_load_bearing_count 256) (>= result_unmodeled_count 0) (<= result_unmodeled_count 256)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.renderCatalog",
+            "faro/query.faro",
+            "3203",
+            "3478",
+            "(set-logic LIA)\n(declare-const in_include_proof Bool)\n(assert (forall ((result_byte_count Int) (result_lens_count Int)) (not (and (>= result_byte_count 1) (and (>= result_lens_count 1) (<= result_lens_count 3)) (>= result_byte_count 1) (<= result_byte_count 10000000) (>= result_lens_count 1) (<= result_lens_count 3)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.diffCatalogs",
+            "faro/query.faro",
+            "3482",
+            "3786",
+            "(set-logic LIA)\n(assert (forall ((result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_normative_changes 0) (<= result_normative_changes 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.checkConformance",
+            "faro/query.faro",
+            "3790",
+            "4085",
+            "(set-logic LIA)\n(assert (forall ((result_checked_count Int) (result_unknown_count Int) (result_violated_count Int)) (not (and (>= result_checked_count 0) (>= result_violated_count 0) (>= result_unknown_count 0) (>= result_checked_count 0) (<= result_checked_count 10000) (>= result_unknown_count 0) (<= result_unknown_count 10000) (>= result_violated_count 0) (<= result_violated_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Syntax::parser.parseFile",
+            "faro/syntax.faro",
+            "794",
+            "1167",
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 1048576))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_parse_ok Bool) (result_token_count Int)) (not (and (= result_parse_ok true) (>= result_token_count 1) (>= result_token_count 1) (<= result_token_count 200000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Syntax::parser.parseOpLine",
+            "faro/syntax.faro",
+            "1171",
+            "1531",
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 4096))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_target_segments Int) (result_valid Bool)) (not (and (= result_valid true) (>= result_target_segments 1) (>= result_target_segments 1) (<= result_target_segments 16)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(assert (forall ((result_namespace_count Int)) (not (and (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_expanded Bool) (result_namespace_count Int)) (not (and (= result_expanded true) (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_error_count Int) (result_passed Bool)) (not (and (= result_passed true) (= result_error_count 0) (>= result_error_count 0) (<= result_error_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_states Int)\n(assert (>= in_max_states 1))\n(assert (<= in_max_states 100000))\n(declare-const in_check_vacuity Bool)\n(assert (and (>= in_max_states 1) (<= in_max_states 100000)))\n(assert (>= in_max_states 1))\n(assert (forall ((result_states_explored Int)) (not (and (>= result_states_explored 0) (<= result_states_explored in_max_states) (>= result_states_explored 0) (<= result_states_explored 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_tokens_used Int)) (not (and (>= result_tokens_used 0) (<= result_tokens_used in_max_tokens) (>= result_tokens_used 0) (<= result_tokens_used 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_regressions Int)) (not (and (>= result_regressions 0) (>= result_regressions 0) (<= result_regressions 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_block_count Int) (result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_block_count 0) (>= result_block_count 0) (<= result_block_count 1000) (>= result_normative_changes 0) (<= result_normative_changes 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_item_count Int) (result_scenario_count Int)) (not (and (>= result_item_count 0) (>= result_scenario_count 0) (>= result_item_count 0) (<= result_item_count 256) (>= result_scenario_count 0) (<= result_scenario_count 32)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_load_bearing_count Int) (result_unmodeled_count Int)) (not (and (>= result_load_bearing_count 0) (>= result_unmodeled_count 0) (>= result_load_bearing_count 0) (<= result_load_bearing_count 256) (>= result_unmodeled_count 0) (<= result_unmodeled_count 256)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_include_proof Bool)\n(assert (forall ((result_byte_count Int) (result_lens_count Int)) (not (and (>= result_byte_count 1) (and (>= result_lens_count 1) (<= result_lens_count 3)) (>= result_byte_count 1) (<= result_byte_count 10000000) (>= result_lens_count 1) (<= result_lens_count 3)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_normative_changes 0) (<= result_normative_changes 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_checked_count Int) (result_unknown_count Int) (result_violated_count Int)) (not (and (>= result_checked_count 0) (>= result_violated_count 0) (>= result_unknown_count 0) (>= result_checked_count 0) (<= result_checked_count 10000) (>= result_unknown_count 0) (<= result_unknown_count 10000) (>= result_violated_count 0) (<= result_violated_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 1048576))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_parse_ok Bool) (result_token_count Int)) (not (and (= result_parse_ok true) (>= result_token_count 1) (>= result_token_count 1) (<= result_token_count 200000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 4096))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_target_segments Int) (result_valid Bool)) (not (and (= result_valid true) (>= result_target_segments 1) (>= result_target_segments 1) (<= result_target_segments 16)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "47278b6353f01857e154aa0e13cb2f1cc35b1b1c07b4de698ad1b76bec289bc6",
+        "solver": "z3"
+      },
+      {
+        "digest": "47278b6353f01857e154aa0e13cb2f1cc35b1b1c07b4de698ad1b76bec289bc6",
+        "flows": [
+          [
+            "Faro::Host::prove_catalog_flow",
+            "35",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_slice_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_what_if_flow",
+            "1372",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_propose_flow",
+            "47",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_packet_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::approve_proposal_flow",
+            "42",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::reject_proposal_flow",
+            "22",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::render_catalog_flow",
+            "14",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_diff_flow",
+            "24",
+            "PROVED"
+          ],
+          [
+            "Faro::Host::mcp_conformance_flow",
+            "14",
+            "PROVED"
+          ]
+        ],
+        "index": "2",
+        "launched": true,
+        "name": "v3",
+        "occurrence": "0",
+        "ops": [
+          "set Faro::Host::prove_catalog_flow.description = Parallel probe 2"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "Faro::Catalog::catalog_loader.loadCatalog",
+            "faro/catalog.faro",
+            "903",
+            "1352",
+            "(set-logic LIA)\n(assert (forall ((result_namespace_count Int)) (not (and (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Catalog::catalog_loader.expandLibraries",
+            "faro/catalog.faro",
+            "1356",
+            "1767",
+            "(set-logic LIA)\n(assert (forall ((result_expanded Bool) (result_namespace_count Int)) (not (and (= result_expanded true) (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Engine::static_checker.runE0E1E2a",
+            "faro/engine.faro",
+            "1303",
+            "1553",
+            "(set-logic LIA)\n(assert (forall ((result_error_count Int) (result_passed Bool)) (not (and (= result_passed true) (= result_error_count 0) (>= result_error_count 0) (<= result_error_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Engine::model_checker.exploreBfs",
+            "faro/engine.faro",
+            "3105",
+            "3631",
+            "(set-logic LIA)\n(declare-const in_max_states Int)\n(assert (>= in_max_states 1))\n(assert (<= in_max_states 100000))\n(declare-const in_check_vacuity Bool)\n(assert (and (>= in_max_states 1) (<= in_max_states 100000)))\n(assert (>= in_max_states 1))\n(assert (forall ((result_states_explored Int)) (not (and (>= result_states_explored 0) (<= result_states_explored in_max_states) (>= result_states_explored 0) (<= result_states_explored 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.sliceCatalog",
+            "faro/query.faro",
+            "1408",
+            "1773",
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_tokens_used Int)) (not (and (>= result_tokens_used 0) (<= result_tokens_used in_max_tokens) (>= result_tokens_used 0) (<= result_tokens_used 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.computeDelta",
+            "faro/query.faro",
+            "2159",
+            "2329",
+            "(set-logic LIA)\n(assert (forall ((result_regressions Int)) (not (and (>= result_regressions 0) (>= result_regressions 0) (<= result_regressions 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.buildProposal",
+            "faro/query.faro",
+            "2333",
+            "2573",
+            "(set-logic LIA)\n(assert (forall ((result_block_count Int) (result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_block_count 0) (>= result_block_count 0) (<= result_block_count 1000) (>= result_normative_changes 0) (<= result_normative_changes 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.buildPacket",
+            "faro/query.faro",
+            "2577",
+            "2930",
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_item_count Int) (result_scenario_count Int)) (not (and (>= result_item_count 0) (>= result_scenario_count 0) (>= result_item_count 0) (<= result_item_count 256) (>= result_scenario_count 0) (<= result_scenario_count 32)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.rankAssumptions",
+            "faro/query.faro",
+            "2934",
+            "3199",
+            "(set-logic LIA)\n(assert (forall ((result_load_bearing_count Int) (result_unmodeled_count Int)) (not (and (>= result_load_bearing_count 0) (>= result_unmodeled_count 0) (>= result_load_bearing_count 0) (<= result_load_bearing_count 256) (>= result_unmodeled_count 0) (<= result_unmodeled_count 256)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.renderCatalog",
+            "faro/query.faro",
+            "3203",
+            "3478",
+            "(set-logic LIA)\n(declare-const in_include_proof Bool)\n(assert (forall ((result_byte_count Int) (result_lens_count Int)) (not (and (>= result_byte_count 1) (and (>= result_lens_count 1) (<= result_lens_count 3)) (>= result_byte_count 1) (<= result_byte_count 10000000) (>= result_lens_count 1) (<= result_lens_count 3)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.diffCatalogs",
+            "faro/query.faro",
+            "3482",
+            "3786",
+            "(set-logic LIA)\n(assert (forall ((result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_normative_changes 0) (<= result_normative_changes 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Query::query_engine.checkConformance",
+            "faro/query.faro",
+            "3790",
+            "4085",
+            "(set-logic LIA)\n(assert (forall ((result_checked_count Int) (result_unknown_count Int) (result_violated_count Int)) (not (and (>= result_checked_count 0) (>= result_violated_count 0) (>= result_unknown_count 0) (>= result_checked_count 0) (<= result_checked_count 10000) (>= result_unknown_count 0) (<= result_unknown_count 10000) (>= result_violated_count 0) (<= result_violated_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Syntax::parser.parseFile",
+            "faro/syntax.faro",
+            "794",
+            "1167",
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 1048576))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_parse_ok Bool) (result_token_count Int)) (not (and (= result_parse_ok true) (>= result_token_count 1) (>= result_token_count 1) (<= result_token_count 200000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "Faro::Syntax::parser.parseOpLine",
+            "faro/syntax.faro",
+            "1171",
+            "1531",
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 4096))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_target_segments Int) (result_valid Bool)) (not (and (= result_valid true) (>= result_target_segments 1) (>= result_target_segments 1) (<= result_target_segments 16)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(assert (forall ((result_namespace_count Int)) (not (and (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_expanded Bool) (result_namespace_count Int)) (not (and (= result_expanded true) (>= result_namespace_count 1) (>= result_namespace_count 1) (<= result_namespace_count 1024)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_error_count Int) (result_passed Bool)) (not (and (= result_passed true) (= result_error_count 0) (>= result_error_count 0) (<= result_error_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_states Int)\n(assert (>= in_max_states 1))\n(assert (<= in_max_states 100000))\n(declare-const in_check_vacuity Bool)\n(assert (and (>= in_max_states 1) (<= in_max_states 100000)))\n(assert (>= in_max_states 1))\n(assert (forall ((result_states_explored Int)) (not (and (>= result_states_explored 0) (<= result_states_explored in_max_states) (>= result_states_explored 0) (<= result_states_explored 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_tokens_used Int)) (not (and (>= result_tokens_used 0) (<= result_tokens_used in_max_tokens) (>= result_tokens_used 0) (<= result_tokens_used 100000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_regressions Int)) (not (and (>= result_regressions 0) (>= result_regressions 0) (<= result_regressions 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_block_count Int) (result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_block_count 0) (>= result_block_count 0) (<= result_block_count 1000) (>= result_normative_changes 0) (<= result_normative_changes 1000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_max_tokens Int)\n(assert (>= in_max_tokens 80))\n(assert (<= in_max_tokens 100000))\n(assert (and (>= in_max_tokens 80) (<= in_max_tokens 100000)))\n(assert (>= in_max_tokens 80))\n(assert (forall ((result_item_count Int) (result_scenario_count Int)) (not (and (>= result_item_count 0) (>= result_scenario_count 0) (>= result_item_count 0) (<= result_item_count 256) (>= result_scenario_count 0) (<= result_scenario_count 32)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_load_bearing_count Int) (result_unmodeled_count Int)) (not (and (>= result_load_bearing_count 0) (>= result_unmodeled_count 0) (>= result_load_bearing_count 0) (<= result_load_bearing_count 256) (>= result_unmodeled_count 0) (<= result_unmodeled_count 256)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_include_proof Bool)\n(assert (forall ((result_byte_count Int) (result_lens_count Int)) (not (and (>= result_byte_count 1) (and (>= result_lens_count 1) (<= result_lens_count 3)) (>= result_byte_count 1) (<= result_byte_count 10000000) (>= result_lens_count 1) (<= result_lens_count 3)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_normative_changes Int)) (not (and (>= result_normative_changes 0) (>= result_normative_changes 0) (<= result_normative_changes 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(assert (forall ((result_checked_count Int) (result_unknown_count Int) (result_violated_count Int)) (not (and (>= result_checked_count 0) (>= result_violated_count 0) (>= result_unknown_count 0) (>= result_checked_count 0) (<= result_checked_count 10000) (>= result_unknown_count 0) (<= result_unknown_count 10000) (>= result_violated_count 0) (<= result_violated_count 10000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 1048576))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_parse_ok Bool) (result_token_count Int)) (not (and (= result_parse_ok true) (>= result_token_count 1) (>= result_token_count 1) (<= result_token_count 200000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ],
+          [
+            "(set-logic LIA)\n(declare-const in_byte_len Int)\n(assert (>= in_byte_len 1))\n(assert (<= in_byte_len 4096))\n(assert (>= in_byte_len 1))\n(assert (>= in_byte_len 1))\n(assert (forall ((result_target_segments Int) (result_valid Bool)) (not (and (= result_valid true) (>= result_target_segments 1) (>= result_target_segments 1) (<= result_target_segments 16)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "47278b6353f01857e154aa0e13cb2f1cc35b1b1c07b4de698ad1b76bec289bc6",
+        "solver": "z3"
+      }
+    ]
+  ]
+}

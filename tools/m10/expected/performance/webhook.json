@@ -1,0 +1,443 @@
+{
+  "public": {
+    "cold": "4da1b848a217c45f05575e80ca569bbc8053f31095aafc886c4ccd0511e93555",
+    "prime": "2143e0d88e29427b1dafcf11ff2f956bb5365d12e2321aff8226a3d7eebe2fc4",
+    "first": "39c4267d7e01dc3265fdbc58538b2c6cd32b93a265cc1a291658b460c1f3cbb0",
+    "warmup0": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "warmup1": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "0": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "1": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "2": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "3": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "4": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "5": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "6": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "7": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "8": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "9": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "10": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "11": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "12": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "13": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "14": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "15": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "16": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "17": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "18": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "19": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "20": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "21": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "22": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "23": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "24": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "25": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "26": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "27": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "28": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f",
+    "29": "b76b97377c524495becc6c26d0b2d1496bd3c39fc8ed355799c67bf37b6e689f"
+  },
+  "work": [
+    [
+      {
+        "digest": "d79a48638e7ba6d28e25275b4062ac596a46e8a2a6239f87a63e0b54ae7a1d26",
+        "flows": [
+          [
+            "App::Payments::Settlement::handle_settlement",
+            "634",
+            "PROVED"
+          ]
+        ],
+        "index": "0",
+        "launched": true,
+        "name": "",
+        "occurrence": "0",
+        "ops": [],
+        "options": [
+          "100000",
+          "12",
+          false,
+          false,
+          "4096",
+          true
+        ],
+        "queries": [
+          [
+            "App::Payments::Settlement::settlement_writer.record_settlement",
+            "app/payments/settlement.faro",
+            "3548",
+            "3947",
+            "(set-logic LIA)\n(declare-const in_settled_cents Int)\n(assert (>= in_settled_cents 1))\n(assert (<= in_settled_cents 10000000))\n(assert (forall ((result_settled_cents Int)) (not (and (= result_settled_cents in_settled_cents) (>= result_settled_cents 1) (<= result_settled_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(declare-const in_settled_cents Int)\n(assert (>= in_settled_cents 1))\n(assert (<= in_settled_cents 10000000))\n(assert (forall ((result_settled_cents Int)) (not (and (= result_settled_cents in_settled_cents) (>= result_settled_cents 1) (<= result_settled_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "prime",
+        "scratch": "",
+        "solver": "z3"
+      }
+    ],
+    [
+      {
+        "digest": "d79a48638e7ba6d28e25275b4062ac596a46e8a2a6239f87a63e0b54ae7a1d26",
+        "flows": [
+          [
+            "App::Payments::Settlement::handle_settlement",
+            "634",
+            "PROVED"
+          ]
+        ],
+        "index": "0",
+        "launched": true,
+        "name": "",
+        "occurrence": "0",
+        "ops": [],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "App::Payments::Settlement::settlement_writer.record_settlement",
+            "app/payments/settlement.faro",
+            "3548",
+            "3947",
+            "(set-logic LIA)\n(declare-const in_settled_cents Int)\n(assert (>= in_settled_cents 1))\n(assert (<= in_settled_cents 10000000))\n(assert (forall ((result_settled_cents Int)) (not (and (= result_settled_cents in_settled_cents) (>= result_settled_cents 1) (<= result_settled_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(declare-const in_settled_cents Int)\n(assert (>= in_settled_cents 1))\n(assert (<= in_settled_cents 10000000))\n(assert (forall ((result_settled_cents Int)) (not (and (= result_settled_cents in_settled_cents) (>= result_settled_cents 1) (<= result_settled_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "baseline",
+        "scratch": "",
+        "solver": "z3"
+      },
+      {
+        "digest": "d79a48638e7ba6d28e25275b4062ac596a46e8a2a6239f87a63e0b54ae7a1d26",
+        "flows": [
+          [
+            "App::Payments::Settlement::handle_settlement",
+            "634",
+            "PROVED"
+          ]
+        ],
+        "index": "0",
+        "launched": true,
+        "name": "v1",
+        "occurrence": "0",
+        "ops": [
+          "set App::Payments::Settlement::handle_settlement.description = Parallel probe 0"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "App::Payments::Settlement::settlement_writer.record_settlement",
+            "app/payments/settlement.faro",
+            "3548",
+            "3947",
+            "(set-logic LIA)\n(declare-const in_settled_cents Int)\n(assert (>= in_settled_cents 1))\n(assert (<= in_settled_cents 10000000))\n(assert (forall ((result_settled_cents Int)) (not (and (= result_settled_cents in_settled_cents) (>= result_settled_cents 1) (<= result_settled_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(declare-const in_settled_cents Int)\n(assert (>= in_settled_cents 1))\n(assert (<= in_settled_cents 10000000))\n(assert (forall ((result_settled_cents Int)) (not (and (= result_settled_cents in_settled_cents) (>= result_settled_cents 1) (<= result_settled_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "d79a48638e7ba6d28e25275b4062ac596a46e8a2a6239f87a63e0b54ae7a1d26",
+        "solver": "z3"
+      },
+      {
+        "digest": "d79a48638e7ba6d28e25275b4062ac596a46e8a2a6239f87a63e0b54ae7a1d26",
+        "flows": [
+          [
+            "App::Payments::Settlement::handle_settlement",
+            "634",
+            "PROVED"
+          ]
+        ],
+        "index": "1",
+        "launched": true,
+        "name": "v2",
+        "occurrence": "0",
+        "ops": [
+          "set App::Payments::Settlement::handle_settlement.description = Parallel probe 1"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "App::Payments::Settlement::settlement_writer.record_settlement",
+            "app/payments/settlement.faro",
+            "3548",
+            "3947",
+            "(set-logic LIA)\n(declare-const in_settled_cents Int)\n(assert (>= in_settled_cents 1))\n(assert (<= in_settled_cents 10000000))\n(assert (forall ((result_settled_cents Int)) (not (and (= result_settled_cents in_settled_cents) (>= result_settled_cents 1) (<= result_settled_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(declare-const in_settled_cents Int)\n(assert (>= in_settled_cents 1))\n(assert (<= in_settled_cents 10000000))\n(assert (forall ((result_settled_cents Int)) (not (and (= result_settled_cents in_settled_cents) (>= result_settled_cents 1) (<= result_settled_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "d79a48638e7ba6d28e25275b4062ac596a46e8a2a6239f87a63e0b54ae7a1d26",
+        "solver": "z3"
+      },
+      {
+        "digest": "d79a48638e7ba6d28e25275b4062ac596a46e8a2a6239f87a63e0b54ae7a1d26",
+        "flows": [
+          [
+            "App::Payments::Settlement::handle_settlement",
+            "634",
+            "PROVED"
+          ]
+        ],
+        "index": "2",
+        "launched": true,
+        "name": "v3",
+        "occurrence": "0",
+        "ops": [
+          "set App::Payments::Settlement::handle_settlement.description = Parallel probe 2"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "App::Payments::Settlement::settlement_writer.record_settlement",
+            "app/payments/settlement.faro",
+            "3548",
+            "3947",
+            "(set-logic LIA)\n(declare-const in_settled_cents Int)\n(assert (>= in_settled_cents 1))\n(assert (<= in_settled_cents 10000000))\n(assert (forall ((result_settled_cents Int)) (not (and (= result_settled_cents in_settled_cents) (>= result_settled_cents 1) (<= result_settled_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(declare-const in_settled_cents Int)\n(assert (>= in_settled_cents 1))\n(assert (<= in_settled_cents 10000000))\n(assert (forall ((result_settled_cents Int)) (not (and (= result_settled_cents in_settled_cents) (>= result_settled_cents 1) (<= result_settled_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "d79a48638e7ba6d28e25275b4062ac596a46e8a2a6239f87a63e0b54ae7a1d26",
+        "solver": "z3"
+      }
+    ],
+    [
+      {
+        "digest": "d79a48638e7ba6d28e25275b4062ac596a46e8a2a6239f87a63e0b54ae7a1d26",
+        "flows": [
+          [
+            "App::Payments::Settlement::handle_settlement",
+            "634",
+            "PROVED"
+          ]
+        ],
+        "index": "0",
+        "launched": true,
+        "name": "v1",
+        "occurrence": "0",
+        "ops": [
+          "set App::Payments::Settlement::handle_settlement.description = Parallel probe 0"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "App::Payments::Settlement::settlement_writer.record_settlement",
+            "app/payments/settlement.faro",
+            "3548",
+            "3947",
+            "(set-logic LIA)\n(declare-const in_settled_cents Int)\n(assert (>= in_settled_cents 1))\n(assert (<= in_settled_cents 10000000))\n(assert (forall ((result_settled_cents Int)) (not (and (= result_settled_cents in_settled_cents) (>= result_settled_cents 1) (<= result_settled_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(declare-const in_settled_cents Int)\n(assert (>= in_settled_cents 1))\n(assert (<= in_settled_cents 10000000))\n(assert (forall ((result_settled_cents Int)) (not (and (= result_settled_cents in_settled_cents) (>= result_settled_cents 1) (<= result_settled_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "d79a48638e7ba6d28e25275b4062ac596a46e8a2a6239f87a63e0b54ae7a1d26",
+        "solver": "z3"
+      },
+      {
+        "digest": "d79a48638e7ba6d28e25275b4062ac596a46e8a2a6239f87a63e0b54ae7a1d26",
+        "flows": [
+          [
+            "App::Payments::Settlement::handle_settlement",
+            "634",
+            "PROVED"
+          ]
+        ],
+        "index": "1",
+        "launched": true,
+        "name": "v2",
+        "occurrence": "0",
+        "ops": [
+          "set App::Payments::Settlement::handle_settlement.description = Parallel probe 1"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "App::Payments::Settlement::settlement_writer.record_settlement",
+            "app/payments/settlement.faro",
+            "3548",
+            "3947",
+            "(set-logic LIA)\n(declare-const in_settled_cents Int)\n(assert (>= in_settled_cents 1))\n(assert (<= in_settled_cents 10000000))\n(assert (forall ((result_settled_cents Int)) (not (and (= result_settled_cents in_settled_cents) (>= result_settled_cents 1) (<= result_settled_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(declare-const in_settled_cents Int)\n(assert (>= in_settled_cents 1))\n(assert (<= in_settled_cents 10000000))\n(assert (forall ((result_settled_cents Int)) (not (and (= result_settled_cents in_settled_cents) (>= result_settled_cents 1) (<= result_settled_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "d79a48638e7ba6d28e25275b4062ac596a46e8a2a6239f87a63e0b54ae7a1d26",
+        "solver": "z3"
+      },
+      {
+        "digest": "d79a48638e7ba6d28e25275b4062ac596a46e8a2a6239f87a63e0b54ae7a1d26",
+        "flows": [
+          [
+            "App::Payments::Settlement::handle_settlement",
+            "634",
+            "PROVED"
+          ]
+        ],
+        "index": "2",
+        "launched": true,
+        "name": "v3",
+        "occurrence": "0",
+        "ops": [
+          "set App::Payments::Settlement::handle_settlement.description = Parallel probe 2"
+        ],
+        "options": [
+          "100000",
+          "8",
+          false,
+          false,
+          "4096",
+          false
+        ],
+        "queries": [
+          [
+            "App::Payments::Settlement::settlement_writer.record_settlement",
+            "app/payments/settlement.faro",
+            "3548",
+            "3947",
+            "(set-logic LIA)\n(declare-const in_settled_cents Int)\n(assert (>= in_settled_cents 1))\n(assert (<= in_settled_cents 10000000))\n(assert (forall ((result_settled_cents Int)) (not (and (= result_settled_cents in_settled_cents) (>= result_settled_cents 1) (<= result_settled_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "raw": [
+          [
+            "(set-logic LIA)\n(declare-const in_settled_cents Int)\n(assert (>= in_settled_cents 1))\n(assert (<= in_settled_cents 10000000))\n(assert (forall ((result_settled_cents Int)) (not (and (= result_settled_cents in_settled_cents) (>= result_settled_cents 1) (<= result_settled_cents 10000000)))))\n",
+            [
+              "unsat",
+              []
+            ]
+          ]
+        ],
+        "role": "primary",
+        "scratch": "d79a48638e7ba6d28e25275b4062ac596a46e8a2a6239f87a63e0b54ae7a1d26",
+        "solver": "z3"
+      }
+    ]
+  ]
+}
