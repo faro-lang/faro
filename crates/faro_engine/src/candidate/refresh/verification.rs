@@ -60,6 +60,8 @@ pub(in crate::candidate) struct Inputs {
     targets: BTreeSet<DeclId>,
     requested: BTreeSet<Key>,
     entries: BTreeMap<DeclId, Execution>,
+    #[cfg(test)]
+    directions: Option<crate::candidate::operational::report::Directions>,
 }
 impl Inputs {
     /// Record the actual proof scope and bindings, excluding verdicts, paths
@@ -126,7 +128,19 @@ impl Inputs {
             ],
             profile: None,
         };
+        #[cfg(test)]
+        let context = if raw.operational.is_some() {
+            Context {
+                kernel: concat!("faro_engine/", env!("CARGO_PKG_VERSION"), "/operational-c"),
+                capabilities: &["operational", "framed-smt", "ordered-bfs"],
+                ..context
+            }
+        } else {
+            context
+        };
         Self {
+            #[cfg(test)]
+            directions: raw.operational.as_ref().map(|r| r.directions.clone()),
             context,
             model: Model::capture(raw.input),
             scope: match request {

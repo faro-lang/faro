@@ -157,7 +157,12 @@ pub fn compile_statements(
         if let Some(reason) = port.unsupported_reason {
             return Err(CoverageGap::Unsupported(reason));
         }
-        if step.max_attempts > 1 && !step.retry_env.is_empty() {
+        // The operational plan blocks affected channels before stepping.
+        #[cfg(test)]
+        let strict_retry = !inputs.operational;
+        #[cfg(not(test))]
+        let strict_retry = true;
+        if strict_retry && step.max_attempts > 1 && !step.retry_env.is_empty() {
             for tag in &step.retry_env {
                 if [
                     &port.creates_on_env_err,
@@ -283,8 +288,6 @@ pub fn compile_selected(
     gaps: &mut BTreeSet<CoverageGap>,
     peers: &mut BTreeMap<DeclId, Path>,
 ) -> Result<FlowModel, CoverageGap> {
-    #[cfg(test)]
-    crate::candidate::inspection::COMPILES.with(|n| n.set(n.get() + 1));
     let mut model = input.compile_entry(entry, enforced, gaps, peers)?;
     model.trusted_contracts = derive_trusted_contracts(&model.machines, &model.ports);
     Ok(model)
@@ -292,5 +295,9 @@ pub fn compile_selected(
 
 /// Shared counter classification for design-only predicates.
 pub fn uses_counter(p: &super::SigmaPred) -> bool {
+    #[cfg(test)]
+    if let super::SigmaPred::Program(code) = p {
+        return code.iter().any(|op| matches!(op, super::operational::Instruction::Atom(atom) if super::helpers::pred_uses_counter(atom)));
+    }
     super::helpers::pred_uses_counter(p)
 }

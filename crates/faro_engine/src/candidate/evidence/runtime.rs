@@ -35,34 +35,38 @@ impl Sites<'_> {
         Some(())
     }
     fn predicate(&mut self, p: &Pred) -> Option<()> {
-        match p {
-            Pred::CounterCmp {
-                machine_idx,
-                counter_idx,
-                ..
+        let mut pending = vec![p];
+        while let Some(p) = pending.pop() {
+            match p {
+                Pred::CounterCmp {
+                    machine_idx,
+                    counter_idx,
+                    ..
+                }
+                | Pred::CounterInRange {
+                    machine_idx,
+                    counter_idx,
+                    ..
+                }
+                | Pred::CounterParamCmp {
+                    machine_idx,
+                    counter_idx,
+                    ..
+                } => self.counter(*machine_idx, *counter_idx)?,
+                Pred::Not(inner) => pending.push(inner),
+                Pred::And(l, r) | Pred::Or(l, r) | Pred::Implies(l, r) => {
+                    pending.push(r);
+                    pending.push(l);
+                }
+                Pred::MachineStateEq { machine_idx, .. }
+                | Pred::MachineStateIn { machine_idx, .. } => {
+                    self.owner(&self.model.machines.get(*machine_idx)?.fqn)?;
+                }
+                Pred::ObligationActive { obligation_idx, .. } => {
+                    self.owner(&self.model.obligations.get(*obligation_idx)?.fqn)?;
+                }
+                _ => {}
             }
-            | Pred::CounterInRange {
-                machine_idx,
-                counter_idx,
-                ..
-            }
-            | Pred::CounterParamCmp {
-                machine_idx,
-                counter_idx,
-                ..
-            } => self.counter(*machine_idx, *counter_idx)?,
-            Pred::Not(inner) => self.predicate(inner)?,
-            Pred::And(l, r) | Pred::Or(l, r) | Pred::Implies(l, r) => {
-                self.predicate(l)?;
-                self.predicate(r)?;
-            }
-            Pred::MachineStateEq { machine_idx, .. } | Pred::MachineStateIn { machine_idx, .. } => {
-                self.owner(&self.model.machines.get(*machine_idx)?.fqn)?;
-            }
-            Pred::ObligationActive { obligation_idx, .. } => {
-                self.owner(&self.model.obligations.get(*obligation_idx)?.fqn)?;
-            }
-            _ => {}
         }
         Some(())
     }
@@ -131,7 +135,7 @@ impl Sites<'_> {
     }
 }
 
-pub(super) fn witness(
+pub(in crate::candidate) fn witness(
     ctx: &Context<'_>,
     claim: &Claim,
     reverse: &BTreeMap<String, &DeclId>,

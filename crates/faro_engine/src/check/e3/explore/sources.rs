@@ -296,10 +296,7 @@ pub(super) fn generate_successors(
     let mut active_count = 0usize;
     let mut blocked_count = 0usize;
     let mut waiting_on: BTreeMap<usize, String> = BTreeMap::new();
-    for actor_idx in 0..state.actors.len() {
-        if matches!(state.actors[actor_idx].pc, ActorPc::Done(_)) {
-            continue;
-        }
+    for (actor_idx, _) in super::search::scheduled(state) {
         active_count += 1;
         let mut blocked_lock = None;
         step_actor(

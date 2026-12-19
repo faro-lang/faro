@@ -180,6 +180,10 @@ pub(super) struct ProvenancedCounterexample {
 }
 
 pub(super) struct ViolationCollector {
+    #[cfg(all(test, feature = "m9-stage"))]
+    choice: Option<super::model::operational::Choice>,
+    #[cfg(all(test, feature = "m9-stage"))]
+    pending: Option<Vec<String>>,
     #[cfg(feature = "m9-stage")]
     audit: Option<audit::Audit>,
     pub(super) counterexamples: Vec<Counterexample>,
@@ -213,6 +217,10 @@ impl ViolationCollector {
         Self {
             #[cfg(feature = "m9-stage")]
             audit: None,
+            #[cfg(all(test, feature = "m9-stage"))]
+            choice: None,
+            #[cfg(all(test, feature = "m9-stage"))]
+            pending: None,
             counterexamples: Vec::new(),
             counterexample_inv_fqns: Vec::new(),
             counterexample_provs: Vec::new(),
@@ -231,6 +239,8 @@ impl ViolationCollector {
     fn triggered(&mut self, inv: &str, node_idx: usize) {
         if let Some(a) = &mut self.audit {
             a.triggers.insert(inv.to_owned());
+            #[cfg(test)]
+            a.occurrences.push((inv.to_owned(), node_idx));
             a.current = node_idx;
         }
     }
@@ -269,7 +279,15 @@ impl ViolationCollector {
     ) {
         #[cfg(feature = "m9-stage")]
         if let Some(a) = &mut self.audit {
-            a.terminals.insert(a.hits.len(), canonicalize(state));
+            #[cfg(test)]
+            let terminal = if self.choice.is_some() {
+                state.clone()
+            } else {
+                canonicalize(state)
+            };
+            #[cfg(not(test))]
+            let terminal = canonicalize(state);
+            a.terminals.insert(a.hits.len(), terminal);
         }
         #[cfg(not(feature = "m9-stage"))]
         let _ = state;
@@ -284,6 +302,10 @@ impl ViolationCollector {
     }
 
     pub(super) fn has_key(&self, key: &str) -> bool {
+        #[cfg(all(test, feature = "m9-stage"))]
+        if self.pending.is_some() {
+            return false;
+        }
         self.seen_keys.contains(key)
     }
 
@@ -303,7 +325,16 @@ impl ViolationCollector {
         provs: Vec<StepProvenance>,
         states_explored: usize,
     ) {
-        if self.seen_keys.insert(key) {
+        #[cfg(all(test, feature = "m9-stage"))]
+        let insert = if let Some(batch) = &mut self.pending {
+            batch.push(key);
+            true
+        } else {
+            self.seen_keys.insert(key)
+        };
+        #[cfg(not(all(test, feature = "m9-stage")))]
+        let insert = self.seen_keys.insert(key);
+        if insert {
             self.counterexamples.push(cex);
             self.counterexample_inv_fqns
                 .push(inv_fqn.map(str::to_owned));
@@ -398,287 +429,18 @@ pub(super) fn explore_model_with_provenance(
     search(model, options, target_inv_fqn, &mut collector)
 }
 
-#[allow(clippy::too_many_lines)]
-fn search(
-    model: &FlowModel,
-    options: ProofOptions,
-    target_inv_fqn: Option<&str>,
-    collector: &mut ViolationCollector,
-) -> (FlowVerdict, Vec<ProvenancedCounterexample>) {
-    if target_inv_fqn.is_none() && !collector.checked {
-        check_deterministic_escalation(model, collector);
-    }
-
-    let initial_states = initial_states_for(model, collector.checked);
-    let mut visited: BTreeMap<State, usize> = BTreeMap::new();
-    let mut queue: VecDeque<(State, usize)> = VecDeque::new();
-    let mut trace_nodes: Vec<Option<ParentLink>> = Vec::new();
-    let track_source_graph = model.source.is_some();
-    let mut rev_edges: Vec<Vec<usize>> = Vec::new();
-    let mut quiescent_nodes: Vec<bool> = Vec::new();
-    let mut env_deferred: Vec<(usize, State)> = Vec::new();
-
-    for init in initial_states {
-        let canon = canonicalize(&init);
-        if let std::collections::btree_map::Entry::Vacant(e) = visited.entry(canon) {
-            let node_idx = trace_nodes.len();
-            e.insert(node_idx);
-            trace_nodes.push(None);
-            if track_source_graph {
-                rev_edges.push(Vec::new());
-                quiescent_nodes.push(false);
-            }
-            #[cfg(feature = "m9-stage")]
-            if let Some(a) = &mut collector.audit {
-                a.enqueue(model, &init, node_idx, None);
-                a.frontier = a.frontier.max(queue.len() + 1);
-            }
-            queue.push_back((init, node_idx));
-        }
-    }
-
-    let mut states_explored = 0usize;
-    let mut terminal_exits = 0usize;
-    let mut escalated_exits = 0usize;
-    let mut hit_cap = false;
-    let touched_machines = compute_model_touched_machines(model);
-    let mut exercised_opt_out_sites: BTreeSet<String> = BTreeSet::new();
-    let mut first_ok_exit: Option<usize> = None;
-    let mut first_any_exit: Option<(usize, String)> = None;
-
-    while let Some((state, node_idx)) = queue.pop_front() {
-        if states_explored >= options.max_states {
-            hit_cap = true;
-            break;
-        }
-        states_explored += 1;
-        #[cfg(feature = "m9-stage")]
-        if let Some(a) = &mut collector.audit {
-            a.current = node_idx;
-            if let Some(node) = a.nodes.get_mut(&node_idx) {
-                node.visited = true;
-                node.quiescent = is_quiescent(model, &state);
-            }
-        }
-
-        if target_inv_fqn.is_none() && first_ok_exit.is_none() && node_idx > 0 {
-            for actor in &state.actors {
-                if usize::from(actor.flow_idx) != model.entry_flow_idx {
-                    continue;
-                }
-                match &actor.pc {
-                    ActorPc::Done(ExitKind::Ok) => {
-                        first_ok_exit = Some(node_idx);
-                        break;
-                    }
-                    ActorPc::Done(ExitKind::LogicErr(tag)) if first_any_exit.is_none() => {
-                        first_any_exit = Some((node_idx, format!("logic_err({tag})")));
-                    }
-                    ActorPc::Done(ExitKind::EnvErr(tag)) if first_any_exit.is_none() => {
-                        first_any_exit = Some((node_idx, format!("env_err({tag})")));
-                    }
-                    _ => {}
-                }
-            }
-        }
-
-        check_always_invariants(
-            model,
-            &state,
-            node_idx,
-            &trace_nodes,
-            options.max_trace_steps,
-            target_inv_fqn,
-            states_explored,
-            collector,
-        );
-        if collector.should_stop(states_explored) {
-            break;
-        }
-
-        if is_quiescent(model, &state) {
-            if track_source_graph {
-                quiescent_nodes[node_idx] = true;
-            }
-            check_quiescence(
-                model,
-                &state,
-                node_idx,
-                &trace_nodes,
-                options.max_trace_steps,
-                target_inv_fqn,
-                states_explored,
-                collector,
-            );
-            if collector.should_stop(states_explored) {
-                break;
-            }
-            let has_optional_dup = matches!(
-                (&model.source, &state.source),
-                (Some(src), Some(ss)) if can_source_duplicate(model, &state, src, ss)
-            );
-            if !has_optional_dup {
-                continue;
-            }
-        }
-
-        if track_source_graph
-            && let (Some(src), Some(ss)) = (&model.source, &state.source)
-            && state
-                .actors
-                .iter()
-                .all(|a| matches!(a.pc, ActorPc::Done(_)))
-            && ss.last_wave_callee_env
-            && !ss.wave_had_crash
-            && !can_source_dispatch_mandatory(model, &state, src, ss, false)
-        {
-            env_deferred.push((node_idx, state.clone()));
-        }
-
-        let next_list = generate_successors(
-            model,
-            &state,
-            node_idx,
-            &trace_nodes,
-            options.max_trace_steps,
-            target_inv_fqn,
-            states_explored,
-            &touched_machines,
-            &mut exercised_opt_out_sites,
-            collector,
-            &mut terminal_exits,
-            &mut escalated_exits,
-        );
-        if collector.should_stop(states_explored) {
-            break;
-        }
-
-        #[cfg(feature = "m9-stage")]
-        let next_list = if collector.checked {
-            let mut list = next_list;
-            list.sort_by_key(|e| matches!(e.provenance, StepProvenance::FlowCrash { .. }));
-            list
-        } else {
-            next_list
-        };
-        for edge in next_list {
-            let canon = canonicalize(&edge.state);
-            let next_node = if let Some(&existing) = visited.get(&canon) {
-                existing
-            } else {
-                let idx = trace_nodes.len();
-                visited.insert(canon, idx);
-                #[cfg(feature = "m9-stage")]
-                if let Some(a) = &mut collector.audit {
-                    a.frontier = a.frontier.max(queue.len() + 1);
-                    a.enqueue(
-                        model,
-                        &edge.state,
-                        idx,
-                        Some((node_idx, edge.provenance, edge.step.clone())),
-                    );
-                }
-                trace_nodes.push(Some(ParentLink {
-                    prev_idx: node_idx,
-                    step: edge.step,
-                    provenance: edge.provenance,
-                    state: edge.state.clone(),
-                }));
-                if track_source_graph {
-                    rev_edges.push(Vec::new());
-                    quiescent_nodes.push(false);
-                }
-                queue.push_back((edge.state, idx));
-                idx
-            };
-            if track_source_graph && !edge.is_adversarial_fault {
-                rev_edges[next_node].push(node_idx);
-            }
-        }
-    }
-
-    let stopped_early = collector.should_stop(states_explored);
-    if track_source_graph && !hit_cap && !stopped_early && !env_deferred.is_empty() {
-        check_inescapable_env_quiescence(
-            model,
-            &rev_edges,
-            &quiescent_nodes,
-            &env_deferred,
-            &trace_nodes,
-            options.max_trace_steps,
-            target_inv_fqn,
-            states_explored,
-            collector,
-        );
-    }
-
-    #[cfg(feature = "m9-stage")]
-    if let Some(a) = &mut collector.audit {
-        for (index, state) in std::mem::take(&mut a.terminals) {
-            let hit = &mut a.hits[index];
-            hit.predecessor = Some(hit.node);
-            hit.node = visited[&state];
-        }
-        a.capped = hit_cap;
-        a.stopped = stopped_early;
-    }
-    let provenanced: Vec<ProvenancedCounterexample> = collector
-        .counterexamples
-        .iter()
-        .zip(collector.counterexample_inv_fqns.iter())
-        .zip(collector.counterexample_provs.iter())
-        .map(|((cex, inv_fqn), provs)| {
-            let steps = cex
-                .steps
-                .iter()
-                .cloned()
-                .zip(provs.iter().copied())
-                .collect();
-            ProvenancedCounterexample {
-                code: cex.code,
-                violated_invariant: inv_fqn.clone(),
-                steps,
-            }
-        })
-        .collect();
-
-    let witness_trace = if target_inv_fqn.is_none() {
-        first_ok_exit
-            .map(|idx| (idx, "ok".to_owned()))
-            .or(first_any_exit)
-            .and_then(|(idx, outcome)| {
-                let (steps, _provs, dropped) = scenarios::reconstruct_trace_with_snapshots(
-                    model,
-                    idx,
-                    &trace_nodes,
-                    options.max_trace_steps,
-                );
-                (!steps.is_empty()).then_some(WitnessTrace {
-                    outcome,
-                    steps,
-                    truncated: dropped > 0,
-                    dropped_prefix_steps: dropped,
-                })
-            })
-    } else {
-        None
-    };
-
-    let verdict = finalize_verdict(
-        model,
-        std::mem::take(&mut collector.counterexamples),
-        witness_trace,
-        hit_cap,
-        states_explored,
-        terminal_exits,
-        escalated_exits,
-        exercised_opt_out_sites,
-    );
-    (verdict, provenanced)
-}
+mod search;
+use search::search;
+#[cfg(all(test, feature = "m9-stage"))]
+mod feasibility;
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) mod operational;
+mod seeds;
 
 fn pred_touches_machine(pred: &SigmaPred, want_m: usize) -> bool {
     match pred {
+        #[cfg(all(test, feature = "m9-stage"))]
+        SigmaPred::Program(code) => code.iter().any(|op| matches!(op,crate::check::e3::model::operational::Instruction::Atom(atom) if pred_touches_machine(atom,want_m))),
         SigmaPred::Not(inner) => pred_touches_machine(inner, want_m),
         SigmaPred::And(a, b) | SigmaPred::Or(a, b) | SigmaPred::Implies(a, b) => {
             pred_touches_machine(a, want_m) || pred_touches_machine(b, want_m)
@@ -813,11 +575,14 @@ fn finalize_verdict(
     }
 }
 
+#[cfg_attr(all(test, feature = "m9-stage"), derive(Debug, PartialEq, Eq))]
 pub(super) struct SuccEdge {
     pub(super) state: State,
     pub(super) step: TraceStep,
     pub(super) provenance: StepProvenance,
     pub(super) is_adversarial_fault: bool,
+    #[cfg(all(feature = "m9-stage", test))]
+    pub(super) tx_error: Option<String>,
 }
 
 impl SuccEdge {
@@ -827,6 +592,8 @@ impl SuccEdge {
             step,
             provenance,
             is_adversarial_fault: false,
+            #[cfg(all(feature = "m9-stage", test))]
+            tx_error: None,
         }
     }
 
@@ -840,6 +607,8 @@ impl SuccEdge {
             step,
             provenance,
             is_adversarial_fault: true,
+            #[cfg(all(feature = "m9-stage", test))]
+            tx_error: None,
         }
     }
 }
@@ -849,91 +618,9 @@ pub(super) fn build_initial_states(model: &FlowModel) -> Vec<State> {
 }
 
 fn initial_states_for(model: &FlowModel, include_ordinary: bool) -> Vec<State> {
-    let mut base_configs = vec![
-        model
-            .machines
-            .iter()
-            .map(|m| m.initial)
-            .collect::<Vec<u8>>(),
-    ];
-    base_configs.extend(model.extra_initial_states.iter().cloned());
-
-    let mut out = Vec::new();
-    for m_init in base_configs {
-        let machine_states: Vec<Vec<u8>> = model
-            .machines
-            .iter()
-            .enumerate()
-            .map(|(i, m)| vec![m_init[i]; m.instances])
-            .collect();
-        let machine_counters: Vec<Vec<Vec<i8>>> = model
-            .machines
-            .iter()
-            .map(|m| {
-                let c_init: Vec<i8> = m.counters.iter().map(|c| c.init).collect();
-                vec![c_init; m.instances]
-            })
-            .collect();
-
-        if let Some(src) = &model.source {
-            let mut initial = State {
-                machine_states,
-                machine_counters,
-                locks: vec![None; model.locks.len()],
-                implicit_row_locks: vec![None; model.schemas.len()],
-                partition_obligations: 0,
-                actors: Vec::new(),
-                source: Some(SourceState {
-                    events_spawned: 0,
-                    duplicates_used: 0,
-                    redeliveries_used: 0,
-                    slot_inflight: 0,
-                    slot_pending: 0,
-                    last_wave_callee_env: false,
-                    wave_had_crash: false,
-                }),
-            };
-            if include_ordinary {
-                out.push(initial.clone());
-            }
-            if let Some(slot) = initial.machine_states[src.slot_machine_idx].first_mut() {
-                *slot = src.ready_state;
-            }
-            out.push(initial);
-        } else {
-            let entry = u8::try_from(model.entry_flow_idx).unwrap_or(0);
-            let actors = (0..model.max_actors)
-                .map(|_| new_actor(model, entry, None))
-                .collect();
-            out.push(State {
-                machine_states: machine_states.clone(),
-                machine_counters: machine_counters.clone(),
-                locks: vec![None; model.locks.len()],
-                implicit_row_locks: vec![None; model.schemas.len()],
-                partition_obligations: 0,
-                actors,
-                source: None,
-            });
-            if model.max_actors >= 2 {
-                for peer_idx in 0..model.flows.len() {
-                    if peer_idx == model.entry_flow_idx {
-                        continue;
-                    }
-                    let peer = u8::try_from(peer_idx).unwrap_or(0);
-                    out.push(State {
-                        machine_states: machine_states.clone(),
-                        machine_counters: machine_counters.clone(),
-                        locks: vec![None; model.locks.len()],
-                        implicit_row_locks: vec![None; model.schemas.len()],
-                        partition_obligations: 0,
-                        actors: vec![new_actor(model, entry, None), new_actor(model, peer, None)],
-                        source: None,
-                    });
-                }
-            }
-        }
-    }
-    out
+    seeds::descriptors(model, include_ordinary, None)
+        .map(|d| d.build(model))
+        .collect()
 }
 
 pub(super) fn new_actor(model: &FlowModel, flow_idx: u8, slot_idx: Option<u8>) -> ActorState {

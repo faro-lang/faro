@@ -62,6 +62,8 @@ fn flag(fields: &Fields, key: &str) -> bool {
 }
 
 struct Bindings<'a> {
+    #[cfg(test)]
+    operational: bool,
     checked: &'a CheckedModel,
     ctx: &'a Context<'a>,
     slots: Slots,
@@ -69,6 +71,20 @@ struct Bindings<'a> {
     sources: Vec<&'a DeclId>,
     enforced: &'a [DeclId],
     used: BTreeSet<&'a DeclId>,
+}
+
+impl Bindings<'_> {
+    const fn operational(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.operational
+        }
+        #[cfg(not(test))]
+        {
+            let _ = self;
+            false
+        }
+    }
 }
 
 impl CheckedModel {
@@ -97,6 +113,22 @@ impl CheckedModel {
         gaps: &mut BTreeSet<Gap>,
         peers: &mut BTreeMap<DeclId, Path>,
     ) -> Result<FlowModel> {
+        self.compile_family(entry, enforced, gaps, peers, None)
+    }
+    #[cfg(test)]
+    pub(in crate::candidate) fn eligibility(&self, ctx: &Context<'_>, flow: &DeclId) -> Path {
+        scope::eligibility(self, ctx, flow).expect("bound actor")
+    }
+    pub(in crate::candidate) fn compile_family(
+        &self,
+        entry: &DeclId,
+        enforced: &[DeclId],
+        gaps: &mut BTreeSet<Gap>,
+        peers: &mut BTreeMap<DeclId, Path>,
+        family: Option<&DeclId>,
+    ) -> Result<FlowModel> {
+        #[cfg(all(test, feature = "m9-stage"))]
+        crate::candidate::inspection::COMPILES.with(|n| n.set(n.get() + 1));
         let files = File::all(&self.graph.catalog);
         let ctx = Context::new(
             Index::new(&self.graph.source, &files),
@@ -107,10 +139,16 @@ impl CheckedModel {
         let mut flows = vec![entry];
         if requested > 1 {
             for peer in fields.resources("conflicts") {
+                if family.is_some_and(|id| peer != id) {
+                    continue;
+                }
                 if peer != entry && !peers.contains_key(peer) {
                     peers.insert(peer.clone(), scope::eligibility(self, &ctx, peer)?);
                 }
-                if peers.get(peer) == Some(&Path::Admitted) && !flows.contains(&peer) {
+                if (peers.get(peer) == Some(&Path::Admitted)
+                    || family.is_some() && peers.get(peer) == Some(&Path::Unsettled))
+                    && !flows.contains(&peer)
+                {
                     flows.push(peer);
                 }
             }
@@ -134,6 +172,8 @@ impl CheckedModel {
             used.extend(self.effective.get(source).resources("dispatch"));
         }
         let mut b = Bindings {
+            #[cfg(test)]
+            operational: family.is_some(),
             checked: self,
             ctx: &ctx,
             slots: Slots::default(),
@@ -190,7 +230,7 @@ impl<'a> Bindings<'a> {
                 .ok_or(LINK)?;
             choices.insert(crash.used == "crash_between_steps");
             for decision in &actor.decisions {
-                if self.used.contains(&decision.operation) {
+                if !self.operational() && self.used.contains(&decision.operation) {
                     match decision.field {
                         "dead_letter_failure" | "external_failure" if !decision.active() => {
                             gaps.insert(Gap::Policy(
@@ -353,6 +393,10 @@ impl<'a> Bindings<'a> {
         };
         let flat = collect_flat_flow(flow);
         let mut inputs = checked::Statements::default();
+        #[cfg(test)]
+        {
+            inputs.operational = self.operational();
+        }
         let facts = &self.checked.facts;
         let sites = facts.retries.get(id).ok_or(LINK)?;
         let blocks = facts.blocks.get(id).ok_or(LINK)?;

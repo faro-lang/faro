@@ -84,6 +84,12 @@ pub(super) fn step_actor_outcomes(
         .ok_when
         .as_ref()
         .is_none_or(|g| eval_pred(g, model, base_state, Some(actor_idx)));
+    #[cfg(all(test, feature = "m9-stage"))]
+    let ok_guard_holds = ok_guard_holds
+        && collector
+            .choice
+            .as_ref()
+            .is_none_or(|c| matches!(c.channel, crate::check::e3::model::operational::Channel::Ok));
     if ok_guard_holds {
         match apply_port_ok(
             model,
@@ -197,6 +203,8 @@ pub(super) fn step_actor_outcomes(
     }
     if !already_idem_applied {
         for (tag, guard) in &port.logic_err {
+            #[cfg(all(test,feature="m9-stage"))]
+            if collector.choice.as_ref().is_some_and(|c|!matches!(&c.channel,crate::check::e3::model::operational::Channel::Logic(t) if t==tag)){continue;}
             let guard_holds = guard
                 .as_ref()
                 .is_none_or(|g| eval_pred(g, model, base_state, Some(actor_idx)));
@@ -297,7 +305,16 @@ pub(super) fn step_actor_outcomes(
 
     // Dynamic reachable-state totality check (`R7`): a `writes` port invoked in a reachable state
     // must have at least one enabled `ok` or `logic_err` outcome.
-    if port.has_writes && !non_env_enabled && !already_idem_applied && target_inv_fqn.is_none() {
+    #[cfg(all(test, feature = "m9-stage"))]
+    let totality_checked = collector.choice.is_some();
+    #[cfg(not(all(test, feature = "m9-stage")))]
+    let totality_checked = false;
+    if !totality_checked
+        && port.has_writes
+        && !non_env_enabled
+        && !already_idem_applied
+        && target_inv_fqn.is_none()
+    {
         record_port_non_total(
             model,
             base_state,
@@ -317,7 +334,14 @@ pub(super) fn step_actor_outcomes(
     }
 
     // C. `env_err` outcomes (handling retry, `uncertain[not_applied, applied]`, and `unknown_on_err`).
+    #[cfg(all(test, feature = "m9-stage"))]
+    let non_env_enabled = collector
+        .choice
+        .as_ref()
+        .map_or(non_env_enabled, |choice| choice.non_env_enabled);
     for tag in &port.env_err {
+        #[cfg(all(test,feature="m9-stage"))]
+        if collector.choice.as_ref().is_some_and(|c|!matches!(&c.channel,crate::check::e3::model::operational::Channel::Environment(t) if t==tag)){continue;}
         let env_results = apply_port_env_err(
             model,
             base_state,
@@ -511,6 +535,13 @@ fn apply_port_ok(
         set_tracked_outcome(&mut next.actors[actor_idx], step_idx, "'ok'");
     }
 
+    #[cfg(all(test, feature = "m9-stage"))]
+    let target = collector
+        .choice
+        .as_ref()
+        .and_then(|c| c.transfer.clone())
+        .unwrap_or_else(|| resolve_step_target(&step.next, &next.actors[actor_idx]));
+    #[cfg(not(all(test, feature = "m9-stage")))]
     let target = resolve_step_target(&step.next, &next.actors[actor_idx]);
     let mut tx_commit = None;
     let mut action = format!("{}.{} -> ok", port.comp, port.name);

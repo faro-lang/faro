@@ -255,7 +255,12 @@ pub(super) fn terminal<'a>(t: &'a TerminalTransfer, out: &mut Vec<(&'a Expr, boo
     }
 }
 
-fn flows(ctx: &mut Context<'_>, sigs: &Signatures<'_>, facts: &Facts) {
+fn flows(
+    ctx: &mut Context<'_>,
+    sigs: &Signatures<'_>,
+    facts: &Facts,
+    #[cfg(test)] operational: bool,
+) {
     for (id, actor) in &facts.actors {
         let Some(d) = ctx.declarations.entries.get(id) else {
             continue;
@@ -268,6 +273,10 @@ fn flows(ctx: &mut Context<'_>, sigs: &Signatures<'_>, facts: &Facts) {
             continue;
         };
         let mut env = Environment::default();
+        #[cfg(test)]
+        if operational {
+            env.outcomes(id, facts);
+        }
         for (p, t) in entry
             .params
             .iter()
@@ -449,7 +458,12 @@ fn declarations(ctx: &mut Context<'_>) {
     }
 }
 
-pub(in crate::candidate) fn validate(ctx: &mut Context<'_>, l: &Lowered, facts: &Facts) {
+pub(in crate::candidate) fn validate(
+    ctx: &mut Context<'_>,
+    l: &Lowered,
+    facts: &Facts,
+    #[cfg(test)] settings: Option<&crate::candidate::effective::Effective>,
+) {
     let sigs = Signatures {
         ports: &l.ports,
         products: &l.products,
@@ -471,6 +485,10 @@ pub(in crate::candidate) fn validate(ctx: &mut Context<'_>, l: &Lowered, facts: 
         }
         let Some(sig) = sigs.get(id) else { continue };
         let mut env = Environment::default();
+        #[cfg(test)]
+        if let Some(effective) = settings {
+            env.states(ctx, id, effective);
+        }
         for p in sig.params {
             let t = super::parameter(ctx, id, p, sig.payload).resolve(ctx);
             env.inputs.insert(p.name.clone(), t.clone());
@@ -537,6 +555,54 @@ pub(in crate::candidate) fn validate(ctx: &mut Context<'_>, l: &Lowered, facts: 
             }
         }
     }
-    flows(ctx, &sigs, facts);
+    flows(
+        ctx,
+        &sigs,
+        facts,
+        #[cfg(test)]
+        settings.is_some(),
+    );
     machines(ctx, facts);
+}
+
+#[cfg(test)]
+impl Environment {
+    fn outcomes(&mut self, id: &super::DeclId, facts: &Facts) {
+        for (step, callee) in &facts.callees {
+            if step.parent().as_ref() == Some(id)
+                && let Some(signature) = facts.signatures.get(callee)
+            {
+                let tags = std::iter::once("'ok'".to_owned())
+                    .chain(signature.logic.keys().chain(signature.env.keys()).cloned())
+                    .collect();
+                self.operands
+                    .insert((step.name().to_owned(), "outcome".into()), tags);
+            }
+        }
+    }
+
+    fn states(
+        &mut self,
+        ctx: &Context<'_>,
+        id: &super::DeclId,
+        settings: &crate::candidate::effective::Effective,
+    ) {
+        if let Some(owner) = id.parent() {
+            for machine in ctx
+                .declarations
+                .machines
+                .keys()
+                .filter(|m| m.parent().as_ref() == Some(&owner))
+            {
+                let fields = settings.get(machine);
+                let tags = ["states", "absent", "initial"]
+                    .into_iter()
+                    .flat_map(|k| fields.tags(k))
+                    .cloned()
+                    .collect();
+                self.operands
+                    .insert((machine.name().to_owned(), "state".into()), tags);
+            }
+        }
+    }
 }

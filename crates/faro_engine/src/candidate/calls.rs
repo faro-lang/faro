@@ -62,6 +62,8 @@ impl Signatures<'_> {
 
 #[cfg(feature = "m9-stage")]
 pub(super) mod bounds;
+#[cfg(test)]
+pub(super) mod domains;
 pub(super) mod static_checks;
 mod types;
 use types::{Family, MISMATCH, MISSING, Type, compatible, declared};
@@ -85,6 +87,8 @@ fn parameter(ctx: &Context<'_>, owner: &DeclId, p: &Param, payload: Option<&Decl
 #[derive(Default)]
 struct Environment {
     unavailable: bool,
+    #[cfg(test)]
+    operands: BTreeMap<(String, String), Vec<String>>,
     inputs: BTreeMap<String, Type>,
     locals: BTreeMap<String, Type>,
 }
@@ -96,6 +100,13 @@ fn project(ctx: &Context<'_>, env: &Environment, path: &FieldPath, at: &Mark) ->
     let [base] = path.path.segments.as_slice() else {
         return linked(ctx, at);
     };
+    #[cfg(test)]
+    if !env.locals.contains_key(base)
+        && let [field] = path.fields.as_slice()
+        && let Some(domain) = env.operands.get(&(base.clone(), field.clone()))
+    {
+        return Ok(Type::new(Family::Tags(domain.clone())));
+    }
     let (mut current, fields) = if base == "input" {
         if env.unavailable {
             return Ok(Type::new(Family::Poison));
@@ -139,6 +150,26 @@ struct Expressions<'a, 'b> {
 }
 
 impl Expressions<'_, '_> {
+    #[cfg(test)]
+    fn check_tag(&self, mut term: &Expr, mut literal: &Expr) -> Result<(), &'static str> {
+        while let Expr::Paren(inner) = term {
+            term = inner;
+        }
+        while let Expr::Paren(inner) = literal {
+            literal = inner;
+        }
+        if let Expr::FieldPath(p) = term
+            && let ([base], [field]) = (p.path.segments.as_slice(), p.fields.as_slice())
+            && !self.env.locals.contains_key(base)
+            && let Some(tags) = self.env.operands.get(&(base.clone(), field.clone()))
+            && let Expr::Literal(Literal::Tag(t)) = literal
+            && !tags.contains(t)
+        {
+            return Err("E_UNKNOWN_OUTCOME_TAG");
+        }
+        Ok(())
+    }
+
     fn eval(&mut self, e: &Expr) -> Evaluation {
         match e {
             Expr::Literal(l) => {
@@ -196,6 +227,8 @@ impl Expressions<'_, '_> {
                 }
                 if let Expr::InList { items, .. } = e {
                     for lit in items {
+                        #[cfg(test)]
+                        self.check_tag(expr, &Expr::Literal(lit.clone()))?;
                         let item = self.eval(&Expr::Literal(lit.clone()))?;
                         comparable(self.ctx, &item, &v, self.nested)?;
                     }
@@ -205,6 +238,11 @@ impl Expressions<'_, '_> {
                 Ok(ty)
             }
             Expr::Binary { left, op, right } => {
+                #[cfg(test)]
+                {
+                    self.check_tag(left, right)?;
+                    self.check_tag(right, left)?;
+                }
                 let x = self.eval(left)?;
                 let y = self.eval(right)?;
                 binary(self.ctx, *op, &x, &y, self.nested)

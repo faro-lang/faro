@@ -1,0 +1,337 @@
+//! Effective pre-call facts, including the actor's current transaction.
+use super::{FlowModel, State, actor_tx::effective_machine_state};
+use crate::candidate::operational::values::{Tuple, Value};
+pub(super) fn machine_view(model: &FlowModel, state: &State, actor: usize) -> Tuple {
+    let inst = state
+        .actors
+        .get(actor)
+        .and_then(|a| a.slot_idx)
+        .map_or(0, usize::from);
+    let mut facts = Tuple::new();
+    for (i, m) in model.machines.iter().enumerate() {
+        let slot = effective_machine_state(
+            state,
+            Some(actor),
+            i,
+            inst.min(m.instances.saturating_sub(1)),
+        );
+        if let Some(name) = m.states.get(usize::from(slot)) {
+            facts.insert(m.fqn.clone(), Value::Tag(name.clone()));
+        }
+    }
+    facts
+}
+
+use super::eval_pred::{eval_pred, is_obl_active};
+use crate::candidate::operational::report::{Family, Report};
+use crate::check::e3::model::{CompiledInvTrigger, SigmaPred};
+
+/// Re-evaluate the exact disjunct with actor zero in scope.
+pub(super) fn recheck(
+    report: &mut Report,
+    family: &Family,
+    node: usize,
+    model: &FlowModel,
+    state: &State,
+) {
+    if state.actors.len() != 2 {
+        return;
+    }
+    for inv in &model.invariants {
+        if matches!(inv.trigger, CompiledInvTrigger::Quiescence)
+            && !super::is_quiescent(model, state)
+        {
+            continue;
+        }
+        let mut pending = vec![&inv.pred];
+        while let Some(p) = pending.pop() {
+            match p {
+                SigmaPred::Program(code) => pending.extend(code.iter().filter_map(|op| {
+                    if let crate::check::e3::model::operational::Instruction::Atom(p) = op {
+                        Some(p)
+                    } else {
+                        None
+                    }
+                })),
+                SigmaPred::Or(a, b) | SigmaPred::And(a, b) | SigmaPred::Implies(a, b) => {
+                    pending.push(a);
+                    pending.push(b);
+                }
+                SigmaPred::Not(a) => pending.push(a),
+                SigmaPred::ObligationActive {
+                    obligation_idx,
+                    any_actor: true,
+                } => {
+                    let slot = *obligation_idx;
+                    let local = SigmaPred::ObligationActive {
+                        obligation_idx: slot,
+                        any_actor: false,
+                    };
+                    report.rechecks.push((
+                        family.clone(),
+                        node,
+                        model.obligations[slot].fqn.clone(),
+                        [
+                            is_obl_active(model, state, 0, slot),
+                            is_obl_active(model, state, 1, slot),
+                            eval_pred(p, model, state, Some(0)),
+                            eval_pred(&local, model, state, Some(0)),
+                        ],
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+use super::{
+    BlockedBy,
+    actor_locks::{LockAcquireResult, try_acquire_step_locks},
+    actor_tx::ensure_tx_entered,
+    actor_tx_iso::try_acquire_implicit_row_locks,
+    eval_pred::{find_driving_machines, find_normal_transition, port_idem_active},
+};
+use crate::check::e3::model::{CompiledFlow, operational::Channel};
+
+/// Obtain the same pre-call view as the actor kernel. A waiter has not
+/// invoked its port, so it cannot establish a precondition witness.
+pub(super) fn prepare(
+    model: &FlowModel,
+    state: &State,
+    flow: &CompiledFlow,
+    pc: usize,
+    actor: usize,
+) -> Result<State, BlockedBy> {
+    let step = &flow.steps[pc];
+    let port = &model.ports[step.callee_port];
+    let locked = match try_acquire_step_locks(model, state, flow, pc, port, actor) {
+        LockAcquireResult::Acquired(s) => s,
+        LockAcquireResult::Blocked(i) | LockAcquireResult::SelfDeadlock(i) => {
+            return Err(BlockedBy::ExplicitLock(i));
+        }
+    };
+    let mut before =
+        try_acquire_implicit_row_locks(&locked, actor, port).map_err(BlockedBy::RowLock)?;
+    ensure_tx_entered(model, &mut before, actor, flow, step);
+    Ok(before)
+}
+
+/// A legal result in the port contract does not by itself enable the
+/// corresponding machine transition. Check derived permissions before
+/// reporting write totality or evaluating transfer guards.
+pub(super) fn permits(
+    model: &FlowModel,
+    state: &State,
+    actor: usize,
+    port: usize,
+) -> impl Fn(&Channel) -> bool {
+    let active = &state.actors[actor];
+    let inst = usize::from(active.slot_idx.unwrap_or(0));
+    let applied = port_idem_active(model, &model.ports[port])
+        && u16::try_from(port).is_ok_and(|idx| active.idem_applied.contains(&idx));
+    let driving = find_driving_machines(model, port);
+    move |channel| {
+        let tag = match channel {
+            Channel::Environment(_) => return true,
+            Channel::Ok if applied => return true,
+            Channel::Logic(_) if applied => return false,
+            Channel::Ok => None,
+            Channel::Logic(tag) => Some(tag.as_str()),
+        };
+        driving.iter().all(|&machine| {
+            find_normal_transition(model, state, Some(actor), machine, inst, port, tag).is_some()
+        })
+    }
+}
+
+use crate::candidate::operational::paths::Alternative;
+
+/// Bind the concrete transaction edge, discarding success-only bindings
+/// when control leaves the attempt via rollback or a commit fault.
+pub(super) fn edge_bindings(
+    source: &Alternative,
+    flow: &CompiledFlow,
+    pc: usize,
+    edge: &super::SuccEdge,
+    actor: usize,
+) -> Alternative {
+    let mut result = source.clone();
+    let step = &flow.steps[pc];
+    let Some(tx) = step.enclosing_tx else {
+        return result;
+    };
+    let after = &edge.state.actors[actor];
+    if let Some(tag) = &edge.tx_error {
+        let channel = Channel::Environment(tag.clone());
+        result.site.channel = Some(channel.clone());
+        result.choice.channel = channel;
+        result.choice.transfer = None;
+        result.boundary_error = true;
+    }
+    let aborted = match &result.choice.channel {
+        Channel::Environment(_) => after.active_tx.is_none(),
+        Channel::Logic(tag) => {
+            step.tx_caught_logic_err.contains(tag)
+                || (after.active_tx.is_none()
+                    && !matches!(after.pc, super::ActorPc::Done(super::ExitKind::Ok)))
+        }
+        Channel::Ok => matches!(
+            after.pc,
+            super::ActorPc::Done(super::ExitKind::LogicErr(_) | super::ExitKind::EnvErr(_))
+        ),
+    };
+    if aborted {
+        for world in &mut result.space {
+            for op in flow.steps.iter().filter(|s| s.enclosing_tx == Some(tx)) {
+                if let Some(name) = &op.bind {
+                    world.locals.remove(name);
+                }
+                // A rollback is not evidence that the earlier step was
+                // skipped. Clear its history so a later read is unresolved.
+                if op.track_outcome && op.name != step.name {
+                    world.history.remove(&op.name);
+                }
+            }
+            if let Some(tag) = &edge.tx_error
+                && step.track_outcome
+            {
+                world
+                    .history
+                    .insert(step.name.clone(), Value::Tag(tag.clone()));
+            }
+        }
+    }
+    result
+}
+
+use super::{ProofOptions, ViolationCollector, audit};
+
+/// Each queued node has a verified predecessor by induction. Run each
+/// original kernel transition again from that exact state, without a
+/// target-invariant filter or any remembered witness keys. Compare the
+/// complete edge set *before* discovery (including capped destinations),
+/// and every intermediate and terminal hit before shortest-path selection.
+pub(super) fn validate<T: std::fmt::Debug + Eq>(
+    model: &FlowModel,
+    node: usize,
+    options: ProofOptions,
+    collector: &mut ViolationCollector,
+    apply: impl Fn(&mut ViolationCollector) -> T,
+) -> T {
+    let run = || {
+        let mut batch = ViolationCollector::new(model, options, None);
+        batch.checked = true;
+        batch.exhaustive = true;
+        batch.pending = Some(vec![]);
+        batch.audit = Some(audit::Audit {
+            current: node,
+            ..Default::default()
+        });
+        let result = apply(&mut batch);
+        (result, batch)
+    };
+    let (result, mut batch) = run();
+    let (replayed, check) = run();
+    assert_eq!(result, replayed, "unfiltered transition mismatch");
+    assert_eq!(batch.audit, check.audit, "unfiltered observation mismatch");
+    assert_eq!(
+        batch.counterexamples, check.counterexamples,
+        "witness replay mismatch"
+    );
+    assert_eq!(batch.pending, check.pending);
+    let mut audit = batch.audit.take().expect("unfiltered batch");
+    let target = collector.audit.as_mut().expect("checked collector");
+    target.triggers.append(&mut audit.triggers);
+    target.occurrences.append(&mut audit.occurrences);
+    target.predicates.append(&mut audit.predicates);
+    let keys = batch.pending.take().expect("ordered candidate keys");
+    assert_eq!(keys.len(), audit.hits.len());
+    assert_eq!(keys.len(), batch.counterexamples.len());
+    for (i, ((key, hit), cex)) in keys
+        .into_iter()
+        .zip(audit.hits)
+        .zip(batch.counterexamples)
+        .enumerate()
+    {
+        let terminal = audit.terminals.remove(&i);
+        let target = collector.audit.as_mut().expect("checked collector");
+        assert_eq!(hit.node, node, "candidate on wrong prefix");
+        let event = terminal.is_some() || hit.invariant.is_none() && hit.obligation.is_none();
+        assert!(
+            target.prefix_matches(&hit, &cex, event),
+            "candidate diverged from verified prefix"
+        );
+        if event {
+            validate_event(model, target, &hit, &cex, terminal.as_ref());
+        }
+        target
+            .validated
+            .push((hit.clone(), cex.code, terminal.is_some()));
+        if !collector.has_key(&key) {
+            let target = collector.audit.as_mut().expect("checked collector");
+            target.obligation = hit.obligation;
+            if let Some(state) = terminal {
+                target.terminals.insert(target.hits.len(), state);
+            }
+            collector.record_bfs(key, hit.invariant.as_deref(), cex, hit.provenance, node);
+        }
+    }
+    result
+}
+
+fn validate_event(
+    model: &FlowModel,
+    target: &audit::Audit,
+    hit: &audit::Hit,
+    cex: &super::Counterexample,
+    terminal: Option<&State>,
+) {
+    let node = hit.node;
+    let last = cex.steps.last().expect("event step");
+    let (flow, super::ActorPc::Step(pc), ..) = &target.nodes[&node].actors[last.actor] else {
+        panic!("inactive actor at event")
+    };
+    let owner = usize::from(*flow);
+    let step = &model.flows[owner].steps[usize::from(*pc)];
+    assert_eq!(step.name, last.step);
+    let cause = hit.provenance.last().expect("event provenance");
+    let (super::StepProvenance::Counter {
+        flow_idx, port_idx, ..
+    }
+    | super::StepProvenance::FlowPort { flow_idx, port_idx }) = cause
+    else {
+        panic!("unexpected actor event")
+    };
+    assert_eq!((*flow_idx, *port_idx), (owner, step.callee_port));
+    if let Some(after) = terminal {
+        let snapshot = last.snapshot.as_ref().expect("terminal snapshot");
+        let actual = super::trace_snapshot::build_trace_snapshot(
+            model,
+            after,
+            snapshot.step_locks_used.clone(),
+            std::collections::BTreeMap::new(),
+        );
+        assert_eq!(&actual, snapshot);
+        if let Some(inv) = &hit.invariant {
+            let inv = model
+                .invariants
+                .iter()
+                .find(|i| &i.fqn == inv)
+                .expect("enforced invariant");
+            assert!(!eval_pred(&inv.pred, model, after, Some(last.actor)));
+        }
+        if let Some(slot) = hit.obligation {
+            assert!(is_obl_active(model, after, last.actor, slot));
+        }
+    } else if let super::StepProvenance::Counter {
+        machine_idx,
+        counter_idx,
+        attempted,
+        ..
+    } = cause
+    {
+        let counter = &model.machines[*machine_idx].counters[*counter_idx];
+        assert!(!(i16::from(counter.lo)..=i16::from(counter.hi)).contains(attempted));
+    }
+}

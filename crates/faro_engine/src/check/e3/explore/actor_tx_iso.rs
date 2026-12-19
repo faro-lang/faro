@@ -236,6 +236,14 @@ pub(super) fn record_tx_port_writes(
 
 fn collect_sigma_machines(pred: &SigmaPred, out: &mut BTreeSet<usize>) {
     match pred {
+        #[cfg(all(test, feature = "m9-stage"))]
+        SigmaPred::Program(code) => {
+            for op in code {
+                if let crate::check::e3::model::operational::Instruction::Atom(atom) = op {
+                    collect_sigma_machines(atom, out);
+                }
+            }
+        }
         SigmaPred::MachineStateEq { machine_idx, .. }
         | SigmaPred::MachineStateIn { machine_idx, .. }
         | SigmaPred::CounterCmp { machine_idx, .. }

@@ -5,6 +5,9 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use crate::diag::Span;
 
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) mod staged;
+
 /// Result of a single SMT-LIB2 satisfiability query.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SmtResult {
@@ -70,14 +73,21 @@ impl Default for Z3SubprocessSolver {
 
 impl Z3SubprocessSolver {
     fn spawn_process() -> Option<Z3Process> {
-        Command::new("z3")
-            .arg("-in")
+        Self::spawn_with(Command::new("z3").arg("-in"))
+    }
+
+    fn spawn_with(command: &mut Command) -> Option<Z3Process> {
+        #[cfg(all(test, feature = "m9-stage"))]
+        crate::candidate::inspection::SPAWN_ATTEMPTS.with(|n| n.set(n.get() + 1));
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .ok()
             .and_then(|mut child| {
+                #[cfg(all(test, feature = "m9-stage"))]
+                crate::candidate::inspection::SPAWNS.with(|n| n.set(n.get() + 1));
                 let stdin = child.stdin.take()?;
                 let stdout = BufReader::new(child.stdout.take()?);
                 Some(Z3Process {

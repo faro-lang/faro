@@ -197,6 +197,12 @@ pub(super) fn check_terminal_exit(
         }
         #[cfg(feature = "m9-stage")]
         collector.triggered(&inv.fqn, node_idx);
+        #[cfg(all(feature = "m9-stage", test))]
+        if let Some(audit) = &mut collector.audit {
+            audit
+                .predicates
+                .push(eval_pred(&inv.pred, model, state, Some(actor_idx)));
+        }
         let key = format!("inv:{}", inv.fqn);
         if collector.has_key(&key) {
             continue;
@@ -293,6 +299,12 @@ pub(super) fn check_always_invariants(
         }
         #[cfg(feature = "m9-stage")]
         collector.triggered(&inv.fqn, node_idx);
+        #[cfg(all(feature = "m9-stage", test))]
+        if let Some(audit) = &mut collector.audit {
+            audit
+                .predicates
+                .push(eval_pred(&inv.pred, model, state, None));
+        }
         let key = format!("inv:{}", inv.fqn);
         if collector.has_key(&key) {
             continue;
@@ -342,6 +354,12 @@ pub(super) fn check_quiescence(
         }
         #[cfg(feature = "m9-stage")]
         collector.triggered(&inv.fqn, node_idx);
+        #[cfg(all(feature = "m9-stage", test))]
+        if let Some(audit) = &mut collector.audit {
+            audit
+                .predicates
+                .push(eval_pred(&inv.pred, model, state, None));
+        }
         let key = format!("inv:{}", inv.fqn);
         if collector.has_key(&key) {
             continue;

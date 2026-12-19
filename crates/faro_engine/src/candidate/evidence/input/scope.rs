@@ -49,6 +49,7 @@ impl Bindings<'_> {
             Path::Unreachable => {
                 gaps.insert(Gap::Unsupported("inadmissible_seed"));
             }
+            Path::Unsettled if self.operational() => {} // checked on the actual root
             Path::Unsettled => {
                 gaps.insert(Gap::Unsupported("unsettled_seed"));
             }
@@ -131,6 +132,15 @@ impl Bindings<'_> {
             }
         }
         for pred in &lower.predicates {
+            if self.operational()
+                && (self.enforced.contains(&pred.owner) || self.used.contains(&pred.owner))
+                && let Test::Table {
+                    escalated: Some(id),
+                    ..
+                } = &pred.test
+            {
+                out.insert(id.clone());
+            }
             if (self.enforced.contains(&pred.owner) || self.used.contains(&pred.owner))
                 && let Test::Inactive(ids) = &pred.test
             {

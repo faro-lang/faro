@@ -20,7 +20,7 @@ from mutations import faults, reject
 from portable import environment, sources
 from technology import self_test
 
-REGISTRY_PIN = "ab44c71f8cdef46266d7c204ca2072189e012b19490a53b4a62be4eec1a4c737"
+REGISTRY_PIN = "a616aec0957fe11bdc80c484161aca2a2438ad30c5bcb7ad6235265c430efe59"
 
 
 def registry():
@@ -66,6 +66,37 @@ def baseline(repo, revision, studio):
                 "docs/plans/m10b-implementation.review.md",
                 "docs/plans/m10b.1-implementation.review.md",
                 "docs/plans/m10b.2-implementation.review.md",
+                "docs/plans/m10c-implementation.review.md",
+                "crates/faro_engine/src/candidate/calls/domains.rs",
+                "crates/faro_engine/src/candidate/m10c_tests.rs",
+                "crates/faro_engine/src/candidate/m10c_tests/checkout.rs",
+                "crates/faro_engine/src/candidate/m10c_tests/fixtures.rs",
+                "crates/faro_engine/src/candidate/m10c_tests/limits.rs",
+                "crates/faro_engine/src/candidate/m10c_tests/protocol.rs",
+                "crates/faro_engine/src/candidate/m10c_tests/records.rs",
+                "crates/faro_engine/src/candidate/operational/admission.rs",
+                "crates/faro_engine/src/candidate/operational/dependencies.rs",
+                "crates/faro_engine/src/candidate/operational/exits.rs",
+                "crates/faro_engine/src/candidate/operational/limits.rs",
+                "crates/faro_engine/src/candidate/operational/ownership.rs",
+                "crates/faro_engine/src/candidate/operational/partition.rs",
+                "crates/faro_engine/src/candidate/operational/paths.rs",
+                "crates/faro_engine/src/candidate/operational/properties.rs",
+                "crates/faro_engine/src/candidate/operational/regions.rs",
+                "crates/faro_engine/src/candidate/operational/relational.rs",
+                "crates/faro_engine/src/candidate/operational/report.rs",
+                "crates/faro_engine/src/candidate/operational/terms.rs",
+                "crates/faro_engine/src/candidate/operational/values.rs",
+                "crates/faro_engine/src/check/e2_smt/assignment.rs",
+                "crates/faro_engine/src/check/e2_smt/evaluate.rs",
+                "crates/faro_engine/src/check/e2_smt/paths.rs",
+                "crates/faro_engine/src/check/e3/explore/feasibility.rs",
+                "crates/faro_engine/src/check/e3/explore/operational.rs",
+                "crates/faro_engine/src/check/e3/explore/search.rs",
+                "crates/faro_engine/src/check/e3/explore/seeds.rs",
+                "crates/faro_engine/src/check/e3/model/operational.rs",
+                "crates/faro_engine/src/check/smt_solver/staged.rs",
+                "crates/faro_engine/src/check/smt_solver/staged/frame.rs",
                 "crates/faro_engine/tests/m10_ddl_parity.rs",
                 "crates/faro_engine/src/ddl_facts.rs",
                 "crates/faro_engine/src/profiles/mod.rs",
@@ -158,6 +189,9 @@ def main():
         fault = challenges(out / "due/static", audit["run"])
         rows = {"fault.1": (read(out / "negative-child.json"), {"rejected": rejected}),
                 "fault.2": (read(out / "due/static-commands.json"), {"rejected": fault})}
+        from operations import challenges as operation_challenges
+        rows["fault.3"] = (read(out / "due/operations-commands.json"),
+                           operation_challenges(actual["operations"], mode))
         check_gate("mutations", rows)
         save_rows(out, audit["run"], mode, rows)
         sources()
@@ -167,7 +201,7 @@ def main():
     compare(read(DATA / "expected/audit/isolation.json"),
             {"default": actual["default"], "unified": actual["unified"],
              "tests": sorted(owned["isolation"]["assertions"])})
-    print("M10b", len(owned), "executed cases plus fault.1 and fault.2, 150 snapshot and 240 paired syntax observations, no early credits", out)
+    print("M10c", len(owned), "executed cases plus fault.1, fault.2 and fault.3, 150 snapshot and 240 paired syntax observations, no early credits", out)
 
 
 if __name__ == "__main__":

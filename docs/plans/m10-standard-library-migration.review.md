@@ -275,3 +275,122 @@ The user selected **N1, U1 and S1** for the [M10b.2 plan](m10-standard-library-m
 - Verified that the eight blocking controls, 694 planned inputs, 323 Rust sources, separate pinned runner, quality gates and future independent reviews fit the existing boundaries.
 
 This was a read-only assessment. No builds, tests, solver runs or database executions were part of planning. Implementation and M10c each need separate authorization.
+
+## M10c independent plan critique
+
+Reviewed draft SHA-256 `10f007112c10d07fed6f4560e64abeffa2b885dc056a365b737b9017c3c28363` against Faro `b57746a`. Verbatim report follows.
+
+## Verdict
+
+Sound with fixes. The private capability and shared kernel fit M10c, but the appendix leaves several ways to lose a reachable failure or accept incomplete evidence.
+
+## Findings
+
+1. **[Major] Give every operational subcheck a verdict owner.** Appendix lines 969 and 981 retain the M9 inventory while checking more than it represents. `candidate/claims.rs:71–80,117–133` and `check/e2_interval/checked.rs:66–72` create return claims only for numerically bounded or unresolved results, call claims only for selected constraints and realizability claims only for ports with `ensures`. A `Bool` port can legally produce `true` under `ensures: result == true` while its flow returns `false`. Its standalone realizability succeeds and there is no `Return` claim. Specify how each additional violation, omission and trigger contributes to a requested owner such as `Safety(entry)`, including focused requests. Add this Boolean case, an error return violating its entry channel guard and an unbounded result with an unresolved postcondition. Require the exact aggregate and exclusions without changing M9 identities.
+
+2. **[Major] Preserve actor identity through canonicalization.** `check/e3/explore/mod.rs:962–974` sorts actors when locks and transactions are absent. Pairing that canonical state with a separate vector of typed values in original actor order can merge different futures. Two instances of the same flow can reach opposite PCs with the same ordered pair of inputs, leaving different values at the next constrained call. For c, retain actor order in the operational key or apply one proven permutation to every actor-associated fact, residual formula and trace mapping. Add a crossed-PC test in which only one pairing fails, plus a genuinely equal-state control. Keep the shipping key unchanged.
+
+3. **[Major] Make admission lazy and request-aware before constructing plans.** The proposed `lower(&CheckedModel, &DeclId) -> Vec<OperationalPlan>` at line 971 receives neither selected observers nor the shared budget. `check/e3/model/checked.rs:279–291` currently consumes explicit enforced identities and `candidate/evidence/input/scope.rs:112–139` uses them to determine layout. `explore/mod.rs:851–934` materializes all roots. An eager per-family model vector can exceed the requested work before search, import an excluded predicate or duplicate the self root for each peer. Pass the selected requirements and entry ledger into a lazy family cursor, charge before construction, and define one stable root identity across compatible layouts. Pin a focused proof with an unrelated over-limit observer and two competing seed families at `max_states = 1`, including the exact omitted suffix.
+
+4. **[Major] Repair table admission before extending `Bindings::test`.** `candidate/properties.rs:488–501` stores both machine and counter identities in `Table.columns`. `candidate/evidence/input/machines.rs:94–121` inserts those raw identities into the machine set, then calls `members` on each. A counter is not a machine or a generated lifecycle and can fail `candidate/evidence/input.rs:424–437` before predicate lowering. In the operational path normalize counter columns to their parent machines for layout, retain the original counter identities and written order for evaluation, and include the named escalation obligation explicitly. Test a counter-only table on a machine referenced solely by the property, and a table with state and counter columns on different machines. Preserve the reference gap.
+
+5. **[Major] Separate standalone realizability from reachable state-dependent checks.** Lines 979–984 quantify data values but leave the state domain of `requires` and channel guards unspecified. Retained 03 §3.6 permits machine predicates, and `candidate/calls/static_checks.rs:480–536` permits them in those positions. A port whose success is enabled only in `Open` can appear contradictory by freely choosing an unreachable `Done` state. Conversely, testing only the initial state can hide a later failure. Define which state premises are independently established for a standalone query, retain an explicit gap where unavailable, and evaluate runtime permissions on the actual prefix. Test unreachable versus reached `Done` and an enabled error alternative. Keep contract realizability distinct from the existing non-environment write-totality check in `check/e3/explore/actor_outcomes.rs:298–319`.
+
+6. **[Major] Make framed solver finalization enforceable by the caller.** Line 983 returns a plain `SmtResult` while making every dependent result provisional through clean EOF. A query can prune a branch, select an input or support a proof before a later trailer invalidates the process. The existing `check/smt_solver.rs:108–145` has an unframed version read and best-effort drop, neither providing that commit point. Specify an explicit `finish` result and session-scoped dependency tracking or buffer the entire dependent assessment until finalization. Include unique start and end markers so a stale status between queries cannot satisfy a missing response. Test a valid first result followed by a corrupt second frame or final trailer, including an earlier UNSAT-pruned branch, an independent exact witness and a new process with changed identity. Require bounded cleanup without a timing-based verdict.
+
+7. **[Minor] Specify the protocol double’s observable model-order contrast.** The status-only path cannot see two different solver models. Lines 982–984 and 1009 should require two independently enumerated satisfying assignments in opposite preference order behind a status-only double, log the distinct internal choices and compare the emitted feasibility scripts, selected least assignment and independent evaluation. A pair of identical scripted `sat` responses would exercise no model-order difference.
+
+8. **[Minor] Close the checkout source inventory.** Line 986 names five sources, while both `commerce/checkout.faro` and `commerce/pricing.faro` import `App::Security::Authentication`. The public `UserId`, `AccessToken`, `CustomerTier`, `VerifiedActor`, relaxation and service routes pass through `security/authentication/mod.faro`. Include that authenticated facade in the source map or explicitly record each intentional route substitution. The distinct private keys remain a path-fixture decision only. Preserve the checkout `order_id` binding as a chosen value since `reserveStock` has no corresponding `ensures`.
+
+## Missed or underexplored
+
+- Define a distinct representation for a skipped step outcome, a missing success binding and an unresolved guard. `check/e3/explore/eval_pred.rs:253–270` falls through on a missing tracked outcome, while a missing value cannot justify a Boolean branch. Exercise a loop whose earlier attempt populated the binding.
+- Build balanced or iterative table predicates. `eval_pred_inst` and `candidate/evidence/runtime.rs` recursively traverse Boolean trees. A node count alone does not bound stack depth for a long left-associated expression.
+- The frozen schedule reconciles to 28 c operation rows and one mutation row, with 12 b operation rows retained. `tools/ci/m10/portable.py:218–235` currently repeats live mode only. State explicitly whether the hidden comparison remains local or add a separately identified absent worker run if both modes are promised on both platforms.
+- Reviewed the stated F and S revisions and confirmed the appendix digest. This was a read-only plan review. No builds, tests or gates ran.
+
+## Path options
+
+### A — Preserve M9 identities and attach operational evidence to explicit existing owners (recommended)
+
+- Keep the private capability, one BFS, actor order and lazy request-scoped admission. Define ownership, trigger and completion rules for every additional subcheck and finalize solver-dependent evidence before aggregation.
+- This limits public and historical impact. It requires precise per-occurrence records and a focused-request comparison for each attachment rule.
+
+### B — Introduce a private operational claim inventory
+
+- Derive a separate internal identity for each call constraint, guarded exit and postcondition, then provide an explicit mapping back to the existing requested scope.
+- This makes omissions and focused checks easier to audit. It adds identity and projection work in c and requires revising the unchanged-inventory decision, the file tree and reviewed pins. Keep public assessment and independent designated-path replay outside c.
+
+## Questions for you
+
+- No new user choice is required for option A. Keep D1A–D4A, Option A storage and the separate implementation authorization intact. If the team wants standalone state-dependent contradictions established over arbitrary declared states, settle that semantic question against the locked specification before relying on such witnesses.
+
+### M10c decisions and dispositions
+
+The revision keeps existing M9 claims (critique path A). The parent requires continuity of requested identities. A second inventory would require additional mapping and risk changing focused scopes. No new public contract or user decision is proposed. This choice is independent of historical input storage.
+
+| Finding | Revised plan and required comparison |
+|---|---|
+| 1 | Phase 2 assigns owners before focus. Compare Boolean success, guarded error and unresolved returns under full and focused requests. |
+| 2 | Phase 4 retains operational actor order. Cross program counters and require the one failing pairing to survive. |
+| 3 | Phase 3 selects observers before lazy construction. Compare the omitted peer at one state and an excluded observer. |
+| 4 | Phase 6 resolves counter owners for layout and preserves ordered columns. Include separate machines and named obligations. |
+| 5 | Phase 5 requires a checked invocation state. Contrast unreachable and reached Done, an enabled error and absent evidence. |
+| 6 | Phase 5 commits dependent results only after validated completion. Test corrupt trailers and retain independent evidence. |
+| 7 | Opposite internal model preferences must yield the same least assignment and scripts. |
+| 8 | Include the authentication facade and label chosen order equality as a fixture input. |
+
+Additional controls cover stale loop bindings and stack depth. Portable workers repeat live checks. Hidden-solver comparisons run locally. Implementation remains unauthorized.
+
+## M10c independent delta verification
+
+**Verdict — One blocking correction remains.** The revised ownership rules address the original issue, but one required focus test contradicts the existing resolver.
+
+Verified plan SHA-256 `32082855511bc1fc74df49e7ead36e8233daf5412cf3bae07fd391529706ffaa` and review SHA-256 `79ec216a98adacab48c9e3de1658fb5f8776ee56e5342ab120a8c4bdce14b259` against the stated F and S revisions. F has only the two appended documents changed. No builds, tests or edits were performed.
+
+1. **[Major] Partially resolved — ownership and focus.** Lines 970–984 give Boolean returns, guarded error exits, implicit exits and other subchecks explicit verdict owners. However, the proposed constrained-call test under step focus cannot run through `assess_for` with the existing request contract. `candidate/inspection/access.rs:66–83` resolves probes through `Table::probe`, and `candidate/routes.rs:332–359,651–680` explicitly rejects `Kind::Step`. Keep `flow.step` probes rejected with `E_UNRESOLVED_SYMBOL` before proof work. Test the dedicated `Call(step)` under All, its exclusion under flow focus and its isolated execution through the private evidence subset using an inventoried identity on a trusted full-scope model, following `candidate/proof_evidence/corrections.rs:441–448`. Do not widen lookup or public authority.
+2. **Resolved — actor identity.** Line 998 bypasses the actor sort in `explore/mod.rs:962–974`, preserves typed state and trace alignment and requires crossed-PC and identical-state controls.
+3. **Resolved — admission and budgets.** Lines 988–996 supply selected observers, lazy family and root cursors, a shared ledger, family-qualified evidence and specific one-state, duplicate-root and disconnected-observer controls.
+4. **Resolved — table admission.** Lines 1023–1025 correct counter-parent layout and escalation dependencies before predicate lowering. Counter-only and cross-machine controls exercise the failure in `input/machines.rs:94–121`.
+5. **Resolved — state-dependent realizability.** Lines 1006–1007 require independently established invocation contexts and completeness for a standalone proof. Reached and unreachable `Done`, legal errors, failed preconditions and write totality are distinguished.
+6. **Resolved — solver finalization.** Lines 1009–1013 specify tentative batches, consuming finalization, framed identity and query boundaries, clean process exit, discarded dependent conclusions, charged work and harness-only supervision.
+7. **Resolved — model order.** Line 1015 makes opposite internal choices observable while comparing scripts, least assignments and independent evaluations.
+8. **Resolved — checkout source inventory.** Lines 1019–1021 include all six authenticated sources, require actual facade routes and identify order equality as a chosen assignment.
+
+**Additional observations resolved.** Lines 998, 1025 and 1031 distinguish skipped, unavailable and unresolved values, require balanced or iterative processing, and limit cross-platform repeats to live mode. Independent path enumeration confirms 29 modified engine paths, 26 new indexed pairs and 27 unique portable additions, consistent with the projected 46 pairs and 721 inputs. The frozen schedule still assigns 28 portable cases and one local mutation group to c.
+
+No further blocker or user decision identified. Implementation remains subject to separate authorization.
+
+### M10c first readiness assessment
+
+## Verdict — not ready
+
+One blocking inconsistency remains in the M10c appendix of `F/docs/plans/m10-standard-library-migration.plan.md` (SHA-256 `32082855…6ffaa`) and its paired `m10-standard-library-migration.review.md` (`79ec216a…4b259`), reviewed against Faro `b57746a` and Studio `0e25b7c`.
+
+**Major — The required step focus cannot resolve.** Plan lines 982–984 require a focused request selecting `Call(step)` under the existing algorithm. `candidate/inspection/access.rs:70–77` uses `Table::probe`, and `candidate/routes.rs:349–359,651–680` explicitly rejects `Kind::Step` members. Selecting the containing flow also excludes `Call(step)` because `Claim::entry()` returns `None` for calls and the operation is the step (`candidate/claims.rs:34–49`, `candidate/inspection.rs:152–168`). The mandatory comparison would fail before verification.
+
+Preserve public resolution. Require `E_UNRESOLVED_SYMBOL` for a direct step probe, verify the dedicated call owner under `All`, and verify exclusion plus private prerequisite evidence under flow focus. If a positive call-only comparison is required, specify a test-only selection of the exact inventoried `Claim::Call` after authorized resolution of its containing flow under `Scope::Full`.
+
+The other critique dispositions, checked solver commit, actor ordering, lazy admission, property layout, eight blocking groups and final gates are consistent with the reviewed scope. The 1,651-row schedule contains 28 c operation cases and one c mutation, with 12 existing b operation cases retained. No edits, builds, tests or gates ran during this read-only assessment.
+
+## M10c final delta verification
+
+**Verdict — Ready for implementation after separate authorization.** All eight findings are resolved at plan level. No remaining blocker or user decision identified.
+
+Verified plan SHA-256 `abe1f41c0f158425808da42ccf9b9e4715ad4f245cc70f8a2bfcfb641f949529` and review SHA-256 `02529ba64dd58337802a202aa102f11a8b5fbb6495526ff54a49f7123ad431f3` against Faro `b57746a` and Studio `0e25b7c`.
+
+**Finding 1 resolved.** Lines 970–990 preserve `Kind::Step` filtering and the existing focus algorithm. Both direct `f.s` probe forms must fail before proof work. All requests the call owner. Flow focus excludes it while retaining private prerequisites. The isolated positive control uses an authorized full-scope model and a uniquely matched inventoried identity, consistent with `candidate/proof_evidence/corrections.rs:441–448`. The blocking `boundary` comparison at line 1047 requires all four contrasts in both solver modes. No resolver or authority change is needed.
+
+Findings 2–8 and the additional observations remain resolved. This read-only verification covered the plan and source contracts. No edits, builds, tests or gates ran.
+
+### M10c readiness verification
+
+## Verdict — GO for M10c planning
+
+Verified `F/docs/plans/m10-standard-library-migration.plan.md` (`abe1f41c…49529`) and its paired review (`02529ba6…431f3`) against Faro `b57746a` and Studio `0e25b7c`.
+
+The prior blocker is resolved. Lines 982–990 and 1047 preserve rejection of `f.s` before proof, require `Call(step)` under `All`, and keep it excluded under flow focus. The positive singleton comparison uses the existing private evidence pattern after full-authority flow resolution. This matches `candidate/routes.rs:349–359`, `inspection.rs:132–178`, `claims.rs:34–50` and `proof_evidence/corrections.rs:441–447`.
+
+No unresolved critique, scope, determinism or soundness blockers remain. The eight blocking groups cover the 28 scheduled operation cases and one mutation. Implementation requires separate authorization. No edits, builds, tests or gates ran during this read-only review.
+
+**Coordinator sign-off · 2026-12-19.** GO for the [M10c appendix](m10-standard-library-migration.plan.md#m10c-implementation-appendix--operational-evidence-contracts-and-reachable-paths). Only the draft status sentence changed in the plan after final review. The M9 ownership and access rules remain binding. M10c implementation and M10d remain outside this authorization.

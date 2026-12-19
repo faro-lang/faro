@@ -692,6 +692,10 @@ pub(super) fn emit_single_tx_err_branch(
         } else {
             out.push(SuccEdge::normal(next.clone(), ts, step_prov));
         }
+        #[cfg(all(feature = "m9-stage", test))]
+        if let Some(edge) = out.last_mut() {
+            edge.tx_error = Some(tag.to_owned());
+        }
         return;
     }
 
@@ -731,5 +735,9 @@ pub(super) fn emit_single_tx_err_branch(
         out.push(SuccEdge::adversarial(ns, ts, step_prov));
     } else {
         out.push(SuccEdge::normal(ns, ts, step_prov));
+    }
+    #[cfg(all(feature = "m9-stage", test))]
+    if let Some(edge) = out.last_mut() {
+        edge.tx_error = Some(tag.to_owned());
     }
 }

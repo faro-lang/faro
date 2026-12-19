@@ -21,10 +21,14 @@ use crate::check::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-mod contracts;
+pub(super) mod contracts;
 mod input;
-mod runtime;
+pub(super) mod runtime;
 mod structural;
+#[cfg(test)]
+pub(super) fn escalation(input: &CheckedModel, ctx: &Context<'_>, flow: &DeclId) -> Outcome {
+    structural::check(input, ctx, flow)
+}
 
 /// A proof requires completion, including an observed trigger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +46,7 @@ pub(super) enum Trigger {
 }
 /// Preserve every limitation, including those on already violated claims.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Reason {
+pub enum Reason {
     MissingEvidence(&'static str),
     NoClaims,
     Vacuity(Vacuity),
@@ -95,7 +99,11 @@ pub(super) struct Outcome {
     pub reasons: BTreeSet<Reason>,
 }
 impl Outcome {
-    fn finish(trigger: Trigger, witnesses: Vec<Witness>, reasons: BTreeSet<Reason>) -> Self {
+    pub(super) fn finish(
+        trigger: Trigger,
+        witnesses: Vec<Witness>,
+        reasons: BTreeSet<Reason>,
+    ) -> Self {
         let status = if !witnesses.is_empty() {
             Status::Violated
         } else if !reasons.is_empty() {
@@ -111,14 +119,14 @@ impl Outcome {
             reasons,
         }
     }
-    fn unknown(reason: Reason) -> Self {
+    pub(super) fn unknown(reason: Reason) -> Self {
         Self::finish(Trigger::Undetermined, vec![], BTreeSet::from([reason]))
     }
 }
 
 /// One direction of exploration. All kernel slots index the retained model.
 #[derive(Debug)]
-pub(super) struct Run {
+pub struct Run {
     pub available: BTreeSet<DeclId>,
     pub selected: BTreeSet<DeclId>,
     pub explored: BTreeSet<DeclId>,
@@ -135,6 +143,8 @@ pub(super) struct Run {
 /// Inputs and policy decisions are borrowed from exactly the revision assessed.
 #[derive(Debug)]
 pub(super) struct Assessment<'a> {
+    #[cfg(test)]
+    pub operational: Option<super::operational::report::Report>,
     pub input: &'a CheckedModel,
     pub reverse: BTreeMap<String, &'a DeclId>,
     pub inventory: Inventory,
@@ -148,7 +158,7 @@ pub(super) struct Assessment<'a> {
     pub vacuity: BTreeMap<Claim, Vacuity>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Vacuity {
+pub enum Vacuity {
     Unavailable,
     NoMutants,
     Survived,
@@ -185,7 +195,7 @@ impl Vacuity {
     }
 }
 
-fn search_owners(input: &CheckedModel) -> BTreeMap<String, String> {
+pub fn search_owners(input: &CheckedModel) -> BTreeMap<String, String> {
     use super::identity::{Kind, Top};
     input
         .graph
@@ -616,6 +626,67 @@ pub(super) fn assess<'a>(
     requested: ProofOptions,
     solver: &mut dyn SmtSolver,
 ) -> Assessment<'a> {
+    execute_inner(
+        input,
+        focus,
+        requested,
+        solver,
+        #[cfg(test)]
+        None,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn execute<'a>(
+    input: &'a CheckedModel,
+    focus: Option<&BTreeSet<Claim>>,
+    requested: ProofOptions,
+    seed: Option<super::operational::values::Seed>,
+) -> Assessment<'a> {
+    controlled(
+        input,
+        focus,
+        requested,
+        Inputs {
+            seed,
+            ..Inputs::default()
+        },
+    )
+}
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct Inputs {
+    pub additional_seeds: Vec<super::operational::values::Seed>,
+    pub seed: Option<super::operational::values::Seed>,
+    pub duplicate_initial: bool,
+    pub interrupt: Option<usize>,
+    pub responder: Option<std::process::Command>,
+    pub guards: Option<crate::check::e2_smt::paths::GuardControl>,
+}
+/// Explicit controls after authorization, with no global settings.
+#[cfg(test)]
+pub(super) fn controlled<'a>(
+    input: &'a CheckedModel,
+    focus: Option<&BTreeSet<Claim>>,
+    requested: ProofOptions,
+    controls: Inputs,
+) -> Assessment<'a> {
+    execute_inner(
+        input,
+        focus,
+        requested,
+        &mut crate::check::smt_solver::NullSolver,
+        Some(controls),
+    )
+}
+#[allow(clippy::too_many_lines)]
+fn execute_inner<'a>(
+    input: &'a CheckedModel,
+    focus: Option<&BTreeSet<Claim>>,
+    requested: ProofOptions,
+    solver: &mut dyn SmtSolver,
+    #[cfg(test)] operational: Option<Inputs>,
+) -> Assessment<'a> {
     let inventory = inventory(input);
     let files = File::all(&input.graph.catalog);
     let ctx = Context::new(
@@ -641,6 +712,76 @@ pub(super) fn assess<'a>(
     let mut runs = BTreeMap::new();
     let mut not_checked = BTreeSet::new();
 
+    #[cfg(test)]
+    if let Some(controls) = operational {
+        let mut ctx = ctx;
+        ctx.declarations.primary.clone_from(&input.lowered.primary);
+        let report =
+            super::operational::execute(input, &ctx, &inventory, focus, effective, controls);
+        not_checked = inventory
+            .requested
+            .iter()
+            .filter(|c| !report.selected.contains(*c))
+            .cloned()
+            .collect();
+        outcomes = report
+            .selected
+            .iter()
+            .map(|c| (c.clone(), report.results[c].clone()))
+            .collect();
+        let vacuity = BTreeMap::new();
+        let (mut warnings, status) = aggregate(input, &ctx, &runs, &outcomes, &vacuity);
+        warnings.retain(|w| w.claim.is_none());
+        for (c, origin, r) in &report.omissions {
+            if outcomes.contains_key(c) {
+                warnings.insert(Warning {
+                    reason: r.clone(),
+                    claim: Some(c.clone()),
+                    owner: Some(
+                        origin
+                            .subject
+                            .as_ref()
+                            .unwrap_or_else(|| c.operation())
+                            .clone(),
+                    ),
+                    site: Some(site(&origin.mark.location)),
+                    related: origin.related.iter().map(|m| site(&m.location)).collect(),
+                    code: "W_UNKNOWN_VERDICT",
+                });
+            }
+        }
+        for c in &report.vacuous {
+            if matches!(c, Claim::Invariant(..))
+                && outcomes
+                    .get(c)
+                    .is_some_and(|o| o.trigger == Trigger::Reached && o.status == Status::Proved)
+            {
+                let owner = c.operation();
+                warnings.insert(Warning {
+                    reason: Reason::Vacuity(Vacuity::NoMutants),
+                    claim: Some(c.clone()),
+                    owner: Some(owner.clone()),
+                    site: ctx.mark(owner).map(|m| site(&m.location)),
+                    related: vec![],
+                    code: "W_VACUOUS_INVARIANT",
+                });
+            }
+        }
+        return Assessment {
+            input,
+            reverse,
+            inventory,
+            not_checked,
+            requested,
+            effective,
+            outcomes,
+            runs,
+            warnings,
+            status,
+            vacuity,
+            operational: Some(report),
+        };
+    }
     for claim in &inventory.requested {
         if focus.is_some_and(|s| !s.contains(claim)) {
             not_checked.insert(claim.clone());
@@ -681,6 +822,8 @@ pub(super) fn assess<'a>(
     }
     let (warnings, status) = aggregate(input, &ctx, &runs, &outcomes, &vacuity);
     Assessment {
+        #[cfg(test)]
+        operational: None,
         input,
         reverse,
         inventory,

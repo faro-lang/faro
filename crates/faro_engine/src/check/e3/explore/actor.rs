@@ -113,7 +113,11 @@ pub(super) fn step_actor(
         }
     };
 
-    if model.crash_between_steps {
+    #[cfg(all(feature = "m9-stage", test))]
+    let crash = model.crash_between_steps && collector.choice.is_none();
+    #[cfg(not(all(feature = "m9-stage", test)))]
+    let crash = model.crash_between_steps;
+    if crash {
         push_crash_transition(
             model,
             &base_state,

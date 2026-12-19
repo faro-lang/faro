@@ -5,6 +5,8 @@ pub(crate) mod checked;
 pub mod contracts;
 pub mod flows;
 pub mod helpers;
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) mod operational;
 pub mod pred;
 pub mod primitives;
 pub mod primitives_ports;
@@ -486,6 +488,9 @@ pub struct SourceDef {
 /// Evaluable predicate over Σ state (machines, counters, obligations, and verified bool facts).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SigmaPred {
+    /// Checked operational predicates with arbitrary alternation depth.
+    #[cfg(all(test, feature = "m9-stage"))]
+    Program(Vec<operational::Instruction>),
     /// Trivially true (or pure data-plane conjunct verified by `E2a`).
     True,
     /// Logical negation.

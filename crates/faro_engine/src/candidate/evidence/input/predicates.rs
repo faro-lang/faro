@@ -85,7 +85,25 @@ impl Bindings<'_> {
         let mut hooks = VecDeque::new();
         let mut refs = vec![];
         let mut at = file.node(node);
-        for call in crate::candidate::properties::call_marks(file, node, expr) {
+        let calls = crate::candidate::properties::call_marks(file, node, expr);
+        #[cfg(test)]
+        if self.operational() {
+            use crate::candidate::operational::properties::{size, test_size};
+            size(
+                expr,
+                calls.iter().map(|call| {
+                    let hook = self
+                        .checked
+                        .lowered
+                        .predicates
+                        .iter()
+                        .find(|p| p.owner == *id && p.origin.invocation == *call)
+                        .ok_or(GAP)?;
+                    test_size(&hook.test)
+                }),
+            )?;
+        }
+        for call in calls {
             if call.location.span.start < at.location.span.start {
                 return Err(GAP);
             }
@@ -102,13 +120,81 @@ impl Bindings<'_> {
                 Kind::Counter | Kind::Top(Top::Obligation | Top::Machine)
             )
         });
+        #[cfg(test)]
+        let p = if self.operational() {
+            crate::candidate::operational::properties::expression(expr, |e| {
+                if let Some(counter) = self.local_counter(id, e) {
+                    return self.expr(e, &mut std::iter::once(counter), &mut hooks);
+                }
+                self.expr(e, &mut operands, &mut hooks)
+            })?
+        } else {
+            self.expr(expr, &mut operands, &mut hooks)?
+        };
+        #[cfg(not(test))]
         let p = self.expr(expr, &mut operands, &mut hooks)?;
         if operands.next().is_some() || !hooks.is_empty() {
             return Err(GAP);
         }
         Ok(p)
     }
+    /// Local value projections are deliberately absent from the source
+    /// reference tape. In an invariant there are no parameter or step
+    /// bindings, so a direct component member chain is unambiguous. Imported
+    /// paths and hook arguments continue to consume their settled references.
+    #[cfg(test)]
+    pub(super) fn local_counter(&self, owner: &DeclId, expr: &Expr) -> Option<&DeclId> {
+        if owner.kind() != Kind::Top(Top::Invariant) {
+            return None;
+        }
+        let Expr::Binary { left, right, .. } = expr else {
+            return None;
+        };
+        let (Expr::FieldPath(path), Expr::Literal(Literal::Int(_))) = (&**left, &**right) else {
+            return None;
+        };
+        let ([component], [machine, counter]) =
+            (path.path.segments.as_slice(), path.fields.as_slice())
+        else {
+            return None;
+        };
+        let table = &self.checked.graph.source.table;
+        let component = table
+            .member(&DeclId::file(&owner.namespace), component)
+            .filter(|id| id.kind() == Kind::Top(Top::Component))?;
+        let machine = table
+            .member(component, machine)
+            .filter(|id| id.kind() == Kind::Top(Top::Machine))?;
+        table
+            .member(machine, counter)
+            .filter(|id| id.kind() == Kind::Counter)
+    }
+
     fn test(&self, model: &FlowModel, t: &Test) -> Result<Pred> {
+        #[cfg(test)]
+        if self.operational() {
+            checked::count(
+                "formula_nodes",
+                crate::candidate::operational::properties::test_size(t)?,
+                crate::candidate::operational::limits::FORMULAS,
+            )?;
+        }
+        #[cfg(test)]
+        if self.operational()
+            && let Test::Table {
+                columns,
+                rows,
+                escalated,
+            } = t
+        {
+            return crate::candidate::operational::properties::table(
+                &self.slots,
+                model,
+                columns,
+                rows,
+                escalated.as_ref(),
+            );
+        }
         let mut terms = vec![];
         match t {
             Test::Inactive(ids) => {
@@ -135,6 +221,10 @@ impl Bindings<'_> {
                 }
             }
             Test::Table { .. } => return Err(GAP),
+        }
+        #[cfg(test)]
+        if self.operational() {
+            return crate::candidate::operational::properties::combine(terms, true);
         }
         terms
             .into_iter()
@@ -190,6 +280,30 @@ impl Bindings<'_> {
                     Op::And => Pred::And(a, b),
                     Op::Or => Pred::Or(a, b),
                     _ => Pred::Implies(a, b),
+                }
+            }
+            #[cfg(test)]
+            Expr::Binary { op, left, right }
+                if self.operational()
+                    && matches!(**left, Expr::FieldPath(_))
+                    && matches!(**right, Expr::Literal(Literal::Tag(_))) =>
+            {
+                let id = refs
+                    .next()
+                    .filter(|id| id.kind() == Kind::Top(Top::Machine))
+                    .ok_or(GAP)?;
+                let Expr::Literal(Literal::Tag(tag)) = right.as_ref() else {
+                    return Err(GAP);
+                };
+                let tags = super::machines::states(self.fields(id));
+                let p = Pred::MachineStateEq {
+                    machine_idx: self.slots.get(id)?,
+                    state: state(&tags, tag)?,
+                };
+                match op {
+                    Op::Eq => p,
+                    Op::Ne => Pred::Not(Box::new(p)),
+                    _ => return Err(GAP),
                 }
             }
             Expr::Binary { op, left, right } if matches!(**left, Expr::FieldPath(_)) => {

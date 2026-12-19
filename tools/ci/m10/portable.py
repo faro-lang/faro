@@ -19,7 +19,7 @@ from materialize import (BASE, FARO_PIN, WORKER_EXPORT, authenticated, exported,
 TOOL_PIN = "27b61b31d68537d95e13ca76b453307fdac1fec0016329736d4d0ba12cfa5450"
 
 
-SOURCE_PIN = "5221812e0ff09e0134e724e44a2ff0fed0b10b0061e2d1f0d1c2d1a838a55a2e"
+SOURCE_PIN = "a75a38cb6872a0c41df3d102445a77b41e2c93a50f78a7e9a0127971920ed074"
 SHIMS = {
     "Darwin-arm64": "ec1b9233e7f72990ecd8e62063fa7f6c3dfc2bec8e97f88bff165f9100ac696a",
     "Linux-x86_64": "4acc9acc76d5079515b46346a485974457b5a79893cfb01112423c89aeb5aa10",
@@ -169,7 +169,7 @@ def sources(worker=False):
         path = ROOT / rel
         require(stat.S_ISREG(path.lstat().st_mode), "source type")
         hashes[rel] = digest(path.read_bytes())
-    require(len(paths) == len(hashes) and source_pin(hashes) == SOURCE_PIN, "source pin")
+    require(len(paths) == len(hashes) == 726 and source_pin(hashes) == SOURCE_PIN, "source pin")
     if worker:
         require(read(ROOT / "inventory.json") == hashes, "worker source inventory")
     return hashes

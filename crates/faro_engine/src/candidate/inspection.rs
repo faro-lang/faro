@@ -119,6 +119,12 @@ pub struct Assessment<'a> {
     pub(super) solver: &'static str,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Capability {
+    Reference,
+    #[cfg(test)]
+    Operational,
+}
 impl Analysis {
     /// Check a requested set, retaining all violations and limitations.
     ///
@@ -129,6 +135,39 @@ impl Analysis {
         scope: &Scope,
         request: &ClaimRequest,
         options: ProofOptions,
+    ) -> Result<Assessment<'_>, RequestError> {
+        self.assess_for(scope, request, options, Capability::Reference)
+    }
+
+    /// Run one explicit kernel on the same authorized revision.
+    ///
+    /// # Errors
+    /// Invalid options, inaccessible targets and invalid revisions never run.
+    pub(super) fn assess_for(
+        &self,
+        scope: &Scope,
+        request: &ClaimRequest,
+        options: ProofOptions,
+        capability: Capability,
+    ) -> Result<Assessment<'_>, RequestError> {
+        self.assess_with(
+            scope,
+            request,
+            options,
+            capability,
+            #[cfg(test)]
+            evidence::Inputs::default(),
+        )
+    }
+
+    /// Keep private checked-seed controls behind identical authorization and selection.
+    pub(super) fn assess_with(
+        &self,
+        scope: &Scope,
+        request: &ClaimRequest,
+        options: ProofOptions,
+        capability: Capability,
+        #[cfg(test)] controls: evidence::Inputs,
     ) -> Result<Assessment<'_>, RequestError> {
         let probes = match request {
             ClaimRequest::All => &[][..],
@@ -174,15 +213,24 @@ impl Analysis {
         if options.max_states == 0 {
             return Err(INVALID);
         }
-        let mut solver = Z3SubprocessSolver::try_spawn();
-        let raw = evidence::assess(model, focus.as_ref(), options, &mut solver);
-        let inputs = super::refresh::Inputs::capture(
-            &raw,
-            request,
-            &ids,
-            solver.name(),
-            solver.staged_version(),
-        );
+        let (raw, solver, version) = match capability {
+            Capability::Reference => {
+                let mut backend = Z3SubprocessSolver::try_spawn();
+                let raw = evidence::assess(model, focus.as_ref(), options, &mut backend);
+                (raw, backend.name(), backend.staged_version())
+            }
+            #[cfg(test)]
+            Capability::Operational => {
+                let raw = evidence::controlled(model, focus.as_ref(), options, controls);
+                let report = raw
+                    .operational
+                    .as_ref()
+                    .expect("explicit operational evidence");
+                let (name, version) = report.backend();
+                (raw, name, version)
+            }
+        };
+        let inputs = super::refresh::Inputs::capture(&raw, request, &ids, solver, version);
         Ok(Assessment {
             inputs,
             raw,
@@ -190,7 +238,7 @@ impl Analysis {
             ceiling: scope.clone(),
             request: request.clone(),
             targets: ids,
-            solver: solver.name(),
+            solver,
         })
     }
 
@@ -396,6 +444,10 @@ impl Inspection {
 thread_local! {
     /// Real user-supplied route lookups on this thread.
     pub(crate) static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Attempts, even when the executable is unavailable.
+    pub(crate) static SPAWN_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Successful process launches.
+    pub(crate) static SPAWNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Checked E3 compiler entries on this thread.
     pub(crate) static COMPILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Real audited searches on this thread, including mutants.

@@ -1,6 +1,6 @@
 //! Internal half of staged static comparisons.
 #[path = "../../../../tools/m10/rust/fixtures.rs"]
-mod fixtures;
+pub(super) mod fixtures;
 pub(super) mod machines;
 mod projections;
 

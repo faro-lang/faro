@@ -50,7 +50,7 @@ def check_gate(runner, ids):
             ("gate inventory", runner, set(ids) ^ required))
 
 
-def due(rows, current="b"):
+def due(rows, current="c"):
     seen = set()
     now = {}
     for row in rows:
@@ -297,7 +297,7 @@ def save_rows(out, run, mode, observations):
         require(commands and all(c["argv"] and c["sha256"] for c in commands), "missing command")
         require(exits == ([4] if case == "fault.1" else [0] * len(commands)), "command status")
         require(spec["solver"] in (mode, "both") and actual, "case evidence")
-        record = dict.fromkeys(schema, None if spec["due"] == "b" else "absent-0.2")
+        record = dict.fromkeys(schema, None if spec["due"] in ("b", "c") else "absent-0.2")
         record.update(case=case, input_revision=BASE,
                       implementation=dict(variant=spec["variant"], source=SOURCE_PIN,
                                           executables=[c["sha256"] for c in commands]),
@@ -308,6 +308,13 @@ def save_rows(out, run, mode, observations):
                       ("historical", "performance", "portable") else "not-applicable")
         if spec["due"] == "b":
             staged_fields(record, actual, SOURCE_PIN)
+        elif spec["due"] == "c":
+            record.update(pair=["0.3", "0.3"], solver=tools.get("z3", "none"),
+                          input_revision={"source": SOURCE_PIN, "base": BASE},
+                          control="due/operations-index.json" if case == "fault.3"
+                          else "operations-index.json")
+            if case == "fault.3":
+                record.update(mutant=actual, verdict="rejected")
         elif "records" in actual:
             engine = actual["records"]
             record.update(catalog_fields(engine, actual["cli"]))

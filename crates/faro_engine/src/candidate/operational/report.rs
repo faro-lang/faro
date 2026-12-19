@@ -1,0 +1,516 @@
+//! Local evidence remains attached to the borrowed analysis.
+use super::{
+    BTreeMap, BTreeSet, Claim, DeclId, Mark, Outcome, Reason, Trigger, Witness,
+    limits::{self, EntryLedger},
+    ownership::Owners,
+    values::{Seed, Tuple, Value},
+};
+use crate::{
+    candidate::evidence::Run,
+    check::{e2_smt::paths::Solver, e3::model::operational::Channel},
+};
+type Root = (Vec<u8>, Vec<u8>, bool);
+type Condition = (
+    Site,
+    &'static str,
+    Tuple,
+    Option<Value>,
+    Result<bool, Reason>,
+);
+pub type Family = (DeclId, DeclId);
+/// Selection precedes admission. Eligibility can be refined by a checked
+/// concrete seed. Visits require an actual queue pop.
+#[derive(Debug, Default, PartialEq, Eq, Clone)]
+pub struct Direction {
+    pub available: BTreeSet<DeclId>,
+    pub selected: Vec<DeclId>,
+    pub eligible: BTreeSet<DeclId>,
+    pub excluded: BTreeSet<DeclId>,
+    pub planned: BTreeSet<DeclId>,
+    pub explored: BTreeSet<DeclId>,
+    pub omitted: BTreeSet<DeclId>,
+}
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct Directions {
+    pub caps: [usize; 5],
+    pub seed: Option<Seed>,
+    pub additional_seeds: Vec<Seed>,
+    pub interrupt: Option<usize>,
+    pub duplicate_initial: bool,
+    pub roots: BTreeMap<Family, Vec<Root>>,
+    pub entries: BTreeMap<DeclId, Direction>,
+    pub versions: Vec<String>,
+}
+impl Directions {
+    pub fn assignment(&self, index: usize) -> Option<&Seed> {
+        if index == 0 {
+            self.seed.as_ref()
+        } else {
+            Some(
+                self.additional_seeds
+                    .get(index - 1)
+                    .expect("checked assignment index"),
+            )
+        }
+    }
+}
+#[derive(Debug, Clone)]
+pub struct Site {
+    pub family: Option<Family>,
+    pub node: Option<usize>,
+    pub actor: Option<usize>,
+    pub terminal: bool,
+    pub(in crate::candidate) footprint: Option<usize>,
+    pub(in crate::candidate) cause: Option<&'static str>,
+    pub step: Option<DeclId>,
+    pub channel: Option<Channel>,
+    pub(in crate::candidate) mark: Mark,
+    pub(in crate::candidate) guard: Option<Mark>,
+    pub(in crate::candidate) related: Vec<Mark>,
+    pub(in crate::candidate) subject: Option<DeclId>,
+    pub(in crate::candidate) result: Option<Value>,
+}
+impl Site {
+    pub(super) const fn standalone(mark: Mark) -> Self {
+        Self {
+            family: None,
+            node: None,
+            actor: None,
+            terminal: false,
+            footprint: None,
+            cause: None,
+            step: None,
+            channel: None,
+            mark,
+            guard: None,
+            related: vec![],
+            subject: None,
+            result: None,
+        }
+    }
+}
+#[derive(Debug)]
+pub struct Report {
+    pub(in crate::candidate) selected: BTreeSet<Claim>,
+    pub owners: Owners,
+    pub(in crate::candidate) blocked: BTreeMap<DeclId, Vec<super::admission::Blocked>>,
+    pub directions: Directions,
+    pub runs: BTreeMap<Family, Run>,
+    pub ledgers: BTreeMap<DeclId, EntryLedger>,
+    pub(in crate::candidate) results: BTreeMap<Claim, Outcome>,
+    pub(in crate::candidate) footprints: Vec<super::dependencies::Footprint>,
+    pub(in crate::candidate) omissions: Vec<(Claim, Site, Reason)>,
+    pub(in crate::candidate) checks: Vec<(Claim, Site, &'static str, Tuple, Option<Value>)>,
+    /// Every attempted call, including failed arguments, before any substitution is discarded.
+    pub unresolved: Vec<(Site, String, (i64, i64))>,
+    pub calls: Vec<(Site, Tuple, Tuple, bool)>,
+    /// Conditions and postconditions evaluated in the concrete path world.
+    pub conditions: Vec<Condition>,
+    /// Include rejected channels and skipped ordered arms alongside admitted alternatives.
+    pub branches: Vec<(Site, usize, usize)>,
+    pub edges: Vec<(Site, u8, usize)>,
+    pub hit_sites: Vec<(Site, usize)>,
+    pub states: BTreeMap<(Family, usize), Vec<super::values::Space>>,
+    pub rechecks: Vec<(Family, usize, String, [bool; 4])>,
+    pub solver: Solver,
+    pub(in crate::candidate) vacuous: BTreeSet<Claim>,
+}
+impl Report {
+    pub(super) fn new(owners: Owners, selected: BTreeSet<Claim>, seed: Option<Seed>) -> Self {
+        Self {
+            owners,
+            blocked: BTreeMap::new(),
+            selected,
+            directions: Directions {
+                caps: limits::CAPS,
+                seed,
+                additional_seeds: vec![],
+                interrupt: None,
+                duplicate_initial: false,
+                roots: BTreeMap::new(),
+                entries: BTreeMap::new(),
+                versions: vec![],
+            },
+            runs: BTreeMap::new(),
+            ledgers: BTreeMap::new(),
+            results: BTreeMap::new(),
+            footprints: vec![],
+            omissions: vec![],
+            checks: vec![],
+            unresolved: vec![],
+            calls: vec![],
+            conditions: vec![],
+            branches: vec![],
+            states: BTreeMap::new(),
+            rechecks: vec![],
+            edges: vec![],
+            hit_sites: vec![],
+            solver: Solver::default(),
+            vacuous: BTreeSet::new(),
+        }
+    }
+    pub(in crate::candidate) fn backend(&self) -> (&'static str, Option<String>) {
+        self.solver.backend()
+    }
+    pub(super) fn owner(&mut self, c: &Claim) -> &mut Outcome {
+        self.results
+            .entry(c.clone())
+            .or_insert_with(|| Outcome::finish(Trigger::Unreachable, vec![], BTreeSet::new()))
+    }
+    pub(super) fn reach(&mut self, c: &Claim) {
+        self.owner(c).trigger = Trigger::Reached;
+    }
+    pub(super) fn gap(&mut self, c: &Claim, site: &Site, reason: Reason) {
+        let o = self.owner(c);
+        if o.trigger != Trigger::Reached {
+            o.trigger = Trigger::Undetermined;
+        }
+        o.reasons.insert(reason.clone());
+        self.omissions.push((c.clone(), site.clone(), reason));
+    }
+    pub(super) fn check(
+        &mut self,
+        c: &Claim,
+        at: &Site,
+        what: &'static str,
+        tuple: Tuple,
+        v: Option<Value>,
+    ) {
+        self.reach(c);
+        self.checks.push((c.clone(), at.clone(), what, tuple, v));
+    }
+    pub(super) fn fail(&mut self, c: &Claim, site: &Site, code: &'static str, related: Vec<Mark>) {
+        self.reach(c);
+        self.hit_sites
+            .push((site.clone(), self.results[c].witnesses.len()));
+        self.owner(c).witnesses.push(Witness {
+            code,
+            primary: site.mark.clone(),
+            related,
+            runtime: site.node,
+        });
+    }
+}
+
+use super::{Engine, dependencies, evidence::contracts};
+use crate::candidate::{activation::field_mark, claims::Guarantee, identity::File};
+use crate::check::e3::model::checked::CoverageGap as Gap;
+use faro_syntax::diag::Span;
+use faro_syntax::syntax::authored::Role;
+
+/// The outer production is first on the authored syntax tape, including
+/// when two nested expressions start at the same byte.
+fn inside(file: &File<'_>, outer: Span, role: Role) -> Option<Mark> {
+    file.doc
+        .source
+        .nodes
+        .iter()
+        .find(|node| {
+            node.role == role && node.span.start >= outer.start && node.span.end <= outer.end
+        })
+        .map(|node| file.mark(node.span))
+}
+
+impl Engine<'_> {
+    pub(super) fn field(&self, id: &DeclId, key: &str) -> Option<Mark> {
+        field_mark(self.ctx, &self.input.effective, id, key)
+    }
+    pub(super) fn requirement(&self, id: &DeclId, kind: Guarantee) -> Site {
+        let field = match kind {
+            Guarantee::Delivery => "delivery",
+            Guarantee::Fifo => "ordering",
+            Guarantee::Idempotence => "idempotent_by",
+            Guarantee::ReplayWindow => "replay_window_ms",
+        };
+        self.field(id, field)
+            .map_or_else(|| self.site(id), Site::standalone)
+    }
+    pub(super) fn output_type(&self, id: &DeclId) -> Option<Mark> {
+        let port = self.ctx.declarations.ports.get(id)?;
+        let ok = crate::check::e0_resolve::collect::returns(port.body)?
+            .ok
+            .as_ref()?;
+        inside(port.file, ok.span, Role::Type)
+    }
+    pub(super) fn input_type(&self, id: &DeclId, index: usize) -> Option<Mark> {
+        let port = self.ctx.declarations.ports.get(id)?;
+        inside(port.file, port.body.params.get(index)?.span, Role::Type)
+    }
+    pub(super) fn condition(&self, id: &DeclId, outer: Span) -> Option<Mark> {
+        let port = self.ctx.declarations.ports.get(id)?;
+        inside(port.file, outer, Role::Expression)
+    }
+    pub(super) fn standalone_site(&self, id: &DeclId) -> Site {
+        let mut site = self.site(id);
+        if let Some(port) = self.ctx.declarations.ports.get(id) {
+            if let Some(ensures) = contracts::expression(port, true) {
+                site.mark = ensures;
+            }
+            if let Some(ok) =
+                crate::check::e0_resolve::collect::returns(port.body).and_then(|r| r.ok.as_ref())
+            {
+                site.related.extend(self.condition(id, ok.span));
+            }
+        }
+        site
+    }
+    pub fn failed_seed(&self, entry: &DeclId, base: &Site, flow: &DeclId) -> Site {
+        let mut site = self.seed_site(entry, base, &Reason::Unsupported("extern_seed"));
+        let target = &self.input.facts.actors[flow].target;
+        if let Some(mark) = self
+            .ctx
+            .declarations
+            .ports
+            .get(target)
+            .and_then(|p| contracts::expression(p, false))
+        {
+            site.mark = mark;
+        }
+        site
+    }
+    pub fn seed_site(&self, entry: &DeclId, base: &Site, reason: &Reason) -> Site {
+        let mut site = base.clone();
+        let conflicts = self.field(entry, "conflicts").and_then(|at| {
+            let file = self
+                .ctx
+                .index
+                .files
+                .iter()
+                .find(|f| f.root.namespace == at.ns)?;
+            let node = file.doc.source.nodes.iter().find(|n| {
+                n.role == Role::Setting
+                    && n.span.start <= at.location.span.start
+                    && n.span.end >= at.location.span.end
+            })?;
+            Some(file.mark(node.span))
+        });
+        if matches!(reason, Reason::Unsupported("extern_seed")) {
+            site.related.extend(conflicts);
+        } else if let Some(mark) = conflicts {
+            site.mark = mark;
+        }
+        site
+    }
+
+    pub(super) fn gap_site(&self, base: &Site, id: &DeclId, gap: &Gap) -> Site {
+        let mut site = base.clone();
+        site.subject = Some(id.clone());
+        match gap {
+            Gap::Setting(key, _, _, owner) | Gap::Policy(_, key, owner) => {
+                site.subject = Some((**owner).clone());
+                if let Some(mark) = self.field(owner, key) {
+                    site.mark = mark;
+                }
+            }
+            Gap::Capacity(_, _, _, at) | Gap::Operation(_, at) => {
+                if let Some(file) = self
+                    .ctx
+                    .index
+                    .files
+                    .iter()
+                    .find(|f| f.root.namespace == at.owner.namespace)
+                {
+                    site.mark = file.mark(Span {
+                        start: at.site.1,
+                        end: at.site.2,
+                    });
+                }
+            }
+            Gap::Limit("formula_nodes", ..) => {
+                if let Some(pred) = self
+                    .input
+                    .lowered
+                    .predicates
+                    .iter()
+                    .find(|p| &p.owner == id)
+                {
+                    site.mark = pred.origin.invocation.clone();
+                    site.related.extend(self.ctx.mark(id));
+                    if let Some(file) = self
+                        .ctx
+                        .index
+                        .files
+                        .iter()
+                        .find(|f| f.root.namespace == site.mark.ns)
+                    {
+                        let span = site.mark.location.span;
+                        let row = file.doc.source.nodes.iter().rev().find(|n| {
+                            n.role == Role::Value
+                                && n.span.start >= span.start
+                                && n.span.end <= span.end
+                                && file
+                                    .doc
+                                    .source
+                                    .tokens
+                                    .get(n.tokens.start)
+                                    .is_some_and(|t| t.text == "[")
+                        });
+                        if let Some(n) = row {
+                            site.related.push(file.mark(n.span));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        site
+    }
+
+    pub fn reject(&mut self, entry: &DeclId, peer: &DeclId, gaps: BTreeSet<Gap>) {
+        let mut base = self.site(entry);
+        base.family = Some((entry.clone(), peer.clone()));
+        for g in gaps {
+            let site = self.gap_site(&base, entry, &g);
+            let reason = Reason::from(&g);
+            if matches!(g, Gap::Setting(..))
+                && self.report.omissions.iter().any(|(_, s, r)| {
+                    s.family.as_ref().is_some_and(|(owner, _)| owner == entry)
+                        && s.mark == site.mark
+                        && *r == reason
+                })
+            {
+                continue;
+            }
+            dependencies::omit(&mut self.report, self.input, entry, None, &site, &reason);
+        }
+    }
+}
+
+impl Report {
+    /// Follow the actual first-discovery path. Another actor may have moved
+    /// since this actor's most recent transfer.
+    pub(super) fn previous(&self, site: &Site) -> Option<&Site> {
+        let mut node = site.node?;
+        let roots = self.directions.roots.get(site.family.as_ref()?)?;
+        while node >= roots.len() {
+            let (edge, ..) = self
+                .edges
+                .iter()
+                .find(|(edge, _, dest)| *dest == node && edge.family == site.family)?;
+            if edge.actor == site.actor {
+                return Some(edge);
+            }
+            let previous = edge.node?;
+            if previous >= node {
+                return None;
+            }
+            node = previous;
+        }
+        None
+    }
+}
+impl Engine<'_> {
+    pub(super) fn callee(&self, site: &Site) -> Option<Mark> {
+        let step = site.step.as_ref()?;
+        self.input
+            .lowered
+            .calls
+            .iter()
+            .find(|call| &call.step == step)
+            .map(|call| call.site.clone())
+    }
+    pub(super) fn prior(&self, site: &Site) -> Option<Mark> {
+        let prev = self.report.previous(site)?;
+        prev.guard.clone().or_else(|| self.callee(prev))
+    }
+
+    /// The parser stores a single extent for the full statement. Restrict
+    /// it to a producer, terminal or closed guard arm using its own tokens.
+    pub(super) fn extent(&self, step: &DeclId, part: &str, start: Option<usize>) -> Option<Mark> {
+        let flow = step.parent()?;
+        let d = self.ctx.declarations.entries.get(&flow)?;
+        let at = self.ctx.mark(step)?.location.span;
+        let n = d
+            .file
+            .doc
+            .source
+            .nodes
+            .iter()
+            .filter(|n| {
+                n.role == Role::FlowItem && n.span.start <= at.start && at.end <= n.span.end
+            })
+            .min_by_key(|n| n.span.end - n.span.start)?;
+        let mut items = d
+            .file
+            .doc
+            .source
+            .tokens
+            .get(n.tokens.clone())?
+            .iter()
+            .skip_while(|t| start.map_or_else(|| t.text != part, |byte| t.span.start != byte));
+        let mut s = items.next()?.span;
+        if part != "rethrow" {
+            let mut depth = usize::from(part == "(");
+            for token in items {
+                s.end = token.span.end;
+                match token.text.as_str() {
+                    "(" | "{" => depth += 1,
+                    ")" | "}" => {
+                        depth = depth.checked_sub(1)?;
+                        if depth == 0 && (part != "arm" || token.text == "}") {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Some(d.file.mark(s))
+    }
+    pub(super) fn definition(&self, flow: &DeclId, expression: &Mark) -> Option<Mark> {
+        let d = self.ctx.declarations.entries.get(flow)?;
+        let faro_syntax::syntax::ast::TopEntryKind::Flow(body) = &d.body.kind else {
+            return None;
+        };
+        let path = inside(d.file, expression.location.span, Role::FieldPath)?;
+        let token = d
+            .file
+            .doc
+            .source
+            .tokens
+            .iter()
+            .find(|t| t.span.start == path.location.span.start)?;
+        let flat = crate::check::e0_resolve::flows_cfg::collect_flat_flow(body);
+        let mut sites = flat
+            .steps
+            .iter()
+            .filter(|row| row.step.bind.as_ref() == Some(&token.text));
+        let step = sites.next()?.step;
+        if sites.next().is_some() {
+            return None;
+        }
+        self.extent(
+            self.ctx.index.source.table.member(flow, &step.name)?,
+            "let",
+            None,
+        )
+    }
+    pub fn capped(&self, site: &Site) -> Site {
+        let mut cap = site.clone();
+        if let Some(step) = &site.step
+            && let Some(flow) = step.parent()
+            && let Some(d) = self.ctx.declarations.entries.get(&flow)
+            && let Some(n) = d
+                .file
+                .doc
+                .source
+                .nodes
+                .iter()
+                .filter(|n| {
+                    n.role == Role::FlowItem
+                        && self.ctx.mark(step).is_some_and(|m| {
+                            n.span.start <= m.location.span.start
+                                && m.location.span.end <= n.span.end
+                        })
+                })
+                .min_by_key(|n| n.span.end - n.span.start)
+        {
+            let mut span = n.span;
+            if let Some(args) = self.extent(step, "(", None) {
+                span.end = args.location.span.end;
+            }
+            cap.mark = d.file.mark(span);
+        }
+        cap
+    }
+}

@@ -65,7 +65,7 @@ impl Bindings<'_> {
     fn channels(&self, id: &DeclId, p: &mut PortDef) -> Result<()> {
         if let Some(ret) = returns(self.port_decl(id)?) {
             if let Some(ok) = &ret.ok {
-                if ok.guard.is_some() {
+                if ok.guard.is_some() && !self.operational() {
                     return Err(Gap::Unsupported("outcome_guard"));
                 }
                 let mods = self.mods(id, ok.span, &ok.obl_mods)?;
@@ -76,14 +76,14 @@ impl Bindings<'_> {
             }
             for (env, channel) in [(true, &ret.env_err), (false, &ret.logic_err)] {
                 for o in channel.iter().flatten() {
-                    if o.guard.is_some() {
+                    if o.guard.is_some() && !self.operational() {
                         return Err(Gap::Unsupported("outcome_guard"));
                     }
                     if o.obl_mods.is_empty() {
                         continue;
                     }
                     let m = self.mods(id, o.span, &o.obl_mods)?;
-                    if !m.transforms.is_empty() {
+                    if !m.transforms.is_empty() && !self.operational() {
                         return Err(Gap::Unsupported("error_transform"));
                     }
                     if env {
@@ -156,7 +156,7 @@ impl Bindings<'_> {
                     .extend(d.rollback_relaxations.clone());
             }
         }
-        if p.has_writes && p.is_external {
+        if p.has_writes && p.is_external && !self.operational() {
             return Err(Gap::Unsupported("mixed_effects"));
         }
         if let Some(req) = decl.body.as_ref().and_then(|b| b.requires.as_ref()) {
@@ -164,8 +164,17 @@ impl Bindings<'_> {
             let d = self.ctx.declarations.ports.get(id).ok_or(LINK)?;
             let body = d.file.child(d.node, Role::PortBody);
             let node = d.file.child(body, Role::Expression);
-            p.requires_preds
-                .push(self.predicate(model, id, req, d.file, node)?);
+            if !self.operational()
+                || self
+                    .checked
+                    .lowered
+                    .predicates
+                    .iter()
+                    .any(|p| p.owner == *id)
+            {
+                p.requires_preds
+                    .push(self.predicate(model, id, req, d.file, node)?);
+            }
         }
         self.channels(id, &mut p)?;
         Ok(p)

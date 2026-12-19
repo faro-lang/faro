@@ -42,7 +42,18 @@ pub struct Audit {
     pub frontier: usize,
     pub nodes: BTreeMap<usize, Visit>,
     pub triggers: BTreeSet<String>,
+    #[cfg(test)]
+    pub(crate) occurrences: Vec<(String, usize)>,
+    /// Truth at each trigger, including repeats after witness deduplication.
+    #[cfg(test)]
+    pub(crate) predicates: Vec<bool>,
+    /// Operational edges resolving to an existing visited key (source, actor, destination).
+    #[cfg(test)]
+    pub(crate) merges: Vec<(usize, usize, usize)>,
     pub hits: Vec<Hit>,
+    /// Original, validated unfiltered hits before shortest-witness selection.
+    #[cfg(test)]
+    pub(crate) validated: Vec<(Hit, &'static str, bool)>,
     pub capped: bool,
     pub stopped: bool,
     pub(super) terminals: BTreeMap<usize, State>,
@@ -50,6 +61,13 @@ pub struct Audit {
     pub(super) obligation: Option<usize>,
 }
 impl Audit {
+    pub(super) fn visit(&mut self, node_idx: usize, quiet: bool) {
+        if let Some(node) = self.nodes.get_mut(&node_idx) {
+            node.visited = true;
+            node.quiescent = quiet;
+        }
+    }
+
     pub(super) fn enqueue(
         &mut self,
         model: &FlowModel,
@@ -94,8 +112,6 @@ pub fn explore_model(
     options: ProofOptions,
     owners: BTreeMap<String, String>,
 ) -> (FlowVerdict, Audit) {
-    #[cfg(test)]
-    crate::candidate::inspection::EXPLORES.with(|n| n.set(n.get() + 1));
     let _guard = SearchScope::enter(model, owners);
     let mut collector = ViolationCollector::new(model, options, None);
     collector.checked = true;
@@ -114,9 +130,9 @@ struct Owners {
 thread_local! {
     static OWNERS: std::cell::RefCell<Option<Owners>> = const { std::cell::RefCell::new(None) };
 }
-struct SearchScope(Option<Owners>);
+pub(super) struct SearchScope(Option<Owners>);
 impl SearchScope {
-    fn enter(model: &FlowModel, namespaces: BTreeMap<String, String>) -> Self {
+    pub(super) fn enter(model: &FlowModel, namespaces: BTreeMap<String, String>) -> Self {
         Self(OWNERS.replace(Some(Owners {
             model: std::ptr::from_ref(model).addr(),
             namespaces,
@@ -141,4 +157,70 @@ pub(super) fn owner(model: &FlowModel, key: &str) -> Option<String> {
             .filter(|o| o.model == std::ptr::from_ref(model).addr())?;
         Some(owners.namespaces.get(key).cloned().unwrap_or_default())
     })
+}
+
+#[cfg(test)]
+impl Audit {
+    /// Check the entire candidate chain against the separately recorded
+    /// queue parents. Event hits carry one extra step even if the successor
+    /// was merged or capped. The caller validates that final transition.
+    pub(crate) fn prefix_matches(
+        &self,
+        hit: &Hit,
+        trace: &crate::check::e3::Counterexample,
+        event: bool,
+    ) -> bool {
+        let mut cursor = hit.predecessor.unwrap_or(hit.node);
+        let Some(current) = self.nodes.get(&cursor) else {
+            return false;
+        };
+        let root = current.root;
+        if !self.roots.contains(&root)
+            || trace.truncated
+            || trace.dropped_prefix_steps != 0
+            || trace.steps.len() != current.depth + usize::from(event)
+            || trace.steps.len() != hit.provenance.len()
+        {
+            return false;
+        }
+        for (index, (step, cause)) in trace
+            .steps
+            .iter()
+            .zip(&hit.provenance)
+            .take(current.depth)
+            .enumerate()
+            .rev()
+        {
+            let Some(visit) = self.nodes.get(&cursor) else {
+                return false;
+            };
+            let Some((parent, origin, expected)) = &visit.parent else {
+                return false;
+            };
+            if visit.depth != index + 1
+                || visit.root != root
+                || *parent >= cursor
+                || cause != origin
+            {
+                return false;
+            }
+            let mut observed = step.clone();
+            let Some(mut snapshot) = observed.snapshot.take() else {
+                return false;
+            };
+            if expected.snapshot.is_some() {
+                observed.snapshot = Some(snapshot.clone());
+            }
+            snapshot.step_locks_used.clear();
+            if &observed != expected || snapshot != visit.snapshot {
+                return false;
+            }
+            cursor = *parent;
+        }
+        cursor == root
+            && self
+                .nodes
+                .get(&root)
+                .is_some_and(|visit| visit.parent.is_none() && visit.depth == 0)
+    }
 }

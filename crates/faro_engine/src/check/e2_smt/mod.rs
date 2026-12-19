@@ -3,7 +3,13 @@
 //! Reuses neutral `crate::check::smt_solver` (`R1`). When `z3` is not installed on `$PATH`,
 //! returns `SmtResult::Unknown("no_solver")` honestly rather than silently passing.
 
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) mod assignment;
 pub mod encode;
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) mod evaluate;
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) mod paths;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;

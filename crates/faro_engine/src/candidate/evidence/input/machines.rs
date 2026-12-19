@@ -38,7 +38,7 @@ fn delta(update: &CounterUpdate) -> Result<i8> {
 }
 
 /// Preserve first occurrence order, including absent and initial states.
-fn states(f: &Fields) -> Vec<String> {
+pub(super) fn states(f: &Fields) -> Vec<String> {
     let mut seen = BTreeSet::new();
     ["absent", "initial", "states"]
         .into_iter()
@@ -78,8 +78,22 @@ impl Bindings<'_> {
             }
         }
         let enforced = self.enforced;
-        for inv in enforced {
+        #[cfg(test)]
+        if self.operational() {
+            self.operand_machines(&mut selected);
+        }
+        for inv in enforced
+            .iter()
+            .chain(self.flows.iter().copied().filter(|_| self.operational()))
+        {
             if let Some(d) = self.ctx.declarations.entries.get(inv) {
+                #[cfg(test)]
+                if self.operational()
+                    && let super::TopEntryKind::Invariant(invariant) = &d.body.kind
+                    && let faro_syntax::syntax::ast::InvariantBody::Expr(expr) = &invariant.body
+                {
+                    self.counter_machines(inv, expr, &mut selected);
+                }
                 for operand in self.ctx.within(&d.file.node(d.node)) {
                     match operand.kind() {
                         Kind::Counter => selected.extend(operand.parent()),
@@ -98,11 +112,43 @@ impl Bindings<'_> {
             match &p.test {
                 Test::Bounded(counter, ..) => selected.extend(counter.parent()),
                 Test::States(items) => selected.extend(items.iter().map(|(id, _)| id.clone())),
+                Test::Table { columns, .. } if self.operational() => {
+                    for id in columns {
+                        if id.kind() == Kind::Counter {
+                            selected.extend(id.parent());
+                        } else {
+                            selected.insert(id.clone());
+                        }
+                    }
+                }
                 Test::Table { columns, .. } => selected.extend(columns.iter().cloned()),
                 Test::Inactive(_) => {}
             }
         }
         selected
+    }
+
+    #[cfg(test)]
+    fn counter_machines(
+        &self,
+        inv: &DeclId,
+        expr: &faro_syntax::syntax::ast::Expr,
+        selected: &mut BTreeSet<DeclId>,
+    ) {
+        use faro_syntax::syntax::ast::Expr;
+        let mut pending = vec![expr];
+        while let Some(e) = pending.pop() {
+            if let Some(counter) = self.local_counter(inv, e) {
+                selected.extend(counter.parent());
+            }
+            match e {
+                Expr::Paren(inner) | Expr::Unary { expr: inner, .. } => {
+                    pending.push(inner);
+                }
+                Expr::Binary { left, right, .. } => pending.extend([&**right, &**left]),
+                _ => {}
+            }
+        }
     }
 
     /// Compute the actual slot layout once, before any admission exit.
@@ -415,5 +461,39 @@ impl Bindings<'_> {
             guard,
             deltas,
         })
+    }
+}
+
+#[cfg(test)]
+impl Bindings<'_> {
+    fn operand_machines(&self, selected: &mut BTreeSet<DeclId>) {
+        for id in self.used.iter().copied().chain(
+            self.flows
+                .iter()
+                .filter_map(|flow| self.checked.facts.actors.get(*flow).map(|a| &a.target)),
+        ) {
+            if let Some(d) = self.ctx.declarations.ports.get(id) {
+                if let Some(owner) = id.parent() {
+                    for name in crate::candidate::operational::properties::state_operands(d.body) {
+                        if let Some(machine) = self
+                            .checked
+                            .graph
+                            .source
+                            .table
+                            .member(&owner, name)
+                            .filter(|m| m.kind() == Kind::Top(Top::Machine))
+                        {
+                            selected.insert(machine.clone());
+                        }
+                    }
+                }
+                selected.extend(
+                    self.ctx
+                        .within(&d.file.node(d.node))
+                        .filter(|id| id.kind() == Kind::Top(Top::Machine))
+                        .cloned(),
+                );
+            }
+        }
     }
 }

@@ -1,4 +1,4 @@
-"""Reviewed case ownership, deadline and execution groups for M10a and b."""
+"""Reviewed case ownership, deadline and execution groups for M10a through c."""
 import json
 from materialize import ROOT, digest, read, require
 
@@ -45,12 +45,19 @@ def resolved(rows):
     cases = read(DATA / "expected/audit/static.json")
     require(len(cases) == 280 and set(cases) == {r["case"] for r in rows if r["due"] == "b"},
             "static registration")
+    operations = read(DATA / "expected/operations/c.json")
+    require(len(operations) == 29 and set(operations) == {r["case"] for r in rows if r["due"] == "c"}
+            and all(set(m) == {"live", "absent"} and all(m.values()) for m in operations.values()),
+            "operations registration")
     result = []
     for row in rows:
         key = row["case"]
         if row["due"] == "b":
             require(row["expected"] == "pending/b/" + key and cases[key], key)
             row = dict(row, expected="expected/audit/static.json#" + key)
+        if row["due"] == "c":
+            require(row["expected"] == "pending/c/" + key, key)
+            row = dict(row, expected="expected/operations/c.json#" + key)
         result.append(row)
     return result
 
@@ -60,7 +67,7 @@ def frozen():
     rows = read(path)
     require(digest(path.read_bytes()) == SCHEDULE_PIN and deadlines(rows) == DEADLINE_PIN,
             "unreviewed schedule or deadlines")
-    return [r for r in resolved(rows) if r["due"] in ("a", "b")]
+    return [r for r in resolved(rows) if r["due"] in ("a", "b", "c")]
 
 
 def portable_cases():

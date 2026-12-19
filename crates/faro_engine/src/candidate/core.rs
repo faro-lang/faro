@@ -181,6 +181,7 @@ pub(super) fn validate(
     l: &Lowered,
     e: &Effective,
     lifted: &BTreeSet<DeclId>,
+    #[cfg(test)] operational: bool,
 ) -> Result<Facts, Diagnostics> {
     // Destination validation selected nominal keys from both column flags and table constraints.
     ctx.declarations.primary.clone_from(&l.primary);
@@ -234,7 +235,13 @@ pub(super) fn validate(
     }
     facts.timers(e);
     edges::validate(ctx, l, e, &mut facts);
-    super::calls::static_checks::validate(ctx, l, &facts);
+    super::calls::static_checks::validate(
+        ctx,
+        l,
+        &facts,
+        #[cfg(test)]
+        operational.then_some(e),
+    );
     super::activation::unwired(ctx, e);
     let mut errors = vec![];
     for mut issue in std::mem::take(&mut ctx.errors) {
@@ -275,7 +282,14 @@ impl CheckedModel {
             Index::new(&self.graph.source, &files),
             &self.lowered.expansion,
         );
-        validate(&mut ctx, &self.lowered, &self.effective, lifted)
+        validate(
+            &mut ctx,
+            &self.lowered,
+            &self.effective,
+            lifted,
+            #[cfg(test)]
+            false,
+        )
     }
 }
 
@@ -283,9 +297,29 @@ impl CheckedModel {
 pub(super) fn complete(
     (graph, lowered): (CheckedGraph, Lowered),
 ) -> Result<CheckedModel, Diagnostics> {
+    complete_for(
+        (graph, lowered),
+        #[cfg(test)]
+        false,
+    )
+}
+pub(super) fn complete_for(
+    (graph, lowered): (CheckedGraph, Lowered),
+    #[cfg(test)] operational: bool,
+) -> Result<CheckedModel, Diagnostics> {
     let files = File::all(&graph.catalog);
     let ctx = Context::new(Index::new(&graph.source, &files), &lowered.expansion);
     let effective = effective::resolve(&ctx, &lowered);
+    #[cfg(test)]
+    if operational {
+        let facts = validate(&mut { ctx }, &lowered, &effective, &BTreeSet::new(), true)?;
+        return Ok(CheckedModel {
+            graph,
+            lowered,
+            effective,
+            facts,
+        });
+    }
     drop(ctx);
     drop(files);
     let mut model = CheckedModel {

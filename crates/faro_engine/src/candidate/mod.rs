@@ -179,7 +179,7 @@ mod hooks_evidence;
 mod static_tests;
 
 mod claims;
-mod evidence;
+pub(crate) mod evidence;
 #[cfg(test)]
 mod proof_evidence;
 pub(crate) use {core::CheckedModel, identity::DeclId};
@@ -198,4 +198,6 @@ mod scope_evidence;
 #[cfg(test)]
 mod m10_tests;
 #[cfg(test)]
-mod operational;
+mod m10c_tests;
+#[cfg(test)]
+pub(crate) mod operational;

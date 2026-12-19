@@ -104,6 +104,8 @@ pub(crate) enum Site {
 /// Resolved operands in the original step and block order of one flow.
 #[derive(Default)]
 pub(crate) struct Links {
+    #[cfg(all(feature = "m9-stage", test))]
+    pub operational: bool,
     pub calls: BTreeMap<usize, usize>,
     pub blocks: BTreeMap<usize, usize>,
     pub retry: BTreeMap<Site, (BTreeSet<String>, u8)>,
@@ -163,6 +165,21 @@ impl Compiler<'_> {
             }
         }
 
+        #[cfg(all(feature = "m9-stage", test))]
+        if self.links.operational {
+            for transfer in flat
+                .steps
+                .iter()
+                .filter_map(|s| s.step.transfer.as_ref())
+                .chain(flat.blocks.iter().filter_map(|b| b.block.transfer.as_ref()))
+            {
+                if let StepTransfer::IfElse { branches, .. } = transfer {
+                    for (condition, _) in branches {
+                        super::operational::track(condition, &step_indices, &mut tracked_steps);
+                    }
+                }
+            }
+        }
         // Walk the nested tree once to compute per-step fallthrough transfers, unique lock/tx
         // block IDs, and `TxBlockDef` entries.
         let mut next_block_id = 0usize;
@@ -653,6 +670,19 @@ impl Compiler<'_> {
             } => {
                 let mut compiled_arms = Vec::new();
                 for (c, t) in branches {
+                    #[cfg(all(feature = "m9-stage", test))]
+                    if self.links.operational {
+                        // Retain the checked target slot. Operational transfers are
+                        // selected by their typed arm ordinal before any effects.
+                        compiled_arms.push((
+                            super::OutcomeCond {
+                                step_idx: usize::MAX,
+                                tags: vec![],
+                            },
+                            self.compile_terminal_target(t, step_indices),
+                        ));
+                        continue;
+                    }
                     if let Some(cond) = compile_outcome_cond(c, step_indices) {
                         compiled_arms.push((cond, self.compile_terminal_target(t, step_indices)));
                     } else {

@@ -99,6 +99,10 @@ pub(super) fn eval_pred_inst(
     inst: usize,
 ) -> bool {
     match pred {
+        #[cfg(all(test, feature = "m9-stage"))]
+        SigmaPred::Program(code) => crate::check::e3::model::operational::evaluate(code, |atom| {
+            eval_pred_inst(atom, model, state, actor, inst)
+        }),
         SigmaPred::True => true,
         SigmaPred::Not(p) => !eval_pred_inst(p, model, state, actor, inst),
         SigmaPred::And(a, b) => {

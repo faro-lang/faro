@@ -81,7 +81,7 @@ impl Contract {
         related
     }
 }
-fn expression(port: &Decl<'_, PortDecl>, last: bool) -> Option<Mark> {
+pub(in crate::candidate) fn expression(port: &Decl<'_, PortDecl>, last: bool) -> Option<Mark> {
     let d = port.file;
     let body = d.child(port.node, Role::PortBody);
     let mut expressions = d.children(body, Role::Expression);
