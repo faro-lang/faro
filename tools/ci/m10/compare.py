@@ -50,7 +50,7 @@ def check_gate(runner, ids):
             ("gate inventory", runner, set(ids) ^ required))
 
 
-def due(rows, current="a"):
+def due(rows, current="b"):
     seen = set()
     now = {}
     for row in rows:
@@ -245,6 +245,40 @@ def validate_oracle_pairs(pairs):
     compare(expected, pairs)
 
 
+def staged_fields(record, actual, source):
+    """Frame references are relative to the run folder. Keep observations lossless
+    without replicating large expanded settings or diagnostic chains in every row.
+    """
+    record.update(pair=actual.get("selectors", ["0.3", "0.3"]), input_revision={"source": source})
+    if "rejected" in actual:
+        record.update(mutant=actual["rejected"], control="due/static", verdict="rejected")
+        return
+    frames = {**actual.get("probes", {}), **actual.get("integration", {})}
+    views = actual.get("selectors", {})
+    record["input_revision"].update({key: value["revision"] for key, value in frames.items()})
+    record["entry"] = {key: value["frame"] for key, value in frames.items()}
+    record["entry"].update({key: "portable.json#/views/" + key for key in views})
+    record["diagnostics"] = {key: value["codes"] for key, value in frames.items()}
+    record["control"] = actual.get("assertions", [])
+    record["verdict"] = {"proof": "not checked", "validation": {k: v["status"] for k, v in frames.items()}}
+    if record["entry"]:
+        # Each field names the subrecord in *each* indexed Full inspection.
+        record.update(occurrence={"scheduled": record["occurrence"], "inputs": actual.get("probes", {}),
+                                  "public": actual.get("integration", {})},
+                      requested="entry#Full.details.settings[].chain",
+                      effective="entry#Full.details.settings", actor="entry#Full.details.activation",
+                      claim="entry#Full.details.claims", trigger="entry#Full.details.claims[].trigger",
+                      reasons="entry#Full.reasons", origins={"chains": "entry#Full.details.diagnostics[].producers",
+                      "sites": "entry#Full.details.diagnostics", "declarations": "entry#Full.details.declarations",
+                      "links": "entry#Full.details.dependencies", "settings": "entry#Full.details.settings[].chain"})
+    if "interfaces" in actual:
+        record["input_revision"]["historical"] = actual["interfaces"]
+    if views:
+        record["diagnostics"]["snapshots"] = "entry#Full.details.diagnostics or load error"
+    if not frames and not views:
+        record["witness"] = actual
+
+
 def save_rows(out, run, mode, observations):
     """Bind the schedule, checked observations and actual command exits locally."""
     from cases import frozen
@@ -263,7 +297,7 @@ def save_rows(out, run, mode, observations):
         require(commands and all(c["argv"] and c["sha256"] for c in commands), "missing command")
         require(exits == ([4] if case == "fault.1" else [0] * len(commands)), "command status")
         require(spec["solver"] in (mode, "both") and actual, "case evidence")
-        record = dict.fromkeys(schema, "absent-0.2")
+        record = dict.fromkeys(schema, None if spec["due"] == "b" else "absent-0.2")
         record.update(case=case, input_revision=BASE,
                       implementation=dict(variant=spec["variant"], source=SOURCE_PIN,
                                           executables=[c["sha256"] for c in commands]),
@@ -272,7 +306,9 @@ def save_rows(out, run, mode, observations):
                       status=exits, verdict=actual,
                       solver=tools.get("z3", "none") if spec["runner"] in
                       ("historical", "performance", "portable") else "not-applicable")
-        if "records" in actual:
+        if spec["due"] == "b":
+            staged_fields(record, actual, SOURCE_PIN)
+        elif "records" in actual:
             engine = actual["records"]
             record.update(catalog_fields(engine, actual["cli"]))
             record["solver"] = {"name": engine["solver"], "identity": tools.get("z3", "none"),

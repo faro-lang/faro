@@ -1,4 +1,4 @@
-"""Reviewed case ownership, deadline and execution groups for M10a."""
+"""Reviewed case ownership, deadline and execution groups for M10a and b."""
 import json
 from materialize import ROOT, digest, read, require
 
@@ -7,7 +7,7 @@ SCHEDULE_PIN = "dcb60ec1b1afa110c0d66b853e65ada3920c40c88f0109c9ddbaff6828122388
 DEADLINE_PIN = "cdb2848baecdc63de751e8bcebf829e1cd43c02cc02af0bedf71cf56dacd7d18"
 RUNS = {"live": ("default", "staged"), "absent": ("default", "staged"),
         "supplement": ("live", "absent", "scripts"), "benchmark": ("bench",)}
-PORTABLE = {"oracle", "snapshot", "isolation", "m10_catalogs"}
+PORTABLE = {"oracle", "snapshot", "isolation", "m10_catalogs", "m10_audit", "m10_operations"}
 # Each tuple lists concrete matrix rows, excluding headings, audit fields
 # (which have their own two schedules) and the non-normative decision log.
 MATRICES = {
@@ -40,12 +40,27 @@ def deadlines(rows):
     return digest(json.dumps(sorted((r["case"], r["due"]) for r in rows)).encode())
 
 
+def resolved(rows):
+    # The original schedule remains byte-pinned, including every future deadline.
+    cases = read(DATA / "expected/audit/static.json")
+    require(len(cases) == 280 and set(cases) == {r["case"] for r in rows if r["due"] == "b"},
+            "static registration")
+    result = []
+    for row in rows:
+        key = row["case"]
+        if row["due"] == "b":
+            require(row["expected"] == "pending/b/" + key and cases[key], key)
+            row = dict(row, expected="expected/audit/static.json#" + key)
+        result.append(row)
+    return result
+
+
 def frozen():
     path = DATA / "schedule.json"
     rows = read(path)
     require(digest(path.read_bytes()) == SCHEDULE_PIN and deadlines(rows) == DEADLINE_PIN,
             "unreviewed schedule or deadlines")
-    return [r for r in rows if r["due"] == "a"]
+    return [r for r in resolved(rows) if r["due"] in ("a", "b")]
 
 
 def portable_cases():

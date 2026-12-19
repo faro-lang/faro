@@ -59,3 +59,5 @@ fn gate_and_type_controls() {
 }
 
 use super::Status;
+
+include!("m10_tests/driver.rs");

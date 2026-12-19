@@ -1,0 +1,1251 @@
+{
+  "D4A.drain_notice.b": [
+    "@iam_private_signatures",
+    "@nominal_argument_evidence",
+    "@nominal_result_evidence",
+    "@scoped_key_owners",
+    "#iam_schema"
+  ],
+  "D4A.hold_id.b": [
+    "@orders_private_target",
+    "@recursive_primary_keys",
+    "#postgres",
+    "#hold_contract"
+  ],
+  "D4A.recursive_keys.b": [
+    "@orders_private_target",
+    "@recursive_primary_keys",
+    "#postgres"
+  ],
+  "D4A.rotate_password.b": [
+    "@iam_private_signatures",
+    "@nominal_argument_evidence",
+    "@nominal_result_evidence",
+    "@scoped_key_owners",
+    "#iam_schema"
+  ],
+  "contract.159": [
+    "products.*",
+    "owners.*",
+    "graph.T6.selectors.*",
+    "context.T10.generated.*"
+  ],
+  "contract.160": [
+    "worker.*",
+    "arguments.*",
+    "probe.nested-*"
+  ],
+  "contract.161": [
+    "probe.pure-write",
+    "probe.wrong-writer",
+    "probe.table-cycle",
+    "probe.identity",
+    "#postgres",
+    "#typed_checklist_and_conformance"
+  ],
+  "contract.163": [
+    "@settlement_receipt",
+    "@iam_private_signatures",
+    "@nominal_argument_evidence",
+    "@nominal_result_evidence",
+    "@scoped_key_owners",
+    "@orders_private_target",
+    "@recursive_primary_keys",
+    "#postgres"
+  ],
+  "contract.165": [
+    "*"
+  ],
+  "contract.296": [
+    "*",
+    "probe.over-limit"
+  ],
+  "contract.311": [
+    "@settlement_receipt",
+    "@iam_private_signatures",
+    "@nominal_argument_evidence",
+    "@nominal_result_evidence",
+    "@scoped_key_owners",
+    "@orders_private_target",
+    "@recursive_primary_keys",
+    "#postgres",
+    "#iam_schema"
+  ],
+  "contract.313": [
+    "@iam_private_signatures",
+    "@nominal_argument_evidence",
+    "@nominal_result_evidence",
+    "@scoped_key_owners",
+    "#iam_schema"
+  ],
+  "contract.314": [
+    "@orders_private_target",
+    "@recursive_primary_keys",
+    "#postgres",
+    "#hold_contract"
+  ],
+  "contract.315": [
+    "@recursive_primary_keys",
+    "@nominal_result_evidence"
+  ],
+  "contract.432": [
+    "!postgres"
+  ],
+  "contract.434": [
+    "!postgres"
+  ],
+  "fault.2": [
+    "owners.aliases",
+    "message-inline.17",
+    "step-inline.17"
+  ],
+  "field-394": [
+    "field-394.*",
+    "bind.T9.field-394.*",
+    "context.T9.field-394.*"
+  ],
+  "field-395": [
+    "field-395.*",
+    "bind.T9.field-395.*",
+    "context.T9.field-395.*"
+  ],
+  "field-396": [
+    "field-396.*",
+    "bind.T9.field-396.*",
+    "context.T9.field-396.*"
+  ],
+  "field-696": [
+    "field-696.*",
+    "bind.T9.field-696.*",
+    "context.T9.field-696.*"
+  ],
+  "field-697": [
+    "field-697.*",
+    "bind.T9.field-697.*",
+    "context.T9.field-697.*"
+  ],
+  "field-698": [
+    "field-698.*",
+    "bind.T9.field-698.*",
+    "context.T9.field-698.*"
+  ],
+  "field-699": [
+    "field-699.*",
+    "bind.T9.field-699.*",
+    "context.T9.field-699.*"
+  ],
+  "field-700": [
+    "field-700.*",
+    "bind.T9.field-700.*",
+    "context.T9.field-700.*"
+  ],
+  "field-701": [
+    "field-701.*",
+    "bind.T9.field-701.*",
+    "context.T9.field-701.*"
+  ],
+  "field-702": [
+    "field-702.*",
+    "bind.T9.field-702.*",
+    "context.T9.field-702.*"
+  ],
+  "field-703": [
+    "field-703.*",
+    "context.T9.field-703.*"
+  ],
+  "field-704": [
+    "field-704.*",
+    "bind.T9.field-704.*",
+    "context.T9.field-704.*"
+  ],
+  "field-705": [
+    "field-705.*",
+    "bind.T9.field-705.*",
+    "context.T9.field-705.*"
+  ],
+  "field-706": [
+    "field-706.*",
+    "bind.T9.field-706.*",
+    "context.T9.field-706.*"
+  ],
+  "field-707": [
+    "field-707.*",
+    "bind.T9.field-707.*",
+    "context.T9.field-707.*"
+  ],
+  "field-708": [
+    "field-708.*",
+    "bind.T9.field-708.*",
+    "context.T9.field-708.*"
+  ],
+  "field-709": [
+    "field-709.*",
+    "context.T9.field-709.*"
+  ],
+  "field-758": [
+    "field-758.*",
+    "bind.T9.field-758.*",
+    "context.T9.field-758.*"
+  ],
+  "field-759": [
+    "field-759.*",
+    "bind.T9.field-759.*",
+    "context.T9.field-759.*"
+  ],
+  "field-760": [
+    "field-760.*",
+    "bind.T9.field-760.*",
+    "context.T9.field-760.*"
+  ],
+  "field-761": [
+    "field-761.*",
+    "bind.T9.field-761.*",
+    "context.T9.field-761.*"
+  ],
+  "field-771": [
+    "field-771.*",
+    "bind.T9.field-771.*",
+    "context.T9.field-771.*"
+  ],
+  "field-771.operation": [
+    "field-771.*",
+    "!static_operations",
+    "probe.default-writers",
+    "probe.wrong-writer",
+    "context.T12.static.empty-writers"
+  ],
+  "field-772": [
+    "field-772.*",
+    "bind.T9.field-772.*",
+    "context.T9.field-772.*"
+  ],
+  "field-772.operation": [
+    "field-772.*",
+    "!static_operations",
+    "probe.null-pk",
+    "probe.bad-pk",
+    "probe.duplicate-pk"
+  ],
+  "field-773": [
+    "field-773.*",
+    "bind.T9.field-773.*",
+    "context.T9.field-773.*"
+  ],
+  "field-773.operation": [
+    "field-773.*",
+    "!static_operations",
+    "probe.unique-value",
+    "#postgres"
+  ],
+  "field-774": [
+    "field-774.*",
+    "bind.T9.field-774.*",
+    "context.T9.field-774.*"
+  ],
+  "field-774.operation": [
+    "field-774.*",
+    "!static_operations",
+    "probe.identity",
+    "probe.auto-uuid"
+  ],
+  "field-775": [
+    "field-775.*",
+    "bind.T9.field-775.*",
+    "context.T9.field-775.*"
+  ],
+  "field-775.operation": [
+    "field-775.*",
+    "!static_operations",
+    "probe.column-deferred",
+    "probe.table-cycle",
+    "probe.unknown-fk",
+    "probe.deferrable-field"
+  ],
+  "field-776": [
+    "field-776.*",
+    "bind.T9.field-776.*",
+    "context.T9.field-776.*"
+  ],
+  "field-776.operation": [
+    "field-776.*",
+    "!static_operations",
+    "probe.table-deferred",
+    "probe.table-cycle",
+    "probe.fk-arity",
+    "probe.bad-fk-column",
+    "probe.deferrable-unique"
+  ],
+  "field-777": [
+    "field-777.*",
+    "bind.T9.field-777.*"
+  ],
+  "field-777.operation": [
+    "field-777.*",
+    "!static_operations",
+    "domains.uk"
+  ],
+  "field-787": [
+    "field-787.*",
+    "bind.T9.field-787.*",
+    "context.T9.field-787.*"
+  ],
+  "field-787.operation": [
+    "field-787.*",
+    "!static_operations",
+    "probe.one-edge",
+    "probe.reverse-edge"
+  ],
+  "field-788": [
+    "field-788.*",
+    "bind.T9.field-788.*",
+    "context.T9.field-788.*"
+  ],
+  "field-788.operation": [
+    "field-788.*",
+    "!static_operations",
+    "probe.async-ack",
+    "probe.unrelated-ack",
+    "probe.bridge-*"
+  ],
+  "field-789": [
+    "field-789.*",
+    "bind.T9.field-789.*",
+    "context.T9.field-789.*"
+  ],
+  "field-790": [
+    "field-790.*",
+    "bind.T9.field-790.*",
+    "context.T9.field-790.*"
+  ],
+  "field-791": [
+    "field-791.*",
+    "bind.T9.field-791.*",
+    "context.T9.field-791.*"
+  ],
+  "field-792": [
+    "field-792.*",
+    "bind.T9.field-792.*",
+    "context.T9.field-792.*"
+  ],
+  "field-793": [
+    "field-793.*",
+    "bind.T9.field-793.*",
+    "context.T9.field-793.*"
+  ],
+  "field-794": [
+    "field-794.*",
+    "bind.T9.field-794.*",
+    "context.T9.field-794.*"
+  ],
+  "field-795": [
+    "field-795.*",
+    "bind.T9.field-795.*",
+    "context.T9.field-795.*"
+  ],
+  "field-796": [
+    "field-796.*",
+    "bind.T9.field-796.*",
+    "context.T9.field-796.*"
+  ],
+  "field-797": [
+    "field-797.*",
+    "bind.T9.field-797.*",
+    "context.T9.field-797.*",
+    "probe.cap-797-*"
+  ],
+  "field-798": [
+    "field-798.*",
+    "bind.T9.field-798.*",
+    "context.T9.field-798.*"
+  ],
+  "field-799": [
+    "field-799.*",
+    "bind.T9.field-799.*",
+    "context.T9.field-799.*"
+  ],
+  "field-800": [
+    "field-800.*",
+    "bind.T9.field-800.*",
+    "context.T9.field-800.*"
+  ],
+  "field-801": [
+    "field-801.*",
+    "bind.T9.field-801.*"
+  ],
+  "field-802": [
+    "field-802.*",
+    "bind.T9.field-802.*",
+    "context.T9.field-802.*"
+  ],
+  "field-810": [
+    "field-810.*",
+    "bind.T9.field-810.*",
+    "context.T9.field-810.*"
+  ],
+  "field-811": [
+    "field-811.*",
+    "bind.T9.field-811.*",
+    "context.T9.field-811.*"
+  ],
+  "field-812": [
+    "field-812.*",
+    "bind.T9.field-812.*",
+    "context.T9.field-812.*"
+  ],
+  "field-813": [
+    "field-813.*",
+    "bind.T9.field-813.*",
+    "context.T9.field-813.*"
+  ],
+  "field-814": [
+    "field-814.*",
+    "bind.T9.field-814.*",
+    "context.T9.field-814.*"
+  ],
+  "field-815": [
+    "field-815.*",
+    "bind.T9.field-815.*",
+    "context.T9.field-815.*"
+  ],
+  "field-816": [
+    "field-816.*",
+    "bind.T9.field-816.*",
+    "context.T9.field-816.*"
+  ],
+  "field-817": [
+    "field-817.*",
+    "bind.T9.field-817.*",
+    "context.T9.field-817.*"
+  ],
+  "field-818": [
+    "field-818.*",
+    "bind.T9.field-818.*",
+    "context.T9.field-818.*"
+  ],
+  "field-819": [
+    "field-819.*",
+    "bind.T9.field-819.*",
+    "context.T9.field-819.*"
+  ],
+  "field-820": [
+    "field-820.*",
+    "bind.T9.field-820.*",
+    "context.T9.field-820.*"
+  ],
+  "field-821": [
+    "field-821.*",
+    "bind.T9.field-821.*",
+    "context.T9.field-821.*"
+  ],
+  "field-822": [
+    "field-822.*",
+    "bind.T9.field-822.*",
+    "context.T9.field-822.*"
+  ],
+  "field-823": [
+    "field-823.*",
+    "bind.T9.field-823.*"
+  ],
+  "field-823.operation": [
+    "field-823.*",
+    "!static_operations",
+    "domains.enforces"
+  ],
+  "field-824": [
+    "field-824.*",
+    "bind.T9.field-824.*"
+  ],
+  "field-824.operation": [
+    "field-824.*",
+    "!static_operations",
+    "domains.effects",
+    "#typed_checklist_and_conformance"
+  ],
+  "field-825": [
+    "field-825.*",
+    "bind.T9.field-825.*"
+  ],
+  "field-825.operation": [
+    "field-825.*",
+    "!static_operations",
+    "domains.idempotent",
+    "#typed_checklist_and_conformance"
+  ],
+  "field-845": [
+    "field-845.*",
+    "bind.T9.field-845.*",
+    "context.T9.field-845.*"
+  ],
+  "field-846": [
+    "field-846.*",
+    "bind.T9.field-846.*",
+    "context.T9.field-846.*"
+  ],
+  "field-847": [
+    "field-847.*",
+    "bind.T9.field-847.*",
+    "context.T9.field-847.*"
+  ],
+  "field-848": [
+    "field-848.*",
+    "bind.T9.field-848.*",
+    "context.T9.field-848.*"
+  ],
+  "field-849": [
+    "field-849.*",
+    "bind.T9.field-849.*",
+    "context.T9.field-849.*"
+  ],
+  "field-850": [
+    "field-850.*",
+    "bind.T9.field-850.*",
+    "context.T9.field-850.*"
+  ],
+  "field-851": [
+    "field-851.*",
+    "bind.T9.field-851.*",
+    "context.T9.field-851.*"
+  ],
+  "field-852": [
+    "field-852.*",
+    "bind.T9.field-852.*",
+    "context.T9.field-852.*"
+  ],
+  "field-853": [
+    "field-853.*",
+    "bind.T9.field-853.*",
+    "context.T9.field-853.*"
+  ],
+  "field-854": [
+    "field-854.*",
+    "bind.T9.field-854.*"
+  ],
+  "field-855": [
+    "field-855.*",
+    "bind.T9.field-855.*",
+    "context.T9.field-855.*"
+  ],
+  "field-856": [
+    "field-856.*",
+    "bind.T9.field-856.*",
+    "context.T9.field-856.*"
+  ],
+  "field-857": [
+    "field-857.*",
+    "bind.T9.field-857.*",
+    "context.T9.field-857.*"
+  ],
+  "field-858": [
+    "field-858.*",
+    "bind.T9.field-858.*",
+    "context.T9.field-858.*"
+  ],
+  "field-859": [
+    "field-859.*",
+    "bind.T9.field-859.*",
+    "context.T9.field-859.*",
+    "probe.cap-859-*"
+  ],
+  "field-860": [
+    "field-860.*",
+    "bind.T9.field-860.*",
+    "context.T9.field-860.*"
+  ],
+  "field-861": [
+    "field-861.*",
+    "bind.T9.field-861.*",
+    "context.T9.field-861.*"
+  ],
+  "field-862": [
+    "field-862.*",
+    "bind.T9.field-862.*",
+    "context.T9.field-862.*"
+  ],
+  "field-863": [
+    "field-863.*",
+    "bind.T9.field-863.*",
+    "context.T9.field-863.*"
+  ],
+  "field-877": [
+    "field-877.*",
+    "bind.T9.field-877.*",
+    "context.T9.field-877.*"
+  ],
+  "field-878": [
+    "field-878.*",
+    "bind.T9.field-878.*",
+    "context.T9.field-878.*"
+  ],
+  "field-879": [
+    "field-879.*",
+    "bind.T9.field-879.*",
+    "context.T9.field-879.*"
+  ],
+  "field-880": [
+    "field-880.*",
+    "bind.T9.field-880.*",
+    "context.T9.field-880.*"
+  ],
+  "field-881": [
+    "field-881.*",
+    "bind.T9.field-881.*",
+    "context.T9.field-881.*"
+  ],
+  "field-882": [
+    "field-882.*",
+    "bind.T9.field-882.*",
+    "context.T9.field-882.*"
+  ],
+  "field-904": [
+    "field-904.*",
+    "context.T9.field-904.*"
+  ],
+  "field-905": [
+    "field-905.*",
+    "context.T9.field-905.*"
+  ],
+  "field-906": [
+    "field-906.*",
+    "context.T9.field-906.*"
+  ],
+  "field-907": [
+    "field-907.*",
+    "context.T9.field-907.*"
+  ],
+  "field-908": [
+    "field-908.*",
+    "context.T9.field-908.*"
+  ],
+  "field-909": [
+    "field-909.*",
+    "context.T9.field-909.*"
+  ],
+  "field-910": [
+    "field-910.*",
+    "context.T9.field-910.*"
+  ],
+  "field-911": [
+    "field-911.*",
+    "context.T9.field-911.*"
+  ],
+  "field-912": [
+    "field-912.*",
+    "bind.T9.field-912.*",
+    "context.T9.field-912.*"
+  ],
+  "field-913": [
+    "field-913.*",
+    "bind.T9.field-913.*",
+    "context.T9.field-913.*"
+  ],
+  "field-914": [
+    "field-914.*",
+    "bind.T9.field-914.*",
+    "context.T9.field-914.*"
+  ],
+  "field-915": [
+    "field-915.*",
+    "context.T9.field-915.*"
+  ],
+  "field-916": [
+    "field-916.*",
+    "context.T9.field-916.*"
+  ],
+  "field-917": [
+    "field-917.*",
+    "context.T9.field-917.*"
+  ],
+  "field-918": [
+    "field-918.*",
+    "bind.T9.field-918.*",
+    "context.T9.field-918.*"
+  ],
+  "field-926": [
+    "field-926.*",
+    "bind.T9.field-926.*",
+    "context.T9.field-926.*"
+  ],
+  "field-927": [
+    "field-927.*",
+    "bind.T9.field-927.*",
+    "context.T9.field-927.*"
+  ],
+  "field-928": [
+    "field-928.*",
+    "bind.T9.field-928.*",
+    "context.T9.field-928.*"
+  ],
+  "field-929": [
+    "field-929.*",
+    "context.T9.field-929.*"
+  ],
+  "field-930": [
+    "field-930.*",
+    "context.T9.field-930.*"
+  ],
+  "field-931": [
+    "field-931.*",
+    "context.T9.field-931.*"
+  ],
+  "field-932": [
+    "field-932.*",
+    "context.T9.field-932.*"
+  ],
+  "field-933": [
+    "field-933.*",
+    "context.T9.field-933.*"
+  ],
+  "field-934": [
+    "field-934.*",
+    "context.T9.field-934.*"
+  ],
+  "field-935": [
+    "field-935.*",
+    "context.T9.field-935.*"
+  ],
+  "field-936": [
+    "field-936.*",
+    "bind.T9.field-936.*",
+    "context.T9.field-936.*"
+  ],
+  "field-944": [
+    "field-944.*",
+    "context.T9.field-944.*"
+  ],
+  "field-945": [
+    "field-945.*",
+    "context.T9.field-945.*"
+  ],
+  "field-946": [
+    "field-946.*",
+    "context.T9.field-946.*"
+  ],
+  "field-947": [
+    "field-947.*",
+    "context.T9.field-947.*"
+  ],
+  "field-948": [
+    "field-948.*",
+    "context.T9.field-948.*"
+  ],
+  "field-949": [
+    "field-949.*",
+    "context.T9.field-949.*"
+  ],
+  "field-950": [
+    "field-950.*",
+    "context.T9.field-950.*"
+  ],
+  "field-958": [
+    "field-958.*",
+    "context.T9.field-958.*"
+  ],
+  "field-959": [
+    "field-959.*",
+    "context.T9.field-959.*"
+  ],
+  "field-960": [
+    "field-960.*",
+    "context.T9.field-960.*"
+  ],
+  "field-961": [
+    "field-961.*",
+    "context.T9.field-961.*"
+  ],
+  "field-962": [
+    "field-962.*",
+    "context.T9.field-962.*"
+  ],
+  "matrix.1000": [
+    "E_RETIRED_FIELD"
+  ],
+  "matrix.1001": [
+    "E_ATTR_TYPE",
+    "E_ATTR_RANGE"
+  ],
+  "matrix.1002": [
+    "E_ATTR_REQUIRED",
+    "E_ATTR_CONFLICT"
+  ],
+  "matrix.1003": [
+    "E_LIBRARY_SIGNATURE"
+  ],
+  "matrix.1004": [
+    "E_DUPLICATE_ATTR"
+  ],
+  "matrix.1005": [
+    "E_HIDDEN_CONSENT"
+  ],
+  "matrix.1006": [
+    "E_LIB_HIDDEN_ASSUMPTION"
+  ],
+  "matrix.1007": [
+    "E_GATE_REQUIRED",
+    "E_GATE_INVALID"
+  ],
+  "matrix.1008": [
+    "E_CONSENT_MISMATCH"
+  ],
+  "matrix.1009": [
+    "E_EXTERNAL_WITHOUT_ENV"
+  ],
+  "matrix.1010": [
+    "E_NAMESPACE_IMPORT_CYCLE",
+    "E_FACADE_CYCLE"
+  ],
+  "matrix.1011": [
+    "E_POLICY_CYCLE",
+    "E_SHAPE_CYCLE"
+  ],
+  "matrix.1012": [
+    "E_POLICY_DEPTH",
+    "E_POLICY_ROOT_WORK",
+    "E_POLICY_CATALOG_WORK"
+  ],
+  "matrix.1013": [
+    "E_EFFECT_CONFLICT",
+    "E_SCHEMA_WRITE_DENIED"
+  ],
+  "matrix.1014": [
+    "E_TYPE_MISMATCH"
+  ],
+  "matrix.1015": [
+    "E_ENV_GUARD"
+  ],
+  "matrix.1016": [
+    "E_DUPLICATE_OUTCOME_TAG",
+    "E_UNKNOWN_OUTCOME_TAG",
+    "E_UNHANDLED_PORT_OUTCOME"
+  ],
+  "matrix.1017": [
+    "E_LOCK_HELD_ACROSS_EXTERNAL_IO",
+    "E_LOCK_RANK_INVERSION"
+  ],
+  "matrix.1018": [
+    "E_COMPONENT_CYCLE",
+    "E_SCHEMA_FK_CYCLE",
+    "E_LOCK_ORDER_CYCLE"
+  ],
+  "matrix.1390.b": [
+    "!matrix.1390"
+  ],
+  "matrix.1391.b": [
+    "!matrix.1391"
+  ],
+  "matrix.1392.b": [
+    "!matrix.1392"
+  ],
+  "matrix.1393.b": [
+    "!matrix.1393"
+  ],
+  "matrix.1394.b": [
+    "!matrix.1394"
+  ],
+  "matrix.1395.b": [
+    "!matrix.1395"
+  ],
+  "matrix.1396.b": [
+    "!matrix.1396"
+  ],
+  "matrix.1397.b": [
+    "!matrix.1397"
+  ],
+  "matrix.154": [
+    "bind.T5.parameters.*",
+    "probe.no-type",
+    "probe.braces",
+    "probe.no-equals"
+  ],
+  "matrix.155": [
+    "probe.dotted",
+    "probe.list-spread",
+    "probe.ordinary-call",
+    "probe.two-prefixes"
+  ],
+  "matrix.156": [
+    "probe.empty-group",
+    "probe.suffix",
+    "bind.T4.negative.selective-import",
+    "bind.T4.negative.use-type"
+  ],
+  "matrix.157": [
+    "probe.misplaced-decorator",
+    "probe.pure-write",
+    "probe.tx-pure",
+    "probe.misplaced-visibility"
+  ],
+  "matrix.158": [
+    "probe.guarded",
+    "probe.guarded-spread",
+    "field-817.*",
+    "probe.lock-empty",
+    "probe.lock-two",
+    "probe.non-lock"
+  ],
+  "matrix.159": [
+    "probe.scope",
+    "probe.scope-spread",
+    "probe.scope-default",
+    "field-799.*",
+    "probe.scope-call",
+    "probe.scope-lock",
+    "probe.scope-port"
+  ],
+  "matrix.160": [
+    "domains.struct-prefix",
+    "probe.nested-set",
+    "probe.empty-prefix",
+    "field-958.invalid"
+  ],
+  "matrix.161": [
+    "probe.list-call",
+    "probe.local-call",
+    "probe.spliced-call"
+  ],
+  "matrix.162": [
+    "probe.empty-retry",
+    "ranges.retry0",
+    "field-878.spread"
+  ],
+  "matrix.163": [
+    "probe.concurrency-call",
+    "field-859.spread"
+  ],
+  "matrix.164": [
+    "generators.assignment",
+    "probe.retired-message"
+  ],
+  "matrix.198": [
+    "bind.T4.routes.local"
+  ],
+  "matrix.199": [
+    "bind.T4.routes.absolute"
+  ],
+  "matrix.200": [
+    "bind.T4.routes.item"
+  ],
+  "matrix.201": [
+    "bind.T4.routes.renamed-item"
+  ],
+  "matrix.202": [
+    "bind.T4.routes.group"
+  ],
+  "matrix.203": [
+    "bind.T4.routes.namespace"
+  ],
+  "matrix.204": [
+    "bind.T4.routes.renamed-namespace"
+  ],
+  "matrix.205": [
+    "bind.T4.routes.reexport-item"
+  ],
+  "matrix.206": [
+    "bind.T4.routes.facade-group"
+  ],
+  "matrix.207": [
+    "bind.T4.routes.reexport-namespace"
+  ],
+  "matrix.258": [
+    "bind.T4.negative.message-attrs",
+    "bind.T4.negative.message-lock"
+  ],
+  "matrix.259": [
+    "bind.T4.negative.group-and-simple",
+    "bind.T4.negative.component-and-group"
+  ],
+  "matrix.260": [
+    "bind.T4.negative.absolute-alias",
+    "bind.T4.negative.private-absolute",
+    "bind.T4.negative.visible-competitor"
+  ],
+  "matrix.261": [
+    "bind.T4.negative.group-missing"
+  ],
+  "matrix.262": [
+    "bind.T4.negative.use-lock"
+  ],
+  "matrix.263": [
+    "bind.T4.negative.spread-hook",
+    "bind.T4.negative.spread-namespace"
+  ],
+  "matrix.264": [
+    "bind.T4.negative.mutual-facades",
+    "bind.T4.negative.private-forward"
+  ],
+  "matrix.297": [
+    "expand.T8.origins.two-routes",
+    "effects.qualified-store"
+  ],
+  "matrix.298": [
+    "expand.T8.origins.nested-forward",
+    "effects.gate-homonym"
+  ],
+  "matrix.299": [
+    "expand.T5.forward.*"
+  ],
+  "matrix.300": [
+    "expand.T8.origins.selected-default",
+    "expand.T8.origins.skipped-default"
+  ],
+  "matrix.301": [
+    "effects.payload-context",
+    "effects.input-context",
+    "effects.idempotent-by-*"
+  ],
+  "matrix.311": [
+    "effects.payload-context",
+    "effects.second-payload",
+    "probe.event",
+    "probe.event-missing",
+    "probe.event-lock"
+  ],
+  "matrix.312": [
+    "effects.input-context",
+    "effects.missing-per-input",
+    "probe.input",
+    "probe.input-missing",
+    "probe.input-source"
+  ],
+  "matrix.313": [
+    "effects.qualified-store",
+    "probe.payload-qualified",
+    "probe.input-qualified",
+    "probe.payload-exposed",
+    "probe.input-exposed"
+  ],
+  "matrix.378": [
+    "context.T12.billing.inherited"
+  ],
+  "matrix.379": [
+    "context.T12.billing.excluded"
+  ],
+  "matrix.380": [
+    "context.T12.billing.local"
+  ],
+  "matrix.381": [
+    "context.T12.billing.empty"
+  ],
+  "matrix.382": [
+    "context.T12.billing.explicit"
+  ],
+  "matrix.383": [
+    "bind.T11.hidden.private-premise"
+  ],
+  "matrix.384": [
+    "bind.T11.hidden.unknown-exclusion"
+  ],
+  "matrix.394": [
+    "retry-gate.*",
+    "consent.*"
+  ],
+  "matrix.395": [
+    "external-gate.*",
+    "consent.*"
+  ],
+  "matrix.396": [
+    "dead-letter-gate.*"
+  ],
+  "matrix.520": [
+    "probe.two"
+  ],
+  "matrix.521": [
+    "probe.reverse"
+  ],
+  "matrix.522": [
+    "probe.missing"
+  ],
+  "matrix.523": [
+    "probe.repeat",
+    "probe.unknown"
+  ],
+  "matrix.524": [
+    "probe.positional",
+    "probe.path",
+    "probe.sum"
+  ],
+  "matrix.525": [
+    "probe.wrong-bool",
+    "probe.wrong-int"
+  ],
+  "matrix.526": [
+    "probe.below",
+    "probe.above"
+  ],
+  "matrix.527": [
+    "probe.bad-default"
+  ],
+  "matrix.549": [
+    "expand.T5.forward.default5"
+  ],
+  "matrix.550": [
+    "expand.T5.forward.explicit5"
+  ],
+  "matrix.551": [
+    "expand.T5.forward.explicit2"
+  ],
+  "matrix.552": [
+    "expand.T5.forward.inner-edited4"
+  ],
+  "matrix.553": [
+    "expand.T5.forward.inner-omitted3"
+  ],
+  "matrix.565": [
+    "probe.unused-zero"
+  ],
+  "matrix.566": [
+    "probe.unused-default"
+  ],
+  "matrix.567": [
+    "probe.unused-five"
+  ],
+  "matrix.568": [
+    "probe.unused-seventeen",
+    "ranges.message17",
+    "ranges.retry17"
+  ],
+  "matrix.569": [
+    "probe.forward",
+    "probe.forward-zero",
+    "probe.narrow"
+  ],
+  "matrix.643": [
+    "graph.T7.cost-*-e.depth32",
+    "graph.T7.limits-*.depth33"
+  ],
+  "matrix.644": [
+    "graph.T7.cost-*-e.work4096",
+    "graph.T7.limits-*.work4097"
+  ],
+  "matrix.645": [
+    "graph.T7.cost-*-e.catalog1000000",
+    "graph.T7.limits-*.catalog1000001"
+  ],
+  "matrix.663": [
+    "graph.T7.cost-*-e.original37"
+  ],
+  "matrix.664": [
+    "graph.T7.cost-*-e.forwarded45"
+  ],
+  "matrix.665": [
+    "graph.T7.cost-*-e.depth32",
+    "graph.T7.limits-*.depth33"
+  ],
+  "matrix.666": [
+    "graph.T7.summary-*.w10",
+    "graph.T7.limits-*.w11-6143"
+  ],
+  "matrix.667": [
+    "graph.T7.cost-*-e.work4096",
+    "graph.T7.limits-*.work4097"
+  ],
+  "matrix.668": [
+    "graph.T7.cost-*-e.catalog1000000",
+    "graph.T7.limits-*.catalog1000001"
+  ],
+  "matrix.75": [
+    "probe.absolute",
+    "probe.private-store"
+  ],
+  "matrix.76": [
+    "probe.simple",
+    "probe.default"
+  ],
+  "matrix.77": [
+    "probe.default",
+    "probe.changed",
+    "probe.explicit"
+  ],
+  "matrix.78": [
+    "probe.no-grant",
+    "probe.empty-grant"
+  ],
+  "matrix.79": [
+    "bind.T11.message-grants.hidden",
+    "bind.T11.hidden.helper"
+  ],
+  "matrix.80": [
+    "probe.default-grant",
+    "bind.T11.hidden.caller-value"
+  ],
+  "matrix.81": [
+    "probe.duplicate",
+    "probe.equal-duplicate"
+  ],
+  "matrix.82": [
+    "probe.renamed-field",
+    "effects.second-payload"
+  ],
+  "matrix.83": [
+    "probe.private-alias",
+    "bind.T4.negative.private-absolute"
+  ],
+  "matrix.982": [
+    "E_PARSE"
+  ],
+  "matrix.983": [
+    "E_LEX_INVALID_TAG",
+    "E_UNATTACHED_DOC_COMMENT"
+  ],
+  "matrix.984": [
+    "E_DUPLICATE_SECTION",
+    "E_EMPTY_FLOW"
+  ],
+  "matrix.985": [
+    "E_DUPLICATE_NAME"
+  ],
+  "matrix.986": [
+    "E_BARE_ITEM_IMPORT"
+  ],
+  "matrix.987": [
+    "E_UNRESOLVED_SYMBOL"
+  ],
+  "matrix.988": [
+    "E_AMBIGUOUS_ROUTE"
+  ],
+  "matrix.989": [
+    "E_WRONG_KIND"
+  ],
+  "matrix.990": [
+    "E_VISIBILITY_VIOLATION"
+  ],
+  "matrix.991": [
+    "E_PRIVATE_IN_PUBLIC_SIGNATURE"
+  ],
+  "matrix.992": [
+    "E_INVALID_PER_PATH",
+    "E_INVALID_PROJECTION"
+  ],
+  "matrix.993": [
+    "E_UNKNOWN_MACRO",
+    "E_UNKNOWN_PATTERN"
+  ],
+  "matrix.994": [
+    "E_POLICY_TYPE",
+    "E_POLICY_DEFAULT"
+  ],
+  "matrix.995": [
+    "E_POLICY_CALL"
+  ],
+  "matrix.996": [
+    "E_ARGUMENT_MISSING",
+    "E_ARGUMENT_UNKNOWN",
+    "E_ARGUMENT_DUPLICATE"
+  ],
+  "matrix.997": [
+    "E_ARGUMENT_TYPE",
+    "E_ARGUMENT_RANGE"
+  ],
+  "matrix.998": [
+    "E_INTEGER_OVERFLOW"
+  ],
+  "matrix.999": [
+    "E_UNKNOWN_ATTR",
+    "E_ATTR_TARGET"
+  ],
+  "risk.11": [
+    "bind.*",
+    "graph.*",
+    "expand.*",
+    "probe.*"
+  ]
+}

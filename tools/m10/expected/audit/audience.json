@@ -1,0 +1,6173 @@
+{
+  "s0000.12@3106": {
+    "case": "acme-platform",
+    "container": "e1ffdeb53610b2ea75e06ca406c9a74d9374cfadde79f4621d8eac3bc3a4395a",
+    "declaration": "pub invariant no_double_charge {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::no_double_charge",
+      "types": []
+    }
+  },
+  "s0000.13@3204": {
+    "case": "acme-platform",
+    "container": "1d3a3d56c9d424b697a2af5055121fd554c11672ae9667bd8df709284f409fbe",
+    "declaration": "pub invariant no_double_refund {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::no_double_refund",
+      "types": []
+    }
+  },
+  "s0000.15@3470": {
+    "case": "acme-platform",
+    "container": "664a734994906e951d0c8cba9e6ece6c4b49485ee716fef8424ddf4b06539c61",
+    "declaration": "pub invariant order_settlement_conservation {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::order_settlement_conservation",
+      "types": []
+    }
+  },
+  "s0000.20@10308": {
+    "case": "acme-platform",
+    "container": "93178f081a4d725ce0d57dd398d4f3b8bcc880862be546bc18bdaeaad66bcfba",
+    "declaration": "pub component checkout_service {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::checkout_service",
+      "types": []
+    }
+  },
+  "s0000.20@10391": {
+    "case": "acme-platform",
+    "container": "93178f081a4d725ce0d57dd398d4f3b8bcc880862be546bc18bdaeaad66bcfba",
+    "declaration": "pub port submitOrder(",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "commerce_db.orders",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+          "offset": 1876,
+          "route": [
+            "App::Commerce::Checkout::commerce_db.orders"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Auth::AccessToken",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1563,
+          "route": [
+            "App::Security::Authentication::AccessToken",
+            "App::Security::Tokens::AccessToken"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "commerce_db.orders",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+          "offset": 1876,
+          "route": [
+            "App::Commerce::Checkout::commerce_db.orders"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::checkout_service.submitOrder",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            10427,
+            10449
+          ],
+          "text": "Id<commerce_db.orders>"
+        },
+        {
+          "depth": 0,
+          "span": [
+            10467,
+            10484
+          ],
+          "text": "Auth::AccessToken"
+        },
+        {
+          "depth": 0,
+          "span": [
+            10510,
+            10528
+          ],
+          "text": "Int(0..10_000_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            10551,
+            10570
+          ],
+          "text": "Text(1..128, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            10593,
+            10612
+          ],
+          "text": "Text(1..128, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            10626,
+            10637
+          ],
+          "text": "Instant(ms)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            10669,
+            10692
+          ],
+          "text": "Row<commerce_db.orders>"
+        }
+      ]
+    }
+  },
+  "s0000.20@11077": {
+    "case": "acme-platform",
+    "container": "93178f081a4d725ce0d57dd398d4f3b8bcc880862be546bc18bdaeaad66bcfba",
+    "declaration": "pub port refundOrder(",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "commerce_db.orders",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+          "offset": 1876,
+          "route": [
+            "App::Commerce::Checkout::commerce_db.orders"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Auth::AccessToken",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1563,
+          "route": [
+            "App::Security::Authentication::AccessToken",
+            "App::Security::Tokens::AccessToken"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "commerce_db.orders",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+          "offset": 1876,
+          "route": [
+            "App::Commerce::Checkout::commerce_db.orders"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::checkout_service.refundOrder",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            11113,
+            11135
+          ],
+          "text": "Id<commerce_db.orders>"
+        },
+        {
+          "depth": 0,
+          "span": [
+            11153,
+            11170
+          ],
+          "text": "Auth::AccessToken"
+        },
+        {
+          "depth": 0,
+          "span": [
+            11193,
+            11212
+          ],
+          "text": "Text(1..128, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            11226,
+            11237
+          ],
+          "text": "Instant(ms)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            11269,
+            11292
+          ],
+          "text": "Row<commerce_db.orders>"
+        }
+      ]
+    }
+  },
+  "s0000.4@1112": {
+    "case": "acme-platform",
+    "container": "9f63d2ea5119a84b4cb2899c38047cf0cba608436cf5b6a0b6ac94fad4e9aa0f",
+    "declaration": "pub wal:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::wal",
+      "types": []
+    }
+  },
+  "s0000.4@1220": {
+    "case": "acme-platform",
+    "container": "9f63d2ea5119a84b4cb2899c38047cf0cba608436cf5b6a0b6ac94fad4e9aa0f",
+    "declaration": "pub fairness:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::fairness",
+      "types": []
+    }
+  },
+  "s0000.4@394": {
+    "case": "acme-platform",
+    "container": "9f63d2ea5119a84b4cb2899c38047cf0cba608436cf5b6a0b6ac94fad4e9aa0f",
+    "declaration": "pub no_process_crash:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::no_process_crash",
+      "types": []
+    }
+  },
+  "s0000.4@516": {
+    "case": "acme-platform",
+    "container": "9f63d2ea5119a84b4cb2899c38047cf0cba608436cf5b6a0b6ac94fad4e9aa0f",
+    "declaration": "pub atomic_txn:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::atomic_txn",
+      "types": []
+    }
+  },
+  "s0000.4@618": {
+    "case": "acme-platform",
+    "container": "9f63d2ea5119a84b4cb2899c38047cf0cba608436cf5b6a0b6ac94fad4e9aa0f",
+    "declaration": "pub commit_outcome_known:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::commit_outcome_known",
+      "types": []
+    }
+  },
+  "s0000.4@732": {
+    "case": "acme-platform",
+    "container": "9f63d2ea5119a84b4cb2899c38047cf0cba608436cf5b6a0b6ac94fad4e9aa0f",
+    "declaration": "pub idempotent_psp:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::idempotent_psp",
+      "types": []
+    }
+  },
+  "s0000.4@842": {
+    "case": "acme-platform",
+    "container": "9f63d2ea5119a84b4cb2899c38047cf0cba608436cf5b6a0b6ac94fad4e9aa0f",
+    "declaration": "pub remote_settles_before_next_call:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::remote_settles_before_next_call",
+      "types": []
+    }
+  },
+  "s0000.4@980": {
+    "case": "acme-platform",
+    "container": "9f63d2ea5119a84b4cb2899c38047cf0cba608436cf5b6a0b6ac94fad4e9aa0f",
+    "declaration": "pub hold_ttl_exceeds_checkout_sla:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::hold_ttl_exceeds_checkout_sla",
+      "types": []
+    }
+  },
+  "s0000.5@1428": {
+    "case": "acme-platform",
+    "container": "3eaadc0c9b354b898f55479e0793dea60f61908a77428bc9e420364bfc0230db",
+    "declaration": "pub datastore commerce_db: relational {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::commerce_db",
+      "types": []
+    }
+  },
+  "s0000.5@1876": {
+    "case": "acme-platform",
+    "container": "3eaadc0c9b354b898f55479e0793dea60f61908a77428bc9e420364bfc0230db",
+    "declaration": "pub schema orders {",
+    "disposition": "isolated hold Id + immediate FK, blocked order_id recursive public PK",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "commerce_db.orders",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+          "offset": 1876,
+          "route": [
+            "App::Commerce::Checkout::commerce_db.orders"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Auth::UserId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/audit.faro",
+          "offset": 943,
+          "route": [
+            "App::Security::Authentication::UserId",
+            "App::Security::Audit::UserId"
+          ]
+        },
+        {
+          "audience": "App::Commerce::Checkout",
+          "authored": "commerce_db.inventory_holds",
+          "exposure": "narrower",
+          "file": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+          "offset": 1648,
+          "route": [
+            "App::Commerce::Checkout::commerce_db.inventory_holds"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::commerce_db.orders",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1915,
+            1937
+          ],
+          "text": "Id<commerce_db.orders>"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1951,
+            1963
+          ],
+          "text": "Auth::UserId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1977,
+            2017
+          ],
+          "text": "Fk<commerce_db.inventory_holds(hold_id)>"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2036,
+            2054
+          ],
+          "text": "Int(1..10_000_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2067,
+            2125
+          ],
+          "text": "Enum['Confirmed', 'Refunding', 'Refunded', 'RefundFailed']"
+        }
+      ]
+    }
+  },
+  "s0000.5@2171": {
+    "case": "acme-platform",
+    "container": "3eaadc0c9b354b898f55479e0793dea60f61908a77428bc9e420364bfc0230db",
+    "declaration": "pub schema payments {",
+    "disposition": "blocked recursive public PK, private dedicated type narrows audience",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "commerce_db.payments",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+          "offset": 2171,
+          "route": [
+            "App::Commerce::Checkout::commerce_db.payments"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "commerce_db.orders",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+          "offset": 1876,
+          "route": [
+            "App::Commerce::Checkout::commerce_db.orders"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::commerce_db.payments",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            2214,
+            2238
+          ],
+          "text": "Id<commerce_db.payments>"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2253,
+            2275
+          ],
+          "text": "Id<commerce_db.orders>"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2290,
+            2309
+          ],
+          "text": "Text(1..128, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2328,
+            2346
+          ],
+          "text": "Int(1..10_000_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2359,
+            2387
+          ],
+          "text": "Enum['Captured', 'Refunded']"
+        }
+      ]
+    }
+  },
+  "s0000.5@2470": {
+    "case": "acme-platform",
+    "container": "3eaadc0c9b354b898f55479e0793dea60f61908a77428bc9e420364bfc0230db",
+    "declaration": "pub schema reconciliation_outbox {",
+    "disposition": "blocked recursive public PK, private dedicated type narrows audience",
+    "path": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "commerce_db.reconciliation_outbox",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+          "offset": 2470,
+          "route": [
+            "App::Commerce::Checkout::commerce_db.reconciliation_outbox"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "commerce_db.orders",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/commerce/checkout.faro",
+          "offset": 1876,
+          "route": [
+            "App::Commerce::Checkout::commerce_db.orders"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Checkout::commerce_db.reconciliation_outbox",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            2525,
+            2562
+          ],
+          "text": "Id<commerce_db.reconciliation_outbox>"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2582,
+            2604
+          ],
+          "text": "Id<commerce_db.orders>"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2617,
+            2641
+          ],
+          "text": "Text(1..128, codepoints)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2658,
+            2669
+          ],
+          "text": "Instant(ms)"
+        }
+      ]
+    }
+  },
+  "s0001.1@173": {
+    "case": "acme-platform",
+    "container": "7f525d9b9df1edaa320229aeaad18172640258babad9e20d42c547ec480b8af4",
+    "declaration": "pub struct PricedCart {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/pricing.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Pricing::PricedCart",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            212,
+            230
+          ],
+          "text": "Int(1..10_000_000)"
+        }
+      ]
+    }
+  },
+  "s0001.2@234": {
+    "case": "acme-platform",
+    "container": "1795161877591bdcbfcd49c188db862571d372024dfd348ec0364eefbddfe15e",
+    "declaration": "pub component pricing_engine {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/pricing.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Pricing::pricing_engine",
+      "types": []
+    }
+  },
+  "s0001.2@267": {
+    "case": "acme-platform",
+    "container": "1795161877591bdcbfcd49c188db862571d372024dfd348ec0364eefbddfe15e",
+    "declaration": "pub port vipPromo(tier: Auth::CustomerTier) {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/pricing.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Auth::CustomerTier",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+          "offset": 616,
+          "route": [
+            "App::Security::Authentication::CustomerTier",
+            "App::Security::Authentication::OAuth::CustomerTier"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Pricing::pricing_engine.vipPromo",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            291,
+            309
+          ],
+          "text": "Auth::CustomerTier"
+        },
+        {
+          "depth": 0,
+          "span": [
+            337,
+            347
+          ],
+          "text": "Int(0..50)"
+        }
+      ]
+    }
+  },
+  "s0001.2@486": {
+    "case": "acme-platform",
+    "container": "1795161877591bdcbfcd49c188db862571d372024dfd348ec0364eefbddfe15e",
+    "declaration": "pub port applyDiscount(discount: Int(0..50)) {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/pricing.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Pricing::pricing_engine.applyDiscount",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            519,
+            529
+          ],
+          "text": "Int(0..50)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            595,
+            605
+          ],
+          "text": "Int(0..50)"
+        }
+      ]
+    }
+  },
+  "s0001.2@658": {
+    "case": "acme-platform",
+    "container": "1795161877591bdcbfcd49c188db862571d372024dfd348ec0364eefbddfe15e",
+    "declaration": "pub port priceCart(raw_subtotal_cents: Int(0..10_000_000), discount_pct: Int(0..50)) {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/commerce/pricing.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "PricedCart",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/commerce/pricing.faro",
+          "offset": 173,
+          "route": [
+            "App::Commerce::Pricing::PricedCart"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Commerce::Pricing::pricing_engine.priceCart",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            697,
+            715
+          ],
+          "text": "Int(0..10_000_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            731,
+            741
+          ],
+          "text": "Int(0..50)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            844,
+            854
+          ],
+          "text": "PricedCart"
+        }
+      ]
+    }
+  },
+  "s0002.1@150": {
+    "case": "acme-platform",
+    "container": "63faec9d014eb1b0f7bdaf3c4d86efae119f0946b155b3a09b1cb9fa65fcd7ba",
+    "declaration": "pub broker_durable:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/pipeline/events.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Pipeline::Events::broker_durable",
+      "types": []
+    }
+  },
+  "s0002.1@263": {
+    "case": "acme-platform",
+    "container": "63faec9d014eb1b0f7bdaf3c4d86efae119f0946b155b3a09b1cb9fa65fcd7ba",
+    "declaration": "pub dlq_durable:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/pipeline/events.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Pipeline::Events::dlq_durable",
+      "types": []
+    }
+  },
+  "s0002.1@378": {
+    "case": "acme-platform",
+    "container": "63faec9d014eb1b0f7bdaf3c4d86efae119f0946b155b3a09b1cb9fa65fcd7ba",
+    "declaration": "pub broker_fairness:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/pipeline/events.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Pipeline::Events::broker_fairness",
+      "types": []
+    }
+  },
+  "s0002.2@496": {
+    "case": "acme-platform",
+    "container": "48563f1cdb6a4d22341182850c751d15917d7a8f637d7c2ffedaa52243521f28",
+    "declaration": "pub type EventId = distinct Text(16..64, bytes)",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/pipeline/events.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Pipeline::Events::EventId",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            524,
+            543
+          ],
+          "text": "Text(16..64, bytes)"
+        }
+      ]
+    }
+  },
+  "s0002.3@545": {
+    "case": "acme-platform",
+    "container": "f582c80fde5b6563403e198cca4c8f0f0eb50594fcdc5aeea0b5c580058b511c",
+    "declaration": "pub type DeviceId = distinct Text(4..64, bytes)",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/pipeline/events.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Pipeline::Events::DeviceId",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            574,
+            592
+          ],
+          "text": "Text(4..64, bytes)"
+        }
+      ]
+    }
+  },
+  "s0002.4@594": {
+    "case": "acme-platform",
+    "container": "0180704dc0495bc9fa8665346307ecf71739b6e5413e517c343c1096cef37aaa",
+    "declaration": "pub struct DeadLetterRecord {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/pipeline/events.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "EventId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/pipeline/events.faro",
+          "offset": 496,
+          "route": [
+            "App::Pipeline::Events::EventId"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "DeviceId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/pipeline/events.faro",
+          "offset": 545,
+          "route": [
+            "App::Pipeline::Events::DeviceId"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Pipeline::Events::DeadLetterRecord",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            636,
+            643
+          ],
+          "text": "EventId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            657,
+            665
+          ],
+          "text": "DeviceId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            676,
+            700
+          ],
+          "text": "Text(1..256, codepoints)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            714,
+            725
+          ],
+          "text": "Instant(ms)"
+        }
+      ]
+    }
+  },
+  "s0002.5@729": {
+    "case": "acme-platform",
+    "container": "dfd90873dd5b776c5691f8e2cd4d0b9d28c6ccfc7b2da25f596327349887e92b",
+    "declaration": "pub @message TelemetryDlq(",
+    "disposition": "preserve generated signature and audience",
+    "path": "examples/acme-platform/.faro/app/pipeline/events.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "DeadLetterRecord",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/pipeline/events.faro",
+          "offset": 594,
+          "route": [
+            "App::Pipeline::Events::DeadLetterRecord"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::TelemetryDlq::Payload"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::TelemetryDlq::Lifecycle"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::TelemetryDlq::Lifecycle.delivery_attempts"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::TelemetryDlq::publish"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::TelemetryDlq::consume"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::TelemetryDlq::ack"
+        }
+      ],
+      "identity": "App::Pipeline::Events::TelemetryDlq",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            893,
+            909
+          ],
+          "text": "DeadLetterRecord"
+        }
+      ]
+    }
+  },
+  "s0002.6@913": {
+    "case": "acme-platform",
+    "container": "a788680c2a26f1a3f205a0c46250d1723789b66798daec76e1092d33dd003fb9",
+    "declaration": "pub @message RawTelemetry(",
+    "disposition": "preserve generated signature and audience",
+    "path": "examples/acme-platform/.faro/app/pipeline/events.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "EventId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/pipeline/events.faro",
+          "offset": 496,
+          "route": [
+            "App::Pipeline::Events::EventId"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "DeviceId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/pipeline/events.faro",
+          "offset": 545,
+          "route": [
+            "App::Pipeline::Events::DeviceId"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::RawTelemetry::Payload"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::RawTelemetry::Lifecycle"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::RawTelemetry::Lifecycle.delivery_attempts"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::RawTelemetry::publish"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::RawTelemetry::consume"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::RawTelemetry::ack"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::RawTelemetry::Pending"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::RawTelemetry::NoSilentDrop"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::RawTelemetry::nack"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::RawTelemetry::dead_letter"
+        }
+      ],
+      "identity": "App::Pipeline::Events::RawTelemetry",
+      "types": [
+        {
+          "depth": 1,
+          "span": [
+            1148,
+            1155
+          ],
+          "text": "EventId"
+        },
+        {
+          "depth": 1,
+          "span": [
+            1172,
+            1180
+          ],
+          "text": "DeviceId"
+        },
+        {
+          "depth": 1,
+          "span": [
+            1196,
+            1206
+          ],
+          "text": "Int(0..63)"
+        },
+        {
+          "depth": 1,
+          "span": [
+            1226,
+            1238
+          ],
+          "text": "Int(1..1000)"
+        },
+        {
+          "depth": 1,
+          "span": [
+            1255,
+            1271
+          ],
+          "text": "Bytes(1..65_536)"
+        },
+        {
+          "depth": 1,
+          "span": [
+            1289,
+            1300
+          ],
+          "text": "Instant(ms)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1132,
+            1305
+          ],
+          "text": "{\n    event_id: EventId,\n    device_id: DeviceId,\n    shard_id: Int(0..63),\n    sample_count: Int(1..1000),\n    raw_frame: Bytes(1..65_536),\n    emitted_at: Instant(ms),\n  }"
+        }
+      ]
+    }
+  },
+  "s0002.7@1309": {
+    "case": "acme-platform",
+    "container": "cb743db03261f22f4d5099a15d6b0233f8bd9f701f058b5b430bb9679862104c",
+    "declaration": "pub @message BackpressureSignal(",
+    "disposition": "preserve generated signature and audience",
+    "path": "examples/acme-platform/.faro/app/pipeline/events.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::BackpressureSignal::Payload"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::BackpressureSignal::Lifecycle"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::BackpressureSignal::Lifecycle.delivery_attempts"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::BackpressureSignal::publish"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::BackpressureSignal::consume"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Pipeline::Events::BackpressureSignal::ack"
+        }
+      ],
+      "identity": "App::Pipeline::Events::BackpressureSignal",
+      "types": [
+        {
+          "depth": 1,
+          "span": [
+            1494,
+            1504
+          ],
+          "text": "Int(0..63)"
+        },
+        {
+          "depth": 1,
+          "span": [
+            1519,
+            1535
+          ],
+          "text": "Int(100..30_000)"
+        },
+        {
+          "depth": 1,
+          "span": [
+            1551,
+            1568
+          ],
+          "text": "Int(1..1_000_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1482,
+            1570
+          ],
+          "text": "{ shard_id: Int(0..63), cooldown_ms: Int(100..30_000), observed_lag: Int(1..1_000_000) }"
+        }
+      ]
+    }
+  },
+  "s0003.4@1821": {
+    "case": "acme-platform",
+    "container": "894685aa4db3dc6a6f3b6f583ba4ccbed4b166e9e98ff10e5107d83250ab597c",
+    "declaration": "pub component ingestion_gateway {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/pipeline/ingestion.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Pipeline::Ingestion::ingestion_gateway",
+      "types": []
+    }
+  },
+  "s0003.4@1944": {
+    "case": "acme-platform",
+    "container": "894685aa4db3dc6a6f3b6f583ba4ccbed4b166e9e98ff10e5107d83250ab597c",
+    "declaration": "pub port ingestDeviceFrame(frame: Events::RawTelemetry::Payload) {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/pipeline/ingestion.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Events::RawTelemetry::Payload",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/pipeline/events.faro",
+          "offset": 913,
+          "route": [
+            "App::Pipeline::Events::RawTelemetry::Payload"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Pipeline::Ingestion::ingestion_gateway.ingestDeviceFrame",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1978,
+            2007
+          ],
+          "text": "Events::RawTelemetry::Payload"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2079,
+            2083
+          ],
+          "text": "void"
+        }
+      ]
+    }
+  },
+  "s0003.4@2232": {
+    "case": "acme-platform",
+    "container": "894685aa4db3dc6a6f3b6f583ba4ccbed4b166e9e98ff10e5107d83250ab597c",
+    "declaration": "pub port onBackpressureSignal(signal: Events::BackpressureSignal::Payload) {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/pipeline/ingestion.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Events::BackpressureSignal::Payload",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/pipeline/events.faro",
+          "offset": 1309,
+          "route": [
+            "App::Pipeline::Events::BackpressureSignal::Payload"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Pipeline::Ingestion::ingestion_gateway.onBackpressureSignal",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            2270,
+            2305
+          ],
+          "text": "Events::BackpressureSignal::Payload"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2333,
+            2337
+          ],
+          "text": "void"
+        }
+      ]
+    }
+  },
+  "s0003.5@2710": {
+    "case": "acme-platform",
+    "container": "10424f2365f36132dfa5b7744f698e33b701cafa7f16fa5b5356386172e1ea02",
+    "declaration": "pub source backpressure_dispatch",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/pipeline/ingestion.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Pipeline::Ingestion::backpressure_dispatch",
+      "types": []
+    }
+  },
+  "s0004.11@4324": {
+    "case": "acme-platform",
+    "container": "1ade74e2ee436bcc9967c8a9b0f2c01e604a5897404b700e7feacd3c4aeee73d",
+    "declaration": "pub component enrichment_worker {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/pipeline/workers.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Pipeline::Workers::enrichment_worker",
+      "types": []
+    }
+  },
+  "s0004.11@4447": {
+    "case": "acme-platform",
+    "container": "1ade74e2ee436bcc9967c8a9b0f2c01e604a5897404b700e7feacd3c4aeee73d",
+    "declaration": "pub port processFrame(msg: Events::RawTelemetry::Payload, now_ms: Instant(ms)) {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/pipeline/workers.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Events::RawTelemetry::Payload",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/pipeline/events.faro",
+          "offset": 913,
+          "route": [
+            "App::Pipeline::Events::RawTelemetry::Payload"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Pipeline::Workers::enrichment_worker.processFrame",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            4474,
+            4503
+          ],
+          "text": "Events::RawTelemetry::Payload"
+        },
+        {
+          "depth": 0,
+          "span": [
+            4513,
+            4524
+          ],
+          "text": "Instant(ms)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            4552,
+            4556
+          ],
+          "text": "void"
+        }
+      ]
+    }
+  },
+  "s0004.12@5032": {
+    "case": "acme-platform",
+    "container": "fb9f0e8db954ec9a5bb4c0b12858a5d1919879f5a9c7aee23e7bff6cd29860ac",
+    "declaration": "pub source telemetry_dispatch",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/pipeline/workers.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Pipeline::Workers::telemetry_dispatch",
+      "types": []
+    }
+  },
+  "s0004.7@1527": {
+    "case": "acme-platform",
+    "container": "38df48a508554da15fa6ebc9df0a4950d978c5ac871e302eb4800019d3f62091",
+    "declaration": "pub invariant at_most_one_warehouse_write {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/pipeline/workers.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Pipeline::Workers::at_most_one_warehouse_write",
+      "types": []
+    }
+  },
+  "s0005.0@345": {
+    "case": "acme-platform",
+    "container": "31051ae461bbe7cab84db3995b4b23527b33e7fabbc876dd3f299a4ee03234ab",
+    "declaration": "pub(in App::Security) pager_out_of_band:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/audit.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Audit::pager_out_of_band",
+      "types": []
+    }
+  },
+  "s0005.2@943": {
+    "case": "acme-platform",
+    "container": "220d963b0e67dfb741c3c53061d8a9d356cb41f1b1f2450d15831c68963e1a72",
+    "declaration": "pub type UserId = opaque",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/audit.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Audit::UserId",
+      "types": []
+    }
+  },
+  "s0005.3@1016": {
+    "case": "acme-platform",
+    "container": "6de2c1ec97f9ec826798d2d195118ebb13256a23d276177397d22735ea1f118d",
+    "declaration": "pub(in App::Security) obligation SecurityAuditObligation",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/audit.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Audit::SecurityAuditObligation",
+      "types": []
+    }
+  },
+  "s0005.4@1100": {
+    "case": "acme-platform",
+    "container": "41690d48ab2f84fe6fa67be326de9f4cf9dad2e95f0be2fb8592f0ccfdab22fe",
+    "declaration": "pub(in App::Security) obligation SecurityIncidentEscalated",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/audit.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Audit::SecurityIncidentEscalated",
+      "types": []
+    }
+  },
+  "s0005.5@1160": {
+    "case": "acme-platform",
+    "container": "ef99577172010ba53e9a69803c181615f9fc1d6e356ce918dccacdd59120cffa",
+    "declaration": "pub(in App::Security) component audit_sink {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/audit.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Audit::audit_sink",
+      "types": []
+    }
+  },
+  "s0005.5@1317": {
+    "case": "acme-platform",
+    "container": "ef99577172010ba53e9a69803c181615f9fc1d6e356ce918dccacdd59120cffa",
+    "declaration": "pub(in App::Security) port recordReplayIncident(",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/audit.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "UserId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/audit.faro",
+          "offset": 943,
+          "route": [
+            "App::Security::Audit::UserId"
+          ]
+        }
+      ],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Audit::audit_sink.recordReplayIncident",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1382,
+            1401
+          ],
+          "text": "Text(1..128, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1416,
+            1422
+          ],
+          "text": "UserId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1436,
+            1460
+          ],
+          "text": "Text(1..256, codepoints)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1479,
+            1490
+          ],
+          "text": "Instant(ms)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1522,
+            1526
+          ],
+          "text": "void"
+        }
+      ]
+    }
+  },
+  "s0005.5@1716": {
+    "case": "acme-platform",
+    "container": "ef99577172010ba53e9a69803c181615f9fc1d6e356ce918dccacdd59120cffa",
+    "declaration": "pub(in App::Security) port pageSecurityOps(",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/audit.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Audit::audit_sink.pageSecurityOps",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1776,
+            1795
+          ],
+          "text": "Text(1..128, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1809,
+            1833
+          ],
+          "text": "Text(1..256, codepoints)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1865,
+            1869
+          ],
+          "text": "void"
+        }
+      ]
+    }
+  },
+  "s0006.0@142": {
+    "case": "acme-platform",
+    "container": "40de345ba8cf231f3eeafffb055a45a6764ed7141bc64003c58f0cb652bf6f64",
+    "declaration": "pub import App::Security::Audit::{UserId}",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/authentication/mod.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "App::Security::Audit::UserId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/audit.faro",
+          "offset": 943,
+          "route": [
+            "App::Security::Audit::UserId"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Authentication::App@142",
+      "types": []
+    }
+  },
+  "s0006.1@184": {
+    "case": "acme-platform",
+    "container": "f988309396360375d958f8d27928919213f0dbe06192995431efeba9f4f6b7b6",
+    "declaration": "pub import App::Security::Tokens::{FamilyId, AccessToken, RefreshToken, TokenPair}",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/authentication/mod.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "App::Security::Tokens::FamilyId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1535,
+          "route": [
+            "App::Security::Tokens::FamilyId"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "App::Security::Tokens::AccessToken",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1563,
+          "route": [
+            "App::Security::Tokens::AccessToken"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "App::Security::Tokens::RefreshToken",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1618,
+          "route": [
+            "App::Security::Tokens::RefreshToken"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "App::Security::Tokens::TokenPair",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1673,
+          "route": [
+            "App::Security::Tokens::TokenPair"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Authentication::App@184",
+      "types": []
+    }
+  },
+  "s0006.2@267": {
+    "case": "acme-platform",
+    "container": "176d32898302a28d1f002abc676fcfd66e8948f7cb515db1186c2a26e2eda5f9",
+    "declaration": "pub import App::Security::Authentication::OAuth::{CustomerTier, VerifiedActor, auth_clock_skew_bounded, oauth_service}",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/authentication/mod.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "App::Security::Authentication::OAuth::CustomerTier",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+          "offset": 616,
+          "route": [
+            "App::Security::Authentication::OAuth::CustomerTier"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "App::Security::Authentication::OAuth::VerifiedActor",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+          "offset": 665,
+          "route": [
+            "App::Security::Authentication::OAuth::VerifiedActor"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "App::Security::Authentication::OAuth::auth_clock_skew_bounded",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+          "offset": 261,
+          "route": [
+            "App::Security::Authentication::OAuth::auth_clock_skew_bounded"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "App::Security::Authentication::OAuth::oauth_service",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+          "offset": 1782,
+          "route": [
+            "App::Security::Authentication::OAuth::oauth_service"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Authentication::App@267",
+      "types": []
+    }
+  },
+  "s0007.3@261": {
+    "case": "acme-platform",
+    "container": "74f448fceddb541405a63b257d892abd93822b0cdcf028f43c1df7a38d2a4ac0",
+    "declaration": "pub auth_clock_skew_bounded:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Authentication::OAuth::auth_clock_skew_bounded",
+      "types": []
+    }
+  },
+  "s0007.4@616": {
+    "case": "acme-platform",
+    "container": "bbabb211c6f462e8a854896a65b740d5b2ededc1b3d59dab93dbbc95764b0721",
+    "declaration": "pub type CustomerTier = Enum['STANDARD', 'VIP']",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Authentication::OAuth::CustomerTier",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            640,
+            663
+          ],
+          "text": "Enum['STANDARD', 'VIP']"
+        }
+      ]
+    }
+  },
+  "s0007.5@665": {
+    "case": "acme-platform",
+    "container": "15e28198d3c90c08a4e12366ddb4fad515c337bc94a515f8feb182c6c04aed17",
+    "declaration": "pub struct VerifiedActor {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Audit::UserId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/audit.faro",
+          "offset": 943,
+          "route": [
+            "App::Security::Audit::UserId"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "CustomerTier",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+          "offset": 616,
+          "route": [
+            "App::Security::Authentication::OAuth::CustomerTier"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Authentication::OAuth::VerifiedActor",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            703,
+            716
+          ],
+          "text": "Audit::UserId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            725,
+            737
+          ],
+          "text": "CustomerTier"
+        },
+        {
+          "depth": 0,
+          "span": [
+            750,
+            754
+          ],
+          "text": "Bool"
+        }
+      ]
+    }
+  },
+  "s0007.6@758": {
+    "case": "acme-platform",
+    "container": "7ded9c5ab30fb6b29054bdeabb0693bf038e6c411b6b7efbc6fce19dc460184c",
+    "declaration": "pub extern fn s256_challenge(code_verifier: Text(43..128, bytes)) -> Text(43..128, bytes)",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Authentication::OAuth::s256_challenge",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            802,
+            822
+          ],
+          "text": "Text(43..128, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            827,
+            847
+          ],
+          "text": "Text(43..128, bytes)"
+        }
+      ]
+    }
+  },
+  "s0007.9@1782": {
+    "case": "acme-platform",
+    "container": "ca1ab2a3cac4e703655b645fd24412fd76c51f2719ddcb2b470681c735426857",
+    "declaration": "pub component oauth_service {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Authentication::OAuth::oauth_service",
+      "types": []
+    }
+  },
+  "s0007.9@1856": {
+    "case": "acme-platform",
+    "container": "ca1ab2a3cac4e703655b645fd24412fd76c51f2719ddcb2b470681c735426857",
+    "declaration": "pub port verifyAccessToken(auth_token: Tokens::AccessToken, now_ms: Instant(ms)) {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Tokens::AccessToken",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1563,
+          "route": [
+            "App::Security::Tokens::AccessToken"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "VerifiedActor",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+          "offset": 665,
+          "route": [
+            "App::Security::Authentication::OAuth::VerifiedActor"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Authentication::OAuth::oauth_service.verifyAccessToken",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1895,
+            1914
+          ],
+          "text": "Tokens::AccessToken"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1924,
+            1935
+          ],
+          "text": "Instant(ms)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1963,
+            1976
+          ],
+          "text": "VerifiedActor"
+        }
+      ]
+    }
+  },
+  "s0007.9@2081": {
+    "case": "acme-platform",
+    "container": "ca1ab2a3cac4e703655b645fd24412fd76c51f2719ddcb2b470681c735426857",
+    "declaration": "pub port exchangeAuthorizationCode(",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Tokens::FamilyId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1535,
+          "route": [
+            "App::Security::Tokens::FamilyId"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Audit::UserId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/audit.faro",
+          "offset": 943,
+          "route": [
+            "App::Security::Audit::UserId"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "CustomerTier",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+          "offset": 616,
+          "route": [
+            "App::Security::Authentication::OAuth::CustomerTier"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Tokens::TokenPair",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1673,
+          "route": [
+            "App::Security::Tokens::TokenPair"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Authentication::OAuth::oauth_service.exchangeAuthorizationCode",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            2132,
+            2148
+          ],
+          "text": "Tokens::FamilyId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2166,
+            2185
+          ],
+          "text": "Text(1..128, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2200,
+            2213
+          ],
+          "text": "Audit::UserId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2225,
+            2237
+          ],
+          "text": "CustomerTier"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2261,
+            2281
+          ],
+          "text": "Text(43..128, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2302,
+            2322
+          ],
+          "text": "Text(43..128, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2448,
+            2465
+          ],
+          "text": "Tokens::TokenPair"
+        }
+      ]
+    }
+  },
+  "s0007.9@2647": {
+    "case": "acme-platform",
+    "container": "ca1ab2a3cac4e703655b645fd24412fd76c51f2719ddcb2b470681c735426857",
+    "declaration": "pub port refreshSession(",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Tokens::FamilyId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1535,
+          "route": [
+            "App::Security::Tokens::FamilyId"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Audit::UserId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/audit.faro",
+          "offset": 943,
+          "route": [
+            "App::Security::Audit::UserId"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "CustomerTier",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/authentication/oauth.faro",
+          "offset": 616,
+          "route": [
+            "App::Security::Authentication::OAuth::CustomerTier"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Tokens::RefreshToken",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1618,
+          "route": [
+            "App::Security::Tokens::RefreshToken"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Tokens::TokenPair",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1673,
+          "route": [
+            "App::Security::Tokens::TokenPair"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Authentication::OAuth::oauth_service.refreshSession",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            2687,
+            2703
+          ],
+          "text": "Tokens::FamilyId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2721,
+            2740
+          ],
+          "text": "Text(1..128, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2755,
+            2768
+          ],
+          "text": "Audit::UserId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2780,
+            2792
+          ],
+          "text": "CustomerTier"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2817,
+            2837
+          ],
+          "text": "Tokens::RefreshToken"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2851,
+            2862
+          ],
+          "text": "Instant(ms)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2894,
+            2911
+          ],
+          "text": "Tokens::TokenPair"
+        }
+      ]
+    }
+  },
+  "s0008.10@2048": {
+    "case": "acme-platform",
+    "container": "a8de5d5ce79b6b347ddb047cd9472ea034bdafdde174892fa66cadd366370086",
+    "declaration": "pub(in App::Security) lock family_row_lock",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::family_row_lock",
+      "types": []
+    }
+  },
+  "s0008.11@2143": {
+    "case": "acme-platform",
+    "container": "a7d01a1b9c50854ba7ce13254d426d665b917137ea8281c97c34981daa045800",
+    "declaration": "pub(in App::Security) obligation RevokeFamilyObligation",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::RevokeFamilyObligation",
+      "types": []
+    }
+  },
+  "s0008.12@2226": {
+    "case": "acme-platform",
+    "container": "29cbca38ad6a48ad2fd91361b6a836d722cc453f8142669e12915c497312b230",
+    "declaration": "pub(in App::Security) obligation FamilyRemediationPending",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::FamilyRemediationPending",
+      "types": []
+    }
+  },
+  "s0008.13@2285": {
+    "case": "acme-platform",
+    "container": "c1dd3d3347441fa009bfbe8ec274a6a2075f5e2a82d27e6c1c5513e3e35c855a",
+    "declaration": "pub(in App::Security) invariant single_commit_per_epoch {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::single_commit_per_epoch",
+      "types": []
+    }
+  },
+  "s0008.14@2426": {
+    "case": "acme-platform",
+    "container": "2fb54e64fe4ab750063d0e0a58b28fbc5909848bf748b4654de749d2a0ab21eb",
+    "declaration": "pub(in App::Security) invariant compromised_family_revoked_on_replay {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::compromised_family_revoked_on_replay",
+      "types": []
+    }
+  },
+  "s0008.16@2987": {
+    "case": "acme-platform",
+    "container": "576f028590f813e06dab925fdf1b32b93273483fc6a43540afd94bad5140e583",
+    "declaration": "pub(in App::Security) component token_store {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::token_store",
+      "types": []
+    }
+  },
+  "s0008.16@3139": {
+    "case": "acme-platform",
+    "container": "576f028590f813e06dab925fdf1b32b93273483fc6a43540afd94bad5140e583",
+    "declaration": "pub(in App::Security) machine TokenFamilyLifecycle {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::token_store.TokenFamilyLifecycle",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            3219,
+            3228
+          ],
+          "text": "Int(0..3)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            3264,
+            3273
+          ],
+          "text": "Int(0..3)"
+        }
+      ]
+    }
+  },
+  "s0008.16@4273": {
+    "case": "acme-platform",
+    "container": "576f028590f813e06dab925fdf1b32b93273483fc6a43540afd94bad5140e583",
+    "declaration": "pub(in App::Security) port createFamily(",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "FamilyId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1535,
+          "route": [
+            "App::Security::Tokens::FamilyId"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Audit::UserId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/audit.faro",
+          "offset": 943,
+          "route": [
+            "App::Security::Audit::UserId"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "RefreshToken",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1618,
+          "route": [
+            "App::Security::Tokens::RefreshToken"
+          ]
+        },
+        {
+          "audience": "App::Security",
+          "authored": "PkceAttestation",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1789,
+          "route": [
+            "App::Security::Tokens::PkceAttestation"
+          ]
+        },
+        {
+          "audience": "App::Security",
+          "authored": "auth_db.refresh_families",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1186,
+          "route": [
+            "App::Security::Tokens::auth_db.refresh_families"
+          ]
+        }
+      ],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::token_store.createFamily",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            4329,
+            4337
+          ],
+          "text": "FamilyId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            4355,
+            4374
+          ],
+          "text": "Text(1..128, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            4389,
+            4402
+          ],
+          "text": "Audit::UserId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            4414,
+            4437
+          ],
+          "text": "Enum['STANDARD', 'VIP']"
+        },
+        {
+          "depth": 0,
+          "span": [
+            4460,
+            4472
+          ],
+          "text": "RefreshToken"
+        },
+        {
+          "depth": 0,
+          "span": [
+            4498,
+            4518
+          ],
+          "text": "Text(43..128, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            4530,
+            4545
+          ],
+          "text": "PkceAttestation"
+        },
+        {
+          "depth": 0,
+          "span": [
+            4671,
+            4700
+          ],
+          "text": "Row<auth_db.refresh_families>"
+        }
+      ]
+    }
+  },
+  "s0008.16@4904": {
+    "case": "acme-platform",
+    "container": "576f028590f813e06dab925fdf1b32b93273483fc6a43540afd94bad5140e583",
+    "declaration": "pub(in App::Security) port verifyRefreshSlot(",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "FamilyId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1535,
+          "route": [
+            "App::Security::Tokens::FamilyId"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "RefreshToken",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1618,
+          "route": [
+            "App::Security::Tokens::RefreshToken"
+          ]
+        },
+        {
+          "audience": "App::Security",
+          "authored": "auth_db.refresh_families",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1186,
+          "route": [
+            "App::Security::Tokens::auth_db.refresh_families"
+          ]
+        }
+      ],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::token_store.verifyRefreshSlot",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            4965,
+            4973
+          ],
+          "text": "FamilyId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            4998,
+            5010
+          ],
+          "text": "RefreshToken"
+        },
+        {
+          "depth": 0,
+          "span": [
+            5042,
+            5071
+          ],
+          "text": "Row<auth_db.refresh_families>"
+        }
+      ]
+    }
+  },
+  "s0008.16@5602": {
+    "case": "acme-platform",
+    "container": "576f028590f813e06dab925fdf1b32b93273483fc6a43540afd94bad5140e583",
+    "declaration": "pub(in App::Security) port commitRotatedGeneration(",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "FamilyId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1535,
+          "route": [
+            "App::Security::Tokens::FamilyId"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "RefreshToken",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1618,
+          "route": [
+            "App::Security::Tokens::RefreshToken"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "RefreshToken",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1618,
+          "route": [
+            "App::Security::Tokens::RefreshToken"
+          ]
+        },
+        {
+          "audience": "App::Security",
+          "authored": "auth_db.refresh_families",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1186,
+          "route": [
+            "App::Security::Tokens::auth_db.refresh_families"
+          ]
+        }
+      ],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::token_store.commitRotatedGeneration",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            5669,
+            5677
+          ],
+          "text": "FamilyId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            5702,
+            5714
+          ],
+          "text": "RefreshToken"
+        },
+        {
+          "depth": 0,
+          "span": [
+            5734,
+            5746
+          ],
+          "text": "RefreshToken"
+        },
+        {
+          "depth": 0,
+          "span": [
+            5778,
+            5807
+          ],
+          "text": "Row<auth_db.refresh_families>"
+        }
+      ]
+    }
+  },
+  "s0008.16@6190": {
+    "case": "acme-platform",
+    "container": "576f028590f813e06dab925fdf1b32b93273483fc6a43540afd94bad5140e583",
+    "declaration": "pub(in App::Security) port revokeCompromisedFamily(family_id: FamilyId) {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "FamilyId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1535,
+          "route": [
+            "App::Security::Tokens::FamilyId"
+          ]
+        }
+      ],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::token_store.revokeCompromisedFamily",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            6252,
+            6260
+          ],
+          "text": "FamilyId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            6288,
+            6292
+          ],
+          "text": "void"
+        }
+      ]
+    }
+  },
+  "s0008.16@6393": {
+    "case": "acme-platform",
+    "container": "576f028590f813e06dab925fdf1b32b93273483fc6a43540afd94bad5140e583",
+    "declaration": "pub(in App::Security) port issueFreshCredentials(",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Audit::UserId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/audit.faro",
+          "offset": 943,
+          "route": [
+            "App::Security::Audit::UserId"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "TokenPair",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1673,
+          "route": [
+            "App::Security::Tokens::TokenPair"
+          ]
+        }
+      ],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::token_store.issueFreshCredentials",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            6456,
+            6469
+          ],
+          "text": "Audit::UserId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            6481,
+            6504
+          ],
+          "text": "Enum['STANDARD', 'VIP']"
+        },
+        {
+          "depth": 0,
+          "span": [
+            6536,
+            6545
+          ],
+          "text": "TokenPair"
+        }
+      ]
+    }
+  },
+  "s0008.16@6735": {
+    "case": "acme-platform",
+    "container": "576f028590f813e06dab925fdf1b32b93273483fc6a43540afd94bad5140e583",
+    "declaration": "pub(in App::Security) port escalateUnrevokedFamily(family_id: FamilyId) {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "FamilyId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1535,
+          "route": [
+            "App::Security::Tokens::FamilyId"
+          ]
+        }
+      ],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::token_store.escalateUnrevokedFamily",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            6797,
+            6805
+          ],
+          "text": "FamilyId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            6833,
+            6837
+          ],
+          "text": "void"
+        }
+      ]
+    }
+  },
+  "s0008.2@200": {
+    "case": "acme-platform",
+    "container": "657fec52c1fe814e546045c8519065a2ec9ffec1591f019d84f3fd7b4a3c9644",
+    "declaration": "pub(in App::Security) auth_txn_serializable:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::auth_txn_serializable",
+      "types": []
+    }
+  },
+  "s0008.2@331": {
+    "case": "acme-platform",
+    "container": "657fec52c1fe814e546045c8519065a2ec9ffec1591f019d84f3fd7b4a3c9644",
+    "declaration": "pub(in App::Security) auth_rollback_known:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::auth_rollback_known",
+      "types": []
+    }
+  },
+  "s0008.2@457": {
+    "case": "acme-platform",
+    "container": "657fec52c1fe814e546045c8519065a2ec9ffec1591f019d84f3fd7b4a3c9644",
+    "declaration": "pub(in App::Security) refresh_within_ttl:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::refresh_within_ttl",
+      "types": []
+    }
+  },
+  "s0008.2@591": {
+    "case": "acme-platform",
+    "container": "657fec52c1fe814e546045c8519065a2ec9ffec1591f019d84f3fd7b4a3c9644",
+    "declaration": "pub(in App::Security) edge_denylist_available:",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::edge_denylist_available",
+      "types": []
+    }
+  },
+  "s0008.3@1186": {
+    "case": "acme-platform",
+    "container": "b4018c7be61f0bbf0e57a020c622638c1246c8684f2826da153c02f4c1d695f1",
+    "declaration": "pub(in App::Security) schema refresh_families {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "FamilyId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1535,
+          "route": [
+            "App::Security::Tokens::FamilyId"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Audit::UserId",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/audit.faro",
+          "offset": 943,
+          "route": [
+            "App::Security::Audit::UserId"
+          ]
+        }
+      ],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::auth_db.refresh_families",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1254,
+            1262
+          ],
+          "text": "FamilyId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1284,
+            1303
+          ],
+          "text": "Text(1..128, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1317,
+            1330
+          ],
+          "text": "Audit::UserId"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1341,
+            1364
+          ],
+          "text": "Enum['STANDARD', 'VIP']"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1389,
+            1402
+          ],
+          "text": "Bytes(32..32)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1425,
+            1439
+          ],
+          "text": "Bytes(32..32)?"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1456,
+            1470
+          ],
+          "text": "Int(1..10_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1487,
+            1527
+          ],
+          "text": "Enum['Active', 'Compromised', 'Expired']"
+        }
+      ]
+    }
+  },
+  "s0008.3@866": {
+    "case": "acme-platform",
+    "container": "b4018c7be61f0bbf0e57a020c622638c1246c8684f2826da153c02f4c1d695f1",
+    "declaration": "pub(in App::Security) datastore auth_db: relational {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::auth_db",
+      "types": []
+    }
+  },
+  "s0008.4@1535": {
+    "case": "acme-platform",
+    "container": "93424c7bfd6ffbd34f9bcc232e0c943cc0e0c1ce5ffc971df3a2b35d571eba87",
+    "declaration": "pub type FamilyId = opaque",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Tokens::FamilyId",
+      "types": []
+    }
+  },
+  "s0008.5@1563": {
+    "case": "acme-platform",
+    "container": "f02e369837ab2d8ca5e045ff3e604b64bb4cf0f429503df2e71207b724ae342d",
+    "declaration": "pub type AccessToken = distinct Text(32..2048, bytes)",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Tokens::AccessToken",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1595,
+            1616
+          ],
+          "text": "Text(32..2048, bytes)"
+        }
+      ]
+    }
+  },
+  "s0008.6@1618": {
+    "case": "acme-platform",
+    "container": "2326297e9975c85d794d6d0daf46c4c2891f404d856ef3d961900836744d54e5",
+    "declaration": "pub type RefreshToken = distinct Text(43..256, bytes)",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Tokens::RefreshToken",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1651,
+            1671
+          ],
+          "text": "Text(43..256, bytes)"
+        }
+      ]
+    }
+  },
+  "s0008.7@1673": {
+    "case": "acme-platform",
+    "container": "f435b54bccbb065c36444db7346a6073063cec14cd4d6b880f7735536cc85c0b",
+    "declaration": "pub struct TokenPair {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "AccessToken",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1563,
+          "route": [
+            "App::Security::Tokens::AccessToken"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "RefreshToken",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1618,
+          "route": [
+            "App::Security::Tokens::RefreshToken"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Tokens::TokenPair",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1712,
+            1723
+          ],
+          "text": "AccessToken"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1741,
+            1753
+          ],
+          "text": "RefreshToken"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1772,
+            1785
+          ],
+          "text": "Int(60..3600)"
+        }
+      ]
+    }
+  },
+  "s0008.8@1789": {
+    "case": "acme-platform",
+    "container": "ca19a8b3d34af8fb874dbe269bda5e63b1506502fd63584e1fe2f7c7bc74dbee",
+    "declaration": "pub(in App::Security) struct PkceAttestation {",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::PkceAttestation",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1849,
+            1869
+          ],
+          "text": "Text(43..128, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1882,
+            1886
+          ],
+          "text": "Bool"
+        }
+      ]
+    }
+  },
+  "s0008.9@1890": {
+    "case": "acme-platform",
+    "container": "b17cf97d5e07ea6a102f7bc562a2b625867fa8fe0e74c5fa3e7ad5645c3dc6a6",
+    "declaration": "pub(in App::Security) extern fn sha256_token_hash(token: RefreshToken) -> Bytes(32..32)",
+    "disposition": "preserve",
+    "path": "examples/acme-platform/.faro/app/security/tokens.faro",
+    "signature": {
+      "declared": "pub(in App::Security)",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "RefreshToken",
+          "exposure": "compatible",
+          "file": "examples/acme-platform/.faro/app/security/tokens.faro",
+          "offset": 1618,
+          "route": [
+            "App::Security::Tokens::RefreshToken"
+          ]
+        }
+      ],
+      "effective": "App::Security",
+      "generated": [],
+      "identity": "App::Security::Tokens::sha256_token_hash",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1947,
+            1959
+          ],
+          "text": "RefreshToken"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1964,
+            1977
+          ],
+          "text": "Bytes(32..32)"
+        }
+      ]
+    }
+  },
+  "s0014.1@164": {
+    "case": "faro-self",
+    "container": "b73504e1a81d1f448c8d5b65d99f6f84294722806b59bfba0509b64d769338d9",
+    "declaration": "pub fs_read_consistent:",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/catalog.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Catalog::fs_read_consistent",
+      "types": []
+    }
+  },
+  "s0014.1@288": {
+    "case": "faro-self",
+    "container": "b73504e1a81d1f448c8d5b65d99f6f84294722806b59bfba0509b64d769338d9",
+    "declaration": "pub builtin_libs_pure:",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/catalog.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Catalog::builtin_libs_pure",
+      "types": []
+    }
+  },
+  "s0014.2@490": {
+    "case": "faro-self",
+    "container": "02512ce70ece36112c360eed446168ef2f7868c06af53433761f15bb9e45c78c",
+    "declaration": "pub type SemanticDigest = distinct Text(64..64, bytes)",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/catalog.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Catalog::SemanticDigest",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            525,
+            544
+          ],
+          "text": "Text(64..64, bytes)"
+        }
+      ]
+    }
+  },
+  "s0014.3@637": {
+    "case": "faro-self",
+    "container": "50f58770da041ee7f77c900943e02797bbe83c7719858caecbc8588f9c221b31",
+    "declaration": "pub struct CatalogHandle {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/catalog.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "SemanticDigest",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/catalog.faro",
+          "offset": 490,
+          "route": [
+            "Faro::Catalog::SemanticDigest"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Catalog::CatalogHandle",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            683,
+            695
+          ],
+          "text": "Int(1..1024)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            706,
+            720
+          ],
+          "text": "SemanticDigest"
+        },
+        {
+          "depth": 0,
+          "span": [
+            733,
+            737
+          ],
+          "text": "Bool"
+        }
+      ]
+    }
+  },
+  "s0014.4@1074": {
+    "case": "faro-self",
+    "container": "53075f590fc4be36cfdb272e930859a2b2e01a039eb1b62d5c78e4272d1b63f5",
+    "declaration": "pub port loadCatalog(root_path: Text(1..4096, bytes)) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/catalog.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "CatalogHandle",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/catalog.faro",
+          "offset": 637,
+          "route": [
+            "Faro::Catalog::CatalogHandle"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Catalog::catalog_loader.loadCatalog",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1106,
+            1126
+          ],
+          "text": "Text(1..4096, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1154,
+            1167
+          ],
+          "text": "CatalogHandle"
+        }
+      ]
+    }
+  },
+  "s0014.4@1500": {
+    "case": "faro-self",
+    "container": "53075f590fc4be36cfdb272e930859a2b2e01a039eb1b62d5c78e4272d1b63f5",
+    "declaration": "pub port expandLibraries(catalog: CatalogHandle) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/catalog.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "CatalogHandle",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/catalog.faro",
+          "offset": 637,
+          "route": [
+            "Faro::Catalog::CatalogHandle"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "CatalogHandle",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/catalog.faro",
+          "offset": 637,
+          "route": [
+            "Faro::Catalog::CatalogHandle"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Catalog::catalog_loader.expandLibraries",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1534,
+            1547
+          ],
+          "text": "CatalogHandle"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1575,
+            1588
+          ],
+          "text": "CatalogHandle"
+        }
+      ]
+    }
+  },
+  "s0014.4@870": {
+    "case": "faro-self",
+    "container": "53075f590fc4be36cfdb272e930859a2b2e01a039eb1b62d5c78e4272d1b63f5",
+    "declaration": "pub component catalog_loader {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/catalog.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Catalog::catalog_loader",
+      "types": []
+    }
+  },
+  "s0015.10@1001": {
+    "case": "faro-self",
+    "container": "c0cc30783bb2f474fe2dc936c17eecfedb8ad8a61baceb4c3a15b93d9b1e222f",
+    "declaration": "pub invariant solver_stack_conservation {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::solver_stack_conservation",
+      "types": []
+    }
+  },
+  "s0015.11@1270": {
+    "case": "faro-self",
+    "container": "0c04363fd6c40e27858253b862b6ec35ac4e48525643d1c06f7619b9f932bacc",
+    "declaration": "pub component static_checker {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::static_checker",
+      "types": []
+    }
+  },
+  "s0015.11@1303": {
+    "case": "faro-self",
+    "container": "0c04363fd6c40e27858253b862b6ec35ac4e48525643d1c06f7619b9f932bacc",
+    "declaration": "pub port runE0E1E2a(catalog: Catalog::CatalogHandle) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Catalog::CatalogHandle",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/catalog.faro",
+          "offset": 637,
+          "route": [
+            "Faro::Catalog::CatalogHandle"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "StaticCheckSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/engine.faro",
+          "offset": 411,
+          "route": [
+            "Faro::Engine::StaticCheckSummary"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::static_checker.runE0E1E2a",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1332,
+            1354
+          ],
+          "text": "Catalog::CatalogHandle"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1427,
+            1445
+          ],
+          "text": "StaticCheckSummary"
+        }
+      ]
+    }
+  },
+  "s0015.12@1557": {
+    "case": "faro-self",
+    "container": "3ae879e3bec78b440cae8b6821b907e24831981cc36e66ffb9921a022d9d4bee",
+    "declaration": "pub component smt_adapter {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::smt_adapter",
+      "types": []
+    }
+  },
+  "s0015.12@1643": {
+    "case": "faro-self",
+    "container": "3ae879e3bec78b440cae8b6821b907e24831981cc36e66ffb9921a022d9d4bee",
+    "declaration": "pub machine SolverLifecycle {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::smt_adapter.SolverLifecycle",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1698,
+            1707
+          ],
+          "text": "Int(0..2)"
+        }
+      ]
+    }
+  },
+  "s0015.12@2248": {
+    "case": "faro-self",
+    "container": "3ae879e3bec78b440cae8b6821b907e24831981cc36e66ffb9921a022d9d4bee",
+    "declaration": "pub port pushFrame() {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::smt_adapter.pushFrame",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            2295,
+            2299
+          ],
+          "text": "void"
+        }
+      ]
+    }
+  },
+  "s0015.12@2443": {
+    "case": "faro-self",
+    "container": "3ae879e3bec78b440cae8b6821b907e24831981cc36e66ffb9921a022d9d4bee",
+    "declaration": "pub port checkSat(query_count: Int(1..1000)) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "VerdictKind",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/engine.faro",
+          "offset": 349,
+          "route": [
+            "Faro::Engine::VerdictKind"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::smt_adapter.checkSat",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            2474,
+            2486
+          ],
+          "text": "Int(1..1000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2551,
+            2562
+          ],
+          "text": "VerdictKind"
+        }
+      ]
+    }
+  },
+  "s0015.12@2676": {
+    "case": "faro-self",
+    "container": "3ae879e3bec78b440cae8b6821b907e24831981cc36e66ffb9921a022d9d4bee",
+    "declaration": "pub port popFrame() {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::smt_adapter.popFrame",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            2722,
+            2726
+          ],
+          "text": "void"
+        }
+      ]
+    }
+  },
+  "s0015.12@2903": {
+    "case": "faro-self",
+    "container": "3ae879e3bec78b440cae8b6821b907e24831981cc36e66ffb9921a022d9d4bee",
+    "declaration": "pub port recycleProcess() {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::smt_adapter.recycleProcess",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            2955,
+            2959
+          ],
+          "text": "void"
+        }
+      ]
+    }
+  },
+  "s0015.13@3073": {
+    "case": "faro-self",
+    "container": "6b1e93d809262f117a5502b94eb3984a8efe3c78867612db4ac60b47c2a30d69",
+    "declaration": "pub component model_checker {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::model_checker",
+      "types": []
+    }
+  },
+  "s0015.13@3105": {
+    "case": "faro-self",
+    "container": "6b1e93d809262f117a5502b94eb3984a8efe3c78867612db4ac60b47c2a30d69",
+    "declaration": "pub port exploreBfs(",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Catalog::CatalogHandle",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/catalog.faro",
+          "offset": 637,
+          "route": [
+            "Faro::Catalog::CatalogHandle"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "StaticCheckSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/engine.faro",
+          "offset": 411,
+          "route": [
+            "Faro::Engine::StaticCheckSummary"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "ProofSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/engine.faro",
+          "offset": 523,
+          "route": [
+            "Faro::Engine::ProofSummary"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::model_checker.exploreBfs",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            3139,
+            3161
+          ],
+          "text": "Catalog::CatalogHandle"
+        },
+        {
+          "depth": 0,
+          "span": [
+            3183,
+            3201
+          ],
+          "text": "StaticCheckSummary"
+        },
+        {
+          "depth": 0,
+          "span": [
+            3219,
+            3234
+          ],
+          "text": "Int(1..100_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            3255,
+            3259
+          ],
+          "text": "Bool"
+        },
+        {
+          "depth": 0,
+          "span": [
+            3409,
+            3421
+          ],
+          "text": "ProofSummary"
+        }
+      ]
+    }
+  },
+  "s0015.2@227": {
+    "case": "faro-self",
+    "container": "dd433fe4f86e6ca3cb34186ecfbb75fe594425e707e0d58ea3c824c0ff2ab559",
+    "declaration": "pub z3_process_terminates:",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::z3_process_terminates",
+      "types": []
+    }
+  },
+  "s0015.3@349": {
+    "case": "faro-self",
+    "container": "74174c36b7f52038a57f9cd7102a964be5b6867eda88be814f7824715c2c0fe7",
+    "declaration": "pub type VerdictKind = Enum['Proved', 'Violated', 'Unknown']",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::VerdictKind",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            372,
+            409
+          ],
+          "text": "Enum['Proved', 'Violated', 'Unknown']"
+        }
+      ]
+    }
+  },
+  "s0015.4@411": {
+    "case": "faro-self",
+    "container": "5f12738be603c001a3f1a9918425191e500ed68f5158b5008e64ac7592b5f063",
+    "declaration": "pub struct StaticCheckSummary {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::StaticCheckSummary",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            458,
+            472
+          ],
+          "text": "Int(0..10_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            490,
+            504
+          ],
+          "text": "Int(0..10_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            515,
+            519
+          ],
+          "text": "Bool"
+        }
+      ]
+    }
+  },
+  "s0015.5@523": {
+    "case": "faro-self",
+    "container": "afeee6fd0c1f8d560a677d07b3fa0502d7c1d9cd24e7e2eeb443a56473a08ff7",
+    "declaration": "pub struct ProofSummary {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "VerdictKind",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/engine.faro",
+          "offset": 349,
+          "route": [
+            "Faro::Engine::VerdictKind"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::ProofSummary",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            560,
+            571
+          ],
+          "text": "VerdictKind"
+        },
+        {
+          "depth": 0,
+          "span": [
+            591,
+            606
+          ],
+          "text": "Int(0..100_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            624,
+            636
+          ],
+          "text": "Int(0..1000)"
+        }
+      ]
+    }
+  },
+  "s0015.6@676": {
+    "case": "faro-self",
+    "container": "f8d6dbcae59f09830c3ed07cc6e7d4d603dbc11d271e98d2501f4f1f40c1ef26",
+    "declaration": "pub obligation SolverFrameOpen",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::SolverFrameOpen",
+      "types": []
+    }
+  },
+  "s0015.7@734": {
+    "case": "faro-self",
+    "container": "a03f0d45caa4f24309a47e5f1a0bdaf7fcd1e7a8016f166686956b5a36080ee5",
+    "declaration": "pub obligation SolverRecycled",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::SolverRecycled",
+      "types": []
+    }
+  },
+  "s0015.8@787": {
+    "case": "faro-self",
+    "container": "b2c3b88b8fbd7c303c5179d6105fb918021cb7ab6ee6ed3b17100fe62cc31d35",
+    "declaration": "pub invariant no_leaked_solver_frames {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::no_leaked_solver_frames",
+      "types": []
+    }
+  },
+  "s0015.9@873": {
+    "case": "faro-self",
+    "container": "9d97cf748adc102d93203e73f9064e561e777056c004b8e863e597e976bbb4c7",
+    "declaration": "pub invariant bounded_solver_depth {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/engine.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Engine::bounded_solver_depth",
+      "types": []
+    }
+  },
+  "s0016.10@1544": {
+    "case": "faro-self",
+    "container": "4c25b26690e25afac2a4dff01c563838b341622a5250cc7af3ea14fe6735855f",
+    "declaration": "pub invariant single_cache_commit_per_digest {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::single_cache_commit_per_digest",
+      "types": []
+    }
+  },
+  "s0016.11@1686": {
+    "case": "faro-self",
+    "container": "8e4d6a58d007ce6af4aaceadfa629947ca338300d8e81834735f5fdc8d97d9ea",
+    "declaration": "pub invariant cache_conservation {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::cache_conservation",
+      "types": []
+    }
+  },
+  "s0016.12@1883": {
+    "case": "faro-self",
+    "container": "7f8f0163063ffb7bce7e47414be4761e4bce5ca1cc1cb3f6935866771ab02a6c",
+    "declaration": "pub invariant single_proposal_decision {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::single_proposal_decision",
+      "types": []
+    }
+  },
+  "s0016.13@2017": {
+    "case": "faro-self",
+    "container": "c2e35399611d0910a479a58cb7d73931570c1f2f77746fca67aadfebc311299f",
+    "declaration": "pub invariant proposal_decision_conservation {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::proposal_decision_conservation",
+      "types": []
+    }
+  },
+  "s0016.16@4657": {
+    "case": "faro-self",
+    "container": "e0bf305a5a694c6da1830be2e77df75fcfeed9cb71fcbb1dbfa7037407219c37",
+    "declaration": "pub component proposal_cli {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::proposal_cli",
+      "types": []
+    }
+  },
+  "s0016.16@4729": {
+    "case": "faro-self",
+    "container": "e0bf305a5a694c6da1830be2e77df75fcfeed9cb71fcbb1dbfa7037407219c37",
+    "declaration": "pub port approveProposal(proposal_id: Text(1..16, bytes), force: Bool) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::proposal_cli.approveProposal",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            4767,
+            4785
+          ],
+          "text": "Text(1..16, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            4794,
+            4798
+          ],
+          "text": "Bool"
+        },
+        {
+          "depth": 0,
+          "span": [
+            4826,
+            4830
+          ],
+          "text": "void"
+        }
+      ]
+    }
+  },
+  "s0016.16@4971": {
+    "case": "faro-self",
+    "container": "e0bf305a5a694c6da1830be2e77df75fcfeed9cb71fcbb1dbfa7037407219c37",
+    "declaration": "pub port rejectProposal(proposal_id: Text(1..16, bytes)) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::proposal_cli.rejectProposal",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            5008,
+            5026
+          ],
+          "text": "Text(1..16, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            5054,
+            5058
+          ],
+          "text": "void"
+        }
+      ]
+    }
+  },
+  "s0016.17@5234": {
+    "case": "faro-self",
+    "container": "1ba5af9ddf057e9ea78ee6fbc6d8bf5157f2d82093244e53e897ff28276142b0",
+    "declaration": "pub component cli_host {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::cli_host",
+      "types": []
+    }
+  },
+  "s0016.17@5366": {
+    "case": "faro-self",
+    "container": "1ba5af9ddf057e9ea78ee6fbc6d8bf5157f2d82093244e53e897ff28276142b0",
+    "declaration": "pub port runProve(",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Engine::ProofSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/engine.faro",
+          "offset": 523,
+          "route": [
+            "Faro::Engine::ProofSummary"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::cli_host.runProve",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            5400,
+            5420
+          ],
+          "text": "Text(1..4096, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            5438,
+            5453
+          ],
+          "text": "Int(1..100_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            5474,
+            5478
+          ],
+          "text": "Bool"
+        },
+        {
+          "depth": 0,
+          "span": [
+            5555,
+            5575
+          ],
+          "text": "Engine::ProofSummary"
+        }
+      ]
+    }
+  },
+  "s0016.17@6102": {
+    "case": "faro-self",
+    "container": "1ba5af9ddf057e9ea78ee6fbc6d8bf5157f2d82093244e53e897ff28276142b0",
+    "declaration": "pub port runRender(root_path: Text(1..4096, bytes), include_proof: Bool) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Query::RenderArtifact",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/query.faro",
+          "offset": 747,
+          "route": [
+            "Faro::Query::RenderArtifact"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::cli_host.runRender",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            6132,
+            6152
+          ],
+          "text": "Text(1..4096, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            6169,
+            6173
+          ],
+          "text": "Bool"
+        },
+        {
+          "depth": 0,
+          "span": [
+            6201,
+            6222
+          ],
+          "text": "Query::RenderArtifact"
+        }
+      ]
+    }
+  },
+  "s0016.18@10193": {
+    "case": "faro-self",
+    "container": "9a1b9fe17739f6b1edaa81d466d88c2e3dd47e0eacf795e418a2de8bbf04ef72",
+    "declaration": "pub port handleConformance(root_path: Text(1..4096, bytes)) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Query::ConformanceSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/query.faro",
+          "offset": 947,
+          "route": [
+            "Faro::Query::ConformanceSummary"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::mcp_server.handleConformance",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            10231,
+            10251
+          ],
+          "text": "Text(1..4096, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            10279,
+            10304
+          ],
+          "text": "Query::ConformanceSummary"
+        }
+      ]
+    }
+  },
+  "s0016.18@6690": {
+    "case": "faro-self",
+    "container": "9a1b9fe17739f6b1edaa81d466d88c2e3dd47e0eacf795e418a2de8bbf04ef72",
+    "declaration": "pub component mcp_server {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::mcp_server",
+      "types": []
+    }
+  },
+  "s0016.18@6793": {
+    "case": "faro-self",
+    "container": "9a1b9fe17739f6b1edaa81d466d88c2e3dd47e0eacf795e418a2de8bbf04ef72",
+    "declaration": "pub port handleSlice(root_path: Text(1..4096, bytes), max_tokens: Int(80..100_000)) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Query::SliceResult",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/query.faro",
+          "offset": 234,
+          "route": [
+            "Faro::Query::SliceResult"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::mcp_server.handleSlice",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            6825,
+            6845
+          ],
+          "text": "Text(1..4096, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            6859,
+            6875
+          ],
+          "text": "Int(80..100_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            6949,
+            6967
+          ],
+          "text": "Query::SliceResult"
+        }
+      ]
+    }
+  },
+  "s0016.18@7369": {
+    "case": "faro-self",
+    "container": "9a1b9fe17739f6b1edaa81d466d88c2e3dd47e0eacf795e418a2de8bbf04ef72",
+    "declaration": "pub port handleWhatIf(",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Syntax::OpLineText",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/syntax.faro",
+          "offset": 296,
+          "route": [
+            "Faro::Syntax::OpLineText"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Query::WhatIfDelta",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/query.faro",
+          "offset": 343,
+          "route": [
+            "Faro::Query::WhatIfDelta"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::mcp_server.handleWhatIf",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            7407,
+            7427
+          ],
+          "text": "Text(1..4096, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            7442,
+            7460
+          ],
+          "text": "Syntax::OpLineText"
+        },
+        {
+          "depth": 0,
+          "span": [
+            7474,
+            7486
+          ],
+          "text": "Int(1..4096)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            7504,
+            7519
+          ],
+          "text": "Int(1..100_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            7623,
+            7641
+          ],
+          "text": "Query::WhatIfDelta"
+        }
+      ]
+    }
+  },
+  "s0016.18@8225": {
+    "case": "faro-self",
+    "container": "9a1b9fe17739f6b1edaa81d466d88c2e3dd47e0eacf795e418a2de8bbf04ef72",
+    "declaration": "pub port handlePropose(",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Syntax::OpLineText",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/syntax.faro",
+          "offset": 296,
+          "route": [
+            "Faro::Syntax::OpLineText"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Query::ProposalSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/query.faro",
+          "offset": 468,
+          "route": [
+            "Faro::Query::ProposalSummary"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::mcp_server.handlePropose",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            8264,
+            8284
+          ],
+          "text": "Text(1..4096, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            8299,
+            8317
+          ],
+          "text": "Syntax::OpLineText"
+        },
+        {
+          "depth": 0,
+          "span": [
+            8331,
+            8343
+          ],
+          "text": "Int(1..4096)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            8361,
+            8376
+          ],
+          "text": "Int(1..100_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            8480,
+            8502
+          ],
+          "text": "Query::ProposalSummary"
+        }
+      ]
+    }
+  },
+  "s0016.18@9107": {
+    "case": "faro-self",
+    "container": "9a1b9fe17739f6b1edaa81d466d88c2e3dd47e0eacf795e418a2de8bbf04ef72",
+    "declaration": "pub port handlePacket(root_path: Text(1..4096, bytes), max_tokens: Int(80..100_000)) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Query::PacketSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/query.faro",
+          "offset": 562,
+          "route": [
+            "Faro::Query::PacketSummary"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::mcp_server.handlePacket",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            9140,
+            9160
+          ],
+          "text": "Text(1..4096, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            9174,
+            9190
+          ],
+          "text": "Int(80..100_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            9264,
+            9284
+          ],
+          "text": "Query::PacketSummary"
+        }
+      ]
+    }
+  },
+  "s0016.18@9686": {
+    "case": "faro-self",
+    "container": "9a1b9fe17739f6b1edaa81d466d88c2e3dd47e0eacf795e418a2de8bbf04ef72",
+    "declaration": "pub port handleDiff(path_a: Text(1..4096, bytes), path_b: Text(1..4096, bytes)) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/host.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Query::CatalogDiffSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/query.faro",
+          "offset": 853,
+          "route": [
+            "Faro::Query::CatalogDiffSummary"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Host::mcp_server.handleDiff",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            9714,
+            9734
+          ],
+          "text": "Text(1..4096, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            9744,
+            9764
+          ],
+          "text": "Text(1..4096, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            9792,
+            9817
+          ],
+          "text": "Query::CatalogDiffSummary"
+        }
+      ]
+    }
+  },
+  "s0017.10@853": {
+    "case": "faro-self",
+    "container": "f5efd1aeb4bb191150bad026def83bebed3ab6455c45f5fba12153c78b18fba7",
+    "declaration": "pub struct CatalogDiffSummary {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::CatalogDiffSummary",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            906,
+            920
+          ],
+          "text": "Int(0..10_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            939,
+            943
+          ],
+          "text": "Bool"
+        }
+      ]
+    }
+  },
+  "s0017.11@947": {
+    "case": "faro-self",
+    "container": "e4cf358c60684a89df8e6609585e6595e1e33e31ee6d52a5c84ec869986f457a",
+    "declaration": "pub struct ConformanceSummary {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::ConformanceSummary",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            996,
+            1010
+          ],
+          "text": "Int(0..10_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1029,
+            1043
+          ],
+          "text": "Int(0..10_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1061,
+            1075
+          ],
+          "text": "Int(0..10_000)"
+        }
+      ]
+    }
+  },
+  "s0017.12@1122": {
+    "case": "faro-self",
+    "container": "3a951611285c18057bd026c65768933818f69f0a0dd4d97ba46df080cdaec3a5",
+    "declaration": "pub obligation ScratchPatchObligation",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::ScratchPatchObligation",
+      "types": []
+    }
+  },
+  "s0017.13@1183": {
+    "case": "faro-self",
+    "container": "b76122c729da9303e2a68bacd73b4f1f4ddc876de039abf294091cc982c25b4a",
+    "declaration": "pub invariant stateless_what_if_isolation {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::stateless_what_if_isolation",
+      "types": []
+    }
+  },
+  "s0017.14@1377": {
+    "case": "faro-self",
+    "container": "352e6eacdac737ff35190e1821548c9fae347e1f640a6b6d0b7f27f18ed18b66",
+    "declaration": "pub component query_engine {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::query_engine",
+      "types": []
+    }
+  },
+  "s0017.14@1408": {
+    "case": "faro-self",
+    "container": "352e6eacdac737ff35190e1821548c9fae347e1f640a6b6d0b7f27f18ed18b66",
+    "declaration": "pub port sliceCatalog(catalog: Catalog::CatalogHandle, max_tokens: Int(80..100_000)) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Catalog::CatalogHandle",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/catalog.faro",
+          "offset": 637,
+          "route": [
+            "Faro::Catalog::CatalogHandle"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "SliceResult",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/query.faro",
+          "offset": 234,
+          "route": [
+            "Faro::Query::SliceResult"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::query_engine.sliceCatalog",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1439,
+            1461
+          ],
+          "text": "Catalog::CatalogHandle"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1475,
+            1491
+          ],
+          "text": "Int(80..100_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1599,
+            1610
+          ],
+          "text": "SliceResult"
+        }
+      ]
+    }
+  },
+  "s0017.14@1777": {
+    "case": "faro-self",
+    "container": "352e6eacdac737ff35190e1821548c9fae347e1f640a6b6d0b7f27f18ed18b66",
+    "declaration": "pub port applyOpPatch(raw_catalog: Catalog::CatalogHandle, op: Syntax::ParsedOp) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Catalog::CatalogHandle",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/catalog.faro",
+          "offset": 637,
+          "route": [
+            "Faro::Catalog::CatalogHandle"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Syntax::ParsedOp",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/syntax.faro",
+          "offset": 612,
+          "route": [
+            "Faro::Syntax::ParsedOp"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Catalog::CatalogHandle",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/catalog.faro",
+          "offset": 637,
+          "route": [
+            "Faro::Catalog::CatalogHandle"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::query_engine.applyOpPatch",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1812,
+            1834
+          ],
+          "text": "Catalog::CatalogHandle"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1840,
+            1856
+          ],
+          "text": "Syntax::ParsedOp"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1884,
+            1906
+          ],
+          "text": "Catalog::CatalogHandle"
+        }
+      ]
+    }
+  },
+  "s0017.14@2034": {
+    "case": "faro-self",
+    "container": "352e6eacdac737ff35190e1821548c9fae347e1f640a6b6d0b7f27f18ed18b66",
+    "declaration": "pub port discardScratch() {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::query_engine.discardScratch",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            2086,
+            2090
+          ],
+          "text": "void"
+        }
+      ]
+    }
+  },
+  "s0017.14@2159": {
+    "case": "faro-self",
+    "container": "352e6eacdac737ff35190e1821548c9fae347e1f640a6b6d0b7f27f18ed18b66",
+    "declaration": "pub port computeDelta(baseline: Engine::ProofSummary, patched: Engine::ProofSummary) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Engine::ProofSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/engine.faro",
+          "offset": 523,
+          "route": [
+            "Faro::Engine::ProofSummary"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Engine::ProofSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/engine.faro",
+          "offset": 523,
+          "route": [
+            "Faro::Engine::ProofSummary"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "WhatIfDelta",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/query.faro",
+          "offset": 343,
+          "route": [
+            "Faro::Query::WhatIfDelta"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::query_engine.computeDelta",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            2191,
+            2211
+          ],
+          "text": "Engine::ProofSummary"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2222,
+            2242
+          ],
+          "text": "Engine::ProofSummary"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2270,
+            2281
+          ],
+          "text": "WhatIfDelta"
+        }
+      ]
+    }
+  },
+  "s0017.14@2333": {
+    "case": "faro-self",
+    "container": "352e6eacdac737ff35190e1821548c9fae347e1f640a6b6d0b7f27f18ed18b66",
+    "declaration": "pub port buildProposal(baseline: Engine::ProofSummary, patched: Engine::ProofSummary) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Engine::ProofSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/engine.faro",
+          "offset": 523,
+          "route": [
+            "Faro::Engine::ProofSummary"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Engine::ProofSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/engine.faro",
+          "offset": 523,
+          "route": [
+            "Faro::Engine::ProofSummary"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "ProposalSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/query.faro",
+          "offset": 468,
+          "route": [
+            "Faro::Query::ProposalSummary"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::query_engine.buildProposal",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            2366,
+            2386
+          ],
+          "text": "Engine::ProofSummary"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2397,
+            2417
+          ],
+          "text": "Engine::ProofSummary"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2445,
+            2460
+          ],
+          "text": "ProposalSummary"
+        }
+      ]
+    }
+  },
+  "s0017.14@2577": {
+    "case": "faro-self",
+    "container": "352e6eacdac737ff35190e1821548c9fae347e1f640a6b6d0b7f27f18ed18b66",
+    "declaration": "pub port buildPacket(catalog: Catalog::CatalogHandle, max_tokens: Int(80..100_000)) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Catalog::CatalogHandle",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/catalog.faro",
+          "offset": 637,
+          "route": [
+            "Faro::Catalog::CatalogHandle"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "PacketSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/query.faro",
+          "offset": 562,
+          "route": [
+            "Faro::Query::PacketSummary"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::query_engine.buildPacket",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            2607,
+            2629
+          ],
+          "text": "Catalog::CatalogHandle"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2643,
+            2659
+          ],
+          "text": "Int(80..100_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            2767,
+            2780
+          ],
+          "text": "PacketSummary"
+        }
+      ]
+    }
+  },
+  "s0017.14@2934": {
+    "case": "faro-self",
+    "container": "352e6eacdac737ff35190e1821548c9fae347e1f640a6b6d0b7f27f18ed18b66",
+    "declaration": "pub port rankAssumptions(catalog: Catalog::CatalogHandle, baseline: Engine::ProofSummary) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Catalog::CatalogHandle",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/catalog.faro",
+          "offset": 637,
+          "route": [
+            "Faro::Catalog::CatalogHandle"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Engine::ProofSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/engine.faro",
+          "offset": 523,
+          "route": [
+            "Faro::Engine::ProofSummary"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "SensitivitySummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/query.faro",
+          "offset": 647,
+          "route": [
+            "Faro::Query::SensitivitySummary"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::query_engine.rankAssumptions",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            2968,
+            2990
+          ],
+          "text": "Catalog::CatalogHandle"
+        },
+        {
+          "depth": 0,
+          "span": [
+            3002,
+            3022
+          ],
+          "text": "Engine::ProofSummary"
+        },
+        {
+          "depth": 0,
+          "span": [
+            3095,
+            3113
+          ],
+          "text": "SensitivitySummary"
+        }
+      ]
+    }
+  },
+  "s0017.14@3203": {
+    "case": "faro-self",
+    "container": "352e6eacdac737ff35190e1821548c9fae347e1f640a6b6d0b7f27f18ed18b66",
+    "declaration": "pub port renderCatalog(catalog: Catalog::CatalogHandle, include_proof: Bool) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Catalog::CatalogHandle",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/catalog.faro",
+          "offset": 637,
+          "route": [
+            "Faro::Catalog::CatalogHandle"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "RenderArtifact",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/query.faro",
+          "offset": 747,
+          "route": [
+            "Faro::Query::RenderArtifact"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::query_engine.renderCatalog",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            3235,
+            3257
+          ],
+          "text": "Catalog::CatalogHandle"
+        },
+        {
+          "depth": 0,
+          "span": [
+            3274,
+            3278
+          ],
+          "text": "Bool"
+        },
+        {
+          "depth": 0,
+          "span": [
+            3351,
+            3365
+          ],
+          "text": "RenderArtifact"
+        }
+      ]
+    }
+  },
+  "s0017.14@3482": {
+    "case": "faro-self",
+    "container": "352e6eacdac737ff35190e1821548c9fae347e1f640a6b6d0b7f27f18ed18b66",
+    "declaration": "pub port diffCatalogs(",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Catalog::CatalogHandle",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/catalog.faro",
+          "offset": 637,
+          "route": [
+            "Faro::Catalog::CatalogHandle"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "Catalog::CatalogHandle",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/catalog.faro",
+          "offset": 637,
+          "route": [
+            "Faro::Catalog::CatalogHandle"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "CatalogDiffSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/query.faro",
+          "offset": 853,
+          "route": [
+            "Faro::Query::CatalogDiffSummary"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::query_engine.diffCatalogs",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            3525,
+            3547
+          ],
+          "text": "Catalog::CatalogHandle"
+        },
+        {
+          "depth": 0,
+          "span": [
+            3568,
+            3590
+          ],
+          "text": "Catalog::CatalogHandle"
+        },
+        {
+          "depth": 0,
+          "span": [
+            3714,
+            3732
+          ],
+          "text": "CatalogDiffSummary"
+        }
+      ]
+    }
+  },
+  "s0017.14@3790": {
+    "case": "faro-self",
+    "container": "352e6eacdac737ff35190e1821548c9fae347e1f640a6b6d0b7f27f18ed18b66",
+    "declaration": "pub port checkConformance(catalog: Catalog::CatalogHandle) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Catalog::CatalogHandle",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/catalog.faro",
+          "offset": 637,
+          "route": [
+            "Faro::Catalog::CatalogHandle"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "ConformanceSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/query.faro",
+          "offset": 947,
+          "route": [
+            "Faro::Query::ConformanceSummary"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::query_engine.checkConformance",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            3825,
+            3847
+          ],
+          "text": "Catalog::CatalogHandle"
+        },
+        {
+          "depth": 0,
+          "span": [
+            3920,
+            3938
+          ],
+          "text": "ConformanceSummary"
+        }
+      ]
+    }
+  },
+  "s0017.4@234": {
+    "case": "faro-self",
+    "container": "aee39f8751a3cefd069e17affd926905823c6b7d19d0952819d1779dbed7a4ea",
+    "declaration": "pub struct SliceResult {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::SliceResult",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            274,
+            289
+          ],
+          "text": "Int(0..100_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            309,
+            321
+          ],
+          "text": "Int(1..1024)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            335,
+            339
+          ],
+          "text": "Bool"
+        }
+      ]
+    }
+  },
+  "s0017.5@343": {
+    "case": "faro-self",
+    "container": "5b6060bf146596ba500d3e265419bf7415d58c6abfd35992f6ce9769c7990980",
+    "declaration": "pub struct WhatIfDelta {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::WhatIfDelta",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            387,
+            402
+          ],
+          "text": "Int(0..100_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            421,
+            436
+          ],
+          "text": "Int(0..100_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            452,
+            464
+          ],
+          "text": "Int(0..1000)"
+        }
+      ]
+    }
+  },
+  "s0017.6@468": {
+    "case": "faro-self",
+    "container": "db3cd70ba54a43003f04f383b88c0f6222ae7a1dc89b532ac3816375b6e2029d",
+    "declaration": "pub struct ProposalSummary {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::ProposalSummary",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            518,
+            530
+          ],
+          "text": "Int(0..1000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            546,
+            558
+          ],
+          "text": "Int(0..1000)"
+        }
+      ]
+    }
+  },
+  "s0017.7@562": {
+    "case": "faro-self",
+    "container": "62866ce778d324495d30dd2d57dbf98466614e5674b4c1ea962968b8acb2d4af",
+    "declaration": "pub struct PacketSummary {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::PacketSummary",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            603,
+            614
+          ],
+          "text": "Int(0..256)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            633,
+            643
+          ],
+          "text": "Int(0..32)"
+        }
+      ]
+    }
+  },
+  "s0017.8@647": {
+    "case": "faro-self",
+    "container": "6ddd0b878a74a8860af24d73fbbf488618fc2189a2f38bb6590fdec7d4132e57",
+    "declaration": "pub struct SensitivitySummary {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::SensitivitySummary",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            701,
+            712
+          ],
+          "text": "Int(0..256)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            732,
+            743
+          ],
+          "text": "Int(0..256)"
+        }
+      ]
+    }
+  },
+  "s0017.9@747": {
+    "case": "faro-self",
+    "container": "551d30608a0f71af82372d9bd7b949b0d75276825c89e3cc76ace87399f01faa",
+    "declaration": "pub struct RenderArtifact {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/query.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Query::RenderArtifact",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            789,
+            807
+          ],
+          "text": "Int(1..10_000_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            822,
+            831
+          ],
+          "text": "Int(1..3)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            845,
+            849
+          ],
+          "text": "Bool"
+        }
+      ]
+    }
+  },
+  "s0018.0@183": {
+    "case": "faro-self",
+    "container": "3b7a0423dc92b555ccc93dc99dcbe64a27415e6a760bfa810223472ba89d06ee",
+    "declaration": "pub type SourceText = distinct Text(1..1_048_576, bytes)",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/syntax.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Syntax::SourceText",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            214,
+            239
+          ],
+          "text": "Text(1..1_048_576, bytes)"
+        }
+      ]
+    }
+  },
+  "s0018.1@296": {
+    "case": "faro-self",
+    "container": "588da533f7afc9902122c5e08fe0b2ae1dc1bcd726f35197bc7e74519e733afa",
+    "declaration": "pub type OpLineText = distinct Text(1..4096, bytes)",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/syntax.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Syntax::OpLineText",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            327,
+            347
+          ],
+          "text": "Text(1..4096, bytes)"
+        }
+      ]
+    }
+  },
+  "s0018.2@437": {
+    "case": "faro-self",
+    "container": "0523de6fa27c03f20de9fa68cc2943c620a8ab6639dd27102a3080165788b302",
+    "declaration": "pub struct AstSummary {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/syntax.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Syntax::AstSummary",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            475,
+            489
+          ],
+          "text": "Int(0..10_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            505,
+            520
+          ],
+          "text": "Int(1..200_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            533,
+            537
+          ],
+          "text": "Bool"
+        }
+      ]
+    }
+  },
+  "s0018.3@612": {
+    "case": "faro-self",
+    "container": "43f92cedebe95bcfb56e03070f059e397c2927c3e649683784ed867fa15b6e37",
+    "declaration": "pub struct ParsedOp {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/syntax.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Syntax::ParsedOp",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            653,
+            663
+          ],
+          "text": "Int(1..16)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            673,
+            677
+          ],
+          "text": "Bool"
+        }
+      ]
+    }
+  },
+  "s0018.4@1255": {
+    "case": "faro-self",
+    "container": "8da7910870bcc13c5aa2e6de8fa78f16c7ed2a837280e9f7d20d1442d136e76f",
+    "declaration": "pub port parseOpLine(line: OpLineText, byte_len: Int(1..4096)) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/syntax.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "OpLineText",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/syntax.faro",
+          "offset": 296,
+          "route": [
+            "Faro::Syntax::OpLineText"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "ParsedOp",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/syntax.faro",
+          "offset": 612,
+          "route": [
+            "Faro::Syntax::ParsedOp"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Syntax::parser.parseOpLine",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1282,
+            1292
+          ],
+          "text": "OpLineText"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1304,
+            1316
+          ],
+          "text": "Int(1..4096)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1378,
+            1386
+          ],
+          "text": "ParsedOp"
+        }
+      ]
+    }
+  },
+  "s0018.4@1614": {
+    "case": "faro-self",
+    "container": "8da7910870bcc13c5aa2e6de8fa78f16c7ed2a837280e9f7d20d1442d136e76f",
+    "declaration": "pub port formatCanonical(source: SourceText, max_col: Int(80..120)) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/syntax.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "SourceText",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/syntax.faro",
+          "offset": 183,
+          "route": [
+            "Faro::Syntax::SourceText"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "SourceText",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/syntax.faro",
+          "offset": 183,
+          "route": [
+            "Faro::Syntax::SourceText"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Syntax::parser.formatCanonical",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            1647,
+            1657
+          ],
+          "text": "SourceText"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1668,
+            1680
+          ],
+          "text": "Int(80..120)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1747,
+            1757
+          ],
+          "text": "SourceText"
+        }
+      ]
+    }
+  },
+  "s0018.4@769": {
+    "case": "faro-self",
+    "container": "8da7910870bcc13c5aa2e6de8fa78f16c7ed2a837280e9f7d20d1442d136e76f",
+    "declaration": "pub component parser {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/syntax.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Syntax::parser",
+      "types": []
+    }
+  },
+  "s0018.4@875": {
+    "case": "faro-self",
+    "container": "8da7910870bcc13c5aa2e6de8fa78f16c7ed2a837280e9f7d20d1442d136e76f",
+    "declaration": "pub port parseFile(source: SourceText, byte_len: Int(1..1_048_576)) {",
+    "disposition": "preserve",
+    "path": "examples/faro-self/.faro/faro/syntax.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "SourceText",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/syntax.faro",
+          "offset": 183,
+          "route": [
+            "Faro::Syntax::SourceText"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "AstSummary",
+          "exposure": "compatible",
+          "file": "examples/faro-self/.faro/faro/syntax.faro",
+          "offset": 437,
+          "route": [
+            "Faro::Syntax::AstSummary"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "Faro::Syntax::parser.parseFile",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            902,
+            912
+          ],
+          "text": "SourceText"
+        },
+        {
+          "depth": 0,
+          "span": [
+            924,
+            941
+          ],
+          "text": "Int(1..1_048_576)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            1003,
+            1013
+          ],
+          "text": "AstSummary"
+        }
+      ]
+    }
+  },
+  "s0417.11@6609": {
+    "case": "iam-showcase",
+    "container": "347512f62be745245a93056ca4a9807ccb7b995ab2b02c56873c1b2fc3be7228",
+    "declaration": "pub component iam_service {",
+    "disposition": "preserve",
+    "path": "examples/iam-showcase/.faro/app/security/iam.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Iam::iam_service",
+      "types": []
+    }
+  },
+  "s0417.11@6639": {
+    "case": "iam-showcase",
+    "container": "347512f62be745245a93056ca4a9807ccb7b995ab2b02c56873c1b2fc3be7228",
+    "declaration": "pub port rotate_password(user_id: iam_db.users.user_id, new_password: Text(12..128, bytes)) {",
+    "disposition": "isolated opaque user Id, verify all callers in g",
+    "path": "examples/iam-showcase/.faro/app/security/iam.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "App::Security::Iam",
+          "authored": "iam_db.users.user_id",
+          "exposure": "narrower",
+          "file": "examples/iam-showcase/.faro/app/security/iam.faro",
+          "offset": 472,
+          "route": [
+            "App::Security::Iam::iam_db.users.user_id"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Iam::iam_service.rotate_password",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            6673,
+            6693
+          ],
+          "text": "iam_db.users.user_id"
+        },
+        {
+          "depth": 0,
+          "span": [
+            6709,
+            6729
+          ],
+          "text": "Text(12..128, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            6757,
+            6761
+          ],
+          "text": "void"
+        }
+      ]
+    }
+  },
+  "s0417.12@6983": {
+    "case": "iam-showcase",
+    "container": "e5fcb806186793ea670872ac95693e711b144aabccbd17cbea802535feaefe66",
+    "declaration": "pub component mail_outbox_worker {",
+    "disposition": "preserve",
+    "path": "examples/iam-showcase/.faro/app/security/iam.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Iam::mail_outbox_worker",
+      "types": []
+    }
+  },
+  "s0417.12@7020": {
+    "case": "iam-showcase",
+    "container": "e5fcb806186793ea670872ac95693e711b144aabccbd17cbea802535feaefe66",
+    "declaration": "pub port drain_notice(user_id: iam_db.users.user_id) {",
+    "disposition": "isolated opaque user Id, verify all callers in g",
+    "path": "examples/iam-showcase/.faro/app/security/iam.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "App::Security::Iam",
+          "authored": "iam_db.users.user_id",
+          "exposure": "narrower",
+          "file": "examples/iam-showcase/.faro/app/security/iam.faro",
+          "offset": 472,
+          "route": [
+            "App::Security::Iam::iam_db.users.user_id"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Security::Iam::mail_outbox_worker.drain_notice",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            7051,
+            7071
+          ],
+          "text": "iam_db.users.user_id"
+        },
+        {
+          "depth": 0,
+          "span": [
+            7099,
+            7103
+          ],
+          "text": "void"
+        }
+      ]
+    }
+  },
+  "s0422.10@4125": {
+    "case": "webhook-showcase",
+    "container": "ccb19a6fe370f55bb441ead888a62959a445ea3ad47b03594d25298bfd74a755",
+    "declaration": "pub component settlement_worker {",
+    "disposition": "preserve",
+    "path": "examples/webhook-showcase/.faro/app/payments/settlement.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Payments::Settlement::settlement_worker",
+      "types": []
+    }
+  },
+  "s0422.10@4302": {
+    "case": "webhook-showcase",
+    "container": "ccb19a6fe370f55bb441ead888a62959a445ea3ad47b03594d25298bfd74a755",
+    "declaration": "pub port handle_webhook(payload: Webhooks::PspSettlementWebhook::Payload) {",
+    "disposition": "preserve",
+    "path": "examples/webhook-showcase/.faro/app/payments/settlement.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "*",
+          "authored": "Webhooks::PspSettlementWebhook::Payload",
+          "exposure": "compatible",
+          "file": "examples/webhook-showcase/.faro/app/payments/webhooks.faro",
+          "offset": 419,
+          "route": [
+            "App::Payments::Webhooks::PspSettlementWebhook::Payload"
+          ]
+        },
+        {
+          "audience": "*",
+          "authored": "SettlementReceipt",
+          "exposure": "compatible",
+          "file": "examples/webhook-showcase/.faro/app/payments/settlement.faro",
+          "offset": 788,
+          "route": [
+            "App::Payments::Settlement::SettlementReceipt"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Payments::Settlement::settlement_worker.handle_webhook",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            4335,
+            4374
+          ],
+          "text": "Webhooks::PspSettlementWebhook::Payload"
+        },
+        {
+          "depth": 0,
+          "span": [
+            4402,
+            4419
+          ],
+          "text": "SettlementReceipt"
+        }
+      ]
+    }
+  },
+  "s0422.11@4999": {
+    "case": "webhook-showcase",
+    "container": "398e1aed318b6bff5ed69f1564216e626fd535504c928f2b0801a116ec5325f6",
+    "declaration": "pub source webhook_dispatch",
+    "disposition": "preserve",
+    "path": "examples/webhook-showcase/.faro/app/payments/settlement.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Payments::Settlement::webhook_dispatch",
+      "types": []
+    }
+  },
+  "s0422.4@788": {
+    "case": "webhook-showcase",
+    "container": "0b4a644d3620a38261e21e2b4ec71ac04c59fdcc19d898a24020accab21409b0",
+    "declaration": "pub struct SettlementReceipt {",
+    "disposition": "preserve opaque Id; compare direct-column rejection",
+    "path": "examples/webhook-showcase/.faro/app/payments/settlement.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [
+        {
+          "audience": "App::Payments::Settlement",
+          "authored": "settlement_db.settlement_entries",
+          "exposure": "opaque Id",
+          "file": "examples/webhook-showcase/.faro/app/payments/settlement.faro",
+          "offset": 1640,
+          "route": [
+            "App::Payments::Settlement::settlement_db.settlement_entries"
+          ]
+        }
+      ],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Payments::Settlement::SettlementReceipt",
+      "types": [
+        {
+          "depth": 0,
+          "span": [
+            831,
+            867
+          ],
+          "text": "Id<settlement_db.settlement_entries>"
+        },
+        {
+          "depth": 0,
+          "span": [
+            880,
+            898
+          ],
+          "text": "Text(1..64, bytes)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            916,
+            934
+          ],
+          "text": "Int(1..10_000_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            950,
+            975
+          ],
+          "text": "Text(1..128, codepoints)?"
+        }
+      ]
+    }
+  },
+  "s0422.7@2063": {
+    "case": "webhook-showcase",
+    "container": "577c57b8d9576bd0d9074a6a1ea40655079f37def24b9d0bf1d9b130fb39e54c",
+    "declaration": "pub invariant at_most_one_settlement {",
+    "disposition": "preserve",
+    "path": "examples/webhook-showcase/.faro/app/payments/settlement.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Payments::Settlement::at_most_one_settlement",
+      "types": []
+    }
+  },
+  "s0423.1@154": {
+    "case": "webhook-showcase",
+    "container": "cfab14741ebc585c1f6340db05d7bb57450ad30fbab7180b1db0a17621e8117c",
+    "declaration": "pub hmac_secret_rotated: \"Webhook shared HMAC secret is uncompromised.\"",
+    "disposition": "preserve",
+    "path": "examples/webhook-showcase/.faro/app/payments/webhooks.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Payments::Webhooks::hmac_secret_rotated",
+      "types": []
+    }
+  },
+  "s0423.1@228": {
+    "case": "webhook-showcase",
+    "container": "cfab14741ebc585c1f6340db05d7bb57450ad30fbab7180b1db0a17621e8117c",
+    "declaration": "pub replay_clock_skew: \"Edge gateway clock skew stays within 300s replay window.\"",
+    "disposition": "preserve",
+    "path": "examples/webhook-showcase/.faro/app/payments/webhooks.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [],
+      "identity": "App::Payments::Webhooks::replay_clock_skew",
+      "types": []
+    }
+  },
+  "s0423.2@419": {
+    "case": "webhook-showcase",
+    "container": "774a3d7c802f011784991c6845968474353c20970680584b608143cd3567ec28",
+    "declaration": "pub @webhook PspSettlementWebhook(",
+    "disposition": "preserve generated signature and audience",
+    "path": "examples/webhook-showcase/.faro/app/payments/webhooks.faro",
+    "signature": {
+      "declared": "pub",
+      "dependencies": [],
+      "effective": "*",
+      "generated": [
+        {
+          "effective": "*",
+          "identity": "App::Payments::Webhooks::PspSettlementWebhook::Payload"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Payments::Webhooks::PspSettlementWebhook::Lifecycle"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Payments::Webhooks::PspSettlementWebhook::Lifecycle.delivery_attempts"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Payments::Webhooks::PspSettlementWebhook::receive"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Payments::Webhooks::PspSettlementWebhook::ack"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Payments::Webhooks::PspSettlementWebhook::reject"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Payments::Webhooks::PspSettlementWebhook::verify_signature"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Payments::Webhooks::PspSettlementWebhook::Pending"
+        },
+        {
+          "effective": "*",
+          "identity": "App::Payments::Webhooks::PspSettlementWebhook::NoSilentDrop"
+        }
+      ],
+      "identity": "App::Payments::Webhooks::PspSettlementWebhook",
+      "types": [
+        {
+          "depth": 1,
+          "span": [
+            658,
+            677
+          ],
+          "text": "Text(1..128, bytes)"
+        },
+        {
+          "depth": 1,
+          "span": [
+            693,
+            711
+          ],
+          "text": "Text(1..64, bytes)"
+        },
+        {
+          "depth": 1,
+          "span": [
+            732,
+            750
+          ],
+          "text": "Int(1..10_000_000)"
+        },
+        {
+          "depth": 0,
+          "span": [
+            639,
+            755
+          ],
+          "text": "{\n    delivery_id: Text(1..128, bytes),\n    order_id: Text(1..64, bytes),\n    settled_cents: Int(1..10_000_000),\n  }"
+        }
+      ]
+    }
+  }
+}

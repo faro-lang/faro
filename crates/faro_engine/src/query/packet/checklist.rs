@@ -84,10 +84,7 @@ pub(super) fn build_checklist_items(
                             if atomic_s != "none" {
                                 raw.push((
                                     PacketItemKind::Txn,
-                                    format!(
-                                        "{}.{}: execute atomically via {atomic_s}",
-                                        comp.name, port.name
-                                    ),
+                                    atomic_note(&comp.name, &port.name, &atomic_s),
                                     vec![port_fqn.clone()],
                                     find_test(&port_fqn, Some("crash_window")),
                                 ));
@@ -99,10 +96,7 @@ pub(super) fn build_checklist_items(
                             let key_s = extract_idempotent_key(idem_val);
                             raw.push((
                                 PacketItemKind::Idem,
-                                format!(
-                                    "{}.{}: enforce idempotency key ({key_s})",
-                                    comp.name, port.name
-                                ),
+                                idempotent_note(&comp.name, &port.name, &key_s),
                                 vec![port_fqn.clone()],
                                 find_test_any(&port_fqn, &["stale_stamp", "concurrency_race"]),
                             ));
@@ -352,4 +346,14 @@ fn extract_idempotent_key(val: &AttrVal) -> String {
     } else {
         rendered
     }
+}
+
+/// Checklist text for checked atomicity.
+pub fn atomic_note(component: &str, port: &str, mode: &str) -> String {
+    format!("{component}.{port}: execute atomically via {mode}")
+}
+
+/// Checklist text for checked idempotency keys.
+pub fn idempotent_note(component: &str, port: &str, keys: &str) -> String {
+    format!("{component}.{port}: enforce idempotency key ({keys})")
 }

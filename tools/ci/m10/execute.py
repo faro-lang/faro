@@ -8,6 +8,7 @@ import subprocess
 import sys
 from materialize import ROOT, require, unique, read, digest, regular_bytes
 from cases import version_groups, version_rows
+from static_audit import execute_static, rows_for
 from compare import (check_gate, compare, evidence, listing, command, projection, reference,
                      prepare_discovery, check_discovery, save_rows, oracle_pairs, validate_oracle_pairs)
 from inventory import DATA, CATALOGS
@@ -261,11 +262,12 @@ def snapshots(out, env, commands=None, views_out=None, mode="live"):
 
 
 def executed_cases(result, mode="live"):
-    require(set(result) == {"default", "unified", "oracles", "cli", "records", "versions", "views"},
+    require(set(result) == {"default", "unified", "oracles", "cli", "records", "versions", "views", "static"},
             "unexpected execution groups")
     compare(version_groups(), result["versions"])
     validate_views(result["views"], mode)
     ids = [*result["records"], *result["versions"], "oracles", "isolation"]
+    ids.extend(rows_for(result))
     check_gate("portable.audit", ids)
     require(set(result["cli"]) == set(CATALOGS), "CLI inventory")
     for case, rows in result["records"].items():
@@ -353,6 +355,15 @@ def execute(out, mode, local=False, worker_export=None):
         result["cli"][case] = data
         observations[case] = commands, {"records": reports[case], "cli": data}
     result["records"] = reports
+    commands = []
+    result["static"] = execute_static(out, env, run, commands)
+    for case, evidence_row in rows_for(result).items():
+        sources = commands.copy()
+        if case.startswith("matrix.139") or case == "contract.165":
+            sources.extend(snapshot)
+        if case == "contract.165":
+            sources.extend(oracle)
+        observations[case] = sources, evidence_row
     path = out / "portable.json"
     path.write_text(json.dumps(result, sort_keys=True))
     require(read(path) == result and executed_cases(result, mode) == observations.keys(), "run rows")

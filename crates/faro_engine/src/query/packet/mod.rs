@@ -19,7 +19,11 @@ use crate::catalog::manifest::sha256_hex;
 use crate::query::propose::{ProposalRecord, ProposeError, validate_proposal_id};
 use crate::query::{OutputFormat, estimate_tokens};
 
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) use checklist::{atomic_note, idempotent_note};
 pub use ddl::build_postgres_ddl_for_catalog;
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) use ddl::{add_keys, column_sql, foreign_sql, reference_sql, table_sql};
 pub use subject::{run_packet, run_packet_catalog};
 
 /// Minimum token budget required for `faro_packet` in line format.

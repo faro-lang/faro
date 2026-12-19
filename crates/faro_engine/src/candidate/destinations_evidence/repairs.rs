@@ -341,6 +341,8 @@ fn argument_error(c: &Case, issue: &Issue) -> bool {
                 (file.text.rfind("Uuid").unwrap(), "Uuid"),
                 call,
                 port,
+                (pos("schema t ") + "schema ".len(), "t"),
+                (pos("schema u ") + "schema ".len(), "u"),
             ],
         ),
         "nullable" => check(

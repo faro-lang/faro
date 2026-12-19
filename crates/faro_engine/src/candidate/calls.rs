@@ -135,6 +135,7 @@ struct Expressions<'a, 'b> {
     ctx: &'a Context<'b>,
     env: &'a Environment,
     paths: std::vec::IntoIter<Mark>,
+    nested: &'a mut Vec<Mark>,
 }
 
 impl Expressions<'_, '_> {
@@ -196,7 +197,7 @@ impl Expressions<'_, '_> {
                 if let Expr::InList { items, .. } = e {
                     for lit in items {
                         let item = self.eval(&Expr::Literal(lit.clone()))?;
-                        comparable(self.ctx, &item, &v)?;
+                        comparable(self.ctx, &item, &v, self.nested)?;
                     }
                 }
                 let mut ty = Type::new(Family::Bool);
@@ -206,7 +207,7 @@ impl Expressions<'_, '_> {
             Expr::Binary { left, op, right } => {
                 let x = self.eval(left)?;
                 let y = self.eval(right)?;
-                binary(self.ctx, *op, &x, &y)
+                binary(self.ctx, *op, &x, &y, self.nested)
             }
             Expr::Obligation { .. } => Ok(Type::new(Family::Bool)),
         }
@@ -269,8 +270,9 @@ impl Expressions<'_, '_> {
                     return Err("E_ARGUMENT_DUPLICATE");
                 }
                 if let Some(ty) = &param.ty {
-                    compatible(
+                    nested_check(
                         ctx,
+                        self.nested,
                         &actual,
                         &declared(ctx, ty, &d.file.mark(param.span), None),
                     )?;
@@ -290,12 +292,13 @@ impl Expressions<'_, '_> {
             let at = d.file.node(d.file.child(d.node, Role::Type));
             return Ok(declared(ctx, &f.ret, &at, None).resolve(ctx));
         }
-        Self::intrinsic(ctx, callee, &values)
+        Self::intrinsic(ctx, callee, &values, self.nested)
     }
     fn intrinsic(
         ctx: &Context<'_>,
         callee: &FieldPath,
         values: &[(Option<&String>, Type)],
+        evidence: &mut Vec<Mark>,
     ) -> Evaluation {
         let [name] = callee.path.segments.as_slice() else {
             return Err(UNRESOLVED);
@@ -311,7 +314,7 @@ impl Expressions<'_, '_> {
                 }
                 let mut result = x.clone();
                 result.optional = y.optional;
-                compatible(ctx, y, &result)?;
+                nested_check(ctx, evidence, y, &result)?;
                 Ok(result)
             }
             ("len", [(_, t)])
@@ -333,7 +336,7 @@ impl Expressions<'_, '_> {
                 Ok(integer(t.optional))
             }
             ("abs", [(_, t)]) if number(t) => Ok(t.clone()),
-            ("min" | "max", [(_, x), (_, y)]) => binary(ctx, BinaryOp::Add, x, y),
+            ("min" | "max", [(_, x), (_, y)]) => binary(ctx, BinaryOp::Add, x, y, evidence),
             ("div_floor" | "div_trunc" | "mod_euclid", [(_, x), (_, y)])
                 if [x, y].iter().all(|t| {
                     matches!(t.family, Family::Int | Family::Untyped | Family::Poison)
@@ -361,7 +364,27 @@ const fn integer(optional: bool) -> Type {
     t
 }
 
-fn comparable(ctx: &Context<'_>, left: &Type, right: &Type) -> Result<(), &'static str> {
+// Record the failing pair before the enclosing expression erases its types.
+fn nested_check(
+    ctx: &Context<'_>,
+    evidence: &mut Vec<Mark>,
+    actual: &Type,
+    expected: &Type,
+) -> Result<(), &'static str> {
+    types::check_with_owners(ctx, actual, expected, |a, e, left, right| {
+        evidence.extend(a.mark.clone());
+        evidence.extend(e.mark.clone());
+        evidence.extend(ctx.mark(left));
+        evidence.extend(ctx.mark(right));
+    })
+}
+
+fn comparable(
+    ctx: &Context<'_>,
+    left: &Type,
+    right: &Type,
+    evidence: &mut Vec<Mark>,
+) -> Result<(), &'static str> {
     if matches!(left.family, Family::None)
         || matches!(right.family, Family::None)
         || matches!(
@@ -373,9 +396,15 @@ fn comparable(ctx: &Context<'_>, left: &Type, right: &Type) -> Result<(), &'stat
     }
     let mut expected = right.clone();
     expected.optional = true;
-    compatible(ctx, left, &expected)
+    nested_check(ctx, evidence, left, &expected)
 }
-fn binary(ctx: &Context<'_>, op: BinaryOp, left: &Type, right: &Type) -> Evaluation {
+fn binary(
+    ctx: &Context<'_>,
+    op: BinaryOp,
+    left: &Type,
+    right: &Type,
+    evidence: &mut Vec<Mark>,
+) -> Evaluation {
     if matches!(left.family, Family::Poison) || matches!(right.family, Family::Poison) {
         return Ok(Type::new(Family::Poison));
     }
@@ -391,7 +420,7 @@ fn binary(ctx: &Context<'_>, op: BinaryOp, left: &Type, right: &Type) -> Evaluat
             Family::Bool
         }
         BinaryOp::Eq | BinaryOp::Ne => {
-            comparable(ctx, left, right)?;
+            comparable(ctx, left, right, evidence)?;
             Family::Bool
         }
         BinaryOp::Ge | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt
@@ -461,9 +490,20 @@ fn argument(
         .map(|(i, _)| file.node(NodeId(i)))
         .collect::<Vec<_>>()
         .into_iter();
-    let actual = Expressions { ctx, env, paths }.eval(value);
+    let mut owners = Vec::new();
+    let actual = Expressions {
+        ctx,
+        env,
+        paths,
+        nested: &mut owners,
+    }
+    .eval(value);
     let code = match &actual {
-        Ok(ty) => compatible(ctx, ty, expected).err(),
+        Ok(ty) => types::check_with_owners(ctx, ty, expected, |_, _, left, right| {
+            owners.extend(ctx.mark(left));
+            owners.extend(ctx.mark(right));
+        })
+        .err(),
         Err(code) => Some(*code),
     };
     if let Some(code) = code {
@@ -472,7 +512,8 @@ fn argument(
             .and_then(|a| a.mark)
             .into_iter()
             .chain(expected.mark.clone())
-            .chain(sites);
+            .chain(sites)
+            .chain(owners);
         ctx.error(&at, code, related);
     }
 }
@@ -697,4 +738,24 @@ pub(super) fn flow_nodes(file: &File<'_>, node: NodeId) -> BTreeMap<usize, NodeI
         .filter(|(_, n)| n.role == Role::FlowItem)
         .map(|(i, n)| (n.span.end, NodeId(i)))
         .collect::<BTreeMap<_, _>>()
+}
+
+/// Resolve physical shapes for the small staged SQL comparison domain.
+/// Other types require separate rendering rules and are refused by this adapter.
+#[cfg(test)]
+pub(super) fn physical(ctx: &Context<'_>, id: &DeclId) -> (&'static str, bool, Option<DeclId>) {
+    use faro_syntax::syntax::ast::{TopEntryKind, TypeRhs};
+    let ty = Type::new(Family::Reference(id.clone())).resolve(ctx);
+    let name = match ty.family {
+        Family::Uuid => "UUID",
+        Family::Nominal(owner)
+            if matches!(&ctx.declarations.entries[&owner].body.kind,
+            TopEntryKind::Type(t) if matches!(t.rhs,TypeRhs::Opaque)) =>
+        {
+            "TEXT"
+        }
+        Family::Int => "BIGINT",
+        other => panic!("unregistered M10b column {id:?}: {other:?}"),
+    };
+    (name, ty.optional, ty.key)
 }

@@ -352,3 +352,6 @@ fn empty_error_report(
         rendered: String::new(),
     }
 }
+
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) use eval_flow::external_tx_finding;

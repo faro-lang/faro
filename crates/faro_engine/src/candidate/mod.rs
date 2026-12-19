@@ -194,3 +194,8 @@ mod view_tests;
 mod identity_evidence;
 #[cfg(test)]
 mod scope_evidence;
+
+#[cfg(test)]
+mod m10_tests;
+#[cfg(test)]
+mod operational;

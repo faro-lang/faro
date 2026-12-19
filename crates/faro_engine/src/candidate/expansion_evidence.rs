@@ -78,6 +78,12 @@ fn matches_error(case: &Case, errors: &Diagnostics, revision: &Arc<Revision>) ->
 }
 
 fn inspect(case: &Case, input: Snapshot) {
+    inspect_revision(case, input, |analysis| {
+        super::view_tests::observe(&case.id, analysis);
+    });
+}
+
+fn inspect_revision(case: &Case, input: Snapshot, observe: impl FnOnce(&super::Analysis)) {
     let revision = input.revision.clone();
     assert_eq!(revision.files.len(), case.files.len());
     for file in &case.files {
@@ -105,8 +111,8 @@ fn inspect(case: &Case, input: Snapshot) {
     let actual = substitute::instantiate_with(&checked, &mut work);
     substitute::take_starts();
     let result = super::analyze(input);
-    super::view_tests::observe(&case.id, &result);
     assert_eq!(substitute::take_starts(), 1);
+    observe(&result);
     assert_eq!(result.status(), case.status(), "{}", case.id);
     if case.code.is_empty() {
         let (g, c) = (checked, actual.unwrap());
@@ -209,3 +215,5 @@ fn compare(case: &Case, g: &CheckedGraph, c: &Contributions) {
 }
 
 use super::Status;
+
+include!("m10_tests/expansion.rs");

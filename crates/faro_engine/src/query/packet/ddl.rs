@@ -429,7 +429,6 @@ fn render_create_table(
                 let auto_increment = has_flag_attr(&member.bracket_attrs, "auto_increment");
                 let is_unique = has_flag_attr(&member.bracket_attrs, "unique");
                 let is_deferrable = has_flag_attr(&member.bracket_attrs, "deferrable");
-                let qcol = quote_ident(&col.name);
                 let mut visited_ids = BTreeSet::new();
                 let mut info = resolve_ddl_type(
                     type_idx,
@@ -451,12 +450,8 @@ fn render_create_table(
                     extra_unknowns.insert(u);
                 }
 
-                let mut col_def = format!("  {qcol} {}", info.sql_type);
-                if is_single_pk {
-                    col_def.push_str(" PRIMARY KEY");
-                } else if !info.nullable {
-                    col_def.push_str(" NOT NULL");
-                }
+                let mut col_def =
+                    column_sql(&col.name, &info.sql_type, is_single_pk, info.nullable);
                 if let Some(default_lit) = &col.default {
                     match format_sql_default(default_lit, info.nullable) {
                         Some(sql_def) => {
@@ -482,17 +477,11 @@ fn render_create_table(
                     if let Some(ref_sel) = selected_map.get(&target_fqn) {
                         let ref_pos = emitted_pos.get(&target_fqn).copied().unwrap_or(pos);
                         if target_fqn == sel.fqn || ref_pos < pos {
-                            let def_sfx = if is_deferrable {
-                                " DEFERRABLE INITIALLY DEFERRED"
-                            } else {
-                                ""
-                            };
-                            let _ = write!(
-                                col_def,
-                                " REFERENCES {} ({}){def_sfx}",
-                                quote_ident(&ref_sel.table_name),
-                                quote_ident(&ref_col)
-                            );
+                            col_def.push_str(&reference_sql(
+                                &ref_sel.table_name,
+                                &ref_col,
+                                is_deferrable,
+                            ));
                         } else {
                             let constraint_name = make_fk_constraint_name(
                                 &sel.table_name,
@@ -530,35 +519,13 @@ fn render_create_table(
         }
     }
 
-    for pk in pk_sets {
-        let cols: Vec<String> = pk.iter().map(|c| quote_ident(c)).collect();
-        lines.push((
-            format!("  PRIMARY KEY ({})", cols.join(", ")),
-            String::new(),
-        ));
-    }
-    for uk in uk_sets {
-        let cols: Vec<String> = uk.iter().map(|c| quote_ident(c)).collect();
-        lines.push((format!("  UNIQUE ({})", cols.join(", ")), String::new()));
-    }
+    add_keys(&mut lines, pk_sets, uk_sets);
     for (lcols, target_fqn, rcols, deferrable) in table_fks {
         if let Some(ref_sel) = selected_map.get(&target_fqn) {
             let ref_pos = emitted_pos.get(&target_fqn).copied().unwrap_or(pos);
             if target_fqn == sel.fqn || ref_pos < pos {
-                let l_str: Vec<String> = lcols.iter().map(|c| quote_ident(c)).collect();
-                let r_str: Vec<String> = rcols.iter().map(|c| quote_ident(c)).collect();
-                let def_sfx = if deferrable {
-                    " DEFERRABLE INITIALLY DEFERRED"
-                } else {
-                    ""
-                };
                 lines.push((
-                    format!(
-                        "  FOREIGN KEY ({}) REFERENCES {} ({}){def_sfx}",
-                        l_str.join(", "),
-                        quote_ident(&ref_sel.table_name),
-                        r_str.join(", ")
-                    ),
+                    foreign_sql(&lcols, &ref_sel.table_name, &rcols, deferrable),
                     String::new(),
                 ));
             } else {
@@ -580,13 +547,81 @@ fn render_create_table(
         }
     }
 
+    table_sql(&sel.fqn, &sel.datastore_label, &sel.table_name, lines)
+}
+
+/// Render the physical column prefix before defaults, checks or FK clauses.
+pub fn column_sql(name: &str, physical: &str, primary: bool, nullable: bool) -> String {
+    let suffix = if primary {
+        " PRIMARY KEY"
+    } else if nullable {
+        ""
+    } else {
+        " NOT NULL"
+    };
+    format!("  {} {physical}{suffix}", quote_ident(name))
+}
+
+/// Emit ordered composite keys after column definitions.
+pub fn add_keys(
+    lines: &mut Vec<(String, String)>,
+    pk_sets: BTreeSet<Vec<String>>,
+    uk_sets: BTreeSet<Vec<String>>,
+) {
+    for pk in pk_sets {
+        let cols: Vec<String> = pk.iter().map(|c| quote_ident(c)).collect();
+        lines.push((
+            format!("  PRIMARY KEY ({})", cols.join(", ")),
+            String::new(),
+        ));
+    }
+    for uk in uk_sets {
+        let cols: Vec<String> = uk.iter().map(|c| quote_ident(c)).collect();
+        lines.push((format!("  UNIQUE ({})", cols.join(", ")), String::new()));
+    }
+}
+
+const fn deferred_sql(deferred: bool) -> &'static str {
+    if deferred {
+        " DEFERRABLE INITIALLY DEFERRED"
+    } else {
+        ""
+    }
+}
+
+/// Column FK clause for a target already in scope.
+pub fn reference_sql(table: &str, column: &str, deferred: bool) -> String {
+    format!(
+        " REFERENCES {} ({}){}",
+        quote_ident(table),
+        quote_ident(column),
+        deferred_sql(deferred)
+    )
+}
+
+/// Table FK clause for an ordered pair of column lists.
+pub fn foreign_sql(local: &[String], table: &str, remote: &[String], deferred: bool) -> String {
+    let names = |fields: &[String]| {
+        fields
+            .iter()
+            .map(|name| quote_ident(name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!(
+        "  FOREIGN KEY ({}) REFERENCES {} ({}){}",
+        names(local),
+        quote_ident(table),
+        names(remote),
+        deferred_sql(deferred)
+    )
+}
+
+/// Finish one CREATE TABLE statement, retaining ordered column comments.
+pub fn table_sql(fqn: &str, datastore: &str, name: &str, lines: Vec<(String, String)>) -> String {
     let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "-- schema: {} (datastore: {})",
-        sel.fqn, sel.datastore_label
-    );
-    let _ = writeln!(out, "CREATE TABLE {} (", quote_ident(&sel.table_name));
+    let _ = writeln!(out, "-- schema: {fqn} (datastore: {datastore})");
+    let _ = writeln!(out, "CREATE TABLE {} (", quote_ident(name));
     let last_idx = lines.len().saturating_sub(1);
     for (idx, (body, comment)) in lines.into_iter().enumerate() {
         let comma = if idx == last_idx { "" } else { "," };

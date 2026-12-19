@@ -68,6 +68,12 @@ fn destination_faults() {
     let (case, mut errors) = rejected_case("arguments", "nominal", "E_TYPE_MISMATCH");
     errors.issues[0].related.swap(0, 1);
     assert!(!failure(&case, &errors));
+    errors.issues[0].related.swap(0, 1);
+    errors.issues[0].related.swap(4, 5);
+    assert!(!failure(&case, &errors));
+    errors.issues[0].related.swap(4, 5);
+    errors.issues[0].related.pop();
+    assert!(!failure(&case, &errors));
     let case = control("owners", "aliases");
     let (graph, mut lowered) = checked(&case);
     let authored = graph

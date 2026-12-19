@@ -9,17 +9,17 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).parent / "m10"))
 from baseline import BASE
-from cases import SCHEDULE_PIN, DEADLINE_PIN, deadlines, portable_cases
+from cases import resolved, SCHEDULE_PIN, DEADLINE_PIN, deadlines, portable_cases
 from compare import STUDIO_BASE, compare, due, check_gate, save_rows
 from execute import execute, executed_cases
 from historical import inventory as history
 from inventory import DATA, fields, items, schedule, verify_register
-from materialize import (ROOT, STUDIO, git, PROBE_PIN, STUDIO_PIN, digest, materialize, read,
+from materialize import (STAGED_DELTAS, ROOT, STUDIO, git, PROBE_PIN, STUDIO_PIN, digest, materialize, read,
                          require, authenticated, regular_bytes)
 from mutations import faults, reject
 from portable import environment, sources
 
-REGISTRY_PIN = "24d2fb02204a012971a24a9ec00c521eb070f2490f19489b72779f8baf12dbce"
+REGISTRY_PIN = "ab44c71f8cdef46266d7c204ca2072189e012b19490a53b4a62be4eec1a4c737"
 
 
 def registry():
@@ -28,7 +28,7 @@ def registry():
 
 
 def validate_schedule(rows, mirror=None):
-    registered = due(rows)
+    registered = due(resolved(rows))
     require(deadlines(rows) == DEADLINE_PIN, "changed deadline")
     require(rows == schedule(mirror), "changed case or outcome")
     return registered
@@ -45,7 +45,9 @@ def baseline(repo, revision, studio):
             # Git housekeeping and local agent instructions are not fixture inputs.
             permitted = path == ".gitignore" or path.startswith((".agents/", "tools/m10/inputs/"))
         else:
-            permitted = path.startswith(("tools/m10/", "tools/ci/m10/",
+            permitted = path in STAGED_DELTAS or path.startswith((
+                                         "crates/faro_engine/src/candidate/m10_tests/",
+                                         "tools/m10/", "tools/ci/m10/",
                                          "crates/faro_engine/tests/support/m10/")) or path in {
                 "docs/roadmap/progress.md", "docs/roadmap/roadmap.md",
                 "docs/roadmap/milestones/m10.md", "docs/plans/m10a-implementation.review.md",
@@ -55,6 +57,12 @@ def baseline(repo, revision, studio):
                 "crates/faro_engine/src/parallel/probe.rs",
                 "crates/faro_engine/src/parallel/probe/work.rs",
                 "crates/faro_engine/tests/m10_catalogs.rs",
+                "crates/faro_engine/tests/m10_audit.rs",
+                "crates/faro_engine/tests/m10_operations.rs",
+                "crates/faro_engine/src/candidate/m10_tests.rs",
+                "crates/faro_engine/src/candidate/operational.rs",
+                "crates/faro_engine/src/candidate/operational/projections.rs",
+                "docs/plans/m10b-implementation.review.md",
             }
         require(permitted, "unreviewed delta in sibling" if studio else f"unreviewed delta: {path}")
     if not studio:
@@ -105,8 +113,7 @@ def controls(out):
     commands = []
     failures = faults(rows, lambda candidate: validate_schedule(candidate, mirror), manifest, commands)
     failures.append(reject("stale base", baseline, ROOT, STUDIO_BASE, False))
-    check_gate("mutations", ["fault.1"] if set(read(DATA / "decisions.json")["fault.1"]) <= set(failures)
-               else [])
+    require(set(read(DATA / "decisions.json")["fault.1"]) <= set(failures), "fault.1")
     require(len(failures) == len(set(failures)) and len(failures) >= 30, "fault suite")
     (out / "faults.json").write_text(json.dumps(failures))
     (out / "negative-child.json").write_text(json.dumps(commands))
@@ -136,8 +143,12 @@ def main():
         require(set(owned) == executed_cases(actual, mode), "unexecuted case")
         audit = read(out / "due/run.json")
         rejected = read(out / "faults.json") + read(out / "due/rejected.json")
-        save_rows(out, audit["run"], mode,
-                  {"fault.1": (read(out / "negative-child.json"), {"rejected": rejected})})
+        from static_audit import challenges
+        fault = challenges(out / "due/static", audit["run"])
+        rows = {"fault.1": (read(out / "negative-child.json"), {"rejected": rejected}),
+                "fault.2": (read(out / "due/static-commands.json"), {"rejected": fault})}
+        check_gate("mutations", rows)
+        save_rows(out, audit["run"], mode, rows)
         sources()
     oracle = read(DATA / "expected/audit/oracles.json")
     compare(oracle, {key: status for rows in actual["oracles"]["rust"].values()
@@ -145,7 +156,7 @@ def main():
     compare(read(DATA / "expected/audit/isolation.json"),
             {"default": actual["default"], "unified": actual["unified"],
              "tests": sorted(owned["isolation"]["assertions"])})
-    print("M10a", len(owned), "executed cases plus fault.1, 150 snapshot and 240 paired syntax observations, no early credits", out)
+    print("M10b", len(owned), "executed cases plus fault.1 and fault.2, 150 snapshot and 240 paired syntax observations, no early credits", out)
 
 
 if __name__ == "__main__":

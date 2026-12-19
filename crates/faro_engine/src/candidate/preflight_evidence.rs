@@ -17,6 +17,12 @@ const REPORT: &str = "M9_PRIVATE_RECORDS";
 include!("../../tests/support/preflight/cases.rs");
 
 fn inspect(case: &Case, input: Snapshot) {
+    inspect_revision(case, input, |analysis| {
+        super::view_tests::observe(&case.id, analysis);
+    });
+}
+
+fn inspect_revision(case: &Case, input: Snapshot, observe: impl FnOnce(&super::Analysis)) {
     let revision = input.revision.clone();
     for file in &case.files {
         assert_eq!(revision.files[&file.path].text, file.text);
@@ -33,11 +39,11 @@ fn inspect(case: &Case, input: Snapshot) {
     let result = graph::preflight_with((catalog, source), &mut probe);
     super::substitute::take_starts();
     let analysis = super::analyze(input);
-    super::view_tests::observe(&case.id, &analysis);
     assert_eq!(
         super::substitute::take_starts(),
         usize::from(case.code.is_empty())
     );
+    observe(&analysis);
     assert_eq!(analysis.status(), case.status(), "{}", case.id);
 
     match result {
@@ -978,3 +984,5 @@ fn expansion_failure(
 }
 
 use super::Status;
+
+include!("m10_tests/preflight.rs");

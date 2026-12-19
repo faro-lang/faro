@@ -147,3 +147,60 @@ None. All eight applicable contract slots remain Accepted or Provisional. No cha
 1. The host supplies a separate verified export to both workers. The isolated environment and Cargo invocation explicitly pass the worker path. Ordinary checkouts reject it. See [materialization](../../tools/ci/m10/materialize.py) and [worker checks](../../tools/ci/m10/portable.py).
 2. Compared both indexes with the pinned blobs and removed only the 425 Faro and 24 Studio payloads. The portable inventory now covers 658 files. The semantic schedule is unchanged.
 3. [Progress](../roadmap/progress.md) and the [implementation report](m10a-implementation.review.md) distinguish the original mirror attempt from the Git revision. The amendment changes storage only. M10b remains outside scope.
+
+## M10b.1 independent plan critique
+
+Draft SHA-256 `aafd4d4be053b5f21afaba30cd3abac054eeb5a468fdbfca8c03d1c1d165b599`. The independent critic's report follows verbatim.
+
+## Verdict
+
+Sound with fixes. The private renderer preserves the ADR 003–005 boundary and keeps M10c separate, but the acceptance criteria need two corrections before GO.
+
+## Findings
+
+1. **[Major] The final gate requires incompatible fingerprints.** Lines 633, 657 and 701–702 require all M10b counts and digests while adding seven paths covered by `portable.py::source_list`, updating `SOURCE_PIN`, changing `candidate/calls.rs` in the 89-path inventory and adding tests. Freeze 685 inputs, the old source pin, working digest and test totals as **before** evidence. Expect 692 inputs with this file tree. Record the reviewed new source pin, working digest and test listings. Require all previous tests or mapped equivalents, preserved scheduled counts, historical pins, manifest and both semantic portable digests. The parent gate at line 423 already permits reviewed additions.
+2. **[Major] Staged parity is underspecified at the shared renderer’s most consequential branch.** Lines 640, 649 and 700 require preservation of restricted projections. Shipping `ddl.rs` adds a comment and caveat for an out-of-scope column FK. Staged `operational/projections.rs::sql` emits the bare column and sets `restricted`. `m10_tests/projections.rs::postgres` tests a hidden **table** FK only. `contrasts.rs::schema` checks identity and a deferred column FK by substring. The new integration suite cannot call the `#[cfg(test)]` private adapter. Specify that the staged adapter omits the hidden reference entirely, sets the flag, and supplies no opaque label. Add exact Full/Public/Local block and flag assertions, including a hidden column FK and identity, inside the existing staged adapter’s own test module. Keep these separate from `static_audit.py`’s exact `candidate::m10_tests::` listing.
+3. **[Minor] Characterization needs a reproducible capture route.** Lines 635 and 700 require pre/post CLI, MCP, diagnostic and proof captures across builds and solver modes. `faro_cli/src/lib.rs::cli_and_mcp_packet_work_package_and_ddl_parity` trims endings and compares current outputs. `m10/execute.py` runs historical catalog evidence with `m9-stage`. Specify external binary invocations, feature selection, isolated roots, capture locations and comparison of raw bytes within each transport. Capture the cleared b evidence before adding the suite so the old source pin still authenticates it.
+4. **[Minor] T4 needs a direct renderer fixture.** `faro_syntax/src/syntax/lexer.rs::scan_ident_or_kw` accepts ASCII identifiers. Test UTF-8 truncation and embedded identifier quotes directly alongside `make_fk_constraint_name`. Use real catalogs for legal collisions and order controls.
+
+## Missed or underexplored
+
+- Require a duplicate-FQN characterization through the public helper or synthetic facts. The allocator claims names before map replacement. A single per-name count cannot by itself reproduce every consumed suffix.
+- Check `RenderedTables` for unexpected caveats, deferred tail and unknowns before concatenating staged blocks. Otherwise a shared renderer regression could silently discard evidence.
+
+## Path options
+
+### A — Shared facts and renderer (recommended)
+
+Keep the proposed split. Close the evidence gaps above and retain the conservative source guard. This delivers one SQL implementation with explicit audience handling.
+
+### B — Separate internal rendering entry points
+
+Share naming, types and statement assembly but make staged block-only restrictions explicit in a narrow wrapper. This reduces caller mistakes at the cost of another internal interface.
+
+## Questions for you
+
+None. These corrections preserve the accepted scope. M10g key-owner decisions remain deferred. This was a read-only review of `aafd4d4b` against the cleared b tree. No gates were run.
+
+### M10b.1 dispositions
+
+The coordinator chose path A. One shared renderer keeps the SQL rules together. Each caller retains authority over visibility and the staged adapter checks every result component. Path B would add an entry point solely for the test adapter. This choice leaves the approved M10a Option A for historical inputs unchanged.
+
+1. Separate before and after inventories. Require reviewed source changes and unchanged historical and semantic evidence.
+2. Assert exact staged blocks and flags across scopes. Distinguish binding rejection of a private column target, defensive adapter behavior and the reachable hidden table case. Correct the 04 field audit link.
+3. Specify clean builds, disposable copies, raw transport captures and framed evidence before and after the change.
+4. Exercise UTF-8 boundaries and identifier escaping directly in renderer tests.
+
+Both additional concerns have checks. Preserve names consumed before duplicate map replacement and reject unexpected caveats, deferred output or unknowns in staged results.
+
+### M10b.1 readiness verification
+
+The following independent report covers the revision before the planning status and signoff link were updated. The coordinator checked the eight contract areas against the scope and exit criteria. The technical plan is unchanged since review.
+
+**GO for M10b.1 planning readiness.** Reviewed Faro `docs/plans/m10-standard-library-migration.plan.md` at SHA-256 `50e5b5d57917c4037fbb888a19e31f56b578489e33fd6127aeeae6af57677f59` against `docs/plans/m10-standard-library-migration.review.md`. All four findings and both additional concerns are resolved. No blockers or unresolved user choices.
+
+- Independently reproduced the 50-file `c9bc8f2a` fingerprint, 685-input `37440202` normalized pin, original and working 89-path digests, and both owner index hashes and counts. The proposed delta gives 692 inputs, nine modified source inputs and 20 historical/current pairs. Only `candidate/calls.rs` changes within the 89 paths. The original 569 plan lines remain intact.
+- The revised staged tests correctly separate binding rejection for private column FK targets from direct defensive adapter coverage. They also cover missing side data checks, identity, deferral, scopes, duplicate naming claims and UTF-8 truncation without altering registered test listings.
+- Checked the capture commands, CLI/MCP behavior, framed evidence paths, performance invocation and gate requirements against current source. All eight §7b slots are Accepted or Provisional. No new verdict authority, profile activation or host dependency.
+
+Read-only assessment. No builds, tests or gates ran. Implementation and M10c each require separate authorization.

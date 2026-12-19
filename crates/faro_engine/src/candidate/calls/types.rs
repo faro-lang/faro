@@ -290,6 +290,16 @@ pub(super) fn compatible(
     actual: &Type,
     expected: &Type,
 ) -> Result<(), &'static str> {
+    check_with_owners(ctx, actual, expected, |_, _, _, _| {})
+}
+
+/// Preserve the two owners of the *failing* pair, including nested fields.
+pub(super) fn check_with_owners(
+    ctx: &Context<'_>,
+    actual: &Type,
+    expected: &Type,
+    on_mismatch: impl FnOnce(&Type, &Type, &DeclId, &DeclId),
+) -> Result<(), &'static str> {
     let mut work = vec![(actual.clone(), expected.clone())];
     let mut seen = BTreeSet::new();
     while let Some((a, e)) = work.pop() {
@@ -312,6 +322,7 @@ pub(super) fn compatible(
         if let (Some(left), Some(right)) = (&a.key, &e.key)
             && left != right
         {
+            on_mismatch(&a, &e, left, right);
             return Err(MISMATCH);
         }
         match (&a.family, &e.family) {

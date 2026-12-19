@@ -1,8 +1,7 @@
 //! E2 static checks consume the selected signatures and resolved source
 //! occurrences. A range that is not a subset supplies no counterexample.
 use super::{
-    Context, Environment, Expressions, Family, File, Mark, Signatures, Type, compatible,
-    parameters, returned,
+    Context, Environment, Expressions, Family, File, Mark, Signatures, Type, parameters, returned,
 };
 use crate::{
     candidate::{
@@ -204,9 +203,33 @@ fn evaluate(
         .collect::<Vec<_>>()
         .into_iter();
     arithmetic(ctx, env, &at, expr);
-    let actual = Expressions { ctx, env, paths }.eval(expr);
-    if let Err(code) = actual.and_then(|t| compatible(ctx, &t, want)) {
-        ctx.error(&at, code, want.mark.clone());
+    let mut nested = Vec::new();
+    let actual = Expressions {
+        ctx,
+        env,
+        paths,
+        nested: &mut nested,
+    }
+    .eval(expr);
+    let mut keys = None;
+    if let Err(code) = actual.and_then(|t| {
+        super::types::check_with_owners(ctx, &t, want, |_, _, left, right| {
+            keys = Some([t.mark.clone(), ctx.mark(left), ctx.mark(right)]);
+        })
+    }) {
+        if let Some([source, left, right]) = keys {
+            ctx.error(
+                &at,
+                code,
+                source
+                    .into_iter()
+                    .chain(want.mark.clone())
+                    .chain(left)
+                    .chain(right),
+            );
+        } else {
+            ctx.error(&at, code, want.mark.clone().into_iter().chain(nested));
+        }
     }
 }
 pub(super) fn transfer<'a>(transfer: Option<&'a StepTransfer>, out: &mut Vec<(&'a Expr, bool)>) {

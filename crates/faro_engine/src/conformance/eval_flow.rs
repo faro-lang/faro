@@ -167,13 +167,12 @@ impl EvalCtx<'_> {
                 let mut ext_violation = false;
                 for ext_port_fqn in &all_external_ports {
                     let bound_syms = self.bound_symbols_for_lang(ext_port_fqn, &imp.lang);
-                    let called_in_tx = bound_syms.iter().any(|s| {
-                        symbol_in_set(s, &all_in_tx_calls) || symbol_in_set(s, &all_in_tx_ext)
-                    });
-                    if called_in_tx {
+                    if let Some(code) =
+                        external_tx_finding(&bound_syms, &all_in_tx_calls, &all_in_tx_ext)
+                    {
                         ext_violation = true;
                         self.record_violated(
-                            "E_DRIFT_EXTERNAL_IO_IN_TX",
+                            code,
                             flow_fqn,
                             &imp.lang,
                             &imp.file,
@@ -431,4 +430,16 @@ pub(super) fn collect_state_guarded_machines(expr: &Expr, out: &mut BTreeSet<Str
         }
         _ => {}
     }
+}
+
+/// Compare a bound external port with calls observed inside a transaction.
+pub fn external_tx_finding(
+    symbols: &[String],
+    calls: &BTreeSet<String>,
+    external: &BTreeSet<String>,
+) -> Option<&'static str> {
+    symbols
+        .iter()
+        .any(|s| symbol_in_set(s, calls) || symbol_in_set(s, external))
+        .then_some("E_DRIFT_EXTERNAL_IO_IN_TX")
 }

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Updated** | 2026-12-16 · roadmap revision 1.5 |
-| **Current** | M0–[M9](milestones/m9.md) complete. [M10](milestones/m10.md) M10a complete with pinned Git inputs. See the [locked v0.3 specification](../lang/04-faro-v0.3-syntax-spec.md) and [M8e review](milestones/m8.md#m8e-review-evidence). [Progress and handoff](progress.md) |
+| **Current** | M0–[M9](milestones/m9.md) complete. [M10](milestones/m10.md) M10a and M10b complete with pinned Git inputs. [M10b.1](../plans/m10-standard-library-migration.plan.md#m10b1--technology-specific-code-separation) is planned and awaits implementation authorization. See the [locked v0.3 specification](../lang/04-faro-v0.3-syntax-spec.md) and [M8e review](milestones/m8.md#m8e-review-evidence). [Progress and handoff](progress.md) |
 | **Baseline** | [v0.2 language specification](../lang/03-faro-v0.2-syntax-spec.md) · [repository rules](../../AGENTS.md) · [history](#changelog) |
 
 ## M8–M20 roadmap

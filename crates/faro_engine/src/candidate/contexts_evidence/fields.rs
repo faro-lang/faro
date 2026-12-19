@@ -1,4 +1,8 @@
 fn receiver(c: &Case, m: &CheckedModel) {
+    compare_receiver(c,m,true);
+}
+
+fn compare_receiver(c: &Case, m: &CheckedModel, assess_requirements:bool) {
     let l = &m.lowered;
     validate_sites(c, &m.graph, l);
     check_constructors(c, &m.graph, l);
@@ -66,11 +70,11 @@ fn receiver(c: &Case, m: &CheckedModel) {
         .group
         .strip_prefix("field-")
         .map_or(0, |x| x.parse::<usize>().unwrap());
-    assert!(requested(c, m, n), "{}", c.id);
+    assert!(requested_contract(c, m, n,assess_requirements), "{}", c.id);
     if c.id.starts_with("T13.") || matches!(n, 877..=882) {
         assert!(attempts_ok(c, m, n), "{}", c.id);
     }
-    if c.id == "T10.generated.nonterminal" {
+    if assess_requirements && c.id == "T10.generated.nonterminal" {
         let broker = m
             .graph
             .source
@@ -95,6 +99,10 @@ fn receiver(c: &Case, m: &CheckedModel) {
     }
 }
 fn requested(c: &Case, m: &CheckedModel, n: usize) -> bool {
+    requested_contract(c,m,n,true)
+}
+
+fn requested_contract(c: &Case, m: &CheckedModel, n: usize, assess_requirements:bool) -> bool {
     use Guarantee::{Delivery, Fifo, Idempotence, ReplayWindow};
     let supplied = c.label != "omitted";
     let requirements: &[(&str, Guarantee)] = match n {
@@ -118,7 +126,7 @@ fn requested(c: &Case, m: &CheckedModel, n: usize) -> bool {
         };
         expected.insert(Claim::Requirement(id.clone(), *g));
     }
-    if !expected.is_empty() {
+    if assess_requirements && !expected.is_empty() {
         let a = assess(m, Some(&expected), ProofOptions::default(), &mut NullSolver);
         if a.outcomes.len() != expected.len()
             || a.outcomes.iter().any(|(key, o)| {

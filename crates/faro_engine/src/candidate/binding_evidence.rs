@@ -34,6 +34,12 @@ fn source<'a>(location: &Location, revision: &'a Arc<Revision>) -> &'a str {
 }
 
 fn inspect(case: &Case, input: Snapshot) {
+    inspect_revision(case, input, |analysis| {
+        super::view_tests::observe(&case.id, analysis);
+    });
+}
+
+fn inspect_revision(case: &Case, input: Snapshot, observe: impl FnOnce(&super::Analysis)) {
     let revision = input.revision.clone();
     assert_eq!(revision.files.len(), case.files.len());
     for file in &case.files {
@@ -44,7 +50,7 @@ fn inspect(case: &Case, input: Snapshot) {
     }
     let catalog = versions::validate(&input).unwrap();
     let result = super::analyze(input);
-    super::view_tests::observe(&case.id, &result);
+    observe(&result);
     assert_eq!(result.status(), case.status(), "{}", case.id);
     if let Some(code) = case.destination() {
         let errors = result.result.as_ref().unwrap_err();
@@ -591,3 +597,5 @@ fn comparator_faults() {
 }
 
 use super::Status;
+
+include!("m10_tests/binding.rs");

@@ -290,3 +290,5 @@ fn damaged_diagnostic() {
 }
 
 use super::Status;
+
+include!("m10_tests/contexts.rs");

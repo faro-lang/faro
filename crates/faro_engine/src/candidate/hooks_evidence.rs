@@ -7,3 +7,5 @@ include!("../../tests/support/destination/hooks.rs");
 include!("destinations_evidence/private.rs");
 
 use super::Status;
+
+include!("m10_tests/driver.rs");
