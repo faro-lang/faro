@@ -1,5 +1,6 @@
 //! One discovery boundary for calls, partial entry, faults and timers.
 use super::*;
+use crate::candidate::operational::effect_records::{EventId, Participant};
 use crate::{candidate::operational::values::Value, check::e3::model::CompiledFlow};
 /// Each path world has one reaching definition per checked step. A back
 /// edge carries that exact observation, even through intermediate steps.
@@ -66,24 +67,41 @@ pub(super) fn execute(
     before: &State,
     local: usize,
     alt: &Alternative,
+    disposition: Option<Rc<effects::Disposition>>,
+    choice: usize,
+    visited: &BTreeMap<Key, usize>,
     collector: &mut ViolationCollector,
     options: ProofOptions,
 ) -> Option<Batch> {
     let state = &key.state;
+    let id = disposition.as_ref().map(|row| EventId {
+        group: choice,
+        vector: row.ordinal,
+        ..EventId::new(family, node, Participant::Actor(actor, pc), work)
+    });
     let generate = |collector: &mut ViolationCollector| {
+        collector
+            .audit
+            .as_mut()
+            .unwrap()
+            .current_event
+            .clone_from(&id);
         let mut edges = vec![];
         collector.choice = Some(alt.choice.clone());
         collector.turn = table.map(|p| {
             let mut turn = commit::Turn::new(p, local, work);
             turn.flow_reads.clone_from(&alt.flow_reads);
-            turn.attempt = attempts::Attempt::start(
-                engine.input,
-                p.at(state, actor, pc).expect("bound call"),
-                state,
-                actor,
-                alt.key.as_deref(),
-                key.history.get(&actor),
-            );
+            turn.disposition.clone_from(&disposition);
+            if disposition.is_none() {
+                turn.attempt = attempts::Attempt::start(
+                    engine.input,
+                    p.at(state, actor, pc).expect("bound call"),
+                    state,
+                    actor,
+                    alt.key.as_deref(),
+                    key.history.get(&actor),
+                );
+            }
             turn
         });
         let mut blocked = None;
@@ -124,8 +142,12 @@ pub(super) fn execute(
             model, node, options, collector, generate,
         ));
     }
-    let ((mut edges, blocked, turn), batch) = feasibility::collect(model, node, options, generate);
-    let operands = Rc::new(Operands::from(alt));
+    let ((mut edges, blocked, turn), mut batch) =
+        feasibility::collect(model, node, options, generate);
+    let mut operands = Operands::from(alt);
+    operands.changes = turn.as_ref().and_then(|t| t.changes.clone());
+    operands.disposition = disposition;
+    let operands = Rc::new(operands);
     for edge in &mut edges {
         let cause = event_checks::cause(edge, &alt.choice.channel);
         if !check(
@@ -159,13 +181,40 @@ pub(super) fn execute(
     }
     event_checks::triggers::exits(model, node, actor, &edges, &batch);
     let audit = batch.audit.as_ref().unwrap();
-    for terminal in audit.terminals.values() {
-        assert!(
-            edges
-                .iter()
-                .any(|e| &e.state == terminal && e.verified.is_some()),
-            "unverified terminal"
-        );
+    if let Some(id) = id {
+        let flow = &model.flows[usize::from(before.actors[actor].flow_idx)];
+        joins::predict(
+            &id, model, key, visited, work, actor, flow, pc, alt, &mut edges,
+        )
+        .expect("event identity");
+        if engine.report.events.probe == Some(events::Probe::SwapJoins)
+            && id.vector == 1
+            && audit.terminals.len() == 2
+        {
+            let other = engine.report.events.edges.last().unwrap();
+            assert_eq!(other.after, edges[0].verified.as_ref().unwrap().after);
+            assert_eq!(other.parent, id.node);
+            assert_eq!(other.id.as_ref().unwrap().vector, 0);
+            let audit = batch.audit.as_mut().unwrap();
+            for hit in &mut audit.hits {
+                hit.event.clone_from(&other.id);
+            }
+            engine.report.events.invalid = Some(
+                event_checks::joins::verify(&id, model, &edges, &batch)
+                    .expect_err("swapped joins accepted"),
+            );
+            return None;
+        }
+        event_checks::joins::verify(&id, model, &edges, &batch).expect("event join");
+    } else {
+        for terminal in audit.terminals.values() {
+            assert!(
+                edges
+                    .iter()
+                    .any(|e| &e.state == terminal && e.verified.is_some()),
+                "unverified terminal"
+            );
+        }
     }
     for (hit, cex) in audit.hits.iter().zip(&batch.counterexamples) {
         if hit.invariant.is_some() || hit.obligation.is_some() {
@@ -184,7 +233,15 @@ pub(super) fn execute(
             );
         }
     }
-    feasibility::publish(model, node, collector, batch);
+    // An unsupported broker response establishes the observed failure and
+    // route only. No lifecycle state or resulting violation follows from it.
+    if operands
+        .disposition
+        .as_ref()
+        .is_none_or(|row| !row.unresolved)
+    {
+        feasibility::publish(model, node, collector, batch);
+    }
     Some((edges, blocked, turn))
 }
 
@@ -208,6 +265,14 @@ pub(super) fn crash(
     let step = &flow.steps[pc];
     let (mut edge, batch) = feasibility::collect(model, node, options, |batch| {
         let mut out = vec![];
+        if engine.report.directions.edition.effects() {
+            batch.audit.as_mut().unwrap().current_event = Some(EventId::new(
+                family,
+                node,
+                Participant::Crash(actor, pc),
+                work,
+            ));
+        }
         actor::push_crash_transition(
             model,
             state,
@@ -241,6 +306,15 @@ pub(super) fn crash(
         collector
     ));
     event_checks::triggers::exits(model, node, actor, std::slice::from_ref(&edge), &batch);
+    if engine.report.directions.edition.effects() {
+        event_checks::joins::verify(
+            &EventId::new(family, node, Participant::Crash(actor, pc), work),
+            model,
+            std::slice::from_ref(&edge),
+            &batch,
+        )
+        .expect("crash join");
+    }
     feasibility::publish(model, node, collector, batch);
 
     edge
@@ -297,7 +371,26 @@ pub(super) fn check(
         };
         assert_eq!(effect.applied, applied);
     }
+    let id = if engine.report.directions.edition.effects() {
+        let participant = match &cause {
+            Cause::Timer(i, j) => Some(Participant::Timer(*i, *j)),
+            Cause::Acquire(wait) => Some(Participant::Acquire(actor, wait.pc)),
+            Cause::Fault => Some(Participant::Crash(
+                actor,
+                match key.state.actors[actor].pc {
+                    ActorPc::Step(pc) => usize::from(pc),
+                    ActorPc::Done(_) => unreachable!(),
+                },
+            )),
+            _ => None,
+        };
+        participant.map(|p| EventId::new(family, node, p, work))
+    } else {
+        None
+    };
     let event = Edge {
+        trace: edge.step.clone(),
+        id,
         timer_slots: if matches!(cause, Cause::Timer(..)) {
             key.state.actors.iter().map(|a| a.flow_idx).collect()
         } else {
@@ -385,7 +478,12 @@ pub(super) fn emit(
     let mut terminals = vec![];
     if let Some(audit) = &mut collector.audit {
         audit.terminals.retain(|i, state| {
-            let matched = state == &edge.state;
+            let matched = if engine.report.directions.edition.effects() {
+                audit.hits[*i].event.is_some()
+                    && audit.hits[*i].event == edge.verified.as_ref().unwrap().id
+            } else {
+                state == &edge.state
+            };
             if matched {
                 terminals.push(*i);
             }
@@ -400,7 +498,20 @@ pub(super) fn emit(
     let next = edge.state;
     let mut target = Key::new(next, bindings);
     target.progress = key.progress;
+    target.retain_payload(model, key);
     target.history.clone_from(&key.history);
+    target.applications.clone_from(&key.applications);
+    if operation || matches!(cause, Cause::Fault) {
+        target.applications.remove(&actor);
+        if let Some(disposition) = edge
+            .verified
+            .as_ref()
+            .and_then(|event| event.operands.as_ref()?.disposition.as_ref())
+            && let Some(history) = disposition.retain(&target.state, actor)
+        {
+            target.applications.insert(actor, history);
+        }
+    }
     if operation || matches!(cause, Cause::Fault) {
         target.history.remove(&actor);
     }
@@ -424,7 +535,15 @@ pub(super) fn emit(
         assert_eq!(event.after, target.state);
         assert_eq!(event.cause, cause);
         event.cause = cause;
-        event.destination = dest.or_else(|| work.room().is_ok().then_some(fresh_index));
+        let actual = dest.or_else(|| work.room().is_ok().then_some(fresh_index));
+        if operation && engine.report.directions.edition.effects() {
+            assert_eq!(
+                (event.destination, event.merged),
+                (actual, dest.is_some()),
+                "discovery changed after join"
+            );
+        }
+        event.destination = actual;
         event.merged = dest.is_some();
         event.charges = charges;
         event.progress = target.progress;
@@ -467,6 +586,9 @@ pub(super) fn emit(
             events
                 .terminals
                 .insert((family.clone(), hit), events.edges.len());
+        }
+        if engine.report.directions.edition.effects() && edge.is_adversarial_fault {
+            events.adversarial.insert(events.edges.len());
         }
         events.edges.push(event);
     }

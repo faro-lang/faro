@@ -23,6 +23,8 @@ pub(super) struct Turn {
     pub omitted: Vec<(Option<Writer>, Reason)>,
     pub aborted: bool,
     pub attempt: Option<super::attempts::Attempt>,
+    pub disposition: Option<Rc<super::effects::Disposition>>,
+    pub changes: Option<super::effects::obligations::Changes>,
     pub dispositions: Vec<bool>,
     pub flow_reads: std::collections::BTreeSet<usize>,
     pub staged: Option<super::ActiveTx>,
@@ -37,6 +39,8 @@ impl Turn {
             omitted: vec![],
             aborted: false,
             attempt: None,
+            disposition: None,
+            changes: None,
             dispositions: vec![],
             flow_reads: std::collections::BTreeSet::new(),
             staged: None,
@@ -66,7 +70,8 @@ impl Turn {
         };
         let p = self.table.at(before, actor, pc).expect("bound call");
         let port = &model.ports[p.port];
-        if port.env_err.is_empty()
+        if (self.disposition.is_some() && port.is_external)
+            || port.env_err.is_empty()
             || !port
                 .writes_datastores
                 .contains(&usize::from(tx.datastore_idx))

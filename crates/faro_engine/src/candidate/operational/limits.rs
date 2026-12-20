@@ -322,8 +322,8 @@ pub fn world_width(world: &super::World) -> usize {
         .chain(world.locals.values())
         .map(width)
         .sum::<usize>()
-        + world.history.len()
-        + world.invocation.len()
+        + tuple_width(&world.history)
+        + tuple_width(&world.invocation)
 }
 pub fn actor_width(space: &super::values::Space) -> usize {
     space.iter().map(world_width).max().unwrap_or_default()
@@ -370,4 +370,16 @@ pub(super) fn measured<T>(
         .ok_or(super::values::THEORY)?;
     check("live_slots", prior.saturating_add(width), SLOTS)?;
     Ok((domain, width))
+}
+
+pub fn tuple_width(tuple: &super::values::Tuple) -> usize {
+    tuple.values().map(width).fold(0, usize::saturating_add)
+}
+/// Effects retains a disjunction, so each concrete world's leaves are live.
+pub fn worlds(actors: &[super::values::Space]) -> usize {
+    actors
+        .iter()
+        .flatten()
+        .map(world_width)
+        .fold(0, usize::saturating_add)
 }

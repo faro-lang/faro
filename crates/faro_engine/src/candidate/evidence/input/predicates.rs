@@ -239,6 +239,20 @@ impl Bindings<'_> {
             return self.expr(expr, &mut std::iter::once(&p.counter), &mut VecDeque::new());
         }
         let d = self.ctx.declarations.machines.get(id).ok_or(LINK)?;
+        // A bare counter inside an authored transition is local to this
+        // machine. Such value references are absent from the reference tape.
+        #[cfg(test)]
+        if self.effects()
+            && let Expr::Binary { left, right, .. } = expr
+            && let (Expr::FieldPath(path), Expr::Literal(Literal::Int(_))) = (&**left, &**right)
+            && path.fields.is_empty()
+            && let [name] = path.path.segments.as_slice()
+            && let Some(counter) = self.checked.graph.source.table.member(id, name)
+            && counter.kind() == Kind::Counter
+            && counter.parent().as_ref() == Some(id)
+        {
+            return self.expr(expr, &mut std::iter::once(counter), &mut VecDeque::new());
+        }
         self.expr(
             expr,
             &mut self

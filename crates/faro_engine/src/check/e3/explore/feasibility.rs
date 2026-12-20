@@ -274,6 +274,7 @@ pub(super) fn publish(
     let mut audit = batch.audit.take().expect("unfiltered batch");
     let target = collector.audit.as_mut().expect("checked collector");
     target.triggers.append(&mut audit.triggers);
+    target.occurrence_ids.append(&mut audit.occurrence_ids);
     target.occurrences.append(&mut audit.occurrences);
     target.predicates.append(&mut audit.predicates);
     let keys = batch.pending.take().expect("ordered candidate keys");
@@ -294,18 +295,33 @@ pub(super) fn publish(
             "candidate diverged from verified prefix"
         );
         if event {
-            validate_event(model, target, &hit, &cex, terminal.as_ref());
+            validate_event(
+                model,
+                target,
+                &hit,
+                &cex,
+                terminal.as_ref(),
+                audit.dispatch.as_ref(),
+            );
         }
+        // Autonomous and deferred passes retain the validated prefix even
+        // when there is no final operation and hence no associated EventId.
+        target
+            .witnesses
+            .push((hit.clone(), cex.clone(), terminal.clone()));
         target
             .validated
             .push((hit.clone(), cex.code, terminal.is_some()));
         if !collector.has_key(&key) {
             let target = collector.audit.as_mut().expect("checked collector");
+            target.source_failure = hit.source_failure;
+            target.current_event.clone_from(&hit.event);
             target.obligation = hit.obligation;
             if let Some(state) = terminal {
                 target.terminals.insert(target.hits.len(), state);
             }
             collector.record_bfs(key, hit.invariant.as_deref(), cex, hit.provenance, node);
+            collector.audit.as_mut().unwrap().current_event = None;
         }
     }
 }
@@ -316,9 +332,20 @@ fn validate_event(
     hit: &audit::Hit,
     cex: &super::Counterexample,
     terminal: Option<&State>,
+    dispatch: Option<&State>,
 ) {
     let node = hit.node;
     let last = cex.steps.last().expect("event step");
+    if matches!(hit.provenance.last(), Some(super::StepProvenance::Source)) {
+        super::event_checks::dispatch::failure(
+            model,
+            dispatch.expect("source parent"),
+            cex,
+            hit.source_failure,
+        )
+        .expect("checked source event");
+        return;
+    }
     let (flow, super::ActorPc::Step(pc), ..) = &target.nodes[&node].actors[last.actor] else {
         panic!("inactive actor at event")
     };

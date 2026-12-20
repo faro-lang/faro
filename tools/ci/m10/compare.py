@@ -50,7 +50,7 @@ def check_gate(runner, ids):
             ("gate inventory", runner, set(ids) ^ required))
 
 
-def due(rows, current="d"):
+def due(rows, current="e"):
     seen = set()
     now = {}
     for row in rows:
@@ -297,7 +297,7 @@ def save_rows(out, run, mode, observations):
         require(commands and all(c["argv"] and c["sha256"] for c in commands), "missing command")
         require(exits == ([4] if case == "fault.1" else [0] * len(commands)), "command status")
         require(spec["solver"] in (mode, "both") and actual, "case evidence")
-        record = dict.fromkeys(schema, None if spec["due"] in ("b", "c", "d") else "absent-0.2")
+        record = dict.fromkeys(schema, None if spec["due"] in ("b", "c", "d", "e") else "absent-0.2")
         record.update(case=case, input_revision=BASE,
                       implementation=dict(variant=spec["variant"], source=SOURCE_PIN,
                                           executables=[c["sha256"] for c in commands]),
@@ -308,12 +308,15 @@ def save_rows(out, run, mode, observations):
                       ("historical", "performance", "portable") else "not-applicable")
         if spec["due"] == "b":
             staged_fields(record, actual, SOURCE_PIN)
-        elif spec["due"] in ("c", "d"):
-            index = "operations-index.json" if spec["due"] == "c" else "actors-index.json"
-            fault = case in ("fault.3", "fault.4")
+        elif spec["due"] in ("c", "d", "e"):
+            index = {"c": "operations", "d": "actors", "e": "effects"}[spec["due"]] + "-index.json"
+            fault = case in ("fault.3", "fault.4", "fault.5")
             record.update(pair=["0.3", "0.3"], solver=tools.get("z3", "none"),
                           input_revision={"source": SOURCE_PIN, "base": BASE},
                           control="due/" + index if fault else index)
+            if spec["due"] == "e" and not fault:
+                record["pair"] = {v["id"]: v["actual"].get("version", ["0.3", "0.3"])
+                                  for v in actual["variants"]}
             if fault:
                 record.update(mutant=actual, verdict="rejected")
         elif "records" in actual:

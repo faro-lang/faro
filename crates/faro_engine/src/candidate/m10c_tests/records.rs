@@ -221,6 +221,7 @@ pub(super) fn observe(
                 Capability::Reference => "Reference",
                 Capability::Operational => "Operational",
                 Capability::Actors => unreachable!("d capability in c runner"),
+                Capability::Effects => unreachable!("e capability in c runner"),
             });
         }
         let before = Activity::now();

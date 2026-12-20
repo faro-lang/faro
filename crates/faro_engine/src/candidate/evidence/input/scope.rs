@@ -45,7 +45,11 @@ impl Bindings<'_> {
             setting(source, "max_events", 2)?;
             setting(source, "max_duplicates", 1)?;
         }
-        match eligibility(self.checked, self.ctx, entry)? {
+        match if self.effects() && !self.sources.is_empty() {
+            Path::Admitted
+        } else {
+            eligibility(self.checked, self.ctx, entry)?
+        } {
             Path::Unreachable => {
                 gaps.insert(Gap::Unsupported("inadmissible_seed"));
             }

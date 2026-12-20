@@ -66,17 +66,49 @@ pub fn explore(engine: &mut Engine<'_>, entry: &DeclId, options: ProofOptions) {
         }
         let _guard = audit::SearchScope::enter(model, search_owners(engine.input));
         let actors = engine.report.directions.edition.actors();
-        let policies = actors.then(|| {
-            engine
-                .report
-                .directions
-                .bind_policies(engine.input, &family, model)
-        });
-        if actors && model.source.is_some() {
+        let policies = match actors
+            .then(|| {
+                engine
+                    .report
+                    .directions
+                    .bind_policies(engine.input, &family, model)
+            })
+            .transpose()
+        {
+            Ok(policies) => policies,
+            Err(gap) => {
+                let reason = Reason::from(&gap);
+                omit(
+                    &mut engine.report,
+                    engine.input,
+                    entry,
+                    None,
+                    &root,
+                    &reason,
+                );
+                continue;
+            }
+        };
+        let driven = policies.as_ref().is_some_and(|p| p.driver.is_some());
+        if let Some(driver) = policies.as_ref().and_then(|p| p.driver.as_ref())
+            && driver.uncovered > 0
+        {
+            let mut slot = engine.site(&driver.slots);
+            slot.family = Some(family.clone());
+            omit(
+                &mut engine.report,
+                engine.input,
+                entry,
+                Some(model),
+                &slot,
+                &Reason::Unsupported("source_uncovered_slots"),
+            );
+        }
+        if actors && !driven && model.source.is_some() {
             engine.omit_sources(entry, &root);
             continue;
         }
-        if model.source.is_some()
+        if !driven && model.source.is_some()
             || !actors
                 && model.machines.iter().any(|m| {
                     m.transitions
@@ -101,7 +133,7 @@ pub fn explore(engine: &mut Engine<'_>, entry: &DeclId, options: ProofOptions) {
         let mut visited = BTreeMap::new();
         let mut seen = BTreeSet::new();
         let assignments = 1 + engine.report.directions.additional_seeds.len();
-        let shapes = 1 + usize::from(actors && &peer == entry && model.max_actors == 2);
+        let shapes = 1 + usize::from(driven || actors && &peer == entry && model.max_actors == 2);
         let configurations = if repeat {
             1
         } else {
@@ -109,11 +141,7 @@ pub fn explore(engine: &mut Engine<'_>, entry: &DeclId, options: ProofOptions) {
         };
         let descriptor_count = assignments * shapes * configurations;
         let descriptors = seeds::family(model, usize::from(&peer != entry), actors)
-            .take(if repeat {
-                1 + usize::from(actors && &peer == entry && model.max_actors == 2)
-            } else {
-                usize::MAX
-            })
+            .take(if repeat { shapes } else { usize::MAX })
             .flat_map(|desc| (0..assignments).map(move |a| (desc.clone(), a)));
         for (i, (desc, assignment)) in descriptors.enumerate() {
             if i > 0
@@ -179,6 +207,10 @@ pub fn explore(engine: &mut Engine<'_>, entry: &DeclId, options: ProofOptions) {
                     (assignment, actor),
                     &model.flows[usize::from(active.flow_idx)],
                     &machine_view(model, &state, actor),
+                    policies
+                        .as_ref()
+                        .map_or(0, |p| p.width(model, &desc.actors).total())
+                        .saturating_add(crate::candidate::operational::limits::worlds(&bindings)),
                     &mut unresolved,
                 );
                 for reason in unresolved {
@@ -315,7 +347,9 @@ pub fn explore(engine: &mut Engine<'_>, entry: &DeclId, options: ProofOptions) {
             let model = exec.run.admission.as_ref().expect("admitted");
             let d = &engine.report.directions;
             let actors = d.edition.actors();
-            let skip = 1 + usize::from(actors && peer == entry && model.max_actors == 2);
+            let skip = 1 + usize::from(
+                model.source.is_some() || actors && peer == entry && model.max_actors == 2,
+            );
             if actors {
                 work.begin(peer, None, None);
             }
@@ -367,6 +401,7 @@ pub fn explore(engine: &mut Engine<'_>, entry: &DeclId, options: ProofOptions) {
         );
     }
     for mut exec in runs {
+        deferred::check(engine, &mut exec, options);
         exec.run.audit = exec.collector.audit.take().expect("collector");
         exec.run.traces = exec.collector.counterexamples;
         let model = exec.run.admission.as_ref().expect("admitted");
@@ -389,6 +424,17 @@ pub fn explore(engine: &mut Engine<'_>, entry: &DeclId, options: ProofOptions) {
                 exec.run.explored.insert(id.clone());
                 exec.run.omitted.remove(id);
             }
+        }
+        if model.source.is_some()
+            && exec
+                .run
+                .audit
+                .nodes
+                .values()
+                .any(|n| n.visited && !n.actors.is_empty())
+        {
+            exec.run.explored.insert(exec.family.0.clone());
+            exec.run.omitted.remove(&exec.family.0);
         }
         if exec.run.explored.contains(&exec.family.1) {
             direction.explored.insert(exec.family.1.clone());

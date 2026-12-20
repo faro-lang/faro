@@ -3,7 +3,22 @@ use super::{FlowModel, State, seeds};
 use crate::candidate::operational::values::Space;
 
 pub(super) fn root(model: &FlowModel, seed: &seeds::Seed, state: &State, bindings: &[Space]) {
-    assert!(model.source.is_none() && state.source.is_none() && !seed.ready);
+    if let Some(ss) = &state.source {
+        assert!(model.source.is_some() && seed.actors.is_empty());
+        assert_eq!(
+            (
+                ss.slot_pending,
+                ss.slot_inflight,
+                ss.events_spawned,
+                ss.duplicates_used,
+                ss.redeliveries_used
+            ),
+            (0, 0, 0, 0, 0)
+        );
+        assert!(!ss.wave_had_crash && !ss.last_wave_callee_env);
+    } else {
+        assert!(model.source.is_none() && !seed.ready);
+    }
     assert_eq!(state.partition_obligations, 0);
     assert_eq!(state.locks, vec![None; model.locks.len()]);
     assert_eq!(state.implicit_row_locks, vec![None; model.schemas.len()]);
@@ -48,11 +63,13 @@ pub(super) fn root(model: &FlowModel, seed: &seeds::Seed, state: &State, binding
     for (slot, m) in model.machines.iter().enumerate() {
         assert_eq!(state.machine_states[slot].len(), m.instances);
         assert_eq!(state.machine_counters[slot].len(), m.instances);
-        assert!(
-            state.machine_states[slot]
-                .iter()
-                .all(|v| *v == seed.machines[slot])
-        );
+        assert!(state.machine_states[slot].iter().enumerate().all(|(i, v)| {
+            *v == model
+                .source
+                .as_ref()
+                .filter(|s| seed.ready && i == 0 && s.slot_machine_idx == slot)
+                .map_or(seed.machines[slot], |s| s.ready_state)
+        }));
         for counters in &state.machine_counters[slot] {
             assert!(
                 counters
@@ -75,6 +92,9 @@ use crate::{
     },
 };
 mod call;
+pub mod dispatch;
+pub(super) mod effects;
+pub(super) mod joins;
 pub fn allowed(
     model: &FlowModel,
     state: &State,
@@ -238,6 +258,18 @@ pub(super) fn crash(table: &Policies, parent: &State, actor: usize, after: &Stat
     for l in &mut expected.implicit_row_locks {
         if l.is_some_and(|o| usize::from(o) == actor) {
             *l = None;
+        }
+    }
+    if let Some(ss) = &mut expected.source
+        && a.slot_idx == Some(0)
+    {
+        ss.wave_had_crash = true;
+        if !expected
+            .actors
+            .iter()
+            .any(|other| other.slot_idx == Some(0) && matches!(other.pc, ActorPc::Step(_)))
+        {
+            ss.slot_inflight &= !1;
         }
     }
     if expected != *after {
@@ -458,6 +490,7 @@ pub(super) fn operation(
             );
         if matches!(choice.channel, Channel::Ok)
             && delta
+            && (p.effects.is_empty() || !port.is_external)
             && port
                 .writes_datastores
                 .contains(&usize::from(tx.datastore_idx))

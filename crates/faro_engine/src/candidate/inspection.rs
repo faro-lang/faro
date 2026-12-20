@@ -126,6 +126,8 @@ pub(super) enum Capability {
     Operational,
     #[cfg(test)]
     Actors,
+    #[cfg(test)]
+    Effects,
 }
 impl Analysis {
     /// Check a requested set, retaining all violations and limitations.
@@ -230,13 +232,9 @@ impl Analysis {
                 (raw, backend.name(), backend.staged_version())
             }
             #[cfg(test)]
-            Capability::Operational | Capability::Actors => {
+            Capability::Operational | Capability::Actors | Capability::Effects => {
                 let mut controls = controls;
-                controls.edition = if matches!(capability, Capability::Actors) {
-                    super::operational::Edition::Actors
-                } else {
-                    super::operational::Edition::Operational
-                };
+                controls.edition = capability.edition();
                 if let Some(rejected) = controls.rejected.take() {
                     assert!(controls.edition.actors() && controls.probe.is_some());
                     let result = evidence::rejected(model, focus.as_ref(), options, controls);
@@ -247,7 +245,12 @@ impl Analysis {
                         ..INVALID
                     });
                 }
-                assert!(controls.probe.is_none());
+                assert!(
+                    controls.probe.is_none()
+                        || controls.edition.effects()
+                            && controls.probe
+                                == Some(super::operational::events::Probe::ReverseVectors)
+                );
                 let raw = evidence::controlled(model, focus.as_ref(), options, controls);
                 let report = raw
                     .operational
@@ -488,3 +491,16 @@ thread_local! {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+impl Capability {
+    const fn edition(self) -> super::operational::Edition {
+        use super::operational::Edition;
+        match self {
+            Self::Effects => Edition::Effects,
+            Self::Actors => Edition::Actors,
+            Self::Operational => Edition::Operational,
+            Self::Reference => unreachable!(),
+        }
+    }
+}

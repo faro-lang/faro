@@ -27,17 +27,7 @@ use faro_syntax::syntax::{
     authored::Role,
 };
 
-#[derive(Clone)]
-pub struct Alternative {
-    pub bindings: Vec<super::events::Binding>,
-    pub site: Site,
-    pub choice: Choice,
-    pub space: Space,
-    pub arm: usize,
-    pub key: Option<Vec<Value>>,
-    pub boundary_error: bool,
-    pub flow_reads: std::collections::BTreeSet<usize>,
-}
+pub use groups::Alternative;
 mod groups;
 mod rejected;
 use rejected::{Failure, Trial};
@@ -49,7 +39,8 @@ pub struct Frame<'a> {
     pub precondition: bool,
     pub prepared: &'a crate::check::e3::explore::State,
     pub peer_width: usize,
-    pub retry: Option<&'a crate::check::e3::explore::attempts::Contract>,
+    pub disposition: Option<usize>,
+    pub retry: Option<&'a [String]>,
     pub permits: &'a dyn Fn(&Channel) -> bool,
     pub site: Site,
 }
@@ -68,11 +59,10 @@ impl Engine<'_> {
             pc,
             machines,
             precondition,
-            prepared: _,
             peer_width,
-            retry,
             permits,
             site,
+            ..
         } = frame;
         let d = &self.ctx.declarations.entries[flow];
         let TopEntryKind::Flow(decl) = &d.body.kind else {
@@ -136,6 +126,11 @@ impl Engine<'_> {
             .find(|f| f.fqn == flow.kernel_key())
             .expect("checked flow")
             .steps[*pc];
+        let bound = if self.report.directions.edition.effects() {
+            &compiled.bind
+        } else {
+            &step.bind
+        };
         let port_model = &model.ports[compiled.callee_port];
         let mut actual_reads = vec![std::collections::BTreeSet::new(); space.len()];
         let actors = self.report.directions.edition.actors();
@@ -224,18 +219,21 @@ impl Engine<'_> {
         let mut reached = false;
         let mut out = vec![];
         let mut legal = vec![false; space.len()];
+        let mut normal = vec![false; space.len()];
         let mut non_env = vec![false; space.len()];
         // An unknown row cannot invalidate an independent, complete
         // counterexample. A cut leaves unvisited channels outstanding.
-        let outcomes = super::declarations(signature);
+        let outcomes = super::effects::declarations(
+            self.input,
+            self.report.directions.edition,
+            &call.target,
+            signature,
+        );
         let declared = returns(signature);
         let non_env_count = 1 + declared
             .and_then(|r| r.logic_err.as_ref())
             .map_or(0, Vec::len);
-        let count = non_env_count
-            + declared
-                .and_then(|r| r.env_err.as_ref())
-                .map_or(0, Vec::len);
+        let count = outcomes.clone().count();
         let mut remaining = vec![count; space.len()];
         let mut remaining_non_env = vec![non_env_count; space.len()];
         let partition = Partition::new(self.ctx);
@@ -482,6 +480,7 @@ impl Engine<'_> {
                 };
                 remaining[i] -= 1;
                 remaining_non_env[i] -= usize::from(!env);
+                let uncertain = env && !non_env[i] && remaining_non_env[i] != 0;
                 let mut incomplete = |reason| {
                     remaining[i] = usize::MAX;
                     if !env {
@@ -523,7 +522,7 @@ impl Engine<'_> {
                 }
                 let domain = if ok {
                     let mut prior = peer_width + limits::world_width(world);
-                    if let Some(name) = &step.bind {
+                    if let Some(name) = bound {
                         prior -= world.locals.get(name).map_or(0, limits::width);
                     }
                     let projected = output
@@ -545,7 +544,7 @@ impl Engine<'_> {
                         match self.regions(
                             flow,
                             domain,
-                            Some((world, step_id, step.bind.as_deref().unwrap_or("$output"))),
+                            Some((world, step_id, bound.as_deref().unwrap_or("$output"))),
                         ) {
                             Ok(values) => Some(values),
                             Err(r) => {
@@ -634,15 +633,20 @@ impl Engine<'_> {
                     if !permitted_here {
                         continue;
                     }
+                    if uncertain && self.report.directions.edition.effects() {
+                        continue;
+                    }
                     non_env[i] |= !env;
+                    normal[i] |= ok;
                     let binding = super::events::Binding {
+                        normal: self.report.directions.edition.effects() && normal[i],
                         source: i,
                         actuals: input.clone(),
                         result: value.clone(),
                     };
                     let operands = (reads, binding);
                     let mut next = (*world).clone();
-                    if let Some(name) = &step.bind {
+                    if let Some(name) = bound {
                         next.locals.remove(name);
                         if ok {
                             next.locals.insert(name.clone(), value.clone());
@@ -717,8 +721,8 @@ impl Engine<'_> {
                     adversarial_reads,
                     work,
                     local,
-                    step.bind.as_deref(),
-                    *retry,
+                    bound.as_deref(),
+                    frame,
                     ordinal,
                 ) {
                     super::dependencies::omit(
@@ -916,8 +920,8 @@ impl Engine<'_> {
                     matched_reads,
                     work,
                     local,
-                    step.bind.as_deref(),
-                    *retry,
+                    bound.as_deref(),
+                    frame,
                     ordinal,
                 ) {
                     super::dependencies::omit(
@@ -933,12 +937,8 @@ impl Engine<'_> {
                 }
             }
         }
-        if step.bind.is_some() {
-            out.sort_by(|a, b| {
-                let key =
-                    |a: &Alternative| (a.choice.channel != Channel::Ok, a.site.result.clone());
-                key(a).cmp(&key(b))
-            });
+        if bound.is_some() {
+            groups::order(&mut out);
         }
         if let Some(i) = legal
             .iter()

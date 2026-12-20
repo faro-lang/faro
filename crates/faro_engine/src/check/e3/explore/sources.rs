@@ -221,21 +221,8 @@ pub(super) fn check_inescapable_env_quiescence(
     collector: &mut ViolationCollector,
 ) {
     let mut can_reach_quiescent = vec![false; quiescent_nodes.len()];
-    let mut back_q: VecDeque<usize> = VecDeque::new();
-    for (idx, &is_q) in quiescent_nodes.iter().enumerate() {
-        if is_q {
-            can_reach_quiescent[idx] = true;
-            back_q.push_back(idx);
-        }
-    }
-    while let Some(v) = back_q.pop_front() {
-        for &u in &rev_edges[v] {
-            if !can_reach_quiescent[u] {
-                can_reach_quiescent[u] = true;
-                back_q.push_back(u);
-            }
-        }
-    }
+    can_reach_quiescent.copy_from_slice(quiescent_nodes);
+    reverse_closure(rev_edges, &mut can_reach_quiescent);
     for (u, st) in env_deferred {
         if !can_reach_quiescent[*u] {
             check_quiescence(
@@ -375,7 +362,7 @@ pub(super) fn generate_successors(
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn append_source_transitions(
+pub(super) fn append_source_transitions(
     model: &FlowModel,
     state: &State,
     src: &SourceDef,
@@ -427,6 +414,10 @@ fn append_source_transitions(
         if collector.should_stop(states_explored) {
             return;
         }
+        #[cfg(all(feature = "m9-stage", test))]
+        if collector.pending.is_some() && !collector.counterexamples.is_empty() {
+            return;
+        }
         let mut next = state.clone();
         if let Some(st) = to_st {
             next.machine_states[src.slot_machine_idx][0] = st;
@@ -444,6 +435,16 @@ fn append_source_transitions(
             if target_inv_fqn.is_none() && out_of_bounds {
                 let key = format!("counter:{}.{}:dispatch", m.fqn, cdef.name);
                 if !collector.has_key(&key) {
+                    #[cfg(all(feature = "m9-stage", test))]
+                    if let Some(a) = &mut collector.audit
+                        && a.current_event.is_some()
+                    {
+                        a.source_failure = Some(super::audit::SourceFailure::Counter(
+                            src.slot_machine_idx,
+                            c_idx,
+                            updated_i16,
+                        ));
+                    }
                     let (cex, provs) = build_source_counter_overflow_cex(
                         model,
                         &next,
@@ -585,6 +586,23 @@ fn append_timer_transitions(
                         StepProvenance::Timer { machine_idx: m_idx },
                     ));
                 }
+            }
+        }
+    }
+}
+
+pub(super) fn reverse_closure(rev_edges: &[Vec<usize>], can_reach_quiescent: &mut [bool]) {
+    let mut back_q: VecDeque<usize> = VecDeque::new();
+    for (idx, &is_q) in can_reach_quiescent.iter().enumerate() {
+        if is_q {
+            back_q.push_back(idx);
+        }
+    }
+    while let Some(v) = back_q.pop_front() {
+        for &u in &rev_edges[v] {
+            if !can_reach_quiescent[u] {
+                can_reach_quiescent[u] = true;
+                back_q.push_back(u);
             }
         }
     }

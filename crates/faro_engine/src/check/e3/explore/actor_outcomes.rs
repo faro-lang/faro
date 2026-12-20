@@ -29,6 +29,21 @@ use super::scenarios::reconstruct_trace_with_snapshots;
 use super::trace_snapshot::{build_trace_snapshot, port_lock_fqns, summarize_state};
 use super::{ParentLink, State, StepProvenance, SuccEdge, ViolationCollector, fqn_owner_ns};
 
+// A mixed Effects call can be both external and a local writer. Its
+// external obligations and application evidence never enter the transaction.
+fn effect_store(
+    collector: &ViolationCollector,
+    base: &State,
+    actor: usize,
+    port: &PortDef,
+) -> Option<usize> {
+    if !collector.effects() {
+        return None;
+    }
+    let db = usize::from(base.actors[actor].active_tx.as_ref()?.datastore_idx);
+    port.writes_datastores.contains(&db).then_some(db)
+}
+
 struct TxCommitInfo {
     tx_idx: usize,
     pre_commit_state: State,
@@ -416,7 +431,9 @@ fn apply_port_ok(
             ) else {
                 return PortOkOutcome::NoTransition; // Derived permission (Decision 1 / V1)
             };
-            let stage_m = machine_stages_in_tx(model, base, actor_idx, port, m_idx);
+            let stage_m = machine_stages_in_tx(model, base, actor_idx, port, m_idx)
+                || effect_store(collector, base, actor_idx, port)
+                    .is_some_and(|db| model.machines[m_idx].datastore_idx == Some(db));
             if let Some(st) = to_st {
                 if stage_m {
                     stage_machine_state(&mut next, actor_idx, m_idx, inst, st);
@@ -452,6 +469,8 @@ fn apply_port_ok(
     }
 
     let stage_obls = port_stages_obls_in_tx(base, actor_idx, port);
+    #[cfg(all(feature = "m9-stage", test))]
+    let prior = super::effects::obligations::Changes::active(model, &next, actor_idx);
     if stage_obls {
         for &o in &port.creates_on_ok {
             stage_set_obl(model, &mut next, actor_idx, o);
@@ -499,6 +518,8 @@ fn apply_port_ok(
         clear_slot_pending_if_discharged(model, &mut next, inst);
     }
 
+    #[cfg(all(feature = "m9-stage", test))]
+    super::effects::obligations::capture(collector, model, port, actor_idx, prior, &next);
     // Snapshot state after step side effects (tx-db changes staged; external/db2 changes global)
     // and BEFORE `ok`-only `data_facts`/`version_regs`/`tracked_outcomes`, so commit-boundary
     // error branches neither erase non-atomic external/db2 effects nor leak `ok` bindings.
@@ -567,7 +588,8 @@ fn apply_port_ok(
         } else {
             commits
         };
-        let writes_tx_ds = port_is_tx_db_step(base, actor_idx, port);
+        let writes_tx_ds = port_is_tx_db_step(base, actor_idx, port)
+            || effect_store(collector, base, actor_idx, port).is_some();
         if ((!already_idem_applied && writes_tx_ds) || commits)
             && check_tx_serialization_conflict(
                 model,
@@ -657,7 +679,9 @@ fn apply_port_logic_err(
         ) else {
             return PortLogicErrOutcome::NoTransition;
         };
-        let stage_m = machine_stages_in_tx(model, base, actor_idx, port, m_idx);
+        let stage_m = machine_stages_in_tx(model, base, actor_idx, port, m_idx)
+            || effect_store(collector, base, actor_idx, port)
+                .is_some_and(|db| model.machines[m_idx].datastore_idx == Some(db));
         if let Some(st) = to_st {
             if stage_m {
                 stage_machine_state(&mut next, actor_idx, m_idx, inst, st);
@@ -714,6 +738,8 @@ fn apply_port_logic_err(
         rollback_active_tx(&mut next, actor_idx);
     }
 
+    #[cfg(all(feature = "m9-stage", test))]
+    let prior = super::effects::obligations::Changes::active(model, &next, actor_idx);
     if stage_obls {
         if let Some(obls) = port.creates_on_logic_err.get(tag) {
             for &o in obls {
@@ -744,6 +770,8 @@ fn apply_port_logic_err(
         }
     }
 
+    #[cfg(all(feature = "m9-stage", test))]
+    super::effects::obligations::capture(collector, model, port, actor_idx, prior, &next);
     let mut tx_commit = None;
     if let Some(tx_idx) = step.enclosing_tx
         && !aborts_tx
@@ -753,7 +781,8 @@ fn apply_port_logic_err(
         if let Some(turn) = &mut collector.turn {
             turn.staged.clone_from(&next.actors[actor_idx].active_tx);
         }
-        let writes_tx_ds = port_is_tx_db_step(base, actor_idx, port);
+        let writes_tx_ds = port_is_tx_db_step(base, actor_idx, port)
+            || effect_store(collector, base, actor_idx, port).is_some();
         if (writes_tx_ds || commits_tx)
             && check_tx_serialization_conflict(
                 model,

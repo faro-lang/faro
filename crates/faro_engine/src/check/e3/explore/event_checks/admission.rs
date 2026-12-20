@@ -42,6 +42,16 @@ pub(in crate::check::e3::explore) fn authorize(
 fn corrupt(probe: &Probe, model: &FlowModel, parent: &State, event: &mut Edge) -> Option<Edge> {
     let directed = event.family.0 < event.family.1;
     match (probe, &event.cause) {
+        (Probe::LateModifier, Cause::Call(super::Channel::Environment(_)))
+            if event.operands.as_ref()?.changes.as_ref()?.creates != 0 =>
+        {
+            let original = event.clone();
+            let changes = std::rc::Rc::make_mut(event.operands.as_mut()?)
+                .changes
+                .as_mut()?;
+            changes.observed = changes.prior;
+            Some(original)
+        }
         (Probe::Owner(from, to), Cause::Acquire(w))
             if directed && w.actor == 0 && w.owner == *from =>
         {

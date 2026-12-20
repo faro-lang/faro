@@ -237,6 +237,7 @@ fn proof(p: &Assessment<'_>, backend: &str, fields: &mut Fields, raw: &mut Strin
         || ("checked-m9i-1", "[]".into()),
         |r| {
             let edition = match r.directions.edition {
+                Edition::Effects => unreachable!("e edition in d runner"),
                 Edition::Actors => "operational-d",
                 Edition::Operational => "operational-c",
             };
@@ -416,6 +417,7 @@ fn initial(source: &str, cap: Capability, mode: &str) -> Fields {
         (
             "capability",
             q(match cap {
+                Capability::Effects => unreachable!("e capability in d runner"),
                 Capability::Actors => "Actors",
                 Capability::Operational => "Operational",
                 Capability::Reference => "Reference",

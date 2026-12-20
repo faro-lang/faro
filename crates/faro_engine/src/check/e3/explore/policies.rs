@@ -23,6 +23,7 @@ pub enum Action {
 /// premise, veto and source evidence in the checked actor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StepPolicy {
+    pub handlers: BTreeMap<(bool, String), super::effects::routing::Handler>,
     pub flow: usize,
     pub step: DeclId,
     pub port: usize,
@@ -64,6 +65,9 @@ pub struct Timer {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Policies {
     pub actors: Vec<ActorPolicy>,
+    pub driver: Option<crate::candidate::operational::drivers::Driver>,
+    /// Plans are keyed by flow slot and program counter, never by label.
+    pub effects: BTreeMap<(usize, usize), crate::candidate::operational::effects::EffectPlan>,
     pub timers: Vec<Timer>,
     /// (machine, compiled transition, counter) -> rule and declaration.
     pub updates: BTreeMap<(usize, usize, usize), (Occurrence, Occurrence)>,
@@ -136,7 +140,11 @@ impl Policies {
                 .map(|r| r.names.len())
                 .max()
                 .unwrap_or_default();
-            total.key = total.key.saturating_add(keys);
+            // Actors reserves scalar retry parameters. Effects counts actual
+            // typed leaves for the retained and newly selected keys.
+            if self.effects.is_empty() {
+                total.key = total.key.saturating_add(keys);
+            }
             total.staged = total.staged.saturating_add(peak.staged);
             total.snapshot = total.snapshot.saturating_add(peak.snapshot);
             total.origins = total.origins.saturating_add(peak.origins);
@@ -150,5 +158,50 @@ impl Policies {
             );
         }
         total
+    }
+}
+
+impl Policies {
+    /// Size the actual retained state and the transaction capacity of every
+    /// active participant. A replacement contributes its own worlds later.
+    pub(super) fn resident(
+        &self,
+        model: &super::FlowModel,
+        key: &super::operational::Key,
+        replace: Option<usize>,
+        spawn: Option<u8>,
+    ) -> Width {
+        use crate::candidate::operational::limits;
+        let actors = key
+            .state
+            .actors
+            .iter()
+            .filter(|a| matches!(a.pc, ActorPc::Step(_)))
+            .map(|a| a.flow_idx)
+            .chain(spawn)
+            .collect::<Vec<_>>();
+        let mut width = self.width(model, &actors);
+        width.world = key
+            .bindings
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| Some(*i) != replace)
+            .flat_map(|(_, space)| space)
+            .map(limits::world_width)
+            .fold(0, usize::saturating_add);
+        if spawn.is_none() {
+            width.world = width
+                .world
+                .saturating_add(key.payload.as_ref().map_or(0, limits::tuple_width));
+        }
+        for h in key.applications.values() {
+            width.key = h
+                .key
+                .iter()
+                .map(limits::width)
+                .fold(width.key, usize::saturating_add);
+            width.key = width.key.saturating_add(h.resources.len());
+        }
+        width
     }
 }

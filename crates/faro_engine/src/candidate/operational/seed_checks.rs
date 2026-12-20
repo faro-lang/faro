@@ -28,7 +28,7 @@ impl Engine<'_> {
         assert_eq!(machines.len(), model.machines.len());
         let mut corrupted = false;
         match &self.report.events.probe {
-            Some(Probe::SeedBool) => {
+            Some(Probe::SeedBool) if !actors.is_empty() => {
                 if let Some(Value::Bool(v)) = proposed[0][0].inputs.values_mut().next() {
                     *v = !*v;
                     corrupted = true;

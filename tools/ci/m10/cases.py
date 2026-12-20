@@ -1,4 +1,4 @@
-"""Reviewed case ownership, deadline and execution groups for M10a through c."""
+"""Reviewed case ownership, deadline and execution groups for M10a through e."""
 import json
 from materialize import ROOT, digest, read, require
 
@@ -56,6 +56,13 @@ def resolved(rows):
                     ("mutations" if r["case"] == "fault.4" else "m10_operations") for r in due)
             and all(set(m) == {"live", "absent"} and all(m.values()) for m in actors.values()),
             "actors registration")
+    effects = read(DATA / "expected/operations/e.json")
+    due = [r for r in rows if r["due"] == "e"]
+    require(len(due) == 99 and len(effects["fault.5"]) == 6 and
+            set(effects["cases"]) | {"fault.5"} == {r["case"] for r in due} and
+            all(r["solver"] == "both" and r["runner"] ==
+                ("mutations" if r["case"] == "fault.5" else "m10_operations") for r in due),
+            "effects registration")
     result = []
     for row in rows:
         key = row["case"]
@@ -68,6 +75,10 @@ def resolved(rows):
         if row["due"] == "d":
             require(row["expected"] == "pending/d/" + key, key)
             row = dict(row, expected="expected/operations/d.json#" + key)
+        if row["due"] == "e":
+            require(row["expected"] == "pending/e/" + key, key)
+            pointer = key if key == "fault.5" else "cases/" + key
+            row = dict(row, expected="expected/operations/e.json#" + pointer)
         result.append(row)
     return result
 
@@ -77,7 +88,7 @@ def frozen():
     rows = read(path)
     require(digest(path.read_bytes()) == SCHEDULE_PIN and deadlines(rows) == DEADLINE_PIN,
             "unreviewed schedule or deadlines")
-    return [r for r in resolved(rows) if r["due"] in ("a", "b", "c", "d")]
+    return [r for r in resolved(rows) if r["due"] in ("a", "b", "c", "d", "e")]
 
 
 def portable_cases():

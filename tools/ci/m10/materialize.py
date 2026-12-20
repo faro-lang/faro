@@ -200,6 +200,9 @@ def checked(rows, contents):
 
 
 STAGED_DELTAS = {
+    "crates/faro_engine/src/check/e3/explore/sources_redeliver.rs": (
+        "8b872b253306dd9406aeb91c112549a69e93ece537b2bc91d0c75f6eac587908",
+        "13a077faad20e5058f4b42ce2030bf2afa3fee6676b97e16908b99e508dba698"),
     "crates/faro_engine/src/query/packet/ddl_types.rs": (
         "3142be9ac0f28bf703ab1de0a3672a12a95820501b04612575a8d91ac20c7bd1",
         "5a60c95c53d06b353f48adf4b02ecec9a722af345c4cb6e77d382849fbcffecb"),
@@ -241,7 +244,7 @@ STAGED_DELTAS = {
         "ae50d7acf01404b8e6b23442d4f9007cf11f94a3e949596128e12d0b8ccfc933"),
     "crates/faro_engine/src/candidate/mod.rs": (
         "6a796a44d755bbdd56d31d24dd16df34abcdfa88d247beacbb1fcd48a68f2391",
-        "da0c83d7280b77b766f153062e87ff239b6c37719d56ba9c700425ad18719d37"),
+        "0cd2f93aec2fe7affea08bddce0f77b6f66e4ea970621dc73e01d39155e795ec"),
     "crates/faro_engine/src/candidate/preflight_evidence.rs": (
         "86f4425e446e7a9be4ed227936e4ae1152b4fff8c85f2cbacc8a9c93e6fb83a8",
         "07d5a7ea1d5867b593c06e9d37c1390f89d292d81c8fdf773e47fb542ee5d3da"),
@@ -268,43 +271,43 @@ STAGED_DELTAS = {
         "b7fc4cb88b524ee3104179e45802b1d1302d4d4323551063ca9826eb9b7e9309"),
     "crates/faro_engine/src/candidate/evidence/input.rs": (
         "871a0cd614d37d2fc9c5331c626f357c8a25de053d0d8a96e1b8af72a8277b27",
-        "a18d0acfdd4e07d0e31ab417f80a32a204bf7f45936dd05d3353397d37bd49b7"),
+        "7ab69f6e798742ff3ba63f52cefa7b3e63d25313d4126ea0d283d026b4616d63"),
     "crates/faro_engine/src/candidate/evidence/input/machines.rs": (
         "71d8ef55d2e542cdc1143c93098349fa85d74398d6d63ef3029a22431804dbc2",
-        "237373be7f54d22c50a828c6378b1ff950463b501dd6a0b719f9f41e3330672a"),
+        "3e5e69fc925f9f77b017b53d100a9d9dc2221d3f24a0145fdc4f3d1284f1f7b0"),
     "crates/faro_engine/src/candidate/evidence/input/ports.rs": (
         "6443829a6aec3bfe2a33f605ef65f4cbf5198f76eb233000c536bec83367ec3e",
-        "d687a6331d0660a9cd82f81eeb39dcfe34337123d35216010c762fd71423096a"),
+        "df68a297a73afadcb642b59c7e7d373ac673d49f78c99c4803697a3ec5958e0b"),
     "crates/faro_engine/src/candidate/evidence/input/predicates.rs": (
         "81b8435377075f16a63c577e3e8931eff4a37cb56b8fa699ac15f24549fcb1ef",
-        "d9b4a37cb0ff2d2ddf8f5f6301d6eb9fd106e125ed6b050badf2a55183b20606"),
+        "ac70f36150bca3b721baddd80c716f14bf9fc1752fac0c79b4315033118367e7"),
     "crates/faro_engine/src/candidate/evidence/input/scope.rs": (
         "32aa49febe147b55aaf49c1d027ac4ca7f755b23d504e08527be03522a12f6b5",
-        "c6e68713e5f23ea69d8bac347c74e49b73d114a63f2755ad1fdd66c9c214abb7"),
+        "4ce2dc2ca44f33de6c2198e9632f4e6c13b8266009f420793549892aa022db1e"),
     "crates/faro_engine/src/candidate/evidence/runtime.rs": (
         "5e543a51fe92aa655036d43162d121148931aab049eabc5a080e17aba3c2865c",
-        "27c1bae1d4c665fc15f1bb04fbfc42288c863f4ec4d86e4e588272c8c47bf5b6"),
+        "0c52becd0fffe84b0b772c963026665905aeaa8de050ce7d1af6e11bb949b07b"),
     "crates/faro_engine/src/candidate/inspection.rs": (
         "7a60007da18f30eb8eb7a1b92801bf0e84147571ec9ee5d698b0aa78f2e8da33",
-        "33c0446fa743e95c0d1e2a5691dacd4ae585c85073e8250ef3f4b60624a0f99d"),
+        "2615b9c6c6592fde96889a92a7ed9782525e185d45945c1605693ef1b3f51d2b"),
     "crates/faro_engine/src/candidate/refresh/verification.rs": (
         "fc463f9c8f87acf82c349ef9b8ba2a1425f6f5679e06f9fb1f0d1268fb20d287",
-        "9455d8c7e806bb3f46cb93b2523c6a033693319f7f802204f87f0c4766a51349"),
+        "52b2bfa366875e1c348f7629decaee226340434b20115fbc5ac97105bde3eb47"),
     "crates/faro_engine/src/check/e2_smt/mod.rs": (
         "f2d9f9f76a708aa2597813bc3ae198dee8e40daf3f8a6d12a758771dd708cc24",
         "30309dfa1301de08c5cc23b0912a9140b8f510e958ca4f5ee5651d194fc50139"),
     "crates/faro_engine/src/check/e3/explore/actor_outcomes.rs": (
         "a10a38bfcc1248066fb59813018acd3bd8d39f2a7a22ff9702cb1a564fb4a796",
-        "06e6f51caa2be52864233e3928ad847ed7b7d08495688fbbd5438fa4dff9ac58"),
+        "bdb2fbed6001da09e5d80c9419623b63340406af67c277da963c95667105c834"),
     "crates/faro_engine/src/check/e3/explore/audit.rs": (
         "6848ddd7205fe1578165639f40cbcf0c1934e91ff3049758fbe8e137cd3c61d3",
-        "257b520504c4e31bb148afe0cebb6f755b03fd99d1a6b7a9d379809894b28ac3"),
+        "7ee171c15ee462577be1dd379a06bd69a83432000b171ebb23a510d66e6b61d8"),
     "crates/faro_engine/src/check/e3/explore/mod.rs": (
         "ffbb891f68be4089b63998bb170e51a98d3d0ec0bbf27505a6e6294833d2c144",
-        "acf8f2c4e6a690c2b36b53aba3e1c23a881b14fa91f80f55256a92a405a2bb64"),
+        "2cd5b2aa112288bfcb831f01f824765ac337b152799a9c30c0f7f9cd53a5bea3"),
     "crates/faro_engine/src/check/e3/model/flows.rs": (
         "8d8a30e9347abca164237a1d5c96122bd266f2e676bc6d0e1ed5d8d2e121780d",
-        "4037035c3c6d82184a443e013ebf79588f1359cdac8854962789189125e0b7ad"),
+        "99614b25a5e6fa3216135a148342d65ae980091743f8b94f7bd323f21fbe5a8b"),
     "crates/faro_engine/src/check/e3/model/mod.rs": (
         "c9623bc38731d9be585d5b2f1b1608f58442be86f8f40d61097a01b4d67d4e4f",
         "ec41ef3d2e2e65d227bd2c704c63b20c65e4a6c567823d5b12e7ed32e15ab5ff"),
@@ -313,13 +316,13 @@ STAGED_DELTAS = {
         "2b66a0ad2edde84340fd74da890772b492353a5dca1e667d6a3f8cdd9588d622"),
     "crates/faro_engine/src/check/e3/explore/actor_tx.rs": (
         "74e919a8ed5d3ed339f84f373e847d064477d645a9b1256774db1f21c7440262",
-        "be4561c98152138b3fe44248e155f0a3e06216d9ec2d41df8dac1c3844e96817"),
+        "17df6c096aa757cf596de3e6f4bc2235592bbbfa3f907926246d290eb4b06f7f"),
     "crates/faro_engine/src/check/e3/explore/invariants.rs": (
         "f68eccad92a60487feea3b88396dd96802023218ee8a031dbaf4d3e554a757c6",
         "57809882660065b3aa528a8138c83fd5550ef0a73efc5a79a944b45a3e54bbf0"),
     "crates/faro_engine/src/check/e3/model/checked.rs": (
         "a60e58f4e024eba6990707bcade7defc34b7c1faea4212d8e4729b017a3549d2",
-        "69851f58e1897293c839ea267ba85ba9dff7e2c901d5018ee9a9b605f1172408"),
+        "cc164240646d7bc39a4be65a52cbb12827fe729572a0edba8e4175fa20bb35bf"),
     "crates/faro_engine/src/check/e3/explore/eval_pred.rs": (
         "af92f1b7abb837e68ec15c5bfa0fa59dd1a54a2517ad26c6aa8d8af7aac9c922",
         "7360126d69b471177d56ad25f259cf6cca1bcfe513716e05bbb6eb049ea2e9d5"),
@@ -334,29 +337,32 @@ STAGED_DELTAS = {
         "ee1559b546cee81fd00c3cd732de33cfaf1a69f6f81ad4cf701543678333183a"),
     "crates/faro_engine/src/check/e3/explore/sources.rs": (
         "6d03296b4f5820235feb7e9cc57b8809ac309789259b9ed0e8f25423888ee8f0",
-        "8e6c1e7cb9afbf06281a179004e1c1691721d8d1d3f8b8e8c9cd430303d9df65"),
+        "2113fa1bc42ba6eb23684cefb68df72fbdf409e2cf5337e6ef3daf8903709e02"),
     "crates/faro_engine/src/check/e3/explore/actor_locks.rs": (
         "2b4be3bbf6043269e24e316fb09a40ebdf1c4f1a345d9439cd5ea01bed7b6a6d",
         "3b60dd8d10cf265e9ddd3f6655c709ed678aa7a3c878de1e6656ff3fa23e8106"),
     "crates/faro_engine/src/check/e3/explore/actor_outcomes_env.rs": (
         "36030bf9bddd3de80bc61a1d626edc24bfcf840e9746cb7cbaa4d1042460ccfe",
-        "49650353ee6c3fd7b3f7a8e07eb09b399806b3a5076553d05fd1be37a3fc5fa6"),
+        "4d8a6a0fa6bb99b58ab1ce40f3f5ec57eb12a645e7b4dabd90c0a3d58788e0f5"),
     "crates/faro_engine/src/candidate/refresh.rs": (
         "5c79ad9ea8d79384c53e3669e79dbc39383a45ece6b5fa33d91008d847bde743",
         "4aa22a8ca046ed8af9fb4bf827f47ec4c5905361ea26a33aac18909b8503a87b"),
 }
 
 
+def checked_delta(source, historical, current):
+    require((historical, current) == STAGED_DELTAS[source], f"unreviewed staged change: {source}")
+
+
 def current_sources(repo, mirror):
     sources = mirror.sources()
     if repo == ROOT:
-        require(len(STAGED_DELTAS) == 48 and STAGED_DELTAS.keys() <= sources.keys(),
+        require(len(STAGED_DELTAS) == 49 and STAGED_DELTAS.keys() <= sources.keys(),
                 "staged delta inventory")
     for source, content in sources.items():
         current = regular_bytes(repo / source)
         if source in STAGED_DELTAS:
-            require((digest(content), digest(current)) == STAGED_DELTAS[source],
-                    f"unreviewed staged change: {source}")
+            checked_delta(source, digest(content), digest(current))
             continue
         if source == "crates/faro_engine/src/parallel/probe.rs":
             require(digest(current) == PROBE_PIN, "unreviewed instrumentation")

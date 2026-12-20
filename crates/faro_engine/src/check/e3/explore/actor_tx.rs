@@ -490,6 +490,13 @@ pub(super) fn emit_tx_commit_boundary_errors(
                     ));
                     continue;
                 }
+                if let Some(id) = collector
+                    .audit
+                    .as_mut()
+                    .and_then(|a| a.current_event.as_mut())
+                {
+                    id.writer = Some((origin, applied));
+                }
                 let mut next = if applied {
                     committed_state.clone()
                 } else {
@@ -627,7 +634,27 @@ pub(super) fn handle_tx_inner_db_env_err(
     let mut next = base.clone();
     rollback_active_tx(&mut next, actor_idx);
 
-    if tx.retry_env.contains(tag) && next.actors[actor_idx].tx_attempt < tx.max_attempts {
+    #[cfg(all(feature = "m9-stage", test))]
+    let immediate = collector.effects()
+        && collector
+            .turn
+            .as_ref()
+            .and_then(|t| t.table.at(base, actor_idx, step_idx).ok())
+            .and_then(|p| p.handlers.get(&(false, tag.to_owned())))
+            .is_some_and(|h| h.inside);
+    #[cfg(not(all(feature = "m9-stage", test)))]
+    let immediate = false;
+    if collector.effects() {
+        #[cfg(all(feature = "m9-stage", test))]
+        let prior = super::effects::obligations::Changes::active(model, &next, actor_idx);
+        apply_port_env_err_obligations(model, &mut next, actor_idx, inst, port, tag);
+        #[cfg(all(feature = "m9-stage", test))]
+        super::effects::obligations::capture(collector, model, port, actor_idx, prior, &next);
+    }
+    if !immediate
+        && tx.retry_env.contains(tag)
+        && next.actors[actor_idx].tx_attempt < tx.max_attempts
+    {
         let actor_u8 = u8::try_from(actor_idx).unwrap_or(0);
         release_port_locks(port, actor_u8, &mut next.locks);
         release_exited_lock_scopes(
@@ -666,7 +693,9 @@ pub(super) fn handle_tx_inner_db_env_err(
     if effective_callee_env {
         next.actors[actor_idx].had_callee_env = true;
     }
-    apply_port_env_err_obligations(model, &mut next, actor_idx, inst, port, tag);
+    if !collector.effects() {
+        apply_port_env_err_obligations(model, &mut next, actor_idx, inst, port, tag);
+    }
     if step.track_outcome {
         set_tracked_outcome(&mut next.actors[actor_idx], step_idx, tag);
     }
@@ -699,7 +728,7 @@ pub(super) fn handle_tx_inner_db_env_err(
     )
 }
 
-fn apply_port_env_err_obligations(
+pub(super) fn apply_port_env_err_obligations(
     model: &FlowModel,
     next: &mut State,
     actor_idx: usize,

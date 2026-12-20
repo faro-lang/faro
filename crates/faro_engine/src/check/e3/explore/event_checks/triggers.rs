@@ -6,7 +6,7 @@ use crate::check::e3::model::{
     CmpOp, CompiledInvTrigger as Trigger, SigmaPred as Pred, operational::Instruction,
 };
 
-fn truth(model: &FlowModel, s: &State, actor: Option<usize>, p: &Pred) -> bool {
+pub(super) fn truth(model: &FlowModel, s: &State, actor: Option<usize>, p: &Pred) -> bool {
     let eval = |atom| truth(model, s, actor, atom);
     match p {
         Pred::Program(code) => {

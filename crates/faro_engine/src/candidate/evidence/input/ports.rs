@@ -133,7 +133,12 @@ impl Bindings<'_> {
                     p.releases_locks.push(lock);
                 }
                 "single_writer" => p.writes_schemas.push(self.slots.get(resource)?),
-                "db_txn" => p.writes_datastores.push(self.slots.get(resource)?),
+                "db_txn" => {
+                    let store = self.slots.get(resource)?;
+                    if !self.effects() {
+                        p.writes_datastores.push(store);
+                    }
+                }
                 _ => return Err(LINK),
             }
         }
@@ -165,6 +170,11 @@ impl Bindings<'_> {
             let body = d.file.child(d.node, Role::PortBody);
             let node = d.file.child(body, Role::Expression);
             if !self.operational()
+                || self.effects()
+                    && self
+                        .sources
+                        .iter()
+                        .any(|source| self.fields(source).resources("dispatch").contains(id))
                 || self
                     .checked
                     .lowered

@@ -367,7 +367,42 @@ impl Bindings<'_> {
         let port = if let Some(p) = id.parent().and_then(|owner| lowered.products.get(&owner)) {
             p.triggers.get(n).ok_or(LINK)?
         } else if let Some(lease) = lowered.leases.get(id) {
-            &lease.operations.get(n).ok_or(LINK)?.0
+            let operation = if self.effects() {
+                // A lease operation contributes one success followed by zero
+                // or more errors. The expiry timer contributes no operation.
+                // Match the exact checked port and its originating argument.
+                let successes = lease
+                    .transitions
+                    .get(..=n)
+                    .ok_or(LINK)?
+                    .iter()
+                    .filter_map(|m| {
+                        let MachineMember::Transition(rule) = m else {
+                            return None;
+                        };
+                        match &rule.rhs {
+                            TransitionRhs::Normal {
+                                trigger: TransitionTrigger::Port { port, err: None },
+                                ..
+                            } => Some(port),
+                            _ => None,
+                        }
+                    })
+                    .enumerate();
+                let (index, original) = successes.last().ok_or(LINK)?;
+                if !matches!(&t.rhs,TransitionRhs::Normal { trigger: TransitionTrigger::Port {port,..}, .. } if port == original)
+                {
+                    return Err(LINK);
+                }
+                index
+            } else {
+                n
+            };
+            let (port, mark) = lease.operations.get(operation).ok_or(LINK)?;
+            if self.effects() && self.ctx.reference(mark) != Some(port) {
+                return Err(LINK);
+            }
+            port
         } else {
             let d = self.ctx.declarations.machines.get(id).ok_or(LINK)?;
             self.ctx

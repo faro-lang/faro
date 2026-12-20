@@ -132,25 +132,7 @@ impl Inputs {
             profile: None,
         };
         #[cfg(test)]
-        let context = if raw
-            .operational
-            .as_ref()
-            .is_some_and(|r| r.directions.edition.actors())
-        {
-            Context {
-                kernel: concat!("faro_engine/", env!("CARGO_PKG_VERSION"), "/operational-d"),
-                capabilities: &["operational", "framed-smt", "ordered-bfs", "actors"],
-                ..context
-            }
-        } else if raw.operational.is_some() {
-            Context {
-                kernel: concat!("faro_engine/", env!("CARGO_PKG_VERSION"), "/operational-c"),
-                capabilities: &["operational", "framed-smt", "ordered-bfs"],
-                ..context
-            }
-        } else {
-            context
-        };
+        let context = operational_context(raw, context);
         Self {
             #[cfg(test)]
             directions: raw.operational.as_ref().map(|r| r.directions.identity()),
@@ -207,5 +189,44 @@ impl Inputs {
             && other.requested.contains(key)
             && self.entries == other.entries
             && self.model.equivalent(&other.model, key)
+    }
+}
+
+#[cfg(test)]
+fn operational_context(raw: &Assessment<'_>, context: Context) -> Context {
+    if raw
+        .operational
+        .as_ref()
+        .is_some_and(|r| r.directions.edition.effects())
+    {
+        Context {
+            kernel: concat!("faro_engine/", env!("CARGO_PKG_VERSION"), "/operational-e"),
+            capabilities: &[
+                "operational",
+                "framed-smt",
+                "ordered-bfs",
+                "actors",
+                "effects",
+            ],
+            ..context
+        }
+    } else if raw
+        .operational
+        .as_ref()
+        .is_some_and(|r| r.directions.edition.actors())
+    {
+        Context {
+            kernel: concat!("faro_engine/", env!("CARGO_PKG_VERSION"), "/operational-d"),
+            capabilities: &["operational", "framed-smt", "ordered-bfs", "actors"],
+            ..context
+        }
+    } else if raw.operational.is_some() {
+        Context {
+            kernel: concat!("faro_engine/", env!("CARGO_PKG_VERSION"), "/operational-c"),
+            capabilities: &["operational", "framed-smt", "ordered-bfs"],
+            ..context
+        }
+    } else {
+        context
     }
 }

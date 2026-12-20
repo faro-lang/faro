@@ -236,7 +236,7 @@ impl Engine<'_> {
         use crate::candidate::destination::Data;
         let fields = self.input.effective.get(port);
         !fields.resources("writes").is_empty()
-            || matches!(fields.values.get("atomic"),Some(Data::Atomic(mode,Some(_))) if matches!(mode.as_str(),"db_txn"|"single_writer"))
+            || matches!(fields.values.get("atomic"),Some(Data::Atomic(mode,Some(_))) if mode == "single_writer" || mode == "db_txn" && !self.report.directions.edition.effects())
     }
     fn multi_store(&self, port: &DeclId) -> bool {
         use crate::candidate::destination::Data;
@@ -248,7 +248,7 @@ impl Engine<'_> {
             .collect::<BTreeSet<_>>();
         if let Some(Data::Atomic(mode, Some(id))) = fields.values.get("atomic") {
             match mode.as_str() {
-                "db_txn" => {
+                "db_txn" if !self.report.directions.edition.effects() => {
                     stores.insert(id.clone());
                 }
                 "single_writer" => stores.extend(id.parent()),
@@ -257,12 +257,14 @@ impl Engine<'_> {
         }
         stores.len() > 1
     }
+    #[allow(clippy::too_many_lines)]
     pub fn inventory_blocks(&mut self, flow: &DeclId) {
         let TopEntryKind::Flow(decl) = &self.ctx.declarations.entries[flow].body.kind else {
             unreachable!()
         };
         let actor = &self.input.facts.actors[flow];
         let actors = self.report.directions.edition.actors();
+        let effects = self.report.directions.edition.effects();
         for row in collect_flat_flow(decl).steps {
             let step = self.step(flow, &row.step.name);
             if self.report.blocked.contains_key(&step) {
@@ -292,14 +294,15 @@ impl Engine<'_> {
                 gap("inner_step_retry_in_tx_unsupported", mark, None);
             }
             let call = self.input.lowered.calls.iter().find(|c| c.step == step);
-            if actors && !signature.external && writes && self.multi_store(port) {
+            if actors && (!effects || tx) && !signature.external && writes && self.multi_store(port)
+            {
                 let mark = call.expect("checked multi-store call").site.clone();
                 for tag in signature.env.keys() {
                     let channel = Channel::Environment(tag.clone());
                     gap("multi_store_commit", mark.clone(), Some(channel));
                 }
             }
-            if signature.external && writes {
+            if signature.external && writes && !effects {
                 let mark = if actors {
                     call.expect("checked mixed call").site.clone()
                 } else {
@@ -310,7 +313,9 @@ impl Engine<'_> {
             for d in actor.decisions.iter().filter(|d| {
                 &d.operation == port && (!actors || call.is_some_and(|c| d.site == c.site))
             }) {
-                if let Some(kind) = decision_gap(d, policy.attempts, actors, writes) {
+                if !(effects && d.field == "retry_effect")
+                    && let Some(kind) = decision_gap(d, policy.attempts, actors, writes)
+                {
                     gap(kind, d.site.clone(), None);
                 }
             }
@@ -339,7 +344,7 @@ impl Engine<'_> {
                                     .filter_map(|b| retry.get(&b.span.end)),
                             )
                             .any(|p| p.attempts > 1 && p.tags.contains(&outcome.tag));
-                        if env && !outcome.obl_mods.is_empty() && (retries || tx) {
+                        if !effects && env && !outcome.obl_mods.is_empty() && (retries || tx) {
                             gap(
                                 if retries {
                                     "retry_outcome_modifiers"

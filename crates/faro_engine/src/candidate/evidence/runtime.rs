@@ -244,7 +244,28 @@ fn push(w: &mut Witness, mark: Mark) {
 /// Augment the common witness with occurrences from its actual directed
 /// predecessor. Never infer identity by parsing a rendered trace action.
 #[cfg(test)]
+#[allow(clippy::too_many_lines)]
 pub(in crate::candidate) fn attach(
+    ctx: &Context<'_>,
+    report: &Report,
+    family: &Family,
+    run: &Run,
+    index: usize,
+    witness: &mut Witness,
+) {
+    attach_operation(ctx, report, family, run, index, witness);
+    if let Some(driver) = &report.directions.policies[family].driver {
+        for id in [&driver.source, &driver.dispatch] {
+            if let Some(mark) = ctx.mark(id) {
+                push(witness, mark);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_lines)]
+fn attach_operation(
     ctx: &Context<'_>,
     report: &Report,
     family: &Family,
@@ -254,6 +275,29 @@ pub(in crate::candidate) fn attach(
 ) {
     let policies = &report.directions.policies[family];
     let hit = &run.audit.hits[index];
+    if policies.driver.is_some() {
+        if let Some(crate::check::e3::explore::audit::SourceFailure::Counter(m, c, _)) =
+            hit.source_failure
+        {
+            use crate::check::e3::model::CompiledTransitionKind;
+            let model = run.admission.as_ref().unwrap();
+            let src = model.source.as_ref().unwrap();
+            let mut matching = model.machines[m].transitions.iter().enumerate().filter(|(_,t)| {
+                t.from_mask & (1 << src.ready_state) != 0 &&
+                matches!(&t.kind, CompiledTransitionKind::Normal {via_port,via_err:None,deltas,..} if *via_port == src.dispatch_port_idx && deltas.contains(&(c, 1)))
+            });
+            if let Some((transition, _)) = matching.next()
+                && matching.next().is_none()
+                && let Some((rule, counter)) = policies.updates.get(&(m, transition, c))
+            {
+                witness.primary = source(ctx, rule);
+                push(witness, source(ctx, counter));
+            }
+        }
+        if matches!(hit.provenance.last(), Some(Cause::Source)) {
+            return;
+        }
+    }
     let visit = |node| &run.audit.nodes[&node];
     let operation = |node, actor: usize| {
         let (flow, ActorPc::Step(pc), ..) = visit(node).actors[actor] else {
@@ -465,7 +509,9 @@ fn leak<'a>(
         if obligation.partition_scope {
             s.partition_obligations & bit != 0
         } else {
-            s.actors[actor].obligations & bit != 0
+            s.actors
+                .get(actor)
+                .is_some_and(|a| a.obligations & bit != 0)
         }
     };
     let created = |tx: &ActiveTx| {
@@ -579,6 +625,16 @@ fn predecessors(
     }
     let mut cursor = node;
     while let Some((parent, ..)) = run.audit.nodes[&cursor].parent {
+        if let Some(delivery) = report
+            .events
+            .deliveries
+            .iter()
+            .find(|e| &e.family == family && e.destination == Some(cursor) && !e.merged)
+        {
+            assert_eq!(delivery.node, parent);
+            cursor = parent;
+            continue;
+        }
         let event = report
             .events
             .edges

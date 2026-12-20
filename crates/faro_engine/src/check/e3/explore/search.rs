@@ -167,7 +167,14 @@ pub(super) fn bfs<K, R: Family<K>>(
             trace,
             collector,
         } = run.visit();
-        let quiet = is_quiescent(model, state);
+        let quiet = if autonomous && model.source.is_some() {
+            state
+                .actors
+                .iter()
+                .all(|a| matches!(a.pc, super::ActorPc::Done(_)))
+        } else {
+            is_quiescent(model, state)
+        };
         #[cfg(all(test, feature = "m9-stage"))]
         let examine = quiet && autonomous;
         #[cfg(feature = "m9-stage")]

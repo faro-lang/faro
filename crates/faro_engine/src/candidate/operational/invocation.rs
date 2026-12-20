@@ -1,7 +1,9 @@
 //! Independently bind each emitted world to the charged parent row, declaration,
 //! result and first matching transfer. No solver query or second product.
 use super::{
-    BTreeMap, BTreeSet, Domain, Engine, Eval, Tuple, Value, declarations, limits,
+    BTreeMap, BTreeSet, Domain, Engine, Eval, Tuple, Value,
+    effects::declarations,
+    limits,
     paths::{Alternative, Frame},
     values::{Space, World},
 };
@@ -91,10 +93,15 @@ impl Engine<'_> {
                 .unwrap()
                 .0
         };
-        let channels = declarations(port)
-            .take(charged)
-            .map(|(c, guard)| (c.channel(), guard))
-            .collect::<BTreeMap<_, _>>();
+        let channels = declarations(
+            self.input,
+            self.report.directions.edition,
+            &call.target,
+            port,
+        )
+        .take(charged)
+        .map(|(c, guard)| (c.channel(), guard))
+        .collect::<BTreeMap<_, _>>();
         let mut slots = BTreeMap::new();
         let view = self.scoped_with(flow, frame.machines, |name, id| {
             let slot = model
@@ -148,7 +155,6 @@ impl Engine<'_> {
                 if let Some(contract) = frame.retry {
                     assert!(
                         contract
-                            .names
                             .iter()
                             .map(|name| &args[name])
                             .eq(alt.key.as_ref().unwrap())

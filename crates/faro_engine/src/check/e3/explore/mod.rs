@@ -249,6 +249,8 @@ impl ViolationCollector {
             a.triggers.insert(inv.to_owned());
             #[cfg(test)]
             a.occurrences.push((inv.to_owned(), node_idx));
+            #[cfg(test)]
+            a.occurrence_ids.push(a.current_event.clone());
             a.current = node_idx;
         }
     }
@@ -349,6 +351,10 @@ impl ViolationCollector {
             #[cfg(feature = "m9-stage")]
             if let Some(a) = &mut self.audit {
                 a.hits.push(audit::Hit {
+                    #[cfg(test)]
+                    source_failure: a.source_failure.take(),
+                    #[cfg(test)]
+                    event: a.current_event.clone(),
                     node: a.current,
                     predecessor: None,
                     invariant: inv_fqn.map(str::to_owned),
@@ -381,6 +387,17 @@ impl ViolationCollector {
             .collect()
     }
 
+    pub(super) const fn effects(&self) -> bool {
+        #[cfg(all(feature = "m9-stage", test))]
+        {
+            matches!(&self.turn,Some(t) if t.disposition.is_some())
+        }
+        #[cfg(not(all(feature = "m9-stage", test)))]
+        {
+            let _ = self;
+            false
+        }
+    }
     pub(super) const fn actors(&self) -> bool {
         #[cfg(all(feature = "m9-stage", test))]
         {
@@ -454,6 +471,8 @@ use search::search;
 pub(crate) mod attempts;
 #[cfg(all(test, feature = "m9-stage"))]
 pub(crate) mod commit;
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) mod effects;
 #[cfg(all(test, feature = "m9-stage"))]
 pub(crate) mod event_checks;
 #[cfg(all(test, feature = "m9-stage"))]

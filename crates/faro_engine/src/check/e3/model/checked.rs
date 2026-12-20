@@ -301,3 +301,6 @@ pub fn uses_counter(p: &super::SigmaPred) -> bool {
     }
     super::helpers::pred_uses_counter(p)
 }
+
+#[cfg(all(test, feature = "m9-stage"))]
+pub use super::flows::handler;

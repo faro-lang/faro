@@ -1,7 +1,7 @@
 //! A negative witness need not produce an edge. Verify it against the
 //! original typed operand and every paid exclusion before recording a hit.
 use super::super::{
-    declarations,
+    effects::declarations,
     events::Probe,
     relational::{self, ProjectionEnd, ProjectionRecord},
     values::World,
@@ -225,7 +225,13 @@ impl Engine<'_> {
         if failed_requirement || kind == Failure::NonTotal && !port.has_writes {
             return false;
         }
-        let mut expected = declarations(signature).take_while(|(c, _)| {
+        let mut expected = declarations(
+            self.input,
+            self.report.directions.edition,
+            target,
+            signature,
+        )
+        .take_while(|(c, _)| {
             kind != Failure::NonTotal || !matches!(c, super::super::OutcomeRef::Environment(_))
         });
         let partition = Partition::new(self.ctx);

@@ -15,8 +15,8 @@ use super::actor_tx::{
 };
 use super::actor_tx_iso::release_step_implicit_row_locks;
 use super::eval_pred::{
-    apply_obligations_create, apply_obligations_discharge, clear_obl, eval_pred,
-    find_normal_transition, has_env_applied_branch, port_idem_active, set_tracked_outcome,
+    clear_obl, eval_pred, find_normal_transition, has_env_applied_branch, port_idem_active,
+    set_tracked_outcome,
 };
 use super::invariants::{apply_deltas, finish_transition};
 use super::trace_snapshot::summarize_state;
@@ -160,6 +160,12 @@ pub(super) fn apply_port_env_err(
     // are observable even when they lead to exactly the same future.
     let unmodeled_write =
         collector.actors() && !port.writes_datastores.is_empty() && driving_machines.is_empty();
+    #[cfg(all(feature = "m9-stage", test))]
+    let paid = collector
+        .turn
+        .as_ref()
+        .and_then(|turn| turn.disposition.as_ref())
+        .cloned();
     let branches: &[bool] =
         if can_apply && (remote || unmodeled_write || !driving_machines.is_empty()) {
             &[false, true]
@@ -167,6 +173,12 @@ pub(super) fn apply_port_env_err(
             &[false]
         };
 
+    #[cfg(all(feature = "m9-stage", test))]
+    let branches = if paid.is_some() {
+        &[false][..]
+    } else {
+        branches
+    };
     for &applied in branches {
         #[cfg(all(feature = "m9-stage", test))]
         if applied
@@ -176,6 +188,54 @@ pub(super) fn apply_port_env_err(
             break;
         }
         let mut next = base.clone();
+        #[cfg(all(feature = "m9-stage", test))]
+        if let Some(row) = &paid {
+            for &m in &row.machines {
+                let Some((to, deltas)) = find_normal_transition(
+                    model,
+                    base,
+                    Some(actor_idx),
+                    m,
+                    inst,
+                    step.callee_port,
+                    None,
+                ) else {
+                    return results;
+                };
+                if let Some(to) = to {
+                    next.machine_states[m][inst] = to;
+                }
+                if let Some((cex, provs)) = apply_deltas(
+                    model,
+                    &mut next,
+                    m,
+                    inst,
+                    &deltas,
+                    false,
+                    actor_idx,
+                    flow,
+                    step,
+                    node_idx,
+                    trace_nodes,
+                    max_trace,
+                    target_inv_fqn,
+                ) {
+                    collector.record_bfs(
+                        format!("counter:env:{}", cex.message),
+                        None,
+                        cex,
+                        provs,
+                        states_explored,
+                    );
+                    return results;
+                }
+            }
+            let prior = super::effects::obligations::Changes::active(model, &next, actor_idx);
+            super::actor_tx::apply_port_env_err_obligations(
+                model, &mut next, actor_idx, inst, port, tag,
+            );
+            super::effects::obligations::capture(collector, model, port, actor_idx, prior, &next);
+        }
         if applied && !remote && !unmodeled_write {
             match apply_env_secret_commit(
                 model,
@@ -206,6 +266,10 @@ pub(super) fn apply_port_env_err(
             }
         }
 
+        #[cfg(all(feature = "m9-stage", test))]
+        let applied = paid.as_ref().map_or(applied, |row| {
+            row.local.values().chain(row.remote.values()).any(|&v| v)
+        });
         #[cfg(all(feature = "m9-stage", test))]
         if let Some(turn) = &mut collector.turn {
             turn.dispositions.push(applied);
@@ -297,16 +361,10 @@ pub(super) fn apply_port_env_err(
         if effective_callee_env {
             next.actors[actor_idx].had_callee_env = true;
         }
-        if let Some(obls) = port.creates_on_env_err.get(tag) {
-            apply_obligations_create(model, &mut next, actor_idx, obls);
-        }
-        if let Some(obls) = port.discharges_on_env_err.get(tag) {
-            apply_obligations_discharge(model, &mut next, actor_idx, obls);
-            clear_slot_pending_if_discharged(model, &mut next, inst);
-        }
-        if let Some(obls) = port.discharges_if_active_on_env_err.get(tag) {
-            apply_obligations_discharge(model, &mut next, actor_idx, obls);
-            clear_slot_pending_if_discharged(model, &mut next, inst);
+        if !collector.effects() {
+            super::actor_tx::apply_port_env_err_obligations(
+                model, &mut next, actor_idx, inst, port, tag,
+            );
         }
         if step.track_outcome {
             set_tracked_outcome(&mut next.actors[actor_idx], step_idx, tag);

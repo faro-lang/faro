@@ -17,10 +17,51 @@ from inventory import DATA, fields, items, schedule, verify_register
 from materialize import (STAGED_DELTAS, ROOT, STUDIO, git, PROBE_PIN, STUDIO_PIN, digest, materialize, read,
                          require, authenticated, regular_bytes)
 from mutations import faults, reject
-from portable import environment, sources
+from portable import checked_inventory, environment, sources
 from technology import self_test
 
-REGISTRY_PIN = "13ab3d5beb138924f78d5468c8e27287ff06b3e77051bc542fcdf615b168d862"
+REGISTRY_PIN = "dbadc4da9725567ca5f5a2d97222ef446bde49cfa4c61c10788f4107916161a8"
+
+
+E_ADDITIONS = {
+    "crates/faro_engine/src/candidate/m10e_tests.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/accounting.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/bounds.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/consent.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/corruptions.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/effects.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/effects/terminals.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/fields.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/fixtures.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/legacy.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/obligations.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/records.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/retries.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/retries/handlers.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/sources.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/sources/failures.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/sources/inputs.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/sources/waves.rs",
+    "crates/faro_engine/src/candidate/m10e_tests/transport.rs",
+    "crates/faro_engine/src/candidate/operational/broker.rs",
+    "crates/faro_engine/src/candidate/operational/dispatch_inputs.rs",
+    "crates/faro_engine/src/candidate/operational/drivers.rs",
+    "crates/faro_engine/src/candidate/operational/effect_records.rs",
+    "crates/faro_engine/src/candidate/operational/effects.rs",
+    "crates/faro_engine/src/check/e3/explore/effects.rs",
+    "crates/faro_engine/src/check/e3/explore/effects/obligations.rs",
+    "crates/faro_engine/src/check/e3/explore/effects/products.rs",
+    "crates/faro_engine/src/check/e3/explore/effects/routing.rs",
+    "crates/faro_engine/src/check/e3/explore/event_checks/dispatch.rs",
+    "crates/faro_engine/src/check/e3/explore/event_checks/effects.rs",
+    "crates/faro_engine/src/check/e3/explore/event_checks/joins.rs",
+    "crates/faro_engine/src/check/e3/explore/operational/deferred.rs",
+    "crates/faro_engine/src/check/e3/explore/operational/dispatch.rs",
+    "crates/faro_engine/src/check/e3/explore/operational/joins.rs",
+    "tools/ci/m10/effects.py",
+    "tools/ci/m10/effects_contract.py",
+    "tools/m10/expected/operations/e.json",
+}
 
 
 def registry():
@@ -68,6 +109,8 @@ def baseline(repo, revision, studio):
                 "docs/plans/m10b.2-implementation.review.md",
                 "docs/plans/m10c-implementation.review.md",
                 "docs/plans/m10d-implementation.review.md",
+                "docs/plans/m10e-implementation.review.md",
+                *E_ADDITIONS,
                 "crates/faro_engine/src/candidate/m10d_tests.rs",
                 "crates/faro_engine/src/candidate/m10d_tests/accounting.rs",
                 "crates/faro_engine/src/candidate/m10d_tests/actors.rs",
@@ -177,6 +220,25 @@ def pair(out):
     return trusted
 
 
+def inventory_faults():
+    from materialize import checked_delta
+    hashes = sources()
+    require(len(E_ADDITIONS) == 37 and E_ADDITIONS <= hashes.keys(), "M10e additions")
+    failures = []
+    for path in sorted(E_ADDITIONS):
+        changed = hashes.copy()
+        del changed[path]
+        failures.append(reject("missing " + path, checked_inventory, changed))
+        changed[path] = digest(regular_bytes(ROOT / path) + b"!")
+        failures.append(reject("substitution " + path, checked_inventory, changed))
+    for path, (old, new) in sorted(STAGED_DELTAS.items()):
+        checked_delta(path, old, hashes[path])
+        failures.append(reject("historical " + path, checked_delta, path, "0"*64, new))
+        failures.append(reject("current " + path, checked_delta, path, old, "0"*64))
+    require(len(failures) == 172, "inventory controls")
+    return failures
+
+
 def controls(out):
     mirror = pair(out)
     require(digest(regular_bytes(DATA / "schedule.json")) == SCHEDULE_PIN, "schedule pin")
@@ -190,6 +252,7 @@ def controls(out):
     verify_register(manifest, mirror, rows)
     commands = []
     failures = faults(rows, lambda candidate: validate_schedule(candidate, mirror), manifest, commands)
+    failures.extend(inventory_faults())
     failures.append(reject("stale base", baseline, ROOT, STUDIO_BASE, False))
     require(set(read(DATA / "decisions.json")["fault.1"]) <= set(failures), "fault.1")
     require(len(failures) == len(set(failures)) and len(failures) >= 30, "fault suite")
@@ -232,6 +295,9 @@ def main():
         from actors import challenges as actor_challenges
         rows["fault.4"] = (read(out / "due/actors-commands.json"),
                            actor_challenges(actual["actors"], mode))
+        from effects import challenges as effect_challenges
+        rows["fault.5"] = (read(out / "due/effects-commands.json"),
+                           effect_challenges(actual["effects"], mode))
         check_gate("mutations", rows)
         save_rows(out, audit["run"], mode, rows)
         sources()
@@ -241,7 +307,7 @@ def main():
     compare(read(DATA / "expected/audit/isolation.json"),
             {"default": actual["default"], "unified": actual["unified"],
              "tests": sorted(owned["isolation"]["assertions"])})
-    print("M10d", len(owned), "executed cases plus fault.1, fault.2, fault.3 and fault.4, 150 snapshot and 240 paired syntax observations, no early credits", out)
+    print("M10e", len(owned), "executed cases plus fault.1, fault.2, fault.3, fault.4 and fault.5, 150 snapshot and 240 paired syntax observations, no early credits", out)
 
 
 if __name__ == "__main__":

@@ -37,12 +37,23 @@ impl super::report::Directions {
         input: &CheckedModel,
         family: &super::report::Family,
         model: &FlowModel,
-    ) -> std::rc::Rc<Policies> {
-        let table = std::rc::Rc::new(
-            bind(input, &family.0, &family.1, model).expect("checked actor links"),
-        );
+    ) -> Result<std::rc::Rc<Policies>, Gap> {
+        let mut table = bind_edition(input, &family.0, &family.1, model, self.edition.effects())?;
+        if self.edition.effects() {
+            if model.source.is_some() {
+                table.driver = Some(super::drivers::bind(input, &family.0, model)?);
+            }
+            for actor in &mut table.actors {
+                for (pc, policy) in actor.steps.iter_mut().enumerate() {
+                    let plan = super::effects::bind(input, model, policy)?;
+                    policy.retry = None;
+                    table.effects.insert((policy.flow, pc), plan);
+                }
+            }
+        }
+        let table = std::rc::Rc::new(table);
         self.policies.insert(family.clone(), table.clone());
-        table
+        Ok(table)
     }
 
     /// Only after admission and seed verification, invalidate the links
@@ -83,6 +94,16 @@ pub fn bind(
     entry: &DeclId,
     peer: &DeclId,
     model: &FlowModel,
+) -> Result<Policies, Gap> {
+    bind_edition(input, entry, peer, model, false)
+}
+#[allow(clippy::too_many_lines)]
+fn bind_edition(
+    input: &CheckedModel,
+    entry: &DeclId,
+    peer: &DeclId,
+    model: &FlowModel,
+    effects: bool,
 ) -> Result<Policies, Gap> {
     let files = File::all(&input.graph.catalog);
     let ctx = Context::new(
@@ -260,7 +281,18 @@ pub fn bind(
                 }
                 origins.push(origin);
             }
+            let handlers = if effects {
+                crate::check::e3::explore::effects::routing::bind(
+                    &flat,
+                    flow,
+                    pc,
+                    &occurrence(sid, &call),
+                )?
+            } else {
+                BTreeMap::new()
+            };
             steps.push(StepPolicy {
+                handlers,
                 flow: idx,
                 step: sid.clone(),
                 port: step.callee_port,
@@ -289,8 +321,12 @@ pub fn bind(
         let Some(d) = ctx.declarations.machines.get(id) else {
             continue;
         };
-        let MachineTail::Inline { members, .. } = &d.body.tail else {
-            continue;
+        let lease = effects.then(|| input.lowered.leases.get(id)).flatten();
+        let members = match (&d.body.tail, lease) {
+            (MachineTail::Inline { members, .. }, None) => members,
+            (MachineTail::Pattern(_), Some(l)) => &l.transitions,
+            (MachineTail::Pattern(_), None) if !effects => continue,
+            _ => return Err(LINK),
         };
         let mut compiled = 0;
         for (member, item) in members.iter().enumerate() {
@@ -362,7 +398,7 @@ pub fn bind(
                         .filter_map(|(i, n)| (n.schema_idx == Some(schema)).then_some(i)),
                 );
             }
-            let mark = d.file.mark(t.span);
+            let mark = lease.map_or_else(|| d.file.mark(t.span), |l| l.origin.operand.clone());
             let mut reads = ctx
                 .within(&mark)
                 .cloned()

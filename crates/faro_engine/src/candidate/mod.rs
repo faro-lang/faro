@@ -230,3 +230,6 @@ mod m10c_tests;
 mod m10d_tests;
 #[cfg(test)]
 pub(crate) mod operational;
+
+#[cfg(test)]
+mod m10e_tests;

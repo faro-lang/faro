@@ -33,11 +33,19 @@ impl<'a> Engine<'a> {
             .get(&port.parent().ok_or(THEORY)?)
             .ok_or(THEORY)?;
         let member = product.ports.get(port).ok_or(THEORY)?;
-        if !matches!(
-            (product.rule, member.signature.name.as_str()),
-            ("std::bus::message", "publish" | "consume" | "dead_letter")
-                | ("std::http::webhook", "verify_signature")
-        ) {
+        let extra = self.report.directions.edition.effects()
+            && matches!(
+                (product.rule, member.signature.name.as_str()),
+                ("std::bus::message", "ack" | "nack")
+                    | ("std::http::webhook", "receive" | "ack" | "reject")
+            );
+        if !extra
+            && !matches!(
+                (product.rule, member.signature.name.as_str()),
+                ("std::bus::message", "publish" | "consume" | "dead_letter")
+                    | ("std::http::webhook", "verify_signature")
+            )
+        {
             return Err(THEORY);
         }
         Ok((

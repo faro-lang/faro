@@ -1,6 +1,11 @@
 //! Private operational checks over a single authorized revision.
 pub mod actors;
 pub mod admission;
+pub mod broker;
+pub mod dispatch_inputs;
+pub mod drivers;
+pub mod effect_records;
+pub mod effects;
 pub mod events;
 
 /// Private checked traversal semantics, independent of the public assessment.
@@ -9,10 +14,16 @@ pub enum Edition {
     #[default]
     Operational,
     Actors,
+    Effects,
 }
 impl Edition {
     pub const fn actors(self) -> bool {
-        matches!(self, Self::Actors)
+        matches!(self, Self::Actors | Self::Effects)
+    }
+
+    /// Whether this search has occurrence-specific application and dispatch evidence.
+    pub const fn effects(self) -> bool {
+        matches!(self, Self::Effects)
     }
 }
 
@@ -220,11 +231,25 @@ impl Engine<'_> {
         flow: &DeclId,
         (assignment, actor): (usize, usize),
         domain: &Domain,
+        capacity: (usize, usize),
         unresolved: &mut BTreeSet<Reason>,
     ) -> values::Result<Vec<Tuple>> {
         let mut consumed = 0;
         let actors = self.report.directions.edition.actors();
-        let mut charge = |l: &mut EntryLedger| l.seed(&mut consumed);
+        let effects = self.report.directions.edition.effects();
+        let mut charge = |l: &mut EntryLedger| {
+            l.seed(&mut consumed)?;
+            if effects {
+                limits::check(
+                    "live_slots",
+                    capacity
+                        .0
+                        .saturating_add(capacity.1.saturating_mul(consumed)),
+                    limits::SLOTS,
+                )?;
+            }
+            Ok(())
+        };
         let mut denied = None;
         let result = (|| {
             let pinned = self.report.directions.assignment(assignment);
@@ -287,6 +312,7 @@ impl Engine<'_> {
         work.seed_prefixes.push(consumed);
         result
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn seed(
         &mut self,
         work: &mut EntryLedger,
@@ -294,13 +320,24 @@ impl Engine<'_> {
         (assignment, actor): (usize, usize),
         compiled: &crate::check::e3::model::CompiledFlow,
         machines: &Tuple,
+        prior: usize,
         unresolved: &mut BTreeSet<Reason>,
     ) -> values::Result<(Vec<World>, Vec<Tuple>)> {
         let target = &self.input.facts.actors[flow].target;
         let invocation = self.scoped(target, machines);
-        let fields = limits::measured(0, self.parameters(target, limits::SLOTS))?.0;
+        let (fields, input_width) = limits::measured(0, self.parameters(target, limits::SLOTS))?;
+        let width = input_width
+            + limits::tuple_width(&invocation)
+            + compiled.steps.iter().filter(|s| s.track_outcome).count();
         let domain = Domain::Record(fields);
-        let inputs = self.seed_inputs(work, flow, (assignment, actor), &domain, unresolved)?;
+        let inputs = self.seed_inputs(
+            work,
+            flow,
+            (assignment, actor),
+            &domain,
+            (prior, width),
+            unresolved,
+        )?;
         let mut out = vec![];
         let port = self
             .ctx
@@ -309,28 +346,10 @@ impl Engine<'_> {
             .get(target)
             .ok_or(values::THEORY)?
             .body;
-        let mut history = Tuple::new();
-        for step in compiled.steps.iter().filter(|step| step.track_outcome) {
-            limits::check("live_slots", history.len() + 1, limits::SLOTS)?;
-            history.insert(step.name.clone(), Value::Skipped);
-        }
         for input in &inputs {
-            let world = World {
-                inputs: input.clone(),
-                invocation: invocation.clone(),
-                history: history.clone(),
-                ..World::default()
-            };
-            let eval = Eval {
-                input: &world.inputs,
-                world: &world,
-                result: None,
-                machines: &world.invocation,
-            };
-            let requires = port.body.as_ref().and_then(|b| b.requires.as_ref());
-            match eval.holds(requires) {
-                Ok(true) => out.push(world),
-                Ok(false) => {}
+            match dispatch_inputs::invocation(port, compiled, input, &invocation) {
+                Ok(Some(world)) => out.push(world),
+                Ok(None) => {}
                 Err(values::THEORY)
                     if evidence::contracts::expression(
                         &self.ctx.declarations.ports[target],

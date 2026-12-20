@@ -59,6 +59,12 @@ pub(super) fn check_source_dispatch_requires(
                 )),
             });
             provs.push(StepProvenance::Source);
+            #[cfg(all(feature = "m9-stage", test))]
+            if let Some(a) = &mut collector.audit
+                && a.current_event.is_some()
+            {
+                a.source_failure = Some(super::audit::SourceFailure::Requires(idx));
+            }
             collector.record_bfs(
                 key,
                 None,
@@ -158,6 +164,11 @@ pub(super) fn append_source_redelivery(
             if collector.should_stop(states_explored) {
                 return;
             }
+            #[cfg(all(feature = "m9-stage", test))]
+            if collector.pending.is_some() && !collector.counterexamples.is_empty() {
+                append_source_duplicate(model, state, src, ss, target_flow, out);
+                return;
+            }
             let mut next = state.clone();
             let mut overflowed = false;
             if bump_counter
@@ -179,6 +190,16 @@ pub(super) fn append_source_redelivery(
                 if target_inv_fqn.is_none() && out_of_bounds {
                     let key = format!("counter:{}.{}:redelivery", m.fqn, cdef.name);
                     if !collector.has_key(&key) {
+                        #[cfg(all(feature = "m9-stage", test))]
+                        if let Some(a) = &mut collector.audit
+                            && a.current_event.is_some()
+                        {
+                            a.source_failure = Some(super::audit::SourceFailure::Counter(
+                                src.slot_machine_idx,
+                                c_idx,
+                                updated_i16,
+                            ));
+                        }
                         let (cex, provs) = build_source_counter_overflow_cex(
                             model,
                             &next,

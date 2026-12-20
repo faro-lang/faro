@@ -76,6 +76,17 @@ struct Bindings<'a> {
 }
 
 impl Bindings<'_> {
+    const fn effects(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.edition.effects()
+        }
+        #[cfg(not(test))]
+        {
+            let _ = self;
+            false
+        }
+    }
     const fn actors(&self) -> bool {
         #[cfg(test)]
         {

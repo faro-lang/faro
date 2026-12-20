@@ -910,3 +910,36 @@ fn collect_counter_param_cmps(pred: &SigmaPred, out: &mut Vec<CounterParamUse>) 
         _ => {}
     }
 }
+
+/// Retain the winning lexical handler before two transfers lower to the same
+/// destination. A boundary error starts at the transaction itself.
+#[cfg(all(test, feature = "m9-stage"))]
+#[must_use]
+pub fn handler<'a>(
+    flat: &FlatFlowIndex<'a>,
+    pc: usize,
+    tag: &str,
+    boundary: Option<usize>,
+) -> Option<(Option<usize>, &'a faro_syntax::syntax::ast_flow::CatchArm)> {
+    let row = flat.steps.get(pc)?;
+    let catches =
+        |arm: &&faro_syntax::syntax::ast_flow::CatchArm| arm.tags.iter().any(|t| t == tag);
+    if boundary.is_none()
+        && let Some(arm) = row
+            .step
+            .catch
+            .as_ref()
+            .and_then(|c| c.arms.iter().find(catches))
+    {
+        return Some((None, arm));
+    }
+    let mut searching = boundary.is_none();
+    for b in row.enclosing_blocks.iter().rev() {
+        let block = flat.blocks.iter().position(|i| i.block.span == b.span)?;
+        searching |= boundary == Some(block);
+        if searching && let Some(arm) = b.catch.as_ref().and_then(|c| c.arms.iter().find(catches)) {
+            return Some((Some(block), arm));
+        }
+    }
+    None
+}

@@ -25,9 +25,21 @@ pub struct Visit {
     pub quiescent: bool,
     pub visited: bool,
 }
+/// Typed source failures remain attached to the paid event. In particular
+/// the widened value is retained even beyond the machine's i8 representation.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceFailure {
+    Requires(usize),
+    Counter(usize, usize, i16),
+}
 /// Unprojected identity of one collector insertion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hit {
+    #[cfg(test)]
+    pub source_failure: Option<SourceFailure>,
+    #[cfg(test)]
+    pub(crate) event: Option<crate::candidate::operational::effect_records::EventId>,
     pub node: usize,
     pub predecessor: Option<usize>,
     pub invariant: Option<String>,
@@ -83,6 +95,12 @@ impl SourceEdge {
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct Audit {
     #[cfg(test)]
+    pub(super) source_failure: Option<SourceFailure>,
+    #[cfg(test)]
+    pub(crate) current_event: Option<crate::candidate::operational::effect_records::EventId>,
+    #[cfg(test)]
+    pub(crate) occurrence_ids: Vec<Option<crate::candidate::operational::effect_records::EventId>>,
+    #[cfg(test)]
     pub(crate) source_edges: Vec<SourceEdge>,
     pub roots: BTreeSet<usize>,
     /// Maximum number of queued states simultaneously awaiting exploration.
@@ -100,9 +118,13 @@ pub struct Audit {
     pub hits: Vec<Hit>,
     /// Original, validated unfiltered hits before shortest-witness selection.
     #[cfg(test)]
+    pub(crate) witnesses: Vec<(Hit, super::Counterexample, Option<State>)>,
+    #[cfg(test)]
     pub(crate) validated: Vec<(Hit, &'static str, bool)>,
     pub capped: bool,
     pub stopped: bool,
+    #[cfg(test)]
+    pub(super) dispatch: Option<State>,
     pub(super) terminals: BTreeMap<usize, State>,
     pub(super) current: usize,
     pub(super) obligation: Option<usize>,

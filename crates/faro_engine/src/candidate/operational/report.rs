@@ -164,6 +164,11 @@ pub struct Report {
     pub(in crate::candidate) vacuous: BTreeSet<Claim>,
 }
 impl Report {
+    pub(crate) fn omitted_family(&self, family: &Family) -> bool {
+        self.omissions
+            .iter()
+            .any(|(_, site, _)| site.family.as_ref() == Some(family))
+    }
     pub(crate) const fn omissions_len(&self) -> usize {
         self.omissions.len()
     }

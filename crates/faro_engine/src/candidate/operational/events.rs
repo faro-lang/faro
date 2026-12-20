@@ -23,12 +23,15 @@ pub struct Wait {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Binding {
+    pub normal: bool,
     pub source: usize,
     pub actuals: super::values::Tuple,
     pub result: super::values::Value,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Operands {
+    pub changes: Option<crate::check::e3::explore::effects::obligations::Changes>,
+    pub disposition: Option<std::rc::Rc<crate::check::e3::explore::effects::Disposition>>,
     pub bindings: Vec<Binding>,
     pub choice: Choice,
     pub arm: usize,
@@ -39,6 +42,8 @@ pub struct Operands {
 impl From<&super::paths::Alternative> for Operands {
     fn from(alt: &super::paths::Alternative) -> Self {
         Self {
+            changes: None,
+            disposition: None,
             bindings: alt.bindings.clone(),
             choice: alt.choice.clone(),
             arm: alt.arm,
@@ -50,6 +55,8 @@ impl From<&super::paths::Alternative> for Operands {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Edge {
+    pub trace: crate::check::e3::TraceStep,
+    pub id: Option<super::effect_records::EventId>,
     pub timer_slots: Vec<u8>,
     pub operands: Option<std::rc::Rc<Operands>>,
     pub family: Family,
@@ -77,6 +84,16 @@ pub struct Overflow {
 /// boundary as the unmodified run. Never part of the production capability.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Probe {
+    ReverseVectors,
+    SwapJoins,
+    ReplacePayload,
+    WrongView,
+    SwapSource,
+    SwapSnapshot,
+    ClampedCounter,
+    MissingVector,
+    WrongVector,
+    LateModifier,
     SeedBool,
     SwappedPins,
     Argument,
@@ -105,6 +122,10 @@ pub struct Rejected {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Events {
+    pub deliveries: Vec<crate::check::e3::explore::operational::dispatch::Delivery>,
+    pub deferred: BTreeSet<(Family, usize)>,
+    pub inescapable: BTreeSet<(Family, usize)>,
+    pub adversarial: BTreeSet<usize>,
     pub probe: Option<Probe>,
     pub rejected: Option<Box<Rejected>>,
     pub invalid: Option<&'static str>,

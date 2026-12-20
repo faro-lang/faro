@@ -116,7 +116,8 @@ impl Call<'_> {
             self.close(next, false);
         }
         let local = self.local(next);
-        self.modifiers(next, channel, local);
+        self.modifiers(next, channel, local && !self.port.is_external);
+        self.verify_obligations(next)?;
         if *channel == Channel::Ok {
             self.writers(next);
         }
@@ -233,7 +234,7 @@ impl Call<'_> {
     }
 
     fn local(&self, next: &State) -> bool {
-        !self.port.is_external
+        (!self.port.is_external || self.args.disposition.is_some())
             && next.actors[self.actor].active_tx.as_ref().is_some_and(|t| {
                 self.port
                     .writes_datastores
@@ -267,7 +268,7 @@ impl Call<'_> {
             };
             fired = true;
             let buffered = !secret
-                && !self.port.is_external
+                && (!self.port.is_external || self.args.disposition.is_some() && local)
                 && store.is_some()
                 && machine.datastore_idx.map_or(local, |db| Some(db) == store);
             if let Some(value) = to {
@@ -375,7 +376,7 @@ impl Call<'_> {
     }
 
     fn writers(&self, next: &mut State) {
-        if !self.local(next) {
+        if !self.local(next) || self.args.disposition.is_some() && self.port.is_external {
             return;
         }
         let [schema] = self.port.writes_schemas.as_slice() else {
@@ -485,6 +486,18 @@ impl Call<'_> {
         }
     }
 
+    fn verify_obligations(&self, next: &State) -> Check {
+        if self.args.disposition.is_some()
+            && self
+                .args
+                .changes
+                .as_ref()
+                .is_none_or(|c| !c.verify(next, self.actor))
+        {
+            return Err("obligations_before_transfer");
+        }
+        Ok(())
+    }
     fn modifiers(&self, next: &mut State, channel: &Channel, stage: bool) {
         let p = self.port;
         let (add, remove, active) = match channel {
@@ -524,6 +537,14 @@ impl Call<'_> {
                 }
             }
         }
+        if !stage
+            && let Some(src) = &self.model.source
+            && let Some(ss) = &mut next.source
+            && let Some(bit) = src.pending_obligation_idx
+            && next.partition_obligations & (1 << bit) == 0
+        {
+            ss.slot_pending &= !(1 << self.instance);
+        }
     }
 
     fn success(&self, next: &mut State) {
@@ -551,6 +572,7 @@ impl Call<'_> {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn environment(&self, next: &mut State, e: &Edge, tag: &str, driving: &[usize]) -> Check {
         let tx = self.step.enclosing_tx.map(|i| &self.flow.tx_blocks[i]);
         let inner = tx.is_some_and(|t| {
@@ -565,7 +587,20 @@ impl Call<'_> {
         let escape = inner
             || self.step.tx_caught_env_err.contains(tag)
             || !self.step.on_env_err.contains_key(tag);
-        if e.applied.ok_or("disposition")? {
+        if let Some(row) = &self.args.disposition {
+            let applied = row.local.values().chain(row.remote.values()).any(|&v| v);
+            if e.applied != Some(applied) || inner && applied {
+                return Err("disposition");
+            }
+            if !row.machines.is_empty() {
+                self.machines(next, &row.machines, None, true)?;
+            }
+            if inner {
+                self.close(next, false);
+            }
+            self.modifiers(next, &self.args.choice.channel, false);
+            self.verify_obligations(next)?;
+        } else if e.applied.ok_or("disposition")? {
             if inner
                 || !self.port.is_external
                     && (self.policy.known_rollback
@@ -611,7 +646,18 @@ impl Call<'_> {
         }
         if escape && let Some(t) = tx {
             self.close(next, false);
-            if (inner || !self.step.retry_env.contains(tag))
+            let inner_handler = self.args.disposition.is_some()
+                && inner
+                && self
+                    .policy
+                    .handlers
+                    .get(&(false, tag.to_owned()))
+                    .is_some_and(|h| h.inside);
+            if inner_handler && !self.step.on_env_err.contains_key(tag) {
+                return Err("handler_link");
+            }
+            if !inner_handler
+                && (inner || !self.step.retry_env.contains(tag))
                 && t.retry_env.contains(tag)
                 && next.actors[self.actor].tx_attempt < t.max_attempts
             {
@@ -626,7 +672,9 @@ impl Call<'_> {
         if escape && tx.is_some() {
             a.tx_attempt = 1;
         }
-        self.modifiers(next, &self.args.choice.channel, false);
+        if self.args.disposition.is_none() {
+            self.modifiers(next, &self.args.choice.channel, false);
+        }
         let target = self
             .step
             .on_env_err
@@ -724,8 +772,22 @@ impl Call<'_> {
             actor.tx_attempt = 1;
         }
         if to.is_none() {
+            let wave =
+                actor.had_callee_env && matches!(actor.pc, ActorPc::Done(ExitKind::EnvErr(_)));
             actor.had_callee_env = false;
             actor.tracked_outcomes.clear();
+            if actor.slot_idx == Some(0)
+                && let Some(ss) = &mut next.source
+            {
+                ss.last_wave_callee_env |= wave;
+                if !next
+                    .actors
+                    .iter()
+                    .any(|other| other.slot_idx == Some(0) && matches!(other.pc, ActorPc::Step(_)))
+                {
+                    ss.slot_inflight &= !1;
+                }
+            }
         } else if self.step.track_outcome {
             actor
                 .tracked_outcomes

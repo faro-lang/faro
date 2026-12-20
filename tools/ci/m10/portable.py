@@ -19,7 +19,7 @@ from materialize import (BASE, FARO_PIN, WORKER_EXPORT, authenticated, exported,
 TOOL_PIN = "27b61b31d68537d95e13ca76b453307fdac1fec0016329736d4d0ba12cfa5450"
 
 
-SOURCE_PIN = "f7d6ef3ecf640f4c073efc8828ea4e9276dc06802ed85726cc3d1d5db3c8ca7b"
+SOURCE_PIN = "fd0ba0e35caafe8d73fc099efde0606316fed8c394ab8da2bf4f5b999d60a192"
 SHIMS = {
     "Darwin-arm64": "ec1b9233e7f72990ecd8e62063fa7f6c3dfc2bec8e97f88bff165f9100ac696a",
     "Linux-x86_64": "4acc9acc76d5079515b46346a485974457b5a79893cfb01112423c89aeb5aa10",
@@ -153,6 +153,10 @@ def source_pin(hashes):
     return digest(json.dumps(normalized, sort_keys=True).encode())
 
 
+def checked_inventory(hashes):
+    require(len(hashes) == 801 and source_pin(hashes) == SOURCE_PIN, "source pin")
+
+
 def sources(worker=False):
     if worker:
         paths = []
@@ -169,7 +173,8 @@ def sources(worker=False):
         path = ROOT / rel
         require(stat.S_ISREG(path.lstat().st_mode), "source type")
         hashes[rel] = digest(path.read_bytes())
-    require(len(paths) == len(hashes) == 764 and source_pin(hashes) == SOURCE_PIN, "source pin")
+    require(len(paths) == len(hashes), "duplicate source")
+    checked_inventory(hashes)
     if worker:
         require(read(ROOT / "inventory.json") == hashes, "worker source inventory")
     return hashes
