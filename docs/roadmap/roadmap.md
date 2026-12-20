@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Updated** | 2026-12-16 · roadmap revision 1.5 |
-| **Current** | M0–[M9](milestones/m9.md) complete. [M10](milestones/m10.md) M10a and M10b complete with pinned Git inputs. [M10b.1](../plans/m10b.1-implementation.review.md) completed PostgreSQL DDL separation. [M10b.2](../plans/m10b.2-implementation.review.md) corrected PostgreSQL defaults and long identifiers. [M10c](../plans/m10c-implementation.review.md) verified private operational evidence. M10d awaits authorization. See the [locked v0.3 specification](../lang/04-faro-v0.3-syntax-spec.md) and [M8e review](milestones/m8.md#m8e-review-evidence). [Progress and handoff](progress.md) |
+| **Updated** | 2026-12-20 · roadmap revision 1.5 |
+| **Current** | M0–[M9](milestones/m9.md) complete. [M10](milestones/m10.md) M10a and M10b complete with pinned Git inputs. [M10b.1](../plans/m10b.1-implementation.review.md) completed PostgreSQL DDL separation. [M10b.2](../plans/m10b.2-implementation.review.md) corrected PostgreSQL defaults and long identifiers. [M10c](../plans/m10c-implementation.review.md) verified private operational evidence. [M10d](../plans/m10d-implementation.review.md) verified staged actors, transactions and waits. M10e planning awaits authorization. See the [locked v0.3 specification](../lang/04-faro-v0.3-syntax-spec.md) and [M8e review](milestones/m8.md#m8e-review-evidence). [Progress and handoff](progress.md) |
 | **Baseline** | [v0.2 language specification](../lang/03-faro-v0.2-syntax-spec.md) · [repository rules](../../AGENTS.md) · [history](#changelog) |
 
 ## M8–M20 roadmap
@@ -36,6 +36,8 @@ Use the [decision index](../architecture/decisions/README.md) for accepted choic
 **M8 is done when** the reviewed v0.3 specification, attribute audit, reference examples, diagnostics matrix and cutover plan agree, all language forks are resolved, and M9 can be planned without guessing how a declaration expands.
 
 ### Coordinated v0.3 cutover
+
+Require [watchdog isolation](../plans/m10-standard-library-migration.plan.md#mandatory-watchdog-isolation-before-activation) before the staged solver reaches any non-test host, even ahead of cutover. A failed worker must leave the host available and publish no partial evidence.
 
 Breaking pre-release syntax is acceptable. Keep the v0.2 baseline usable on `main`. The completed M9a harness and M9p optimization are on the `main` working tree. The v0.3 integration branch remains planned for coordinated candidate changes across M9–M11. Keep each slice buildable. Authors must be able to use shared policies without a technology profile.
 

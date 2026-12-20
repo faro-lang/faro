@@ -890,3 +890,4 @@ fn confirm(
 
 #[path = "regions.rs"]
 mod regions;
+pub(super) use regions::{ProjectionEnd, ProjectionRecord};

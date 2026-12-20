@@ -91,7 +91,7 @@ fn stopped(reason: &str, activity: Activity) -> String {
     )
 }
 
-pub(super) fn emit(id: &str, source: &str, request: &str, actual: &str, raw: &str) {
+pub(in crate::candidate) fn emit(id: &str, source: &str, request: &str, actual: &str, raw: &str) {
     let group = id.split_once('.').unwrap().0;
     let observation = format!(
         r#"{{"id":"{id}","group":"{group}","source":{source},"request":{request},"actual":{actual}}}"#
@@ -215,10 +215,12 @@ pub(super) fn observe(
     let mut raw = format!("{revision} {scope:?} {req:?} {options:?}");
     let mut order = vec![];
     let mut execute = |cap| {
+        assert_ne!(cap, Capability::Actors, "d capability in c runner");
         if matches!(cap, Capability::Operational) || r.get("order").is_some() {
             order.push(match cap {
                 Capability::Reference => "Reference",
                 Capability::Operational => "Operational",
+                Capability::Actors => unreachable!("d capability in c runner"),
             });
         }
         let before = Activity::now();

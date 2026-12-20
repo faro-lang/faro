@@ -6,7 +6,11 @@ use super::{
     report::{Report, Site},
 };
 use crate::check::e3::model::{CompiledInvTrigger, FlowModel, SigmaPred as Pred};
-fn independent(m: &FlowModel, id: &DeclId) -> bool {
+fn independent(
+    m: &FlowModel,
+    id: &DeclId,
+    table: Option<&crate::check::e3::explore::policies::Policies>,
+) -> bool {
     let Some(inv) = m.invariants.iter().find(|i| i.fqn == id.kernel_key()) else {
         return false;
     };
@@ -17,6 +21,15 @@ fn independent(m: &FlowModel, id: &DeclId) -> bool {
     while let Some(p) = pending.pop() {
         match p {
             Pred::True => {}
+            Pred::Program(code) if table.is_some() => {
+                pending.extend(code.iter().filter_map(|op| {
+                    if let crate::check::e3::model::operational::Instruction::Atom(a) = op {
+                        Some(a)
+                    } else {
+                        None
+                    }
+                }));
+            }
             Pred::Not(a) => pending.push(a),
             Pred::And(a, b) | Pred::Or(a, b) | Pred::Implies(a, b) => {
                 pending.push(a);
@@ -29,6 +42,9 @@ fn independent(m: &FlowModel, id: &DeclId) -> bool {
                 let Some(machine) = m.machines.get(*machine_idx) else {
                     return false;
                 };
+                if table.is_some_and(|p| p.blocked_machines.contains(machine_idx)) {
+                    return false;
+                }
                 for step in m.flows.iter().flat_map(|f| &f.steps) {
                     if machine.transitions.iter().any(|t| match t.kind {
                         crate::check::e3::model::CompiledTransitionKind::Normal {
@@ -71,6 +87,42 @@ pub fn omit(
             .footprints
             .push(footprint(input, model, &occurrence, step));
     }
+    if let Some(model) = model
+        && occurrence.footprint.is_none()
+        && let Some(table) = site
+            .family
+            .as_ref()
+            .and_then(|f| report.directions.policies.get(f))
+        && let Some(timer) = table.timers.iter().find(|t| {
+            let at = &site.mark.location;
+            t.site.site.0 == at.path
+                && t.site.site.1 == at.span.start
+                && t.site.site.2 == at.span.end
+        })
+    {
+        // A blocked timer can alter a guard and enable any subsequent
+        // operation. Preserve machine aliases even with no call or schema.
+        occurrence.footprint = Some(report.footprints.len());
+        let writes = timer
+            .writes
+            .iter()
+            .filter_map(|&i| model.machines[i].schema_idx)
+            .collect();
+        let observers = model
+            .machines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| m.schema_idx.map(|s| (i, s, timer.writes.contains(&i))))
+            .collect();
+        report.footprints.push(Footprint {
+            site: occurrence.clone(),
+            reads: timer.reads.clone(),
+            writes,
+            observers,
+            destinations: vec![],
+            reachable: (0..model.flows[model.entry_flow_idx].steps.len()).collect(),
+        });
+    }
     let site = &occurrence;
     let mut affected = report
         .selected
@@ -83,7 +135,16 @@ pub fn omit(
     affected.dedup();
     for c in affected {
         if let Claim::Invariant(_, id) = &c
-            && model.is_some_and(|m| independent(m, id))
+            && model.is_some_and(|m| {
+                independent(
+                    m,
+                    id,
+                    site.family
+                        .as_ref()
+                        .and_then(|f| report.directions.policies.get(f))
+                        .map(AsRef::as_ref),
+                )
+            })
         {
             continue;
         }

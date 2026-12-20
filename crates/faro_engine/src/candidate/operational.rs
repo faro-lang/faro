@@ -1,7 +1,25 @@
 //! Private operational checks over a single authorized revision.
+pub mod actors;
 pub mod admission;
+pub mod events;
+
+/// Private checked traversal semantics, independent of the public assessment.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Edition {
+    #[default]
+    Operational,
+    Actors,
+}
+impl Edition {
+    pub const fn actors(self) -> bool {
+        matches!(self, Self::Actors)
+    }
+}
+
 pub mod dependencies;
 mod exits;
+mod interfaces;
+mod invocation;
 pub mod limits;
 pub mod ownership;
 pub(super) mod partition;
@@ -10,6 +28,7 @@ pub(super) mod projections;
 pub(super) mod properties;
 mod relational;
 pub mod report;
+mod seed_checks;
 pub mod values;
 
 use super::claims::Claim;
@@ -70,7 +89,8 @@ impl Engine<'_> {
             .expect("bound step")
             .clone()
     }
-    pub fn runtime(&mut self, entry: &DeclId, run: &super::evidence::Run) {
+    pub fn runtime(&mut self, family: &report::Family, run: &super::evidence::Run) {
+        let entry = &family.0;
         let reverse: BTreeMap<_, _> = self
             .input
             .graph
@@ -102,7 +122,10 @@ impl Engine<'_> {
                 || Claim::Safety(entry.clone()),
                 |key| Claim::Invariant(entry.clone(), reverse[key].clone()),
             );
-            if let Some(w) = evidence::runtime::witness(self.ctx, &c, &reverse, run, i) {
+            if let Some(mut w) = evidence::runtime::witness(self.ctx, &c, &reverse, run, i) {
+                if self.report.directions.edition.actors() {
+                    evidence::runtime::attach(self.ctx, &self.report, family, run, i, &mut w);
+                }
                 self.report.reach(&c);
                 self.report.owner(&c).witnesses.push(w);
             } else {
@@ -114,9 +137,24 @@ impl Engine<'_> {
     pub fn site(&self, id: &DeclId) -> Site {
         Site::standalone(self.ctx.mark(id).expect("checked declaration"))
     }
+    pub fn writer_site(&self, base: &Site, writer: DeclId) -> Site {
+        let mut at = base.clone();
+        at.related.push(at.mark);
+        at.mark = self.site(&writer).mark;
+        at.step = Some(writer);
+        at
+    }
     /// Rebind lexical paths to the exact slots of this declaring context.
     /// No globally unique display name or suffix is required.
     fn scoped(&self, owner: &DeclId, facts: &Tuple) -> Tuple {
+        self.scoped_with(owner, facts, |_, _| {})
+    }
+    fn scoped_with(
+        &self,
+        owner: &DeclId,
+        facts: &Tuple,
+        mut bind: impl FnMut(&str, &DeclId),
+    ) -> Tuple {
         let mut view = Tuple::new();
         if let Some(component) = owner.parent()
             && let Some(d) = self.ctx.declarations.ports.get(owner)
@@ -125,6 +163,7 @@ impl Engine<'_> {
                 if let Some(id) = self.ctx.index.source.table.member(&component, name)
                     && let Some(value) = facts.get(&id.kernel_key())
                 {
+                    bind(name, id);
                     view.insert(name.to_owned(), value.clone());
                 }
             }
@@ -139,6 +178,7 @@ impl Engine<'_> {
                     path.push('.');
                     path.push_str(part);
                 }
+                bind(&path, &link.target);
                 view.insert(path, value.clone());
             }
         }
@@ -150,28 +190,27 @@ impl Engine<'_> {
         actors: &[u8],
         entry: &DeclId,
         peer: &DeclId,
+        mut width: limits::Width,
     ) -> values::Result<()> {
         let keys = model
             .machines
             .iter()
             .map(|m| (m.fqn.clone(), Value::Void))
             .collect();
-        let mut total = 0;
+        width.preflight()?;
         for &idx in actors {
             let flow = if idx == 0 { entry } else { peer };
             let target = &self.input.facts.actors[flow].target;
-            total += model.flows[usize::from(idx)]
+            width.world += model.flows[usize::from(idx)]
                 .steps
                 .iter()
                 .filter(|s| s.track_outcome)
                 .count();
-            total += self.scoped(target, &keys).len();
-            limits::check("live_slots", total, limits::SLOTS)?;
-            total += limits::measured(
-                total,
-                domains::measured_inputs(self.ctx, target, limits::SLOTS - total),
-            )?
-            .1;
+            width.world += self.scoped(target, &keys).len();
+            let total = width.preflight()?;
+            width.world +=
+                limits::measured(total, self.parameters(target, limits::SLOTS - total))?.1;
+            width.preflight()?;
         }
         Ok(())
     }
@@ -184,51 +223,69 @@ impl Engine<'_> {
         unresolved: &mut BTreeSet<Reason>,
     ) -> values::Result<Vec<Tuple>> {
         let mut consumed = 0;
-        let pinned = self.report.directions.assignment(assignment);
-        let inputs = if let Some(seed) = pinned {
-            work.seed(&mut consumed)?;
-            let row = seed.get(actor).ok_or(values::MISSING)?;
-            if !Value::Record(row.clone()).accepts(domain) {
-                return Err(values::MISSING);
-            }
-            vec![row.clone()]
-        } else if relational::size(domain).is_none_or(|n| n > limits::EXPANSION) {
-            let mut projected = self.regions(flow, domain, None)?;
-            let mut inputs = vec![];
-            loop {
-                match projected.next(&mut self.report.solver, work, |ledger| {
-                    ledger.seed(&mut consumed)
-                }) {
-                    Ok(Some(Value::Record(r))) => inputs.push(r),
-                    Ok(Some(_)) => return Err(values::THEORY),
-                    Ok(None) => break,
-                    Err(reason) => {
-                        unresolved.insert(reason);
-                        break;
+        let actors = self.report.directions.edition.actors();
+        let mut charge = |l: &mut EntryLedger| l.seed(&mut consumed);
+        let mut denied = None;
+        let result = (|| {
+            let pinned = self.report.directions.assignment(assignment);
+            let inputs = if let Some(seed) = pinned {
+                charge(work)?;
+                let row = seed.get(actor).ok_or(values::MISSING)?;
+                if !Value::Record(row.clone()).accepts(domain) {
+                    return Err(values::MISSING);
+                }
+                vec![row.clone()]
+            } else if relational::size(domain).is_none_or(|n| n > limits::EXPANSION) {
+                let mut projected = self.regions(flow, domain, None)?;
+                let mut inputs = vec![];
+                loop {
+                    match projected.next(&mut self.report.solver, work, &mut charge) {
+                        Ok(Some(Value::Record(r))) => inputs.push(r),
+                        Ok(Some(_)) => return Err(values::THEORY),
+                        Ok(None) => break,
+                        Err(reason) => {
+                            denied = Some(reason.clone());
+                            unresolved.insert(reason);
+                            break;
+                        }
                     }
                 }
-            }
-            inputs
-        } else {
-            let mut cursor = partition::Cursor::default();
-            let mut inputs = vec![];
-            let partition = partition::Partition::new(self.ctx);
-            while cursor.more() {
-                match work
-                    .seed(&mut consumed)
-                    .and_then(|()| cursor.next(&partition, domain, &World::default()))
-                {
-                    Ok(Value::Record(row)) => inputs.push(row),
-                    Ok(_) => return Err(values::THEORY),
-                    Err(reason) => {
-                        unresolved.insert(reason);
-                        break;
+                inputs
+            } else {
+                let mut cursor = partition::Cursor::default();
+                let mut inputs = vec![];
+                let partition = partition::Partition::new(self.ctx);
+                while cursor.more() {
+                    match charge(work)
+                        .and_then(|()| cursor.next(&partition, domain, &World::default()))
+                    {
+                        Ok(Value::Record(row)) => inputs.push(row),
+                        Ok(_) => return Err(values::THEORY),
+                        Err(reason) => {
+                            denied = Some(reason.clone());
+                            unresolved.insert(reason);
+                            break;
+                        }
                     }
                 }
-            }
-            inputs
-        };
-        Ok(inputs)
+                inputs
+            };
+            Ok(inputs)
+        })();
+        if actors
+            && let Some(reason @ Reason::ProofBudget(..)) =
+                denied.as_ref().or_else(|| result.as_ref().err())
+        {
+            work.seed_stops.push((
+                work.descriptors - 1,
+                assignment,
+                actor,
+                consumed,
+                reason.clone(),
+            ));
+        }
+        work.seed_prefixes.push(consumed);
+        result
     }
     pub fn seed(
         &mut self,
@@ -238,10 +295,10 @@ impl Engine<'_> {
         compiled: &crate::check::e3::model::CompiledFlow,
         machines: &Tuple,
         unresolved: &mut BTreeSet<Reason>,
-    ) -> values::Result<Vec<World>> {
+    ) -> values::Result<(Vec<World>, Vec<Tuple>)> {
         let target = &self.input.facts.actors[flow].target;
         let invocation = self.scoped(target, machines);
-        let fields = domains::parameters(self.ctx, target).ok_or(values::THEORY)?;
+        let fields = limits::measured(0, self.parameters(target, limits::SLOTS))?.0;
         let domain = Domain::Record(fields);
         let inputs = self.seed_inputs(work, flow, (assignment, actor), &domain, unresolved)?;
         let mut out = vec![];
@@ -257,9 +314,9 @@ impl Engine<'_> {
             limits::check("live_slots", history.len() + 1, limits::SLOTS)?;
             history.insert(step.name.clone(), Value::Skipped);
         }
-        for input in inputs {
+        for input in &inputs {
             let world = World {
-                inputs: input,
+                inputs: input.clone(),
                 invocation: invocation.clone(),
                 history: history.clone(),
                 ..World::default()
@@ -295,7 +352,7 @@ impl Engine<'_> {
                 }
             }
         }
-        Ok(out)
+        Ok((out, inputs))
     }
 }
 pub(super) fn execute(
@@ -309,12 +366,16 @@ pub(super) fn execute(
     let owners = ownership::Owners::bind(input, &inventory.requested);
     let selected = focus.unwrap_or(&inventory.requested);
     let mut report = Report::new(owners, selected.clone(), controls.seed);
+    report.directions.edition = controls.edition;
+    report.events.probe = controls.probe;
     if let Some(guards) = controls.guards {
         report.solver.backend.command = Some(guards.baseline);
         report.solver.guard_control = Some(guards.first);
     }
     report.directions.additional_seeds = controls.additional_seeds;
+    report.directions.timer_participants = controls.timer_participants;
     report.directions.duplicate_initial = controls.duplicate_initial;
+    report.directions.initial_states = controls.initial_states;
     report.directions.interrupt = controls.interrupt;
     let mut engine = Engine {
         input,
@@ -345,6 +406,9 @@ pub(super) fn execute(
             }
             Claim::Realizability(id) => {
                 let mut work = EntryLedger::new(options.max_states);
+                if engine.report.directions.edition.actors() {
+                    work.begin(id, None, None);
+                }
                 if let Err(r) = engine.realizability(id, &mut work) {
                     let mut site = engine.standalone_site(id);
                     if matches!(r, Reason::MissingEvidence("solver")) {
@@ -367,16 +431,40 @@ pub(super) fn execute(
                             .filter_map(|(s, _)| s.parent()),
                     );
                 }
+                work.seal();
                 engine.report.ledgers.insert(id.clone(), work);
             }
             _ => entries.extend(ownership::direction(claim)),
         }
     }
+    let mut entries = entries.into_iter().collect::<Vec<_>>();
+    if controls.reverse_entries {
+        entries.reverse();
+    }
     for entry in entries {
         engine.inventory_blocks(&entry);
         explore(&mut engine, &entry, options);
+        if engine.report.events.rejection().is_some() {
+            engine.report.results.clear();
+            return engine.report;
+        }
     }
     let mut report = engine.report;
+    finish_results(&mut report);
+    contextualize(&mut report, ctx);
+    report.omissions.sort_by_key(|(c, site, r)| {
+        (
+            !matches!(r, Reason::ProofBudget("max_actors", ..)),
+            c.clone(),
+            site.mark.location.path.clone(),
+            site.mark.location.span.start,
+        )
+    });
+    report.directions.versions = report.solver.versions().to_vec();
+    report
+}
+
+fn finish_results(report: &mut Report) {
     for (c, o) in &mut report.results {
         if !o.reasons.is_empty() || !o.witnesses.is_empty() {
             report.vacuous.remove(c);
@@ -389,17 +477,6 @@ pub(super) fn execute(
             std::mem::take(&mut o.reasons),
         );
     }
-    contextualize(&mut report, ctx);
-    report.omissions.sort_by_key(|(c, site, r)| {
-        (
-            !matches!(r, Reason::ProofBudget("max_actors", ..)),
-            c.clone(),
-            site.mark.location.path.clone(),
-            site.mark.location.span.start,
-        )
-    });
-    report.directions.versions = report.solver.versions().to_vec();
-    report
 }
 
 fn contextualize(report: &mut Report, ctx: &Context<'_>) {

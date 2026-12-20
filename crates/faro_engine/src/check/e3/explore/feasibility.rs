@@ -33,14 +33,13 @@ pub(super) fn recheck(
     node: usize,
     model: &FlowModel,
     state: &State,
+    quiet: bool,
 ) {
     if state.actors.len() != 2 {
         return;
     }
     for inv in &model.invariants {
-        if matches!(inv.trigger, CompiledInvTrigger::Quiescence)
-            && !super::is_quiescent(model, state)
-        {
+        if matches!(inv.trigger, CompiledInvTrigger::Quiescence) && !quiet {
             continue;
         }
         let mut pending = vec![&inv.pred];
@@ -125,10 +124,12 @@ pub(super) fn permits(
     state: &State,
     actor: usize,
     port: usize,
+    actors: bool,
 ) -> impl Fn(&Channel) -> bool {
     let active = &state.actors[actor];
     let inst = usize::from(active.slot_idx.unwrap_or(0));
-    let applied = port_idem_active(model, &model.ports[port])
+    let applied = !actors
+        && port_idem_active(model, &model.ports[port])
         && u16::try_from(port).is_ok_and(|idx| active.idem_applied.contains(&idx));
     let driving = find_driving_machines(model, port);
     move |channel| {
@@ -169,18 +170,19 @@ pub(super) fn edge_bindings(
         result.choice.transfer = None;
         result.boundary_error = true;
     }
-    let aborted = match &result.choice.channel {
-        Channel::Environment(_) => after.active_tx.is_none(),
-        Channel::Logic(tag) => {
-            step.tx_caught_logic_err.contains(tag)
-                || (after.active_tx.is_none()
-                    && !matches!(after.pc, super::ActorPc::Done(super::ExitKind::Ok)))
-        }
-        Channel::Ok => matches!(
-            after.pc,
-            super::ActorPc::Done(super::ExitKind::LogicErr(_) | super::ExitKind::EnvErr(_))
-        ),
-    };
+    let aborted = edge.aborted
+        || match &result.choice.channel {
+            Channel::Environment(_) => after.active_tx.is_none(),
+            Channel::Logic(tag) => {
+                step.tx_caught_logic_err.contains(tag)
+                    || (after.active_tx.is_none()
+                        && !matches!(after.pc, super::ActorPc::Done(super::ExitKind::Ok)))
+            }
+            Channel::Ok => matches!(
+                after.pc,
+                super::ActorPc::Done(super::ExitKind::LogicErr(_) | super::ExitKind::EnvErr(_))
+            ),
+        };
     if aborted {
         for world in &mut result.space {
             for op in flow.steps.iter().filter(|s| s.enclosing_tx == Some(tx)) {
@@ -219,19 +221,21 @@ pub(super) fn validate<T: std::fmt::Debug + Eq>(
     collector: &mut ViolationCollector,
     apply: impl Fn(&mut ViolationCollector) -> T,
 ) -> T {
-    let run = || {
-        let mut batch = ViolationCollector::new(model, options, None);
-        batch.checked = true;
-        batch.exhaustive = true;
-        batch.pending = Some(vec![]);
-        batch.audit = Some(audit::Audit {
-            current: node,
-            ..Default::default()
-        });
-        let result = apply(&mut batch);
-        (result, batch)
-    };
-    let (result, mut batch) = run();
+    let (result, batch) = collect(model, node, options, apply);
+    publish(model, node, collector, batch);
+    result
+}
+
+/// Preserve both deterministic executions as repeatability evidence. Actors
+/// must additionally pass independent incoming checks before publication.
+pub(super) fn collect<T: std::fmt::Debug + Eq>(
+    model: &FlowModel,
+    node: usize,
+    options: ProofOptions,
+    apply: impl Fn(&mut ViolationCollector) -> T,
+) -> (T, ViolationCollector) {
+    let run = || generate(model, node, options, &apply);
+    let (result, batch) = run();
     let (replayed, check) = run();
     assert_eq!(result, replayed, "unfiltered transition mismatch");
     assert_eq!(batch.audit, check.audit, "unfiltered observation mismatch");
@@ -240,6 +244,33 @@ pub(super) fn validate<T: std::fmt::Debug + Eq>(
         "witness replay mismatch"
     );
     assert_eq!(batch.pending, check.pending);
+    (result, batch)
+}
+
+fn generate<T>(
+    model: &FlowModel,
+    node: usize,
+    options: ProofOptions,
+    apply: impl FnOnce(&mut ViolationCollector) -> T,
+) -> (T, ViolationCollector) {
+    let mut batch = ViolationCollector::new(model, options, None);
+    batch.checked = true;
+    batch.exhaustive = true;
+    batch.pending = Some(vec![]);
+    batch.audit = Some(audit::Audit {
+        current: node,
+        ..Default::default()
+    });
+    let result = apply(&mut batch);
+    (result, batch)
+}
+
+pub(super) fn publish(
+    model: &FlowModel,
+    node: usize,
+    collector: &mut ViolationCollector,
+    mut batch: ViolationCollector,
+) {
     let mut audit = batch.audit.take().expect("unfiltered batch");
     let target = collector.audit.as_mut().expect("checked collector");
     target.triggers.append(&mut audit.triggers);
@@ -277,7 +308,6 @@ pub(super) fn validate<T: std::fmt::Debug + Eq>(
             collector.record_bfs(key, hit.invariant.as_deref(), cex, hit.provenance, node);
         }
     }
-    result
 }
 
 fn validate_event(
@@ -296,14 +326,27 @@ fn validate_event(
     let step = &model.flows[owner].steps[usize::from(*pc)];
     assert_eq!(step.name, last.step);
     let cause = hit.provenance.last().expect("event provenance");
-    let (super::StepProvenance::Counter {
-        flow_idx, port_idx, ..
+    if matches!(cause, super::StepProvenance::Deadlock) {
+        assert!(target.nodes[&node].waits.contains_key(&last.actor));
+        assert!(matches!(cex.code, "E_DEADLOCK" | "E_SELF_DEADLOCK"));
+        return;
     }
-    | super::StepProvenance::FlowPort { flow_idx, port_idx }) = cause
-    else {
-        panic!("unexpected actor event")
-    };
-    assert_eq!((*flow_idx, *port_idx), (owner, step.callee_port));
+    if let super::StepProvenance::FlowCrash { flow_idx } = cause {
+        assert_eq!(*flow_idx, owner);
+        assert!(terminal.is_some_and(|s| matches!(
+            s.actors[last.actor].pc,
+            super::ActorPc::Done(super::ExitKind::Crashed)
+        )));
+    } else {
+        let (super::StepProvenance::Counter {
+            flow_idx, port_idx, ..
+        }
+        | super::StepProvenance::FlowPort { flow_idx, port_idx }) = cause
+        else {
+            panic!("unexpected actor event")
+        };
+        assert_eq!((*flow_idx, *port_idx), (owner, step.callee_port));
+    }
     if let Some(after) = terminal {
         let snapshot = last.snapshot.as_ref().expect("terminal snapshot");
         let actual = super::trace_snapshot::build_trace_snapshot(

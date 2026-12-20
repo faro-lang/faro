@@ -6,7 +6,7 @@ pub enum Channel {
     Logic(String),
     Environment(String),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
     pub channel: Channel,
     pub transfer: Option<CompiledSimpleTarget>,
@@ -71,4 +71,27 @@ pub(super) fn track(
             _ => {}
         }
     }
+}
+
+/// Reconstruct lexical order from the shared preorder block ordinals assigned
+/// by the flow compiler, then append call-local acquisitions.
+pub fn entry(
+    flow: &super::CompiledFlow,
+    step: &super::CompiledStep,
+    port: &super::PortDef,
+) -> Vec<crate::check::e3::explore::policies::Action> {
+    use crate::check::e3::explore::policies::Action;
+    let mut actions = step
+        .enclosing_lock_blocks
+        .iter()
+        .map(|&(id, l)| Action::Scope(id, l))
+        .collect::<Vec<_>>();
+    if let Some(i) = step.enclosing_tx {
+        let id = flow.tx_blocks[i].block_id;
+        let pos = step.enclosing_lock_blocks.partition_point(|&(b, _)| b < id);
+        actions.insert(pos, Action::Transaction(id, i));
+    }
+    actions.extend(port.acquires_locks.iter().copied().map(Action::Port));
+    actions.extend(port.writes_schemas.iter().copied().map(Action::Schema));
+    actions
 }

@@ -271,6 +271,7 @@ pub(super) fn check_tx_serialization_conflict(
     actor_idx: usize,
     inst: usize,
     exercised_sites: &mut BTreeSet<String>,
+    #[cfg(all(feature = "m9-stage", test))] turn: Option<&super::commit::Turn>,
 ) -> bool {
     let Some(tx) = &state.actors[actor_idx].active_tx else {
         return false;
@@ -282,7 +283,22 @@ pub(super) fn check_tx_serialization_conflict(
     let Some(ds) = model.datastores.get(ds_idx) else {
         return false;
     };
-    if ds.isolation < IsolationLevel::RepeatableRead {
+    #[cfg(all(feature = "m9-stage", test))]
+    let isolation = turn.map_or_else(
+        || ds.isolation,
+        |turn| {
+            let super::ActorPc::Step(pc) = state.actors[actor_idx].pc else {
+                unreachable!()
+            };
+            turn.table
+                .at(state, actor_idx, usize::from(pc))
+                .expect("checked actor")
+                .isolation
+        },
+    );
+    #[cfg(not(all(feature = "m9-stage", test)))]
+    let isolation = ds.isolation;
+    if isolation < IsolationLevel::RepeatableRead {
         return false;
     }
 
@@ -317,7 +333,7 @@ pub(super) fn check_tx_serialization_conflict(
         exercised_sites.insert(format!("datastore:{}.isolation", ds.fqn));
     }
 
-    match ds.isolation {
+    match isolation {
         IsolationLevel::ReadCommitted => false,
         IsolationLevel::RepeatableRead | IsolationLevel::Snapshot => write_diverged,
         IsolationLevel::Serializable => write_diverged || (has_writes && read_diverged),

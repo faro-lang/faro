@@ -60,36 +60,38 @@ pub(crate) enum ActorPc {
 
 /// Transaction-start read snapshot for `repeatable_read` / `snapshot` / `serializable` isolation (`R6`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) struct TxReadSnapshot {
+pub(crate) struct TxReadSnapshot {
     /// Sorted `(machine_idx, inst, state)` of `db`-backed machines captured at tx entry.
-    pub(super) states: Vec<(u16, u8, u8)>,
+    pub(crate) states: Vec<(u16, u8, u8)>,
     /// Sorted `(machine_idx, inst, counter_idx, val)` of `db`-backed machines captured at tx entry.
-    pub(super) counters: Vec<(u16, u8, u8, i8)>,
+    pub(crate) counters: Vec<(u16, u8, u8, i8)>,
 }
 
 /// Per-actor uncommitted multi-step `transaction(db)` staged write & obligation buffer (`R2`, `R6`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) struct ActiveTx {
-    pub(super) tx_idx: u16,
-    pub(super) datastore_idx: u16,
+pub(crate) struct ActiveTx {
+    #[cfg(all(test, feature = "m9-stage"))]
+    pub(crate) origins: BTreeSet<commit::Writer>,
+    pub(crate) tx_idx: u16,
+    pub(crate) datastore_idx: u16,
     /// Sorted `(machine_idx, inst, state)` staged mutations.
-    pub(super) staged_states: Vec<(u16, u8, u8)>,
+    pub(crate) staged_states: Vec<(u16, u8, u8)>,
     /// Sorted `(machine_idx, inst, counter_idx, value)` staged mutations.
-    pub(super) staged_counters: Vec<(u16, u8, u8, i8)>,
+    pub(crate) staged_counters: Vec<(u16, u8, u8, i8)>,
     /// Ordered actor-scoped obligation creations staged inside this tx.
-    pub(super) staged_actor_obls_set: u64,
+    pub(crate) staged_actor_obls_set: u64,
     /// Ordered actor-scoped obligation discharges staged inside this tx.
-    pub(super) staged_actor_obls_clear: u64,
+    pub(crate) staged_actor_obls_clear: u64,
     /// Ordered partition-scoped obligation creations staged inside this tx.
-    pub(super) staged_part_obls_set: u64,
+    pub(crate) staged_part_obls_set: u64,
     /// Ordered partition-scoped obligation discharges staged inside this tx.
-    pub(super) staged_part_obls_clear: u64,
+    pub(crate) staged_part_obls_clear: u64,
     /// Optional tx-start committed snapshot (`Some` when `isolation >= RepeatableRead`).
-    pub(super) read_snapshot: Option<TxReadSnapshot>,
+    pub(crate) read_snapshot: Option<TxReadSnapshot>,
     /// Sorted unique `db`-backed machine indices read inside this tx.
-    pub(super) read_machines: Vec<u16>,
+    pub(crate) read_machines: Vec<u16>,
     /// Sorted unique `db`-backed machine indices written inside this tx.
-    pub(super) written_machines: Vec<u16>,
+    pub(crate) written_machines: Vec<u16>,
 }
 
 /// Identifies why an actor was blocked waiting on a lock during a step.
@@ -102,20 +104,22 @@ pub(crate) enum BlockedBy {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) struct ActorState {
-    pub(super) flow_idx: u8,
-    pub(super) pc: ActorPc,
-    pub(super) attempt: u8,
-    pub(super) tx_attempt: u8,
-    pub(super) obligations: u64,
-    pub(super) tracked_outcomes: Vec<(u16, String)>,
-    pub(super) idem_applied: Vec<u16>,
-    pub(super) slot_idx: Option<u8>,
-    pub(super) data_facts: Vec<String>,
-    pub(super) version_regs: Vec<(String, i8)>,
-    pub(super) had_callee_env: bool,
-    pub(super) retry_callee_env: bool,
-    pub(super) active_tx: Option<ActiveTx>,
+pub(crate) struct ActorState {
+    #[cfg(all(test, feature = "m9-stage"))]
+    pub(crate) cursor: Option<usize>,
+    pub(crate) flow_idx: u8,
+    pub(crate) pc: ActorPc,
+    pub(crate) attempt: u8,
+    pub(crate) tx_attempt: u8,
+    pub(crate) obligations: u64,
+    pub(crate) tracked_outcomes: Vec<(u16, String)>,
+    pub(crate) idem_applied: Vec<u16>,
+    pub(crate) slot_idx: Option<u8>,
+    pub(crate) data_facts: Vec<String>,
+    pub(crate) version_regs: Vec<(String, i8)>,
+    pub(crate) had_callee_env: bool,
+    pub(crate) retry_callee_env: bool,
+    pub(crate) active_tx: Option<ActiveTx>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -130,16 +134,16 @@ pub(crate) struct SourceState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct State {
-    pub(super) machine_states: Vec<Vec<u8>>,
-    pub(super) machine_counters: Vec<Vec<Vec<i8>>>,
+pub(crate) struct State {
+    pub(crate) machine_states: Vec<Vec<u8>>,
+    pub(crate) machine_counters: Vec<Vec<Vec<i8>>>,
     /// Per-lock ownership: `Some((owner_actor, port_depth, scope_depth))`.
-    pub(super) locks: Vec<Option<(u8, u8, u8)>>,
+    pub(crate) locks: Vec<Option<(u8, u8, u8)>>,
     /// Per-schema actor-reentrant implicit row write-lock ownership (`Some(owner_actor)`).
-    pub(super) implicit_row_locks: Vec<Option<u8>>,
-    pub(super) partition_obligations: u64,
-    pub(super) actors: Vec<ActorState>,
-    pub(super) source: Option<SourceState>,
+    pub(crate) implicit_row_locks: Vec<Option<u8>>,
+    pub(crate) partition_obligations: u64,
+    pub(crate) actors: Vec<ActorState>,
+    pub(crate) source: Option<SourceState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +186,8 @@ pub(super) struct ProvenancedCounterexample {
 pub(super) struct ViolationCollector {
     #[cfg(all(test, feature = "m9-stage"))]
     choice: Option<super::model::operational::Choice>,
+    #[cfg(all(feature = "m9-stage", test))]
+    turn: Option<commit::Turn>,
     #[cfg(all(test, feature = "m9-stage"))]
     pending: Option<Vec<String>>,
     #[cfg(feature = "m9-stage")]
@@ -219,6 +225,8 @@ impl ViolationCollector {
             audit: None,
             #[cfg(all(test, feature = "m9-stage"))]
             choice: None,
+            #[cfg(all(feature = "m9-stage", test))]
+            turn: None,
             #[cfg(all(test, feature = "m9-stage"))]
             pending: None,
             counterexamples: Vec::new(),
@@ -280,7 +288,7 @@ impl ViolationCollector {
         #[cfg(feature = "m9-stage")]
         if let Some(a) = &mut self.audit {
             #[cfg(test)]
-            let terminal = if self.choice.is_some() {
+            let terminal = if self.pending.is_some() {
                 state.clone()
             } else {
                 canonicalize(state)
@@ -373,6 +381,17 @@ impl ViolationCollector {
             .collect()
     }
 
+    pub(super) const fn actors(&self) -> bool {
+        #[cfg(all(feature = "m9-stage", test))]
+        {
+            self.turn.is_some()
+        }
+        #[cfg(not(all(feature = "m9-stage", test)))]
+        {
+            let _ = self;
+            false
+        }
+    }
     pub(super) fn should_stop(&self, states_explored: usize) -> bool {
         let Some(first) = self.first_bfs_violation_state else {
             return false;
@@ -432,9 +451,22 @@ pub(super) fn explore_model_with_provenance(
 mod search;
 use search::search;
 #[cfg(all(test, feature = "m9-stage"))]
+pub(crate) mod attempts;
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) mod commit;
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) mod event_checks;
+#[cfg(all(test, feature = "m9-stage"))]
 mod feasibility;
 #[cfg(all(test, feature = "m9-stage"))]
+pub(crate) mod joint;
+#[cfg(all(test, feature = "m9-stage"))]
 pub(crate) mod operational;
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) mod policies;
+#[cfg(all(test, feature = "m9-stage"))]
+pub(crate) mod waits;
+
 mod seeds;
 
 fn pred_touches_machine(pred: &SigmaPred, want_m: usize) -> bool {
@@ -583,6 +615,18 @@ pub(super) struct SuccEdge {
     pub(super) is_adversarial_fault: bool,
     #[cfg(all(feature = "m9-stage", test))]
     pub(super) tx_error: Option<String>,
+    #[cfg(all(feature = "m9-stage", test))]
+    origin: Option<(commit::Writer, bool)>,
+    #[cfg(all(feature = "m9-stage", test))]
+    aborted: bool,
+    #[cfg(all(feature = "m9-stage", test))]
+    applied: Option<bool>,
+    #[cfg(all(feature = "m9-stage", test))]
+    effect: Option<Box<attempts::Effect>>,
+    #[cfg(all(feature = "m9-stage", test))]
+    staged: Option<ActiveTx>,
+    #[cfg(all(feature = "m9-stage", test))]
+    verified: Option<Box<crate::candidate::operational::events::Edge>>,
 }
 
 impl SuccEdge {
@@ -594,6 +638,18 @@ impl SuccEdge {
             is_adversarial_fault: false,
             #[cfg(all(feature = "m9-stage", test))]
             tx_error: None,
+            #[cfg(all(feature = "m9-stage", test))]
+            origin: None,
+            #[cfg(all(feature = "m9-stage", test))]
+            aborted: false,
+            #[cfg(all(feature = "m9-stage", test))]
+            applied: None,
+            #[cfg(all(feature = "m9-stage", test))]
+            effect: None,
+            #[cfg(all(feature = "m9-stage", test))]
+            staged: None,
+            #[cfg(all(feature = "m9-stage", test))]
+            verified: None,
         }
     }
 
@@ -609,6 +665,18 @@ impl SuccEdge {
             is_adversarial_fault: true,
             #[cfg(all(feature = "m9-stage", test))]
             tx_error: None,
+            #[cfg(all(feature = "m9-stage", test))]
+            origin: None,
+            #[cfg(all(feature = "m9-stage", test))]
+            aborted: false,
+            #[cfg(all(feature = "m9-stage", test))]
+            applied: None,
+            #[cfg(all(feature = "m9-stage", test))]
+            effect: None,
+            #[cfg(all(feature = "m9-stage", test))]
+            staged: None,
+            #[cfg(all(feature = "m9-stage", test))]
+            verified: None,
         }
     }
 }
@@ -631,6 +699,8 @@ pub(super) fn new_actor(model: &FlowModel, flow_idx: u8, slot_idx: Option<u8>) -
     };
     ActorState {
         flow_idx,
+        #[cfg(all(test, feature = "m9-stage"))]
+        cursor: None,
         pc,
         attempt: 1,
         tx_attempt: 1,

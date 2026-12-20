@@ -9,6 +9,7 @@ use super::{
 use super::{
     limits,
     partition::{Cursor, Partition},
+    relational::ProjectionEnd,
     values::{backend, relational},
 };
 use crate::check::{e0_resolve::collect::returns, e3::model::operational::Channel};
@@ -28,19 +29,27 @@ use faro_syntax::syntax::{
 
 #[derive(Clone)]
 pub struct Alternative {
+    pub bindings: Vec<super::events::Binding>,
     pub site: Site,
     pub choice: Choice,
     pub space: Space,
     pub arm: usize,
+    pub key: Option<Vec<Value>>,
     pub boundary_error: bool,
+    pub flow_reads: std::collections::BTreeSet<usize>,
 }
+mod groups;
+mod rejected;
+use rejected::{Failure, Trial};
 pub struct Frame<'a> {
     pub model: &'a FlowModel,
     pub flow: &'a DeclId,
     pub pc: usize,
     pub machines: &'a Tuple,
     pub precondition: bool,
+    pub prepared: &'a crate::check::e3::explore::State,
     pub peer_width: usize,
+    pub retry: Option<&'a crate::check::e3::explore::attempts::Contract>,
     pub permits: &'a dyn Fn(&Channel) -> bool,
     pub site: Site,
 }
@@ -51,6 +60,7 @@ impl Engine<'_> {
         frame: &Frame<'_>,
         space: &Space,
         work: &mut EntryLedger,
+        local: &mut usize,
     ) -> Result<Vec<Alternative>> {
         let Frame {
             model,
@@ -58,7 +68,9 @@ impl Engine<'_> {
             pc,
             machines,
             precondition,
+            prepared: _,
             peer_width,
+            retry,
             permits,
             site,
         } = frame;
@@ -78,19 +90,46 @@ impl Engine<'_> {
             .find(|c| &c.step == step_id)
             .expect("checked call");
         let owner = self.report.owners.calls[step_id].clone();
-        let port = self
-            .ctx
-            .declarations
-            .ports
-            .get(&call.target)
-            .ok_or(THEORY)?;
-        let callee_view = self.scoped(&call.target, machines);
-        let flow_view = self.scoped(flow, machines);
-        let (params, _) = limits::measured(
-            0,
-            domains::measured_inputs(self.ctx, &call.target, limits::SLOTS),
-        )?;
-        let output = domains::measured_output(self.ctx, &call.target, limits::SLOTS);
+        let (signature, output) = self.interface(&call.target)?;
+        let port = self.ctx.declarations.ports.get(&call.target);
+        let mut callee_slots = std::collections::BTreeMap::new();
+        let callee_view = self.scoped_with(&call.target, machines, |name, id| {
+            if self.report.directions.edition.actors() {
+                let slot = model
+                    .machines
+                    .iter()
+                    .position(|m| m.fqn == id.kernel_key())
+                    .expect("callee state operand");
+                callee_slots.insert(name.to_owned(), slot);
+            }
+        });
+        let mut slots = std::collections::BTreeMap::new();
+        let flow_view = self.scoped_with(flow, machines, |name, id| {
+            if self.report.directions.edition.actors() {
+                let key = id.kernel_key();
+                let slot = model
+                    .machines
+                    .iter()
+                    .position(|m| m.fqn == key)
+                    .expect("bound state operand");
+                slots.insert(name.to_owned(), slot);
+            }
+        });
+        // A called port checks concrete actuals already represented by Value.
+        // Never use this membership domain to enumerate unbounded entry inputs.
+        let params = if self.report.directions.edition.actors()
+            && let [param] = signature.params.as_slice()
+            && matches!(
+                &param.ty,
+                Some(faro_syntax::syntax::ast::TypeExpr {
+                    base: faro_syntax::syntax::ast::BaseType::Int(None),
+                    optional: false,
+                })
+            ) {
+            vec![(param.name.clone(), Domain::Int(i64::MIN, i64::MAX))]
+        } else {
+            limits::measured(0, self.parameters(&call.target, limits::SLOTS))?.0
+        };
         let compiled = &model
             .flows
             .iter()
@@ -98,10 +137,34 @@ impl Engine<'_> {
             .expect("checked flow")
             .steps[*pc];
         let port_model = &model.ports[compiled.callee_port];
-        let req = port.body.body.as_ref().and_then(|b| b.requires.as_ref());
-        let ensures = port.body.body.as_ref().and_then(|b| b.ensures.as_ref());
-        let mut local = 0;
+        let mut actual_reads = vec![std::collections::BTreeSet::new(); space.len()];
+        let actors = self.report.directions.edition.actors();
+        let remember = |reads: &mut std::collections::BTreeSet<usize>, name: &str| {
+            if compiled.enclosing_tx.is_some() && actors {
+                reads.insert(slots[name]);
+            }
+        };
+        let observe_callee =
+            |ev: &Eval<'_>,
+             expr: Option<&faro_syntax::syntax::ast::Expr>,
+             reads: &mut std::collections::BTreeSet<usize>| {
+                expr.map_or(Ok(true), |expr| {
+                    ev.observed(expr, &mut |name| {
+                        if actors && compiled.enclosing_tx.is_some() {
+                            reads.insert(callee_slots[name]);
+                        }
+                    })?
+                    .boolean()
+                })
+            };
+        let req = signature.body.as_ref().and_then(|b| b.requires.as_ref());
+        let ensures = signature.body.as_ref().and_then(|b| b.ensures.as_ref());
+
         let mut permitted = vec![];
+        let mut trials = vec![Vec::<Trial>::new(); space.len()];
+        // Only Ok may have a projected domain, once per source row.
+        let mut records: Vec<_> = (0..space.len()).map(|_| None).collect();
+        let start = *local;
         let mut failed = false;
         // The private feasibility control leaves interval overlap unresolved
         // at a narrowed argument. Both guard witnesses have already been
@@ -126,7 +189,7 @@ impl Engine<'_> {
                     residual.overlap(&arg.value, &params[*index].1)?
                 {
                     self.report.reach(&owner);
-                    work.charge(&mut local)?;
+                    work.charge(local)?;
                     let mut at = site.clone();
                     at.mark = mark.clone();
                     at.related = vec![self.input_type(&call.target, *index).ok_or(THEORY)?, guard];
@@ -164,15 +227,17 @@ impl Engine<'_> {
         let mut non_env = vec![false; space.len()];
         // An unknown row cannot invalidate an independent, complete
         // counterexample. A cut leaves unvisited channels outstanding.
-        let outcomes = super::declarations(port.body);
-        let mut remaining = vec![outcomes.clone().count(); space.len()];
-        let mut remaining_non_env = vec![
-            outcomes
-                .clone()
-                .filter(|(c, _)| !matches!(c, super::OutcomeRef::Environment(_)))
-                .count();
-            space.len()
-        ];
+        let outcomes = super::declarations(signature);
+        let declared = returns(signature);
+        let non_env_count = 1 + declared
+            .and_then(|r| r.logic_err.as_ref())
+            .map_or(0, Vec::len);
+        let count = non_env_count
+            + declared
+                .and_then(|r| r.env_err.as_ref())
+                .map_or(0, Vec::len);
+        let mut remaining = vec![count; space.len()];
+        let mut remaining_non_env = vec![non_env_count; space.len()];
         let partition = Partition::new(self.ctx);
         let mut guards = vec![];
         if let CompiledStepTarget::Conditional { arms, .. } = &compiled.next {
@@ -217,15 +282,16 @@ impl Engine<'_> {
             if exhausted || (ordinal > 0 && !reached) {
                 break;
             }
+            let debit = work.debit(local, limits::Branch::Channel);
             let channel = channel.channel();
-            let permitted_here = permits(&channel);
             let ok = channel == Channel::Ok;
             let env = matches!(channel, Channel::Environment(_));
             let mut current = Site {
                 channel: Some(channel.clone()),
                 ..site.clone()
             };
-            if let Err(reason) = work.charge(&mut local) {
+            if let Err(reason) = debit {
+                work.deny("channel", &[ordinal], count, &reason);
                 work.omitted_products.push((ordinal, 0, 0));
                 super::dependencies::omit(
                     &mut self.report,
@@ -237,14 +303,18 @@ impl Engine<'_> {
                 );
                 break;
             }
+            let permitted_here = permits(&channel);
             let mut worlds = vec![];
             let mut adversarial = vec![];
+            let mut adversarial_reads = vec![];
+            let mut rest_reads = vec![];
             let mut errors = std::collections::BTreeSet::new();
             'inputs: for (i, world) in space.iter().enumerate() {
                 if i > 0
-                    && let Err(reason) = work.typed(&mut local)
+                    && let Err(reason) = work.typed(local)
                 {
                     work.omitted_products.push((ordinal, i, 0));
+                    work.deny("input", &[ordinal, i], space.len(), &reason);
                     errors.insert(reason);
                     exhausted = true;
                     break;
@@ -262,7 +332,9 @@ impl Engine<'_> {
                     let mut violation = None;
                     for ((index, mark), arg) in call.actuals.iter().zip(&step.args) {
                         let (name, domain) = &params[*index];
-                        let v = match eval.eval(&arg.value) {
+                        let v = match eval
+                            .observed(&arg.value, &mut |name| remember(&mut actual_reads[i], name))
+                        {
                             Ok(v) => v,
                             Err(reason) => {
                                 let mut at = site.clone();
@@ -296,22 +368,26 @@ impl Engine<'_> {
                         }
                         input.insert(name.clone(), binding.unwrap_or_else(std::convert::identity));
                     }
+                    let invalid_input = violation.is_some();
                     if let Some(req) = req
-                        && violation.is_none()
+                        && !invalid_input
                     {
                         let ok = if port_model.requires_preds.is_empty() {
-                            match (Eval {
-                                input: &input,
-                                machines: &callee_view,
-                                ..eval
-                            })
-                            .holds(Some(req))
-                            {
+                            match observe_callee(
+                                &Eval {
+                                    input: &input,
+                                    machines: &callee_view,
+                                    ..eval
+                                },
+                                Some(req),
+                                &mut actual_reads[i],
+                            ) {
                                 Ok(valid) => valid,
                                 Err(reason) => {
                                     let mut at = site.clone();
-                                    at.mark = evidence::contracts::expression(port, false)
-                                        .ok_or(THEORY)?;
+                                    at.mark =
+                                        evidence::contracts::expression(port.ok_or(THEORY)?, false)
+                                            .ok_or(THEORY)?;
                                     at.related.push(call.site.clone());
                                     super::dependencies::omit(
                                         &mut self.report,
@@ -330,7 +406,8 @@ impl Engine<'_> {
                         };
                         if !ok {
                             let condition =
-                                evidence::contracts::expression(port, false).ok_or(THEORY)?;
+                                evidence::contracts::expression(port.ok_or(THEORY)?, false)
+                                    .ok_or(THEORY)?;
                             let mut related = vec![call.site.clone()];
                             related.extend(
                                 self.ctx
@@ -346,6 +423,26 @@ impl Engine<'_> {
                             related.extend(self.prior(site));
                             violation = Some((condition, related));
                         }
+                    }
+                    if actors
+                        && !failed
+                        && violation.is_some()
+                        && !work.validate(|_| {
+                            self.verify_failure(
+                                frame,
+                                w,
+                                &input,
+                                (&[], None),
+                                if invalid_input {
+                                    Failure::Argument
+                                } else {
+                                    Failure::Precondition
+                                },
+                                *local - start,
+                            )
+                        })
+                    {
+                        return Ok(vec![]);
                     }
                     self.report.calls.push((
                         site.clone(),
@@ -398,7 +495,17 @@ impl Engine<'_> {
                     result: None,
                     machines: &callee_view,
                 };
-                let enabled = eval.holds(condition);
+                let mut channel_reads = actual_reads[i].clone();
+                let enabled = observe_callee(&eval, condition, &mut channel_reads);
+                if actors && let Ok(v) = enabled {
+                    trials[i].push(Trial {
+                        channel: channel.clone(),
+                        guard: v,
+                        permission: permitted_here,
+                        values: vec![],
+                        end: None,
+                    });
+                }
                 self.report.conditions.push((
                     current.clone(),
                     "channel",
@@ -453,12 +560,9 @@ impl Engine<'_> {
                 let mut j = 0;
                 while projected.is_some() || results.more() {
                     let mut charge = |ledger: &mut EntryLedger| {
-                        if j > 0 {
-                            ledger.typed(&mut local)
-                        } else {
-                            Ok(())
-                        }
+                        if j > 0 { ledger.typed(local) } else { Ok(()) }
                     };
+                    let before_query = work.remaining;
                     let candidate = match &mut projected {
                         Some(p) => p.next(&mut self.report.solver, work, charge),
                         None => charge(work)
@@ -466,9 +570,29 @@ impl Engine<'_> {
                     };
                     let value = match candidate {
                         Ok(Some(v)) => v,
-                        Ok(None) => break,
+                        Ok(None) => {
+                            if actors {
+                                records[i] = projected.take().unwrap().into_record();
+                                if records[i].is_none() {
+                                    incomplete(Reason::MissingEvidence("solver_assignment"));
+                                    break;
+                                }
+                                trials[i].last_mut().unwrap().end =
+                                    Some(if before_query == work.remaining {
+                                        ProjectionEnd::ObserverFree
+                                    } else {
+                                        ProjectionEnd::Exhausted
+                                    });
+                            }
+                            break;
+                        }
                         Err(r @ Reason::ProofBudget(..)) => {
                             work.omitted_products.push((ordinal, i, j));
+                            // The output cursor may be a solver projection or
+                            // a dependent product. Pin its first denied result
+                            // inside this exact input suffix; the scalar
+                            // domain's size is not a count of remaining rows.
+                            work.deny("result", &[ordinal, j, i], space.len(), &r);
                             incomplete(r);
                             exhausted = true;
                             break 'inputs;
@@ -478,14 +602,18 @@ impl Engine<'_> {
                             break;
                         }
                     };
+                    if actors {
+                        trials[i].last_mut().unwrap().values.push(value.clone());
+                    }
                     work.constructed += 1;
                     j += 1;
                     let eval = Eval {
                         result: Some(&value),
                         ..eval
                     };
+                    let mut reads = channel_reads.clone();
                     if ok {
-                        let valid = eval.holds(ensures);
+                        let valid = observe_callee(&eval, ensures, &mut reads);
                         self.report.conditions.push((
                             current.clone(),
                             "ensures",
@@ -507,6 +635,12 @@ impl Engine<'_> {
                         continue;
                     }
                     non_env[i] |= !env;
+                    let binding = super::events::Binding {
+                        source: i,
+                        actuals: input.clone(),
+                        result: value.clone(),
+                    };
+                    let operands = (reads, binding);
                     let mut next = (*world).clone();
                     if let Some(name) = &step.bind {
                         next.locals.remove(name);
@@ -522,14 +656,17 @@ impl Engine<'_> {
                         next.history.insert(step.name.clone(), Value::Tag(tag));
                     }
                     if env && non_env[i] {
+                        adversarial_reads.push(operands);
                         adversarial.push(next);
                     } else {
+                        rest_reads.push(operands);
                         worlds.push(next);
                     }
                 }
             }
             if !errors.is_empty() {
-                if let Some(r) = returns(port.body)
+                if let Some(port) = port
+                    && let Some(r) = returns(port.body)
                     && let Some(span) = match &channel {
                         Channel::Ok => r.ok.as_ref().map(|o| o.span),
                         Channel::Logic(tag) | Channel::Environment(tag) => r
@@ -561,24 +698,48 @@ impl Engine<'_> {
                 self.report
                     .branches
                     .push((current.clone(), 0, adversarial.len()));
-                out.push(Alternative {
+                if let Err(reason) = (Alternative {
                     site: current.clone(),
                     choice: Choice {
                         channel: channel.clone(),
                         transfer: None,
                         non_env_enabled: true,
                     },
+                    bindings: vec![],
                     space: adversarial,
                     arm: 0,
+                    key: None,
                     boundary_error: false,
-                });
+                    flow_reads: std::collections::BTreeSet::new(),
+                })
+                .publish(
+                    &mut out,
+                    adversarial_reads,
+                    work,
+                    local,
+                    step.bind.as_deref(),
+                    *retry,
+                    ordinal,
+                ) {
+                    super::dependencies::omit(
+                        &mut self.report,
+                        self.input,
+                        &site.family.as_ref().expect("directed family").0,
+                        Some(model),
+                        &current,
+                        &reason,
+                    );
+
+                    break;
+                }
                 if worlds.is_empty() {
                     continue;
                 }
                 if exhausted {
                     break;
                 }
-                if let Err(reason) = work.charge(&mut local) {
+                if let Err(reason) = work.debit(local, limits::Branch::Transfer) {
+                    work.deny("contingent", &[ordinal, 1], 2, &reason);
                     super::dependencies::omit(
                         &mut self.report,
                         self.input,
@@ -601,8 +762,9 @@ impl Engine<'_> {
                     break;
                 }
                 if arm > 0
-                    && let Err(reason) = work.charge(&mut local)
+                    && let Err(reason) = work.debit(local, limits::Branch::Transfer)
                 {
+                    work.deny("transfer", &[ordinal, arm], count + 1, &reason);
                     super::dependencies::omit(
                         &mut self.report,
                         self.input,
@@ -614,13 +776,16 @@ impl Engine<'_> {
                     exhausted = true;
                     break;
                 }
+                let mut matched_reads = vec![];
                 let matched = if arm == count {
+                    matched_reads = std::mem::take(&mut rest_reads);
                     std::mem::take(&mut rest)
                 } else {
                     let (expr, mark) = guards.get(arm).ok_or(THEORY)?;
                     current.mark = mark.clone();
                     let mut take = vec![];
                     let mut skip = vec![];
+                    let mut skip_reads = vec![];
                     let mut gap = None;
                     if relational(expr) && self.report.directions.interrupt.is_none() {
                         for side in [true, false] {
@@ -631,14 +796,19 @@ impl Engine<'_> {
                         }
                     }
                     if gap.is_none() {
-                        for w in std::mem::take(&mut rest) {
+                        assert_eq!(rest.len(), rest_reads.len());
+                        for (w, mut reads) in std::mem::take(&mut rest)
+                            .into_iter()
+                            .zip(std::mem::take(&mut rest_reads))
+                        {
                             let result = (Eval {
                                 input: &w.inputs,
                                 world: &w,
                                 result: None,
                                 machines: &flow_view,
                             })
-                            .holds(Some(expr));
+                            .observed(expr, &mut |name| remember(&mut reads.0, name))
+                            .and_then(|v| v.boolean());
                             self.report.conditions.push((
                                 current.clone(),
                                 "guard",
@@ -647,8 +817,14 @@ impl Engine<'_> {
                                 result.clone(),
                             ));
                             match result {
-                                Ok(true) => take.push(w),
-                                Ok(false) => skip.push(w),
+                                Ok(true) => {
+                                    matched_reads.push(reads);
+                                    take.push(w);
+                                }
+                                Ok(false) => {
+                                    skip_reads.push(reads);
+                                    skip.push(w);
+                                }
                                 Err(reason) => gap = Some(reason),
                             }
                         }
@@ -689,6 +865,7 @@ impl Engine<'_> {
                         );
                     }
                     rest = skip;
+                    rest_reads = skip_reads;
                     take
                 };
                 self.report
@@ -719,23 +896,41 @@ impl Engine<'_> {
                     } else {
                         None
                     };
-                    selected.result = step
-                        .bind
-                        .as_ref()
-                        .and_then(|b| matched.first()?.locals.get(b))
-                        .cloned();
                 }
-                out.push(Alternative {
+                if let Err(reason) = (Alternative {
                     site: selected,
                     choice: Choice {
                         channel: channel.clone(),
                         transfer,
                         non_env_enabled: false,
                     },
+                    bindings: vec![],
                     space: matched,
                     arm,
+                    key: None,
                     boundary_error: false,
-                });
+                    flow_reads: std::collections::BTreeSet::new(),
+                })
+                .publish(
+                    &mut out,
+                    matched_reads,
+                    work,
+                    local,
+                    step.bind.as_deref(),
+                    *retry,
+                    ordinal,
+                ) {
+                    super::dependencies::omit(
+                        &mut self.report,
+                        self.input,
+                        &site.family.as_ref().expect("directed family").0,
+                        Some(model),
+                        &current,
+                        &reason,
+                    );
+                    exhausted = true;
+                    break;
+                }
             }
         }
         if step.bind.is_some() {
@@ -751,42 +946,43 @@ impl Engine<'_> {
             .zip(remaining)
             .position(|((v, t), left)| left == 0 && !*v && t.is_some())
         {
-            let c = if self.report.owners.ports.contains(&call.target) {
-                Claim::Realizability(call.target.clone())
-            } else {
-                Claim::Safety((*flow).clone())
-            };
-            self.report.check(
-                &c,
-                site,
-                "impossible_invocation",
-                permitted.get(i).and_then(Clone::clone).ok_or(THEORY)?,
-                None,
-            );
-            let witness = self.standalone_site(&call.target);
-            let mut origin = site.clone();
-            origin.mark = witness.related.first().unwrap_or(&witness.mark).clone();
-            let mut related = vec![witness.mark, call.site.clone()];
-            related.extend(self.prior(site));
-            self.report
-                .fail(&c, &origin, "E_CONTRACT_MISMATCH", related);
-            if matches!(c, Claim::Realizability(_)) {
-                self.report
-                    .owner(&c)
-                    .reasons
-                    .remove(&Reason::MissingEvidence("state"));
-                self.report
-                    .omissions
-                    .retain(|(claim, _, r)| claim != &c || r != &Reason::MissingEvidence("state"));
+            if actors
+                && !work.validate(|_| {
+                    self.verify_failure(
+                        frame,
+                        &space[i],
+                        permitted[i].as_ref().unwrap(),
+                        (&trials[i], records[i].as_ref()),
+                        Failure::Impossible,
+                        *local - start,
+                    )
+                })
+            {
+                return Ok(vec![]);
             }
+            self.impossible_call(flow, site, call, permitted[i].clone().ok_or(THEORY)?);
         }
         if port_model.has_writes
-            && non_env
+            && let Some(i) = non_env
                 .iter()
                 .zip(&permitted)
                 .zip(remaining_non_env)
-                .any(|((v, t), left)| left == 0 && !*v && t.is_some())
+                .position(|((v, t), left)| left == 0 && !*v && t.is_some())
         {
+            if actors
+                && !work.validate(|_| {
+                    self.verify_failure(
+                        frame,
+                        &space[i],
+                        permitted[i].as_ref().unwrap(),
+                        (&trials[i][..non_env_count], records[i].as_ref()),
+                        Failure::NonTotal,
+                        *local - start,
+                    )
+                })
+            {
+                return Ok(vec![]);
+            }
             self.report.fail(
                 &Claim::Safety((*flow).clone()),
                 site,

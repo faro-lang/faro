@@ -36,9 +36,23 @@ pub(super) fn find_normal_transition(
     port_idx: usize,
     via_err: Option<&str>,
 ) -> Option<TransitionEffect> {
+    selected_transition(model, state, actor, m_idx, inst, port_idx, via_err)
+        .map(|(_, effect)| effect)
+}
+
+/// Preserve the exact ordinal even if several rules share a port and payload.
+pub(super) fn selected_transition(
+    model: &FlowModel,
+    state: &State,
+    actor: Option<usize>,
+    m_idx: usize,
+    inst: usize,
+    port_idx: usize,
+    via_err: Option<&str>,
+) -> Option<(usize, TransitionEffect)> {
     let cur_st = effective_machine_state(state, actor, m_idx, inst);
     let cur_bit = 1u32 << cur_st;
-    for tr in &model.machines[m_idx].transitions {
+    for (ordinal, tr) in model.machines[m_idx].transitions.iter().enumerate() {
         if (tr.from_mask & cur_bit) == 0 {
             continue;
         }
@@ -55,7 +69,7 @@ pub(super) fn find_normal_transition(
                 .as_ref()
                 .is_none_or(|g| eval_pred_inst(g, model, state, actor, inst))
         {
-            return Some((*to, deltas.clone()));
+            return Some((ordinal, (*to, deltas.clone())));
         }
     }
     None

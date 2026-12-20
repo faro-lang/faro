@@ -64,6 +64,8 @@ fn flag(fields: &Fields, key: &str) -> bool {
 struct Bindings<'a> {
     #[cfg(test)]
     operational: bool,
+    #[cfg(test)]
+    edition: crate::candidate::operational::Edition,
     checked: &'a CheckedModel,
     ctx: &'a Context<'a>,
     slots: Slots,
@@ -74,6 +76,17 @@ struct Bindings<'a> {
 }
 
 impl Bindings<'_> {
+    const fn actors(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.edition.actors()
+        }
+        #[cfg(not(test))]
+        {
+            let _ = self;
+            false
+        }
+    }
     const fn operational(&self) -> bool {
         #[cfg(test)]
         {
@@ -113,7 +126,15 @@ impl CheckedModel {
         gaps: &mut BTreeSet<Gap>,
         peers: &mut BTreeMap<DeclId, Path>,
     ) -> Result<FlowModel> {
-        self.compile_family(entry, enforced, gaps, peers, None)
+        self.compile_family(
+            entry,
+            enforced,
+            gaps,
+            peers,
+            None,
+            #[cfg(test)]
+            crate::candidate::operational::Edition::default(),
+        )
     }
     #[cfg(test)]
     pub(in crate::candidate) fn eligibility(&self, ctx: &Context<'_>, flow: &DeclId) -> Path {
@@ -126,6 +147,7 @@ impl CheckedModel {
         gaps: &mut BTreeSet<Gap>,
         peers: &mut BTreeMap<DeclId, Path>,
         family: Option<&DeclId>,
+        #[cfg(test)] edition: crate::candidate::operational::Edition,
     ) -> Result<FlowModel> {
         #[cfg(all(test, feature = "m9-stage"))]
         crate::candidate::inspection::COMPILES.with(|n| n.set(n.get() + 1));
@@ -174,6 +196,8 @@ impl CheckedModel {
         let mut b = Bindings {
             #[cfg(test)]
             operational: family.is_some(),
+            #[cfg(test)]
+            edition,
             checked: self,
             ctx: &ctx,
             slots: Slots::default(),
@@ -205,7 +229,11 @@ impl CheckedModel {
             referenced_sources: vec![],
             max_actors,
             crash_between_steps: layout.crashes,
-            active_relaxations: actor.active.iter().map(DeclId::kernel_key).collect(),
+            active_relaxations: if b.actors() {
+                BTreeSet::new()
+            } else {
+                actor.active.iter().map(DeclId::kernel_key).collect()
+            },
             trusted_contracts: vec![],
             entry_flow_idx: 0,
             extra_initial_states: vec![],
@@ -220,6 +248,9 @@ impl<'a> Bindings<'a> {
         self.checked.effective.get(id)
     }
     fn crashes(&self, gaps: &mut BTreeSet<Gap>) -> Result<bool> {
+        if self.actors() {
+            return Ok(false);
+        }
         let mut choices = BTreeSet::new();
         for id in &self.flows {
             let actor = self.checked.facts.actors.get(*id).ok_or(LINK)?;
@@ -263,6 +294,9 @@ impl<'a> Bindings<'a> {
         choices.first().copied().ok_or(LINK)
     }
     fn choice(&self, id: &DeclId, key: &str) -> Result<Option<&'a str>> {
+        if self.actors() {
+            return Ok(None);
+        }
         let mut options = BTreeSet::new();
         for flow in &self.flows {
             let actor = self.checked.facts.actors.get(*flow).ok_or(LINK)?;
@@ -396,6 +430,7 @@ impl<'a> Bindings<'a> {
         #[cfg(test)]
         {
             inputs.operational = self.operational();
+            inputs.actors = self.actors();
         }
         let facts = &self.checked.facts;
         let sites = facts.retries.get(id).ok_or(LINK)?;

@@ -258,3 +258,68 @@ fn record(
     }
     Some(fields)
 }
+
+use crate::candidate::destination::Lowered;
+
+fn nominal(lowered: &Lowered, ty: &Type, domain: Domain) -> Domain {
+    if let Family::Reference(id) = &ty.family
+        && let Some(parent) = id.parent()
+        && lowered
+            .products
+            .get(&parent)
+            .is_some_and(|p| p.payload_id == *id)
+    {
+        Domain::Distinct(id.clone(), Box::new(domain))
+    } else {
+        domain
+    }
+}
+
+/// Preserve a generated payload's member identity at both ends of a call.
+/// Use the same parameter order, result and payload link as static binding.
+pub(in crate::candidate) fn actor_inputs(
+    ctx: &Context<'_>,
+    lowered: &Lowered,
+    id: &DeclId,
+    limit: usize,
+) -> Measured<Fields> {
+    let signatures = super::Signatures {
+        ports: &lowered.ports,
+        products: &lowered.products,
+    };
+    measure(limit, |left| {
+        let interface = signatures.get(id)?;
+        if interface.params.len() > left.limit {
+            left.reserve(interface.params.len())?;
+        }
+        let mut inputs = vec![];
+        for p in interface.params {
+            let ty = parameter(ctx, id, p, interface.payload);
+            let d = shape(ctx, ty.clone(), p.ty.as_ref(), left, 48)?;
+            inputs.push((p.name.clone(), nominal(lowered, &ty, d)));
+        }
+        Some(inputs)
+    })
+}
+
+/// Project the original generated result without substituting the caller's payload.
+pub(in crate::candidate) fn generated_result(
+    ctx: &Context<'_>,
+    lowered: &Lowered,
+    id: &DeclId,
+    limit: usize,
+) -> Measured<Domain> {
+    let signatures = super::Signatures {
+        ports: &lowered.ports,
+        products: &lowered.products,
+    };
+    measure(limit, |left| {
+        let interface = signatures.get(id)?;
+        let Some(result) = interface.result else {
+            return Some(Domain::Void);
+        };
+        let ty = declared(ctx, result, &ctx.mark(id)?, interface.payload);
+        let d = shape(ctx, ty.clone(), Some(result), left, 48)?;
+        Some(nominal(lowered, &ty, d))
+    })
+}

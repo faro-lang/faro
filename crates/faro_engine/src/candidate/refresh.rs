@@ -142,7 +142,12 @@ impl Analysis {
             same_context,
             delta: prior.map(|before| Delta::between(before, Record::capture(current))),
         });
-        Ok(Self { result, update })
+        Ok(Self {
+            result,
+            update,
+            #[cfg(test)]
+            lifted: std::collections::BTreeSet::new(),
+        })
     }
 }
 

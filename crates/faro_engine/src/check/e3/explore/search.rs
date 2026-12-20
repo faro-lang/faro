@@ -38,8 +38,13 @@ pub(super) struct Visit<'a> {
 
 pub(super) trait Family<K> {
     fn state(key: &K) -> &State;
+    #[cfg(all(test, feature = "m9-stage"))]
+    fn autonomous(&self) -> bool {
+        false
+    }
     fn observe(
         _: &FlowModel,
+        _: Option<(&State, bool)>,
         _: usize,
         _: ProofOptions,
         collector: &mut ViolationCollector,
@@ -118,15 +123,23 @@ pub(super) fn enqueue<K>(
     queue.push_back((family, node, key));
 }
 
+pub(super) enum Dispatch {
+    Complete,
+    Stop,
+    #[cfg(all(test, feature = "m9-stage"))]
+    Unsettled,
+}
+
 /// One search lifecycle for shipping, reference and checked operational
 /// families. A strategy may constrain the successor relation but cannot
 /// omit triggers, suppress a reached family or decide when it is quiescent.
+#[allow(clippy::too_many_lines)]
 pub(super) fn bfs<K, R: Family<K>>(
     queue: &mut Queue<K>,
     runs: &mut [R],
     options: ProofOptions,
     target_inv_fqn: Option<&str>,
-    mut dispatch: impl FnMut(&mut Queue<K>, &mut R, usize, usize, &K, usize, bool) -> bool,
+    mut dispatch: impl FnMut(&mut Queue<K>, &mut R, usize, usize, &K, usize, bool) -> Dispatch,
 ) -> Summary {
     #[cfg(all(test, feature = "m9-stage"))]
     crate::candidate::inspection::EXPLORES.with(|n| n.set(n.get() + 1));
@@ -145,59 +158,42 @@ pub(super) fn bfs<K, R: Family<K>>(
         #[cfg(all(test, feature = "m9-stage"))]
         let _scope = run.scope();
         let state = R::state(&key);
+        #[cfg(all(test, feature = "m9-stage"))]
+        let autonomous = run.autonomous();
+        #[cfg(not(all(test, feature = "m9-stage")))]
+        let autonomous = false;
         let Visit {
             model,
             trace,
             collector,
         } = run.visit();
         let quiet = is_quiescent(model, state);
+        #[cfg(all(test, feature = "m9-stage"))]
+        let examine = quiet && autonomous;
         #[cfg(feature = "m9-stage")]
         if let Some(a) = &mut collector.audit {
             a.current = node_idx;
+            #[cfg(all(test, feature = "m9-stage"))]
+            let quiet = quiet && !examine;
             a.visit(node_idx, quiet);
         }
         if target_inv_fqn.is_none() && first_ok_exit.is_none() && node_idx > 0 {
-            for actor in &state.actors {
-                if usize::from(actor.flow_idx) != model.entry_flow_idx {
-                    continue;
-                }
-                match &actor.pc {
-                    ActorPc::Done(ExitKind::Ok) => {
-                        first_ok_exit = Some(node_idx);
-                        break;
-                    }
-                    ActorPc::Done(ExitKind::LogicErr(tag)) if first_any_exit.is_none() => {
-                        first_any_exit = Some((node_idx, format!("logic_err({tag})")));
-                    }
-                    ActorPc::Done(ExitKind::EnvErr(tag)) if first_any_exit.is_none() => {
-                        first_any_exit = Some((node_idx, format!("env_err({tag})")));
-                    }
-                    _ => {}
-                }
-            }
-        }
-
-        R::observe(model, node_idx, options, collector, |collector| {
-            check_always_invariants(
+            first_exits(
                 model,
                 state,
                 node_idx,
-                trace,
-                options.max_trace_steps,
-                target_inv_fqn,
-                states_explored,
-                collector,
+                &mut first_ok_exit,
+                &mut first_any_exit,
             );
-        });
-        if collector.should_stop(states_explored) {
-            break;
         }
-        if quiet {
-            if model.source.is_some() {
-                quiescent.push(node_idx);
-            }
-            R::observe(model, node_idx, options, collector, |collector| {
-                check_quiescence(
+        R::observe(
+            model,
+            autonomous.then_some((state, false)),
+            node_idx,
+            options,
+            collector,
+            |collector| {
+                check_always_invariants(
                     model,
                     state,
                     node_idx,
@@ -207,17 +203,77 @@ pub(super) fn bfs<K, R: Family<K>>(
                     states_explored,
                     collector,
                 );
-            });
+            },
+        );
+        if collector.should_stop(states_explored) {
+            break;
+        }
+        // For all-done actor states the autonomous cursor *is* expansion.
+        // Consume it once before accepting quiescence or an async leak.
+        #[cfg(all(test, feature = "m9-stage"))]
+        let quiet = if examine {
+            let settled = match dispatch(queue, run, index, node_idx, &key, states_explored, false)
+            {
+                Dispatch::Complete => true,
+                Dispatch::Unsettled => false,
+                Dispatch::Stop => break,
+            };
+            run.visit()
+                .collector
+                .audit
+                .as_mut()
+                .expect("actors")
+                .visit(node_idx, settled);
+            settled
+        } else {
+            quiet
+        };
+        #[cfg(all(test, feature = "m9-stage"))]
+        let Visit {
+            model,
+            trace,
+            collector,
+        } = run.visit();
+        if quiet {
+            if model.source.is_some() {
+                quiescent.push(node_idx);
+            }
+            R::observe(
+                model,
+                autonomous.then_some((state, true)),
+                node_idx,
+                options,
+                collector,
+                |collector| {
+                    check_quiescence(
+                        model,
+                        state,
+                        node_idx,
+                        trace,
+                        options.max_trace_steps,
+                        target_inv_fqn,
+                        states_explored,
+                        collector,
+                    );
+                },
+            );
             if collector.should_stop(states_explored) {
                 break;
             }
+        }
+        #[cfg(all(test, feature = "m9-stage"))]
+        if examine {
+            continue;
         }
         let expand = !quiet
             || matches!(
                 (&model.source,&state.source),
                 (Some(src),Some(ss)) if can_source_duplicate(model,state,src,ss)
             );
-        if !dispatch(queue, run, index, node_idx, &key, states_explored, expand) {
+        if matches!(
+            dispatch(queue, run, index, node_idx, &key, states_explored, expand),
+            Dispatch::Stop
+        ) {
             break;
         }
     }
@@ -299,7 +355,7 @@ pub(super) fn search(
         target_inv_fqn,
         |queue, run, _, node_idx, state, states_explored, expand| {
             if !expand {
-                return true;
+                return Dispatch::Complete;
             }
             let Visit {
                 model,
@@ -334,7 +390,7 @@ pub(super) fn search(
                 &mut escalated_exits,
             );
             if collector.should_stop(states_explored) {
-                return false;
+                return Dispatch::Stop;
             }
 
             #[cfg(feature = "m9-stage")]
@@ -349,6 +405,19 @@ pub(super) fn search(
             };
             for edge in next_list {
                 let canon = canonicalize(&edge.state);
+                #[cfg(all(test, feature = "m9-stage"))]
+                if model.source.is_some()
+                    && let Some(audit) = &mut collector.audit
+                {
+                    audit.source_edges.push(super::audit::SourceEdge::observe(
+                        model,
+                        state,
+                        &edge,
+                        node_idx,
+                        visited.get(&canon).copied(),
+                        visited.len(),
+                    ));
+                }
                 let Ok(next_node) = discover(
                     &mut visited,
                     canon,
@@ -377,7 +446,7 @@ pub(super) fn search(
                     rev_edges[next_node].push(node_idx);
                 }
             }
-            true
+            Dispatch::Complete
         },
     );
     for node in quiescent {
@@ -461,4 +530,31 @@ pub(super) fn search(
         exercised_opt_out_sites,
     );
     (verdict, provenanced)
+}
+
+fn first_exits(
+    model: &FlowModel,
+    state: &State,
+    node_idx: usize,
+    first_ok_exit: &mut Option<usize>,
+    first_any_exit: &mut Option<(usize, String)>,
+) {
+    for actor in &state.actors {
+        if usize::from(actor.flow_idx) != model.entry_flow_idx {
+            continue;
+        }
+        match &actor.pc {
+            ActorPc::Done(ExitKind::Ok) => {
+                *first_ok_exit = Some(node_idx);
+                break;
+            }
+            ActorPc::Done(ExitKind::LogicErr(tag)) if first_any_exit.is_none() => {
+                *first_any_exit = Some((node_idx, format!("logic_err({tag})")));
+            }
+            ActorPc::Done(ExitKind::EnvErr(tag)) if first_any_exit.is_none() => {
+                *first_any_exit = Some((node_idx, format!("env_err({tag})")));
+            }
+            _ => {}
+        }
+    }
 }

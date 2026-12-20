@@ -183,7 +183,8 @@ pub(super) fn step_actor_outcomes(
 
     // B. `logic_err` outcomes (skipped if this idempotent port already secretly applied for this actor).
     let port_u16 = u16::try_from(step.callee_port).unwrap_or(0);
-    let already_idem_applied = port_idem_active(model, port)
+    let already_idem_applied = !collector.actors()
+        && port_idem_active(model, port)
         && base_state.actors[actor_idx]
             .idem_applied
             .contains(&port_u16);
@@ -395,7 +396,8 @@ fn apply_port_ok(
     let flow = &model.flows[usize::from(base.actors[actor_idx].flow_idx)];
     let step = &flow.steps[step_idx];
     let port = &model.ports[step.callee_port];
-    let already_idem_applied = port_idem_active(model, port)
+    let already_idem_applied = !collector.actors()
+        && port_idem_active(model, port)
         && base.actors[actor_idx]
             .idem_applied
             .contains(&u16::try_from(step.callee_port).unwrap_or(0));
@@ -500,6 +502,11 @@ fn apply_port_ok(
     // Snapshot state after step side effects (tx-db changes staged; external/db2 changes global)
     // and BEFORE `ok`-only `data_facts`/`version_regs`/`tracked_outcomes`, so commit-boundary
     // error branches neither erase non-atomic external/db2 effects nor leak `ok` bindings.
+    #[cfg(all(feature = "m9-stage", test))]
+    if let Some(turn) = &mut collector.turn {
+        turn.record(model, base, &mut next, actor_idx, step_idx);
+        turn.staged.clone_from(&next.actors[actor_idx].active_tx);
+    }
     let pre_commit_state = step.enclosing_tx.map(|_| next.clone());
 
     if let Some(bind_name) = &step.bind
@@ -548,9 +555,29 @@ fn apply_port_ok(
     if let Some(tx_idx) = step.enclosing_tx {
         let pre_state = pre_commit_state.unwrap_or_else(|| base.clone());
         let commits = target_commits_tx(flow, tx_idx, &target);
+        #[cfg(all(feature = "m9-stage", test))]
+        let commits = if let Some(turn) = &mut collector.turn {
+            let policy = turn
+                .table
+                .at(base, actor_idx, step_idx)
+                .expect("checked call");
+            turn.aborted = policy.explicit_transfer && commits
+                || !commits && target_aborts_tx(flow, tx_idx, &target);
+            commits && !turn.aborted
+        } else {
+            commits
+        };
         let writes_tx_ds = port_is_tx_db_step(base, actor_idx, port);
         if ((!already_idem_applied && writes_tx_ds) || commits)
-            && check_tx_serialization_conflict(model, &next, actor_idx, inst, exercised_sites)
+            && check_tx_serialization_conflict(
+                model,
+                &next,
+                actor_idx,
+                inst,
+                exercised_sites,
+                #[cfg(all(feature = "m9-stage", test))]
+                collector.turn.as_ref(),
+            )
         {
             return PortOkOutcome::SerializationConflict(Box::new((tx_idx, pre_state)));
         }
@@ -567,7 +594,9 @@ fn apply_port_ok(
                 committed_state: committed_err_state,
                 had_staged_changes: had_staged,
             });
-        } else if target_aborts_tx(flow, tx_idx, &target) {
+        } else if target_aborts_tx(flow, tx_idx, &target)
+            || collector.actors() && matches!(target, CompiledSimpleTarget::Ok)
+        {
             rollback_active_tx(&mut next, actor_idx);
         }
     }
@@ -669,6 +698,14 @@ fn apply_port_logic_err(
     let aborts_tx = step.enclosing_tx.is_some_and(|tx_idx| {
         step.tx_caught_logic_err.contains(tag) || target_aborts_tx(flow, tx_idx, &target)
     });
+    #[cfg(all(feature = "m9-stage", test))]
+    let aborts_tx = if let Some(turn) = &mut collector.turn {
+        turn.aborted =
+            aborts_tx || step.enclosing_tx.is_some() && matches!(target, CompiledSimpleTarget::Ok);
+        turn.aborted
+    } else {
+        aborts_tx
+    };
     let commits_tx = step
         .enclosing_tx
         .is_some_and(|_| !aborts_tx && matches!(target, CompiledSimpleTarget::Ok));
@@ -712,9 +749,21 @@ fn apply_port_logic_err(
         && !aborts_tx
     {
         let pre_state = next.clone();
+        #[cfg(all(feature = "m9-stage", test))]
+        if let Some(turn) = &mut collector.turn {
+            turn.staged.clone_from(&next.actors[actor_idx].active_tx);
+        }
         let writes_tx_ds = port_is_tx_db_step(base, actor_idx, port);
         if (writes_tx_ds || commits_tx)
-            && check_tx_serialization_conflict(model, &next, actor_idx, inst, exercised_sites)
+            && check_tx_serialization_conflict(
+                model,
+                &next,
+                actor_idx,
+                inst,
+                exercised_sites,
+                #[cfg(all(feature = "m9-stage", test))]
+                collector.turn.as_ref(),
+            )
         {
             return PortLogicErrOutcome::SerializationConflict(Box::new((tx_idx, pre_state)));
         }

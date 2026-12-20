@@ -106,6 +106,8 @@ pub(crate) enum Site {
 pub(crate) struct Links {
     #[cfg(all(feature = "m9-stage", test))]
     pub operational: bool,
+    #[cfg(all(feature = "m9-stage", test))]
+    pub actors: bool,
     pub calls: BTreeMap<usize, usize>,
     pub blocks: BTreeMap<usize, usize>,
     pub retry: BTreeMap<Site, (BTreeSet<String>, u8)>,
@@ -532,7 +534,13 @@ impl Compiler<'_> {
                 self.mark_unsupported("multi_datastore_port_in_tx_unsupported");
             }
             if self.links.retry.contains_key(&Site::Step(idx)) && touches_tx_db {
-                self.mark_unsupported("inner_step_retry_in_tx_unsupported");
+                #[cfg(all(feature = "m9-stage", test))]
+                let staged = self.links.actors;
+                #[cfg(not(all(feature = "m9-stage", test)))]
+                let staged = false;
+                if !staged {
+                    self.mark_unsupported("inner_step_retry_in_tx_unsupported");
+                }
                 policy = (BTreeSet::new(), 1);
             }
         }

@@ -246,8 +246,13 @@ impl Eval<'_> {
     pub fn holds(&self, expr: Option<&Expr>) -> Result<bool> {
         expr.map_or(Ok(true), |e| self.eval(e)?.boolean())
     }
-    #[allow(clippy::too_many_lines)]
     pub fn eval(&self, expr: &Expr) -> Result<Value> {
+        self.observed(expr, &mut |_| {})
+    }
+    /// Report only machine operands reached by this evaluation. Boolean
+    /// short circuiting and local shadowing are resolved by the same stack.
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn observed(&self, expr: &Expr, read: &mut dyn FnMut(&str)) -> Result<Value> {
         let mut todo = vec![(expr, 0u8)];
         let mut stack: Vec<Value> = vec![];
         let mut n = 0;
@@ -313,10 +318,12 @@ impl Eval<'_> {
                             .cloned()
                             .collect::<Vec<_>>()
                             .join(".");
-                        self.machines
+                        let value = self
+                            .machines
                             .get(&key)
-                            .cloned()
-                            .ok_or(Reason::MissingEvidence("state"))?
+                            .ok_or(Reason::MissingEvidence("state"))?;
+                        read(&key);
+                        value.clone()
                     } else if !data
                         && p.fields.len() == 1
                         && p.fields.first().is_some_and(|f| f == "outcome")

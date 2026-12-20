@@ -62,6 +62,9 @@ pub(in crate::candidate) struct Inputs {
     entries: BTreeMap<DeclId, Execution>,
     #[cfg(test)]
     directions: Option<crate::candidate::operational::report::Directions>,
+    // Not recoverable from the actor list for a requirements-only revision.
+    #[cfg(test)]
+    lifted: BTreeSet<DeclId>,
 }
 impl Inputs {
     /// Record the actual proof scope and bindings, excluding verdicts, paths
@@ -129,7 +132,17 @@ impl Inputs {
             profile: None,
         };
         #[cfg(test)]
-        let context = if raw.operational.is_some() {
+        let context = if raw
+            .operational
+            .as_ref()
+            .is_some_and(|r| r.directions.edition.actors())
+        {
+            Context {
+                kernel: concat!("faro_engine/", env!("CARGO_PKG_VERSION"), "/operational-d"),
+                capabilities: &["operational", "framed-smt", "ordered-bfs", "actors"],
+                ..context
+            }
+        } else if raw.operational.is_some() {
             Context {
                 kernel: concat!("faro_engine/", env!("CARGO_PKG_VERSION"), "/operational-c"),
                 capabilities: &["operational", "framed-smt", "ordered-bfs"],
@@ -140,7 +153,9 @@ impl Inputs {
         };
         Self {
             #[cfg(test)]
-            directions: raw.operational.as_ref().map(|r| r.directions.clone()),
+            directions: raw.operational.as_ref().map(|r| r.directions.identity()),
+            #[cfg(test)]
+            lifted: raw.lifted.clone(),
             context,
             model: Model::capture(raw.input),
             scope: match request {
@@ -170,6 +185,12 @@ impl Inputs {
     pub(in crate::candidate) const fn complete(&self) -> bool {
         !self.model.unresolved && (!self.context.available || self.context.solver_version.is_some())
     }
+    /// Does any selected claim have equivalent verification inputs?
+    #[cfg(test)]
+    pub(in crate::candidate) fn shares_claim(&self, other: &Self) -> bool {
+        self.requested.iter().any(|key| self.equivalent(other, key))
+    }
+
     // A real consumer of affirmative equality is deferred until M11. This
     // comparator is deliberately exercised by evidence only, never by assess.
     #[cfg(test)]
@@ -177,6 +198,9 @@ impl Inputs {
         self.complete()
             && other.complete()
             && self.context == other.context
+            && self.lifted == other.lifted
+            && (self.directions.as_ref().is_none_or(|d| !d.edition.actors())
+                || self.directions == other.directions)
             && self.scope == other.scope
             && self.targets == other.targets
             && self.requested.contains(key)

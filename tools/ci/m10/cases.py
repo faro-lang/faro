@@ -49,6 +49,13 @@ def resolved(rows):
     require(len(operations) == 29 and set(operations) == {r["case"] for r in rows if r["due"] == "c"}
             and all(set(m) == {"live", "absent"} and all(m.values()) for m in operations.values()),
             "operations registration")
+    actors = read(DATA / "expected/operations/d.json")
+    due = [r for r in rows if r["due"] == "d"]
+    require(len(due) == len(actors) == 44 and set(actors) == {r["case"] for r in due}
+            and all(r["solver"] == "both" and r["runner"] ==
+                    ("mutations" if r["case"] == "fault.4" else "m10_operations") for r in due)
+            and all(set(m) == {"live", "absent"} and all(m.values()) for m in actors.values()),
+            "actors registration")
     result = []
     for row in rows:
         key = row["case"]
@@ -58,6 +65,9 @@ def resolved(rows):
         if row["due"] == "c":
             require(row["expected"] == "pending/c/" + key, key)
             row = dict(row, expected="expected/operations/c.json#" + key)
+        if row["due"] == "d":
+            require(row["expected"] == "pending/d/" + key, key)
+            row = dict(row, expected="expected/operations/d.json#" + key)
         result.append(row)
     return result
 
@@ -67,7 +77,7 @@ def frozen():
     rows = read(path)
     require(digest(path.read_bytes()) == SCHEDULE_PIN and deadlines(rows) == DEADLINE_PIN,
             "unreviewed schedule or deadlines")
-    return [r for r in resolved(rows) if r["due"] in ("a", "b", "c")]
+    return [r for r in resolved(rows) if r["due"] in ("a", "b", "c", "d")]
 
 
 def portable_cases():

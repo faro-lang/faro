@@ -20,7 +20,7 @@ from mutations import faults, reject
 from portable import environment, sources
 from technology import self_test
 
-REGISTRY_PIN = "a616aec0957fe11bdc80c484161aca2a2438ad30c5bcb7ad6235265c430efe59"
+REGISTRY_PIN = "13ab3d5beb138924f78d5468c8e27287ff06b3e77051bc542fcdf615b168d862"
 
 
 def registry():
@@ -67,6 +67,43 @@ def baseline(repo, revision, studio):
                 "docs/plans/m10b.1-implementation.review.md",
                 "docs/plans/m10b.2-implementation.review.md",
                 "docs/plans/m10c-implementation.review.md",
+                "docs/plans/m10d-implementation.review.md",
+                "crates/faro_engine/src/candidate/m10d_tests.rs",
+                "crates/faro_engine/src/candidate/m10d_tests/accounting.rs",
+                "crates/faro_engine/src/candidate/m10d_tests/actors.rs",
+                "crates/faro_engine/src/candidate/m10d_tests/bounds.rs",
+                "crates/faro_engine/src/candidate/m10d_tests/bounds/probes.rs",
+                "crates/faro_engine/src/candidate/m10d_tests/controls.rs",
+                "crates/faro_engine/src/candidate/m10d_tests/controls/dispatch.rs",
+                "crates/faro_engine/src/candidate/m10d_tests/controls/generated.rs",
+                "crates/faro_engine/src/candidate/m10d_tests/events.rs",
+                "crates/faro_engine/src/candidate/m10d_tests/fixtures.rs",
+                "crates/faro_engine/src/candidate/m10d_tests/locks.rs",
+                "crates/faro_engine/src/candidate/m10d_tests/records.rs",
+                "crates/faro_engine/src/candidate/m10d_tests/records/identity.rs",
+                "crates/faro_engine/src/candidate/m10d_tests/reentrancy.rs",
+                "crates/faro_engine/src/candidate/m10d_tests/replay.rs",
+                "crates/faro_engine/src/candidate/m10d_tests/transactions.rs",
+                "crates/faro_engine/src/candidate/m10d_tests/transactions/commit.rs",
+                "crates/faro_engine/src/candidate/operational/actors.rs",
+                "crates/faro_engine/src/candidate/operational/events.rs",
+                "crates/faro_engine/src/candidate/operational/interfaces.rs",
+                "crates/faro_engine/src/candidate/operational/invocation.rs",
+                "crates/faro_engine/src/candidate/operational/paths/groups.rs",
+                "crates/faro_engine/src/candidate/operational/paths/rejected.rs",
+                "crates/faro_engine/src/candidate/operational/seed_checks.rs",
+                "crates/faro_engine/src/check/e3/explore/attempts.rs",
+                "crates/faro_engine/src/check/e3/explore/commit.rs",
+                "crates/faro_engine/src/check/e3/explore/event_checks.rs",
+                "crates/faro_engine/src/check/e3/explore/event_checks/admission.rs",
+                "crates/faro_engine/src/check/e3/explore/event_checks/call.rs",
+                "crates/faro_engine/src/check/e3/explore/event_checks/triggers.rs",
+                "crates/faro_engine/src/check/e3/explore/joint.rs",
+                "crates/faro_engine/src/check/e3/explore/operational/edges.rs",
+                "crates/faro_engine/src/check/e3/explore/operational/reads.rs",
+                "crates/faro_engine/src/check/e3/explore/operational/roots.rs",
+                "crates/faro_engine/src/check/e3/explore/policies.rs",
+                "crates/faro_engine/src/check/e3/explore/waits.rs",
                 "crates/faro_engine/src/candidate/calls/domains.rs",
                 "crates/faro_engine/src/candidate/m10c_tests.rs",
                 "crates/faro_engine/src/candidate/m10c_tests/checkout.rs",
@@ -192,6 +229,9 @@ def main():
         from operations import challenges as operation_challenges
         rows["fault.3"] = (read(out / "due/operations-commands.json"),
                            operation_challenges(actual["operations"], mode))
+        from actors import challenges as actor_challenges
+        rows["fault.4"] = (read(out / "due/actors-commands.json"),
+                           actor_challenges(actual["actors"], mode))
         check_gate("mutations", rows)
         save_rows(out, audit["run"], mode, rows)
         sources()
@@ -201,7 +241,7 @@ def main():
     compare(read(DATA / "expected/audit/isolation.json"),
             {"default": actual["default"], "unified": actual["unified"],
              "tests": sorted(owned["isolation"]["assertions"])})
-    print("M10c", len(owned), "executed cases plus fault.1, fault.2 and fault.3, 150 snapshot and 240 paired syntax observations, no early credits", out)
+    print("M10d", len(owned), "executed cases plus fault.1, fault.2, fault.3 and fault.4, 150 snapshot and 240 paired syntax observations, no early credits", out)
 
 
 if __name__ == "__main__":

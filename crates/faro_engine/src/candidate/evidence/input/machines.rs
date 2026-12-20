@@ -73,7 +73,15 @@ impl Bindings<'_> {
                 .ctx
                 .within(&d.file.mark(d.body.span))
                 .any(|port| self.used.contains(port));
-            if driven {
+            if driven
+                || self.actors()
+                    && self
+                        .checked
+                        .effective
+                        .timers
+                        .keys()
+                        .any(|(machine, _)| machine == id)
+            {
                 selected.insert(id.clone());
             }
         }
@@ -238,7 +246,7 @@ impl Bindings<'_> {
                 } = &t.rhs
                 {
                     if matches!(trigger, TransitionTrigger::Timer(_)) {
-                        if guard.is_some() || !updates.is_empty() {
+                        if !self.actors() && (guard.is_some() || !updates.is_empty()) {
                             record(Gap::Unsupported("timer_effect"))?;
                         }
                         if let Err(gap) = self.timer(id, i) {
@@ -311,15 +319,21 @@ impl Bindings<'_> {
 
             self.slots.reserve(names.into_iter());
             let mut transitions = vec![];
+            let mut ordinal = 0;
             for (i, m) in members.iter().enumerate() {
                 if let MachineMember::Transition(t) = m {
                     let name = t.name.clone().unwrap_or_else(|| "transition".into());
-                    let site_name = format!("{name}#{}", transitions.len());
+                    let n = ordinal;
+                    ordinal += 1;
+                    let site_name = format!("{name}#{n}");
                     let mut from_mask = 0;
                     for tag in &t.from {
                         from_mask |= 1u32 << state(&states, tag)?;
                     }
-                    let kind = self.transition(id, i, transitions.len(), t, &states)?;
+                    let kind = match self.transition(id, i, n, t, &states) {
+                        Err(Gap::Unsupported("timer_effect")) if self.actors() => continue,
+                        other => other?,
+                    };
                     transitions.push(TransitionDef {
                         name,
                         site_name,
@@ -364,6 +378,9 @@ impl Bindings<'_> {
         self.slots.get(port)
     }
     pub(super) fn timer(&self, id: &DeclId, i: usize) -> Result<Vec<String>> {
+        if self.actors() {
+            return Ok(vec![]);
+        }
         let mut policies = BTreeSet::new();
         let facts = &self.checked.facts;
         for flows in facts.participants.keys() {

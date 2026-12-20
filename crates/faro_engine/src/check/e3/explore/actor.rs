@@ -48,104 +48,157 @@ pub(super) fn step_actor(
     };
     let port = &model.ports[step.callee_port];
 
-    let mut base_state = match try_acquire_step_locks(model, state, flow, step_idx, port, actor_idx)
-    {
-        LockAcquireResult::Acquired(s) => s,
-        LockAcquireResult::Blocked(l_idx) => {
-            *blocked_lock = Some(BlockedBy::ExplicitLock(l_idx));
-            return;
-        }
-        LockAcquireResult::SelfDeadlock(l_idx) => {
-            if target_inv_fqn.is_none() {
-                let key = format!("self_deadlock:{}", model.locks[l_idx].fqn);
-                if !collector.has_key(&key) {
-                    let (mut steps, mut provs, dropped) =
-                        reconstruct_trace_with_snapshots(model, node_idx, trace_nodes, max_trace);
-                    let mut waiting_on = BTreeMap::new();
-                    waiting_on.insert(actor_idx, model.locks[l_idx].fqn.clone());
-                    let flow_idx = usize::from(state.actors[actor_idx].flow_idx);
-                    steps.push(TraceStep {
-                        actor: actor_idx,
-                        owner_ns: fqn_owner_ns(model, &flow.fqn),
-                        flow: flow.name.clone(),
-                        step: step.name.clone(),
-                        action: format!(
-                            "self-deadlock re-acquiring non-reentrant lock `{}`",
-                            model.locks[l_idx].name
-                        ),
-                        state_summary: summarize_state(model, state),
-                        snapshot: Some(build_trace_snapshot(model, state, Vec::new(), waiting_on)),
-                    });
-                    provs.push(StepProvenance::FlowPort {
-                        flow_idx,
-                        port_idx: step.callee_port,
-                    });
-                    let cex = Counterexample {
-                        code: "E_SELF_DEADLOCK",
-                        message: format!(
-                            "actor {actor_idx} re-acquired non-reentrant lock `{}` in `{}` while already holding it",
-                            model.locks[l_idx].fqn, step.name
-                        ),
-                        steps,
-                        truncated: dropped > 0,
-                        dropped_prefix_steps: dropped,
-                    };
-                    #[cfg(feature = "m9-stage")]
-                    if let Some(a) = &mut collector.audit
-                        && let Some(n) = a.nodes.get_mut(&node_idx)
-                    {
-                        n.waits.insert(actor_idx, BlockedBy::ExplicitLock(l_idx));
-                    }
-                    collector.record_bfs(key, None, cex, provs, states_explored);
-                }
-            }
-            return;
-        }
-    };
-
-    // Acquire actor-reentrant implicit per-schema row write-locks BEFORE crash edges (`R5`) so
-    // two mutually row-lock-deadlocked actors cannot mask `E_LOCK_ORDER_CYCLE` via crash edges.
-    base_state = match try_acquire_implicit_row_locks(&base_state, actor_idx, port) {
-        Ok(s) => s,
-        Err(schema_idx) => {
-            *blocked_lock = Some(BlockedBy::RowLock(schema_idx));
-            return;
-        }
-    };
-
     #[cfg(all(feature = "m9-stage", test))]
-    let crash = model.crash_between_steps && collector.choice.is_none();
+    let prepared = collector.turn.is_some();
     #[cfg(not(all(feature = "m9-stage", test)))]
-    let crash = model.crash_between_steps;
-    if crash {
-        push_crash_transition(
-            model,
-            &base_state,
-            actor_idx,
-            flow,
-            step,
-            node_idx,
-            trace_nodes,
-            max_trace,
-            target_inv_fqn,
-            states_explored,
-            collector,
-            out,
-        );
-        if collector.should_stop(states_explored) {
-            return;
-        }
+    let prepared = false;
+    let mut base_state = if prepared {
+        state.clone()
     } else {
-        exercised_sites.insert(format!("flow:{}.crash_model", model.flow_fqn));
-    }
+        let mut base_state = match try_acquire_step_locks(
+            model, state, flow, step_idx, port, actor_idx,
+        ) {
+            LockAcquireResult::Acquired(s) => s,
+            LockAcquireResult::Blocked(l_idx) => {
+                *blocked_lock = Some(BlockedBy::ExplicitLock(l_idx));
+                return;
+            }
+            LockAcquireResult::SelfDeadlock(l_idx) => {
+                if target_inv_fqn.is_none() {
+                    let key = format!("self_deadlock:{}", model.locks[l_idx].fqn);
+                    if !collector.has_key(&key) {
+                        let (mut steps, mut provs, dropped) = reconstruct_trace_with_snapshots(
+                            model,
+                            node_idx,
+                            trace_nodes,
+                            max_trace,
+                        );
+                        let mut waiting_on = BTreeMap::new();
+                        waiting_on.insert(actor_idx, model.locks[l_idx].fqn.clone());
+                        let flow_idx = usize::from(state.actors[actor_idx].flow_idx);
+                        steps.push(TraceStep {
+                            actor: actor_idx,
+                            owner_ns: fqn_owner_ns(model, &flow.fqn),
+                            flow: flow.name.clone(),
+                            step: step.name.clone(),
+                            action: format!(
+                                "self-deadlock re-acquiring non-reentrant lock `{}`",
+                                model.locks[l_idx].name
+                            ),
+                            state_summary: summarize_state(model, state),
+                            snapshot: Some(build_trace_snapshot(
+                                model,
+                                state,
+                                Vec::new(),
+                                waiting_on,
+                            )),
+                        });
+                        provs.push(StepProvenance::FlowPort {
+                            flow_idx,
+                            port_idx: step.callee_port,
+                        });
+                        let cex = Counterexample {
+                            code: "E_SELF_DEADLOCK",
+                            message: format!(
+                                "actor {actor_idx} re-acquired non-reentrant lock `{}` in `{}` while already holding it",
+                                model.locks[l_idx].fqn, step.name
+                            ),
+                            steps,
+                            truncated: dropped > 0,
+                            dropped_prefix_steps: dropped,
+                        };
+                        #[cfg(feature = "m9-stage")]
+                        if let Some(a) = &mut collector.audit
+                            && let Some(n) = a.nodes.get_mut(&node_idx)
+                        {
+                            n.waits.insert(actor_idx, BlockedBy::ExplicitLock(l_idx));
+                        }
+                        collector.record_bfs(key, None, cex, provs, states_explored);
+                    }
+                }
+                return;
+            }
+        };
 
-    ensure_tx_entered(model, &mut base_state, actor_idx, flow, step);
+        // Acquire actor-reentrant implicit per-schema row write-locks BEFORE crash edges (`R5`) so
+        // two mutually row-lock-deadlocked actors cannot mask `E_LOCK_ORDER_CYCLE` via crash edges.
+        base_state = match try_acquire_implicit_row_locks(&base_state, actor_idx, port) {
+            Ok(s) => s,
+            Err(schema_idx) => {
+                *blocked_lock = Some(BlockedBy::RowLock(schema_idx));
+                return;
+            }
+        };
+
+        #[cfg(all(feature = "m9-stage", test))]
+        let crash = model.crash_between_steps && collector.choice.is_none();
+        #[cfg(not(all(feature = "m9-stage", test)))]
+        let crash = model.crash_between_steps;
+        if crash {
+            push_crash_transition(
+                model,
+                &base_state,
+                actor_idx,
+                flow,
+                step,
+                node_idx,
+                trace_nodes,
+                max_trace,
+                target_inv_fqn,
+                states_explored,
+                collector,
+                out,
+            );
+            if collector.should_stop(states_explored) {
+                return;
+            }
+        } else {
+            exercised_sites.insert(format!("flow:{}.crash_model", model.flow_fqn));
+        }
+
+        ensure_tx_entered(model, &mut base_state, actor_idx, flow, step);
+        base_state
+    };
     let driving_machines = find_driving_machines(model, step.callee_port);
-    record_tx_reads(model, &mut base_state, actor_idx, port, &driving_machines);
+    if !collector.actors() {
+        record_tx_reads(model, &mut base_state, actor_idx, port, &driving_machines);
+    }
 
     // `R8`: evaluate state/mixed + `SigmaPred::InputBoolFact` conjuncts of `port.requires`
     // at every callsite, emitting `E_REQUIRES_VIOLATED` on normal runs while staying non-blocking
     // during vacuity mutant probing (`target_inv_fqn.is_some()`).
+    #[cfg(all(feature = "m9-stage", test))]
+    if let Some(turn) = &collector.turn {
+        let p = turn
+            .table
+            .at(state, actor_idx, step_idx)
+            .expect("live checked call");
+        assert_eq!(p.port, step.callee_port);
+        if base_state.actors[actor_idx].active_tx.is_some() {
+            let channel = &collector
+                .choice
+                .as_ref()
+                .expect("checked actor choice")
+                .channel;
+            let reads = super::operational::reads::machines(
+                model,
+                &base_state,
+                actor_idx,
+                p.port,
+                channel,
+                &driving_machines,
+            );
+            let tx = base_state.actors[actor_idx].active_tx.as_mut().unwrap();
+            for &m in reads.union(&turn.flow_reads) {
+                if model.machines[m].datastore_idx == Some(usize::from(tx.datastore_idx)) {
+                    let slot = u16::try_from(m).expect("bounded machine");
+                    if let Err(pos) = tx.read_machines.binary_search(&slot) {
+                        tx.read_machines.insert(pos, slot);
+                    }
+                }
+            }
+        }
+    }
     check_port_requires(
         model,
         &base_state,
@@ -187,7 +240,7 @@ pub(super) fn step_actor(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn push_crash_transition(
+pub(super) fn push_crash_transition(
     model: &FlowModel,
     base_state: &State,
     actor_idx: usize,
@@ -206,6 +259,10 @@ fn push_crash_transition(
     let rolled_back_tx = crashed.actors[actor_idx].active_tx.is_some();
     rollback_active_tx(&mut crashed, actor_idx);
     crashed.actors[actor_idx].tx_attempt = 1;
+    #[cfg(all(feature = "m9-stage", test))]
+    {
+        crashed.actors[actor_idx].cursor = None;
+    }
     release_actor_locks(&mut crashed.locks, actor_u8);
     release_actor_implicit_row_locks(&mut crashed, actor_idx);
     crashed.actors[actor_idx].pc = ActorPc::Done(ExitKind::Crashed);

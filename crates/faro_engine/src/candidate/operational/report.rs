@@ -32,16 +32,63 @@ pub struct Direction {
 }
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct Directions {
+    pub edition: super::Edition,
+    pub policies: BTreeMap<Family, std::rc::Rc<crate::check::e3::explore::policies::Policies>>,
     pub caps: [usize; 5],
     pub seed: Option<Seed>,
     pub additional_seeds: Vec<Seed>,
     pub interrupt: Option<usize>,
+    /// Private corruption control for one directed descriptor's timer links.
+    pub timer_participants: Option<(Family, Vec<DeclId>)>,
     pub duplicate_initial: bool,
+    pub initial_states: Vec<String>,
     pub roots: BTreeMap<Family, Vec<Root>>,
     pub entries: BTreeMap<DeclId, Direction>,
     pub versions: Vec<String>,
 }
 impl Directions {
+    pub fn configure(&self, model: &mut crate::check::e3::model::FlowModel) {
+        for state in &self.initial_states {
+            let [machine] = model.machines.as_slice() else {
+                panic!("one machine per initial override")
+            };
+            let index = machine
+                .states
+                .iter()
+                .position(|v| v.trim_matches(char::from(39)) == state)
+                .expect("checked state");
+            model
+                .extra_initial_states
+                .push(vec![u8::try_from(index).unwrap()]);
+        }
+    }
+
+    /// Compare policy order and structural owners independently of fresh spans.
+    pub(in crate::candidate) fn identity(&self) -> Self {
+        let mut comparable = self.clone();
+        let strip = |o: &mut crate::check::e3::model::checked::Occurrence| {
+            o.site.1 = 0;
+            o.site.2 = 0;
+        };
+        for shared in comparable.policies.values_mut() {
+            let p = std::rc::Rc::make_mut(shared);
+            for s in p.actors.iter_mut().flat_map(|a| &mut a.steps) {
+                strip(&mut s.call);
+                for o in s.transaction.iter_mut().chain(&mut s.origins) {
+                    strip(o);
+                }
+            }
+            for (update, counter) in p.updates.values_mut() {
+                strip(update);
+                strip(counter);
+            }
+            for t in &mut p.timers {
+                strip(&mut t.site);
+            }
+        }
+        comparable
+    }
+
     pub fn assignment(&self, index: usize) -> Option<&Seed> {
         if index == 0 {
             self.seed.as_ref()
@@ -95,6 +142,7 @@ pub struct Report {
     pub owners: Owners,
     pub(in crate::candidate) blocked: BTreeMap<DeclId, Vec<super::admission::Blocked>>,
     pub directions: Directions,
+    pub events: super::events::Events,
     pub runs: BTreeMap<Family, Run>,
     pub ledgers: BTreeMap<DeclId, EntryLedger>,
     pub(in crate::candidate) results: BTreeMap<Claim, Outcome>,
@@ -116,17 +164,25 @@ pub struct Report {
     pub(in crate::candidate) vacuous: BTreeSet<Claim>,
 }
 impl Report {
+    pub(crate) const fn omissions_len(&self) -> usize {
+        self.omissions.len()
+    }
     pub(super) fn new(owners: Owners, selected: BTreeSet<Claim>, seed: Option<Seed>) -> Self {
         Self {
+            events: super::events::Events::default(),
             owners,
             blocked: BTreeMap::new(),
             selected,
             directions: Directions {
+                edition: super::Edition::default(),
+                policies: BTreeMap::new(),
                 caps: limits::CAPS,
                 seed,
                 additional_seeds: vec![],
                 interrupt: None,
+                timer_participants: None,
                 duplicate_initial: false,
+                initial_states: vec![],
                 roots: BTreeMap::new(),
                 entries: BTreeMap::new(),
                 versions: vec![],
@@ -292,13 +348,16 @@ impl Engine<'_> {
         site
     }
 
-    pub(super) fn gap_site(&self, base: &Site, id: &DeclId, gap: &Gap) -> Site {
+    pub(crate) fn gap_site(&self, base: &Site, id: &DeclId, gap: &Gap) -> Site {
         let mut site = base.clone();
         site.subject = Some(id.clone());
         match gap {
             Gap::Setting(key, _, _, owner) | Gap::Policy(_, key, owner) => {
                 site.subject = Some((**owner).clone());
                 if let Some(mark) = self.field(owner, key) {
+                    if matches!(gap, Gap::Policy("lock_key", ..)) {
+                        site.related.push(site.mark.clone());
+                    }
                     site.mark = mark;
                 }
             }
@@ -356,9 +415,26 @@ impl Engine<'_> {
         site
     }
 
+    pub(crate) fn omit_sources(&mut self, entry: &DeclId, base: &Site) {
+        for source in self.input.drivers(entry) {
+            let mut site = self.site(source);
+            site.family.clone_from(&base.family);
+            dependencies::omit(
+                &mut self.report,
+                self.input,
+                entry,
+                None,
+                &site,
+                &Reason::Unsupported("autonomous_events"),
+            );
+        }
+    }
     pub fn reject(&mut self, entry: &DeclId, peer: &DeclId, gaps: BTreeSet<Gap>) {
         let mut base = self.site(entry);
         base.family = Some((entry.clone(), peer.clone()));
+        if self.report.directions.edition.actors() && entry == peer {
+            self.omit_sources(entry, &base);
+        }
         for g in gaps {
             let site = self.gap_site(&base, entry, &g);
             let reason = Reason::from(&g);
@@ -383,6 +459,22 @@ impl Report {
         let mut node = site.node?;
         let roots = self.directions.roots.get(site.family.as_ref()?)?;
         while node >= roots.len() {
+            if self.directions.edition.actors() {
+                let incoming = self.events.edges.iter().find(|e| {
+                    !e.merged
+                        && e.destination == Some(node)
+                        && Some(&e.family) == site.family.as_ref()
+                })?;
+                if !matches!(
+                    incoming.cause,
+                    super::events::Cause::Call(_)
+                        | super::events::Cause::Conflict
+                        | super::events::Cause::Commit(..)
+                ) {
+                    node = incoming.parent;
+                    continue;
+                }
+            }
             let (edge, ..) = self
                 .edges
                 .iter()

@@ -53,6 +53,10 @@ pub(super) fn apply_port_env_err(
         && port_touches_tx_db(model, base, actor_idx, port)
         && let Some(tx) = flow.tx_blocks.get(tx_idx)
     {
+        #[cfg(all(feature = "m9-stage", test))]
+        if let Some(turn) = &mut collector.turn {
+            turn.dispositions.push(false);
+        }
         results.push(handle_tx_inner_db_env_err(
             model,
             base,
@@ -74,19 +78,41 @@ pub(super) fn apply_port_env_err(
         return results;
     }
 
-    let can_apply = port.is_external
-        || port.commit_outcome == CommitOutcome::UnknownOnErr
-        || driving_machines.iter().any(|&m_idx| {
-            model.machines[m_idx].datastore_unknown_on_err
-                || has_env_applied_branch(&model.machines[m_idx], step.callee_port, tag)
-        });
+    #[cfg(all(feature = "m9-stage", test))]
+    let permit = collector.turn.as_ref().map(|turn| {
+        let p = turn
+            .table
+            .at(base, actor_idx, step_idx)
+            .expect("bound operation");
+        port.is_external
+            || !p.known_rollback
+                && (!port.writes_datastores.is_empty()
+                    || driving_machines.iter().any(|&i| {
+                        has_env_applied_branch(&model.machines[i], step.callee_port, tag)
+                    }))
+    });
+    #[cfg(not(all(feature = "m9-stage", test)))]
+    let permit: Option<bool> = None;
+    let aggregate = || {
+        port.is_external
+            || port.commit_outcome == CommitOutcome::UnknownOnErr
+            || driving_machines.iter().any(|&m_idx| {
+                model.machines[m_idx].datastore_unknown_on_err
+                    || has_env_applied_branch(&model.machines[m_idx], step.callee_port, tag)
+            })
+    };
+    #[cfg(all(feature = "m9-stage", test))]
+    let can_apply = permit.unwrap_or_else(aggregate);
+    #[cfg(not(all(feature = "m9-stage", test)))]
+    let can_apply = aggregate();
 
-    if !can_apply && !driving_machines.is_empty() {
+    if permit.is_none() && !can_apply && !driving_machines.is_empty() {
         let mut probe = base.clone();
         let would_apply = match apply_env_secret_commit(
             model,
             base,
             &mut probe,
+            false,
             actor_idx,
             flow,
             step,
@@ -122,19 +148,40 @@ pub(super) fn apply_port_env_err(
         }
     }
 
-    let branches: &[bool] = if can_apply && !driving_machines.is_empty() {
-        &[false, true]
-    } else {
-        &[false]
-    };
+    #[cfg(all(feature = "m9-stage", test))]
+    let remote = collector
+        .turn
+        .as_ref()
+        .and_then(|turn| turn.attempt.as_ref())
+        .is_some_and(|a| !a.suppressed);
+    #[cfg(not(all(feature = "m9-stage", test)))]
+    let remote = false;
+    // A checked store write may have no modeled machine. Both dispositions
+    // are observable even when they lead to exactly the same future.
+    let unmodeled_write =
+        collector.actors() && !port.writes_datastores.is_empty() && driving_machines.is_empty();
+    let branches: &[bool] =
+        if can_apply && (remote || unmodeled_write || !driving_machines.is_empty()) {
+            &[false, true]
+        } else {
+            &[false]
+        };
 
     for &applied in branches {
+        #[cfg(all(feature = "m9-stage", test))]
+        if applied
+            && let Some(turn) = &mut collector.turn
+            && !turn.charge(None)
+        {
+            break;
+        }
         let mut next = base.clone();
-        if applied {
+        if applied && !remote && !unmodeled_write {
             match apply_env_secret_commit(
                 model,
                 base,
                 &mut next,
+                collector.actors(),
                 actor_idx,
                 flow,
                 step,
@@ -159,6 +206,10 @@ pub(super) fn apply_port_env_err(
             }
         }
 
+        #[cfg(all(feature = "m9-stage", test))]
+        if let Some(turn) = &mut collector.turn {
+            turn.dispositions.push(applied);
+        }
         if step.retry_env.contains(tag) && next.actors[actor_idx].attempt < step.max_attempts {
             let actor_u8 = u8::try_from(actor_idx).unwrap_or(0);
             release_port_locks(port, actor_u8, &mut next.locks);
@@ -309,6 +360,7 @@ fn apply_env_secret_commit(
     model: &FlowModel,
     base: &State,
     next: &mut State,
+    actors: bool,
     actor_idx: usize,
     flow: &CompiledFlow,
     step: &CompiledStep,
@@ -321,8 +373,9 @@ fn apply_env_secret_commit(
     target_inv_fqn: Option<&str>,
 ) -> EnvCommitResult {
     let port_u16 = u16::try_from(step.callee_port).unwrap_or(0);
-    let already_idem =
-        port_idem_active(model, port) && next.actors[actor_idx].idem_applied.contains(&port_u16);
+    let already_idem = !actors
+        && port_idem_active(model, port)
+        && next.actors[actor_idx].idem_applied.contains(&port_u16);
     let mut any_fired = false;
     if !already_idem {
         for &m_idx in driving_machines {
@@ -358,7 +411,7 @@ fn apply_env_secret_commit(
                 }
             }
         }
-        if any_fired && port_idem_active(model, port) {
+        if !actors && any_fired && port_idem_active(model, port) {
             next.actors[actor_idx].idem_applied.push(port_u16);
             next.actors[actor_idx].idem_applied.sort_unstable();
         }

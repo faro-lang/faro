@@ -4,7 +4,7 @@ mod fixtures;
 mod limits;
 mod protocol;
 use super::m10_tests::fixtures as reconstruction;
-mod records;
+pub(super) mod records;
 #[test]
 fn solver() {
     let items = protocol::run();
@@ -36,6 +36,7 @@ fn lexical_analyze(snapshot: Snapshot) -> Analysis {
     Analysis {
         result,
         update: None,
+        lifted: std::collections::BTreeSet::new(),
     }
 }
 fn fixture(body: &str) -> Analysis {

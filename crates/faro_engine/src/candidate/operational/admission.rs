@@ -83,16 +83,20 @@ pub(super) const fn lower<'a>(
     }
 }
 impl Families<'_> {
-    pub fn next_plan(&mut self, work: &mut EntryLedger) -> Option<Unit> {
+    pub fn next_plan(&mut self, work: &mut EntryLedger, edition: super::Edition) -> Option<Unit> {
         let peer = self.next.take()?;
+        if edition.actors() {
+            work.begin(peer, None, None);
+        }
         let fields = self.input.effective.get(self.entry);
         let peers = fields.resources("conflicts");
         let suffix = peers.iter().filter(|p| {
             fields.number("max_actors") > Some(1) && *p != self.entry && (self.first || *p > peer)
         });
-        if let Err(r) = work.charge(&mut 0).and_then(|()| work.room()) {
+        if let Err(r) = work.descriptor().and_then(|()| work.room()) {
             let count = suffix.clone().count() + 1;
             let last = suffix.max().unwrap_or(peer);
+            work.deny("families", &[0], count, &r);
             work.omitted_families = Some((peer.clone(), last.clone(), count));
             return Some(Unit::Gap(peer.clone(), vec![r]));
         }
@@ -102,9 +106,14 @@ impl Families<'_> {
         let mut peer_seeds = BTreeMap::new();
         let mut excluded = BTreeMap::new();
         let mut active = vec![];
-        let mut admission =
-            self.input
-                .compile_family(self.entry, &active, &mut gaps, &mut peer_seeds, Some(peer));
+        let mut admission = self.input.compile_family(
+            self.entry,
+            &active,
+            &mut gaps,
+            &mut peer_seeds,
+            Some(peer),
+            edition,
+        );
         if let Some(path) = peer_seeds.get(peer) {
             match path {
                 Path::Unreachable => return Some(Unit::Impossible(peer.clone())),
@@ -134,6 +143,7 @@ impl Families<'_> {
                 &mut reasons,
                 &mut peer_seeds,
                 Some(peer),
+                edition,
             ) {
                 Ok(m) => admission = Ok(m),
                 Err(g) => {
@@ -191,13 +201,68 @@ pub(in crate::candidate) struct Blocked {
     channel: Option<Channel>,
     transaction: bool,
 }
+/// A retry without an admitted typed history still needs its key gap.
+/// The runtime discharges that gap only for a bound retry contract.
+pub(in crate::candidate) fn decision_gap(
+    d: &crate::candidate::activation::Decision,
+    attempts: i128,
+    actors: bool,
+    writes: bool,
+) -> Option<&'static str> {
+    let needs_retry = if actors { !writes } else { d.active() };
+    match d.field {
+        "dead_letter_failure" | "external_failure" if !d.active() => {
+            Some("missing_failure_behavior")
+        }
+        "retry_effect" if attempts > 1 && needs_retry => Some("external_retry_keys"),
+        _ => None,
+    }
+}
+
 impl Engine<'_> {
-    pub fn inventory_blocks(&mut self, flow: &DeclId) {
+    fn retry_mark(&self, flow: &DeclId, end: usize, source: usize) -> Option<Mark> {
+        use faro_syntax::syntax::authored::Role;
+        let d = &self.ctx.declarations.entries[flow];
+        let node = crate::candidate::calls::flow_nodes(d.file, d.node)[&end];
+        (self
+            .input
+            .effective
+            .occurrences
+            .get(&(flow.namespace.clone(), node))
+            == Some(&source))
+        .then(|| d.file.node(d.file.child(node, Role::Settings)))
+    }
+    fn writes(&self, port: &DeclId) -> bool {
         use crate::candidate::destination::Data;
+        let fields = self.input.effective.get(port);
+        !fields.resources("writes").is_empty()
+            || matches!(fields.values.get("atomic"),Some(Data::Atomic(mode,Some(_))) if matches!(mode.as_str(),"db_txn"|"single_writer"))
+    }
+    fn multi_store(&self, port: &DeclId) -> bool {
+        use crate::candidate::destination::Data;
+        let fields = self.input.effective.get(port);
+        let mut stores = fields
+            .resources("writes")
+            .iter()
+            .filter_map(DeclId::parent)
+            .collect::<BTreeSet<_>>();
+        if let Some(Data::Atomic(mode, Some(id))) = fields.values.get("atomic") {
+            match mode.as_str() {
+                "db_txn" => {
+                    stores.insert(id.clone());
+                }
+                "single_writer" => stores.extend(id.parent()),
+                _ => {}
+            }
+        }
+        stores.len() > 1
+    }
+    pub fn inventory_blocks(&mut self, flow: &DeclId) {
         let TopEntryKind::Flow(decl) = &self.ctx.declarations.entries[flow].body.kind else {
             unreachable!()
         };
         let actor = &self.input.facts.actors[flow];
+        let actors = self.report.directions.edition.actors();
         for row in collect_flat_flow(decl).steps {
             let step = self.step(flow, &row.step.name);
             if self.report.blocked.contains_key(&step) {
@@ -205,7 +270,6 @@ impl Engine<'_> {
             }
             let port = &self.input.facts.callees[&step];
             let signature = &self.input.facts.signatures[port];
-            let fields = self.input.effective.get(port);
             let retry = &self.input.facts.retries[flow];
             let policy = &retry[&row.step.span.end];
             let tx = !row.enclosing_txns.is_empty();
@@ -219,20 +283,35 @@ impl Engine<'_> {
                     transaction: tx,
                 });
             };
-            let writes = !fields.resources("writes").is_empty()
-                || matches!(fields.values.get("atomic"),Some(Data::Atomic(mode,Some(_))) if matches!(mode.as_str(),"db_txn"|"single_writer"));
-            if signature.external && writes {
-                gap("mixed_effects", self.site(&step).mark, None);
+            let writes = self.writes(port);
+            if actors
+                && tx
+                && let Some(source) = policy.source
+                && let Some(mark) = self.retry_mark(flow, row.step.span.end, source)
+            {
+                gap("inner_step_retry_in_tx_unsupported", mark, None);
             }
-            for d in actor.decisions.iter().filter(|d| &d.operation == port) {
-                match d.field {
-                    "dead_letter_failure" | "external_failure" if !d.active() => {
-                        gap("missing_failure_behavior", d.site.clone(), None);
-                    }
-                    "retry_effect" if d.active() && policy.attempts > 1 => {
-                        gap("external_retry_keys", d.site.clone(), None);
-                    }
-                    _ => {}
+            let call = self.input.lowered.calls.iter().find(|c| c.step == step);
+            if actors && !signature.external && writes && self.multi_store(port) {
+                let mark = call.expect("checked multi-store call").site.clone();
+                for tag in signature.env.keys() {
+                    let channel = Channel::Environment(tag.clone());
+                    gap("multi_store_commit", mark.clone(), Some(channel));
+                }
+            }
+            if signature.external && writes {
+                let mark = if actors {
+                    call.expect("checked mixed call").site.clone()
+                } else {
+                    self.site(&step).mark
+                };
+                gap("mixed_effects", mark, None);
+            }
+            for d in actor.decisions.iter().filter(|d| {
+                &d.operation == port && (!actors || call.is_some_and(|c| d.site == c.site))
+            }) {
+                if let Some(kind) = decision_gap(d, policy.attempts, actors, writes) {
+                    gap(kind, d.site.clone(), None);
                 }
             }
             if let Some(port_decl) = self.ctx.declarations.ports.get(port)
@@ -295,6 +374,19 @@ impl Engine<'_> {
                     gap.transaction || matches!(site.channel, Some(Channel::Environment(_)))
                 }
                 Reason::Unsupported("external_retry_keys") => {
+                    matches!(site.channel, Some(Channel::Environment(_)))
+                        && !site
+                            .family
+                            .as_ref()
+                            .and_then(|f| self.report.directions.policies.get(f))
+                            .is_some_and(|p| {
+                                p.actors
+                                    .iter()
+                                    .flat_map(|a| &a.steps)
+                                    .any(|s| &s.step == step && s.retry.is_some())
+                            })
+                }
+                Reason::Unsupported("inner_step_retry_in_tx_unsupported") => {
                     matches!(site.channel, Some(Channel::Environment(_)))
                 }
                 Reason::Unsupported("missing_failure_behavior") => site.channel.is_none(),

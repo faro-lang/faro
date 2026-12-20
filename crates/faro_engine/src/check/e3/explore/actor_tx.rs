@@ -39,14 +39,28 @@ pub(super) fn ensure_tx_entered(
     let Some(tx) = flow.tx_blocks.get(tx_idx) else {
         return;
     };
-    let tx_u16 = u16::try_from(tx_idx).unwrap_or(0);
-    let ds_u16 = u16::try_from(tx.datastore_idx).unwrap_or(0);
-    let read_snapshot = model
+    let isolation = model
         .datastores
         .get(tx.datastore_idx)
-        .filter(|ds| ds.isolation >= IsolationLevel::RepeatableRead)
-        .map(|_| capture_tx_read_snapshot(model, state, tx.datastore_idx));
+        .map_or(IsolationLevel::ReadCommitted, |d| d.isolation);
+    begin(model, state, actor_idx, tx_idx, tx, isolation);
+}
+
+pub(super) fn begin(
+    model: &FlowModel,
+    state: &mut State,
+    actor_idx: usize,
+    tx_idx: usize,
+    tx: &TxBlockDef,
+    isolation: IsolationLevel,
+) {
+    let tx_u16 = u16::try_from(tx_idx).unwrap_or(0);
+    let ds_u16 = u16::try_from(tx.datastore_idx).unwrap_or(0);
+    let read_snapshot = (isolation >= IsolationLevel::RepeatableRead)
+        .then(|| capture_tx_read_snapshot(model, state, tx.datastore_idx));
     state.actors[actor_idx].active_tx = Some(ActiveTx {
+        #[cfg(all(test, feature = "m9-stage"))]
+        origins: BTreeSet::new(),
         tx_idx: tx_u16,
         datastore_idx: ds_u16,
         staged_states: Vec::new(),
@@ -434,6 +448,84 @@ pub(super) fn emit_tx_commit_boundary_errors(
     escalated_exits: &mut usize,
     out: &mut Vec<SuccEdge>,
 ) {
+    #[cfg(all(feature = "m9-stage", test))]
+    if let Some(turn) = &collector.turn {
+        let policy = turn
+            .table
+            .at(pre_commit_base, actor_idx, step_idx)
+            .expect("transaction occurrence");
+        let known = policy.transaction_rollback;
+        let active = pre_commit_base.actors[actor_idx]
+            .active_tx
+            .as_ref()
+            .expect("commit before release");
+        if !had_staged_changes {
+            return;
+        }
+        for &origin in &active.origins {
+            let writer = &model.ports[origin.port];
+            let tag = &writer.env_err[origin.channel];
+            for &applied in &[false, true] {
+                let turn = collector.turn.as_mut().expect("current turn");
+                if !turn.charge(Some(origin)) {
+                    return;
+                }
+                if applied && known {
+                    continue;
+                }
+                if !tx.on_env_err.contains_key(tag)
+                    || [
+                        &writer.creates_on_env_err,
+                        &writer.discharges_on_env_err,
+                        &writer.discharges_if_active_on_env_err,
+                    ]
+                    .iter()
+                    .any(|m| m.get(tag).is_some_and(|v| !v.is_empty()))
+                {
+                    turn.omitted.push((
+                        Some(origin),
+                        crate::candidate::operational::Reason::Unsupported(
+                            "transaction_outcome_modifiers",
+                        ),
+                    ));
+                    continue;
+                }
+                let mut next = if applied {
+                    committed_state.clone()
+                } else {
+                    let mut rollback = pre_commit_base.clone();
+                    rollback_active_tx(&mut rollback, actor_idx);
+                    rollback
+                };
+                emit_single_tx_err_branch(
+                    model,
+                    &mut next,
+                    actor_idx,
+                    step_idx,
+                    inst,
+                    tx,
+                    pre_commit_base.actors[actor_idx].tx_attempt,
+                    tag,
+                    applied,
+                    true,
+                    step_prov,
+                    node_idx,
+                    trace_nodes,
+                    max_trace,
+                    target_inv_fqn,
+                    states_explored,
+                    collector,
+                    terminal_exits,
+                    escalated_exits,
+                    out,
+                );
+                out.last_mut()
+                    .expect("emitted transaction alternative")
+                    .origin = Some((origin, applied));
+            }
+        }
+        return;
+    }
     if !had_staged_changes || tx.db_env_tags.is_empty() {
         return;
     }
@@ -702,13 +794,17 @@ pub(super) fn emit_single_tx_err_branch(
     let target = tx
         .on_env_err
         .get(tag)
-        .or_else(|| step.on_env_err.get(tag))
+        .or_else(|| {
+            (!collector.actors())
+                .then(|| step.on_env_err.get(tag))
+                .flatten()
+        })
         .cloned()
         .unwrap_or_else(|| CompiledSimpleTarget::EnvErr(tag.to_owned()));
     next.actors[actor_idx].tx_attempt = 1;
     next.actors[actor_idx].had_callee_env = true;
     next.actors[actor_idx].retry_callee_env = false;
-    if port_writes_tx_ds(tx.datastore_idx, port) {
+    if !collector.actors() && port_writes_tx_ds(tx.datastore_idx, port) {
         apply_port_env_err_obligations(model, next, actor_idx, inst, port, tag);
     }
     if step.track_outcome {

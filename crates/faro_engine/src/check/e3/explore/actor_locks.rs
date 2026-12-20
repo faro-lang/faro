@@ -84,7 +84,7 @@ pub(super) fn release_exited_lock_scopes(
     actor_u8: u8,
     locks: &mut [Option<(u8, u8, u8)>],
 ) {
-    for &(block_id, l_idx) in &from_step.enclosing_lock_blocks {
+    for &(block_id, l_idx) in from_step.enclosing_lock_blocks.iter().rev() {
         let still_inside = next_step.is_some_and(|ns| {
             ns.enclosing_lock_blocks
                 .iter()

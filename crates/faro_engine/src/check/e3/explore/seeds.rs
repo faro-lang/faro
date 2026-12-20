@@ -100,3 +100,21 @@ impl Seed {
         initial
     }
 }
+
+/// Extend only the d self descriptor with its singleton, before the pair.
+#[cfg(all(test, feature = "m9-stage"))]
+pub(super) fn family(
+    model: &FlowModel,
+    peer: usize,
+    actors: bool,
+) -> impl Iterator<Item = Seed> + '_ {
+    descriptors(model, true, Some(peer)).flat_map(move |seed| {
+        let first =
+            (actors && peer == model.entry_flow_idx && seed.actors.len() == 2).then(|| Seed {
+                machines: seed.machines.clone(),
+                actors: vec![seed.actors[0]],
+                ready: false,
+            });
+        first.into_iter().chain(std::iter::once(seed))
+    })
+}

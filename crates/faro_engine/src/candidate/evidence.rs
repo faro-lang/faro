@@ -143,6 +143,9 @@ pub struct Run {
 /// Inputs and policy decisions are borrowed from exactly the revision assessed.
 #[derive(Debug)]
 pub(super) struct Assessment<'a> {
+    /// Accepted premise overrides, independent of the selected claims or actors.
+    #[cfg(test)]
+    pub lifted: BTreeSet<DeclId>,
     #[cfg(test)]
     pub operational: Option<super::operational::report::Report>,
     pub input: &'a CheckedModel,
@@ -656,13 +659,47 @@ pub(super) fn execute<'a>(
 #[cfg(test)]
 #[derive(Default)]
 pub(super) struct Inputs {
+    pub edition: super::operational::Edition,
     pub additional_seeds: Vec<super::operational::values::Seed>,
     pub seed: Option<super::operational::values::Seed>,
+    pub timer_participants: Option<(super::operational::report::Family, Vec<DeclId>)>,
+    pub probe: Option<super::operational::events::Probe>,
+    pub rejected:
+        Option<std::rc::Rc<std::cell::RefCell<Option<Box<super::operational::report::Report>>>>>,
     pub duplicate_initial: bool,
+    pub initial_states: Vec<String>,
+    pub reverse_entries: bool,
     pub interrupt: Option<usize>,
     pub responder: Option<std::process::Command>,
     pub guards: Option<crate::check::e2_smt::paths::GuardControl>,
 }
+/// Authorized corruption probes stop before outcome construction. The
+/// retained prefix is for inspecting the precise failed check only.
+#[cfg(test)]
+pub(super) fn rejected(
+    input: &CheckedModel,
+    focus: Option<&BTreeSet<Claim>>,
+    requested: ProofOptions,
+    controls: Inputs,
+) -> super::operational::report::Report {
+    let files = File::all(&input.graph.catalog);
+    let mut ctx = Context::new(
+        Index::new(&input.graph.source, &files),
+        &input.lowered.expansion,
+    );
+    ctx.declarations.primary.clone_from(&input.lowered.primary);
+    let effective = ProofOptions {
+        max_trace_steps: usize::MAX,
+        exhaustive_reachability: true,
+        validate_bindings: false,
+        ..requested
+    };
+    let report =
+        super::operational::execute(input, &ctx, &inventory(input), focus, effective, controls);
+    assert!(report.events.rejection().is_some() && report.results.is_empty());
+    report
+}
+
 /// Explicit controls after authorization, with no global settings.
 #[cfg(test)]
 pub(super) fn controlled<'a>(
@@ -768,6 +805,7 @@ fn execute_inner<'a>(
             }
         }
         return Assessment {
+            lifted: BTreeSet::new(),
             input,
             reverse,
             inventory,
@@ -824,6 +862,8 @@ fn execute_inner<'a>(
     Assessment {
         #[cfg(test)]
         operational: None,
+        #[cfg(test)]
+        lifted: BTreeSet::new(),
         input,
         reverse,
         inventory,

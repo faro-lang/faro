@@ -93,7 +93,37 @@ impl Observer<'_> {
     }
 }
 
+/// Only a committed UNSAT batch or a single SAT assignment with no
+/// observers can complete a projected output.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::candidate::operational) enum ProjectionEnd {
+    ObserverFree,
+    Exhausted,
+}
+/// Raw assignments retained at the solve boundary independently of Trial.
+pub(in crate::candidate::operational) struct ProjectionRecord {
+    assignments: Vec<Vec<i64>>,
+    end: ProjectionEnd,
+}
+impl ProjectionRecord {
+    pub(in crate::candidate::operational) fn confirms(
+        &self,
+        domain: &Domain,
+        values: &[Value],
+        end: Option<ProjectionEnd>,
+    ) -> bool {
+        Some(self.end) == end
+            && self.assignments.len() == values.len()
+            && self.assignments.iter().zip(values).all(|(raw, value)| {
+                let mut fields = raw.iter().copied();
+                decode(domain, &mut fields).as_ref() == Ok(value) && fields.next().is_none()
+            })
+    }
+}
+
 pub(in crate::candidate::operational) struct Projection<'a> {
+    assignments: Option<Vec<Vec<i64>>>,
+    end: Option<ProjectionEnd>,
     layout: Layout,
     domain: &'a Domain,
     prior: Option<(&'a World, &'a DeclId, &'a str)>,
@@ -219,6 +249,9 @@ impl<'a> Engine<'a> {
             .collect::<Result<Vec<_>>>()?;
         let growth = layout.nodes + codes.len() + 2;
         Ok(Projection {
+            assignments: (prior.is_some() && self.report.directions.edition.actors())
+                .then(Vec::new),
+            end: None,
             layout,
             domain,
             prior,
@@ -232,6 +265,20 @@ impl<'a> Engine<'a> {
     }
 }
 impl Projection<'_> {
+    pub(in crate::candidate::operational) fn into_record(self) -> Option<ProjectionRecord> {
+        let assignments = self.assignments?;
+        let n = assignments.len();
+        if self.seen.len() != n {
+            return None;
+        }
+        let end = self.end?;
+        match end {
+            ProjectionEnd::ObserverFree if !self.codes.is_empty() || n != 1 => None,
+            ProjectionEnd::Exhausted if self.codes.is_empty() && n != 0 => None,
+            _ => Some(ProjectionRecord { assignments, end }),
+        }
+    }
+
     /// A solver probe determines whether a further distinct assignment
     /// exists. Charge before decoding or allocating its world and evidence.
     pub(in crate::candidate::operational) fn next(
@@ -241,6 +288,8 @@ impl Projection<'_> {
         charge: impl FnOnce(&mut EntryLedger) -> Result<()>,
     ) -> Result<Option<Value>> {
         let Self {
+            assignments,
+            end,
             layout,
             domain,
             prior,
@@ -252,6 +301,7 @@ impl Projection<'_> {
             growth,
         } = self;
         if codes.is_empty() && !seen.is_empty() {
+            *end = Some(ProjectionEnd::ObserverFree);
             return Ok(None);
         }
         limits::check("formula_nodes", layout.nodes, limits::FORMULAS)?;
@@ -259,10 +309,12 @@ impl Projection<'_> {
             .solve(&layout.bounds, &format!("{formula})"), &mut work.remaining)
             .map_err(backend)?
         else {
+            // solve returns Ok(None) only for a committed UNSAT batch.
+            *end = Some(ProjectionEnd::Exhausted);
             return Ok(None);
         };
         charge(work)?;
-        let value = decode(domain, &mut answer.into_iter())?;
+        let value = decode(domain, &mut answer.iter().copied())?;
         let world = if let Some((w, _, name)) = *prior {
             let mut world = w.clone();
             world.locals.insert(name.to_owned(), value.clone());
@@ -286,6 +338,9 @@ impl Projection<'_> {
             .collect::<Result<Vec<_>>>()?;
         if !seen.insert(bits.clone()) {
             return Err(Reason::MissingEvidence("solver_assignment"));
+        }
+        if let Some(samples) = assignments {
+            samples.push(answer);
         }
         layout.nodes += *growth;
         if layout.nodes <= limits::FORMULAS {

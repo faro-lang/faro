@@ -8,6 +8,7 @@ import subprocess
 import sys
 from materialize import ROOT, require, unique, read, digest, regular_bytes
 from cases import version_groups, version_rows
+from actors import execute_actors, validate_actors
 from operations import execute_operations, validate_operations
 from static_audit import execute_static, rows_for
 from compare import (check_gate, compare, evidence, listing, command, projection, reference,
@@ -263,19 +264,27 @@ def snapshots(out, env, commands=None, views_out=None, mode="live"):
 
 
 def executed_cases(result, mode="live"):
-    require(set(result) == {"default", "unified", "oracles", "cli", "records", "versions", "views", "static", "operations"},
+    require(set(result) == {"default", "unified", "oracles", "cli", "records", "versions", "views", "static",
+                            "operations", "actors"},
             "unexpected execution groups")
     compare(version_groups(), result["versions"])
     validate_views(result["views"], mode)
     ids = [*result["records"], *result["versions"], "oracles", "isolation"]
     ids.extend(rows_for(result))
-    prior = {k: v for k, v in result.items() if k != "operations"}
+    prior = {k: v for k, v in result.items() if k not in ("actors", "operations")}
     pins = {"live": "d5fff7b7af7837b63a6bcef6a516b9e23dd7ee874db3a8315eff60b3f5aa1fed",
             "absent": "67b6e9715326df59410fe4b70d49763105cf78e93fcbfb41abf88820fb2d24d8"}
     require(len(ids) == 293 and digest(json.dumps(prior, sort_keys=True).encode()) == pins[mode],
             "M10b.2 portable projection")
     ids.extend(validate_operations(result["operations"], mode))
     require(len(ids) == 321, "portable count")
+    prior = {k: v for k, v in result.items() if k != "actors"}
+    pins = {"live": "c298e2099c65a9a706da38a099a3daf5594445c472e798659fb74d217d0c451b",
+            "absent": "90ba6676d1c76e3c8844d9722f7bd2e3a9be94eb2fc1274a7566fe9ae2a71477"}
+    require(digest(json.dumps(prior, sort_keys=True).encode()) == pins[mode],
+            "M10c portable projection")
+    ids.extend(validate_actors(result["actors"], mode))
+    require(len(ids) == 364, "actor portable count")
     check_gate("portable.audit", ids)
     require(set(result["cli"]) == set(CATALOGS), "CLI inventory")
     for case, rows in result["records"].items():
@@ -377,6 +386,11 @@ def execute(out, mode, local=False, worker_export=None):
     result["operations"] = operations
     for case, ids in validate_operations(operations, mode).items():
         observations[case] = commands, {"variants": [operations[key] for key in ids]}
+    commands = []
+    actors = execute_actors(out, env, run, mode, commands)
+    result["actors"] = actors
+    for case, ids in validate_actors(actors, mode).items():
+        observations[case] = commands, {"variants": [actors[key] for key in ids]}
     path = out / "portable.json"
     path.write_text(json.dumps(result, sort_keys=True))
     require(read(path) == result and executed_cases(result, mode) == observations.keys(), "run rows")

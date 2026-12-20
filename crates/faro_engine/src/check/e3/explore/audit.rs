@@ -34,9 +34,56 @@ pub struct Hit {
     pub obligation: Option<usize>,
     pub provenance: Vec<StepProvenance>,
 }
+/// Reference dispatch and handler edges, including returns to a visited state.
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceEdge {
+    pub from: usize,
+    pub to: usize,
+    pub merged: bool,
+    pub provenance: StepProvenance,
+    pub step: TraceStep,
+    pub ordinary: bool,
+    pub transient: bool,
+    pub ready_count: Option<i8>,
+}
+#[cfg(test)]
+impl SourceEdge {
+    pub(super) fn observe(
+        model: &FlowModel,
+        state: &State,
+        edge: &super::SuccEdge,
+        from: usize,
+        seen: Option<usize>,
+        fresh: usize,
+    ) -> Self {
+        use super::sources::{
+            dispatch_guard_allows, dispatch_guard_allows_for_transient_env,
+            source_redelivery_eval_state,
+        };
+        let source = model.source.as_ref().expect("checked source");
+        let ordinary = dispatch_guard_allows(model, state, source);
+        let transient = dispatch_guard_allows_for_transient_env(model, state, source);
+        let ready = source_redelivery_eval_state(model, state, source, !ordinary && transient);
+        Self {
+            from,
+            to: seen.unwrap_or(fresh),
+            merged: seen.is_some(),
+            provenance: edge.provenance,
+            step: edge.step.clone(),
+            ordinary,
+            transient,
+            ready_count: source
+                .attempt_counter_idx
+                .map(|c| ready.machine_counters[source.slot_machine_idx][0][c]),
+        }
+    }
+}
 /// Exact observations from the search that produced the verdict.
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct Audit {
+    #[cfg(test)]
+    pub(crate) source_edges: Vec<SourceEdge>,
     pub roots: BTreeSet<usize>,
     /// Maximum number of queued states simultaneously awaiting exploration.
     pub frontier: usize,

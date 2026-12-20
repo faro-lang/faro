@@ -72,10 +72,35 @@ pub(super) enum Status {
 pub struct Analysis {
     result: Result<core::CheckedModel, Diagnostics>,
     update: Option<refresh::Update>,
+    // This belongs to the validated revision even when it has no actors.
+    #[cfg(test)]
+    lifted: std::collections::BTreeSet<DeclId>,
 }
 
 #[cfg(test)]
 impl Analysis {
+    /// Consume a fresh, valid analysis and record only the lift accepted by
+    /// the static checks. A failed lift yields diagnostics alone.
+    fn with_lift(mut self, selected: std::collections::BTreeSet<DeclId>) -> Self {
+        assert!(self.update.is_none() && self.lifted.is_empty());
+        let model = self
+            .result
+            .expect("a lift requires a valid starting revision");
+        assert!(selected.iter().all(|id| {
+            model
+                .effective
+                .locals
+                .values()
+                .flatten()
+                .any(|key| key == id)
+        }));
+        self.result = model.with_lift(&selected);
+        if self.result.is_ok() {
+            self.lifted = selected;
+        }
+        self
+    }
+
     /// Read only the stage reached by this input.
     #[must_use]
     pub(crate) const fn status(&self) -> Status {
@@ -94,6 +119,8 @@ pub fn analyze(snapshot: Snapshot) -> Analysis {
     Analysis {
         result,
         update: None,
+        #[cfg(test)]
+        lifted: std::collections::BTreeSet::new(),
     }
 }
 
@@ -199,5 +226,7 @@ mod scope_evidence;
 mod m10_tests;
 #[cfg(test)]
 mod m10c_tests;
+#[cfg(test)]
+mod m10d_tests;
 #[cfg(test)]
 pub(crate) mod operational;

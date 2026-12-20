@@ -119,11 +119,13 @@ pub struct Assessment<'a> {
     pub(super) solver: &'static str,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Capability {
     Reference,
     #[cfg(test)]
     Operational,
+    #[cfg(test)]
+    Actors,
 }
 impl Analysis {
     /// Check a requested set, retaining all violations and limitations.
@@ -213,6 +215,14 @@ impl Analysis {
         if options.max_states == 0 {
             return Err(INVALID);
         }
+        #[cfg(test)]
+        assert!(
+            model
+                .facts
+                .actors
+                .values()
+                .all(|actor| actor.lifted == self.lifted)
+        );
         let (raw, solver, version) = match capability {
             Capability::Reference => {
                 let mut backend = Z3SubprocessSolver::try_spawn();
@@ -220,7 +230,24 @@ impl Analysis {
                 (raw, backend.name(), backend.staged_version())
             }
             #[cfg(test)]
-            Capability::Operational => {
+            Capability::Operational | Capability::Actors => {
+                let mut controls = controls;
+                controls.edition = if matches!(capability, Capability::Actors) {
+                    super::operational::Edition::Actors
+                } else {
+                    super::operational::Edition::Operational
+                };
+                if let Some(rejected) = controls.rejected.take() {
+                    assert!(controls.edition.actors() && controls.probe.is_some());
+                    let result = evidence::rejected(model, focus.as_ref(), options, controls);
+                    let reason = result.events.rejection().expect("rejection");
+                    *rejected.borrow_mut() = Some(Box::new(result));
+                    return Err(RequestError {
+                        code: reason,
+                        ..INVALID
+                    });
+                }
+                assert!(controls.probe.is_none());
                 let raw = evidence::controlled(model, focus.as_ref(), options, controls);
                 let report = raw
                     .operational
@@ -229,6 +256,11 @@ impl Analysis {
                 let (name, version) = report.backend();
                 (raw, name, version)
             }
+        };
+        #[cfg(test)]
+        let raw = evidence::Assessment {
+            lifted: self.lifted.clone(),
+            ..raw
         };
         let inputs = super::refresh::Inputs::capture(&raw, request, &ids, solver, version);
         Ok(Assessment {

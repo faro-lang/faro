@@ -32,15 +32,31 @@ impl Engine<'_> {
         let info = &flat.steps[frame.pc];
         let mut site = alt.site.clone();
         let mut term = None;
+        let mut transfer_site = None;
         let mut handler = None;
         match &alt.choice.channel {
             Channel::Ok => {
-                if let Some(transfer) = info.step.transfer.as_ref().or_else(|| {
-                    info.enclosing_blocks
-                        .iter()
-                        .rev()
-                        .find_map(|b| b.transfer.as_ref())
-                }) {
+                if let Some((transfer, scope)) = info
+                    .step
+                    .transfer
+                    .as_ref()
+                    .map(|t| (t, info.step.span))
+                    .or_else(|| {
+                        info.enclosing_blocks
+                            .iter()
+                            .rev()
+                            .find_map(|b| b.transfer.as_ref().map(|t| (t, b.span)))
+                    })
+                {
+                    if self.report.directions.edition.actors() {
+                        let offset = match transfer {
+                            StepTransfer::Terminal(_) => 0,
+                            StepTransfer::IfElse { branches, .. } => {
+                                branches.len().saturating_sub(alt.arm)
+                            }
+                        };
+                        transfer_site = terminal_site(d.file, scope, offset);
+                    }
                     term = Some(match transfer {
                         StepTransfer::Terminal(t) => t,
                         StepTransfer::IfElse {
@@ -53,14 +69,29 @@ impl Engine<'_> {
             Channel::Logic(tag) | Channel::Environment(tag) => {
                 let step = info.step.catch.as_ref();
                 if let Some(arm) = std::iter::once(step.filter(|_| !alt.boundary_error))
-                    .chain(info.enclosing_blocks.iter().rev().map(|b| b.catch.as_ref()))
-                    .chain(std::iter::once(step.filter(|_| alt.boundary_error)))
+                    .chain(
+                        info.enclosing_blocks
+                            .iter()
+                            .rev()
+                            .skip_while(|b| {
+                                alt.boundary_error
+                                    && self.report.directions.edition.actors()
+                                    && !info.enclosing_txns.contains(&&b.target)
+                            })
+                            .map(|b| b.catch.as_ref()),
+                    )
+                    .chain(std::iter::once(step.filter(|_| {
+                        alt.boundary_error && !self.report.directions.edition.actors()
+                    })))
                     .flatten()
                     .flat_map(|c| &c.arms)
                     .find(|arm| arm.tags.contains(tag))
                 {
                     site.mark = d.file.mark(arm.span);
                     handler = Some(site.mark.clone());
+                    if self.report.directions.edition.actors() {
+                        transfer_site = terminal_site(d.file, arm.span, 0);
+                    }
                     if let CatchAction::Transfer(t) = &arm.action {
                         term = Some(t);
                     } else if let Some(token) = d.file.doc.source.tokens.iter().find(|t| {
@@ -72,6 +103,17 @@ impl Engine<'_> {
                     }
                 }
             }
+        }
+        if let Some(mark) = transfer_site {
+            let at = mark.location;
+            let events = &mut self.report.events;
+            events.exits.insert(
+                events.edges.len(),
+                crate::check::e3::model::checked::Occurrence {
+                    owner: flow.clone(),
+                    site: (at.path, at.span.start, at.span.end),
+                },
+            );
         }
         let mut owner = Claim::Safety(flow.clone());
         let value = if let (ExitKind::Ok, Some(Terminal::ReturnOk(Some(e)))) = (exit, term) {
@@ -228,4 +270,51 @@ impl Engine<'_> {
         }
         Ok(())
     }
+}
+
+/// The checked transfer is the final production of its lexical scope. Count
+/// backwards over its arms so nested catches and earlier steps cannot alias it.
+fn terminal_site(
+    file: &crate::candidate::identity::File<'_>,
+    scope: faro_syntax::diag::Span,
+    offset: usize,
+) -> Option<super::Mark> {
+    use faro_syntax::syntax::token::TokenKind;
+    let tokens = &file.doc.source.tokens;
+    let (begin, head) = tokens
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, t)| {
+            t.span.start >= scope.start
+                && t.span.end <= scope.end
+                && matches!(
+                    t.kind,
+                    TokenKind::KwGoto | TokenKind::KwReturn | TokenKind::KwRethrow
+                )
+        })
+        .nth(offset)?;
+    if head.kind == TokenKind::KwRethrow {
+        return Some(file.mark(head.span));
+    }
+    if head.kind != TokenKind::KwReturn {
+        return None;
+    }
+    let mut depth = 0usize;
+    for token in &tokens[begin..] {
+        if token.span.end > scope.end {
+            return None;
+        }
+        match token.kind {
+            TokenKind::LParen => depth += 1,
+            TokenKind::RParen => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(file.mark(head.span.merge(token.span)));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }

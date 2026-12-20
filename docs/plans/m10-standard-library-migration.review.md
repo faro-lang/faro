@@ -394,3 +394,78 @@ The prior blocker is resolved. Lines 982–990 and 1047 preserve rejection of `f
 No unresolved critique, scope, determinism or soundness blockers remain. The eight blocking groups cover the 28 scheduled operation cases and one mutation. Implementation requires separate authorization. No edits, builds, tests or gates ran during this read-only review.
 
 **Coordinator sign-off · 2026-12-19.** GO for the [M10c appendix](m10-standard-library-migration.plan.md#m10c-implementation-appendix--operational-evidence-contracts-and-reachable-paths). Only the draft status sentence changed in the plan after final review. The M9 ownership and access rules remain binding. M10c implementation and M10d remain outside this authorization.
+
+## M10d independent plan critique
+
+Draft SHA-256 `88af7964ba421784d6aae7143a909285b0e0c9ecc972e9a5610b68c4e6ef93f9` on Faro `85ccffc6cbf040ccabbf7555e6b58274250a8b60`. Independent read-only report follows.
+
+## Verdict
+Sound with fixes. Preserve the private kernel and watchdog gate, but resolve the transaction, wait, source and replay contracts before implementation.
+
+## Findings
+1. **[Major] Commit failures lack a path-specific origin** — Phase 4 (1187) requires a writing port’s tag even when another step exits the block. `check/e3/model/flows.rs::finalize_tx_blocks` unions tags across *all* lexical writers. `explore/actor_tx.rs::emit_single_tx_err_branch` falls back to the exiting step’s handler and applies that port’s modifiers. `candidate/core/flows.rs::Routing::route` removes locally caught tags before validating the outer catch. A skipped writer, locally handled error or shared tag can therefore supply an unjustified commit witness or route. Define the permitted origins and handler for each branch, retain the executed writer and site through merges, test a bypassed writer and two writers sharing a tag, and block ambiguous modifiers. Establish a statically valid distinct-handler fixture first. Follow the parent’s validator-review rule if that fails.
+2. **[Major] Transaction entry relative to a wait is ambiguous** — Phases 4–5 (1184, 1192) require snapshot preservation and lexical locks, but `explore/feasibility.rs::prepare` and `explore/actor.rs::step_actor` currently enter the transaction after *all* acquisitions. An outer lock waiting before a transaction and an inner lock waiting inside it imply different snapshots. Specify one ordered entry sequence including transaction boundaries, persist its cursor and snapshot in the waiting successor, and test a peer commit during each wait. If a nesting is unsupported, require its scoped omission.
+3. **[Major] The dispatched lift control is missing** — Phase 7 (1206–1209) covers B without a source and mentions reference dispatch separately. Locked 04, “Lifting an assumption” and “A dispatched message”, explicitly requires that lifting `broker_durable` in the dispatched variant preserve the independent quiescent `NoSilentDrop` failure and automatic leak, alongside unknown Delivery and FIFO. Require paired baseline/lifted reference executions with the ready seed, actual dispatch, successful return, actor ledger and both witnesses. Distinguish d’s source omission and e’s eventual operational obligation. A no-caller lift alone cannot demonstrate the actor lost consent.
+4. **[Major] The dead-letter control has no specified reachable setup** — Phase 7 (1210) requires a conditional discharge while d omits sources. `expand/macros_bus.rs` starts Idle, enables `dead_letter()` only in Delivering or DeadLettered and creates Pending on `consume()` success. `consume()` returns the nominal payload, whereas `dead_letter()` takes zero arguments. Pin an authored `publish(msg)` → `consume()` → `dead_letter()` success prefix with legal error routing and actual Pending before and after the call, plus the inactive-Pending contrast. Include the generated payload *result* and lifecycle transitions in the admitted interface set. A state-only Delivering seed will not demonstrate discharge.
+5. **[Major] Timer gaps can erase supported siblings or permit a false proof** — Phase 6 (1198–1202) needs an explicit change to both admission and dependency analysis. `candidate/evidence/input/machines.rs::member_gaps` currently records timer effects in the preflight set, `input.rs::compile_family` rejects any such set, and `machines.rs::transition` rejects them again. If the unsupported timer is simply removed, `operational/dependencies.rs::independent` sees only compiled transitions and can classify the affected machine as immutable. Retain the blocked member’s possible writes and reachable effects in independence checks. Require one machine with a supported expiry plus a guarded or updating sibling, a dependent unknown, an independent exact witness and a truly immutable control.
+6. **[Major] Validation can repeat the same policy error** — Phase 6 (1200) says to recheck unfiltered transitions, but `explore/feasibility.rs::validate` invokes the same closure twice. `validate_event` assumes an active actor and a matching step. A timer after actor zero exits, or a mutual wait with no issued call, violates those assumptions. Specify event-specific predecessor checks using original occurrence, participants, locks and enabled alternatives independently of the emitted decision. Include an intentionally wrong participant, stale wait owner and fabricated commit origin that fail validation before projection. Phase 8’s post-hoc record corruptions test the comparator only.
+7. **[Major] Scratch revalidation can change the validation mode** — Phase 7 (1209) relies on `CheckedModel::with_lift`, which calls `core.rs::lift` with `operational = false`. M10c’s `m10c_tests.rs::lexical_analyze` uses `complete_for(..., true)` for private lexical operands, including prior outcomes. An unrelated lift can reject an otherwise valid operational control. Require identical baseline and lifted validation modes, with an empty-lift identity control and a genuine handler invalidation. Either constrain lifted fixtures to the shared validator and state that limitation, or review the required private change to the currently read-only `core.rs`.
+8. **[Minor] The proposed c test change is understated** — The tree at 1149 permits only frame-writer exposure. `candidate/m10c_tests/records.rs:219` exhaustively matches both existing capabilities. Adding `Actors` requires an explicit unavailable-in-c arm or equivalent separation. Record that adjustment and require unchanged c listing, frames and projection.
+
+## Missed or underexplored
+- A blocked first acquisition needs a retained state even when the only new fact is transaction entry. Reprobing an unchanged wait must not create progress or consume another retry.
+- The watchdog prerequisite correctly precedes any non-test exposure. Preserve the distinction between an ordinary solver protocol failure in a completed assessment and a worker failure that invalidates the entire request.
+- The 44 d deadlines match the frozen schedule. Cross-slice controls need explicit attribution of which execution supplies each assertion.
+
+## Path options
+### A — Integrated narrow cases (recommended)
+- Keep the single private traversal and exact d deadlines. Add the discriminators above and name the reference-only source controls. This avoids a separate handoff while requiring a precise admission boundary and larger review.
+### B — Separately reviewed prerequisite
+- Isolate generated interfaces, retry application and any required validator changes before d. This narrows each review while adding an authorization boundary and blocking d until the prerequisite passes. Preserve all d deadlines and e/f obligations.
+
+## Questions for you
+- Do you accept path A with reference-only dispatched baseline/lift evidence and explicit d source omissions, or prefer a separately authorized prerequisite?
+- If the checked validator cannot express separate inner and commit handlers for the same tag, should d stop for a validator scope decision under the parent plan’s existing rule?
+
+### M10d user decisions
+
+The user chose A, including reference-only dispatched lift evidence, explicit staged source omissions and unchanged e/f obligations. Preserve the validator stop rule. Demonstrate a valid distinct-handler example first. If that fails, stop for a separate validator decision before changing scope.
+
+## M10d independent delta verification
+
+## Delta verdict
+
+**GO for the M10d plan.** All eight findings are resolved in draft SHA-256 `64f8b367e66e0b0bdb976a6f0eeec49c2467e59b240f0954904ac32088f9d72d` against Faro `85ccffc6cbf040ccabbf7555e6b58274250a8b60`. No remaining planning blocker.
+
+## Findings verified
+
+1. **Closed — Commit origins** (1171–1186, 1196–1198, 1205–1207). The two-writer fixture leaves one matching failure for the block catch under `Routing::route`. The negative control removes it. Execution tracks staged writers, excludes bypassed origins, checks equal tags and disallows exit-step fallback. The validator stop rule is explicit.
+2. **Closed — Transaction entry and waits** (1212–1216). One lexical sequence governs preparation and application. The two gate nestings distinguish no snapshot from a retained Open snapshot during the wait. An unchanged reprobe cannot create progress.
+3. **Closed — Dispatched lift** (1236–1244). Reference baseline and lifted runs require both seeds, the actual successful dispatch prefix, both violations at one terminal node and both unknown guarantees, consistent with `tests/support/proof/dispatch.rs`. Actors retains the source omission.
+4. **Closed — Dead-letter reachability** (1247–1266). The explicit publish, consume and two dead-letter calls match `expand/macros_bus.rs`. The path establishes Pending before discharge and checks the inactive repeat. The webhook argument, errors and void result match `expand/macros.rs`.
+5. **Closed — Timer omissions** (1222–1226). Both admission points defer unsupported members individually. Conservative dependency checks retain their possible effects. The same-machine sibling and blocked-only controls distinguish unknown, violated and independent proved outcomes.
+6. **Closed — Independent event validation** (1149, 1228–1230). A separate predecessor check precedes deduplication and acceptance. Three injected inconsistencies exercise rejection before publication, independently of `fault.4`.
+7. **Closed — Lift validation mode** (1131, 1238–1240). Baseline and lifted fixtures share the existing `false` validation mode. Empty-lift identity and stale strict-catch rejection constrain comparisons without changing the validator.
+8. **Closed — c capability isolation** (1150, 1270–1272). The explicit rejection and exhaustive match preserve c’s behavior. The added event checker is reflected in the projected 744 portable inputs.
+
+## Remaining gates
+
+This was a read-only planning review. Implementation requires separate authorization and must start with the unchanged-validator checkpoint. The watchdog isolation gate remains open before any non-test exposure. No builds or tests were run.
+
+### M10d readiness verification
+
+## Verdict — GO for M10d planning
+
+Reviewed F `docs/plans/m10-standard-library-migration.plan.md` (`64f8b367…d72d`) and its `.review.md` (`036bc97d…9854`) against F `85ccffc6` and S `0e25b7ca`. No unresolved planning blocker or open implementation decision remains. Implementation and watchdog isolation each require separate authorization.
+
+- All eight critique findings have concrete dispositions. `candidate/core/flows.rs::Routing::route` removes locally handled tags, so the second writer supplies the block’s `Busy` channel. The positive and negative checkpoint must run first. Failure stops work for a separate validator decision. Both validator files stay read-only.
+- The Ledger example matches 04. Executed writer origins, ordered transaction and lock entry, blocked timer dependencies, independent predecessor checks and shared lift validation address the identified soundness risks. Generated calls match `expand/macros_bus.rs` and `expand/macros.rs`. Reference-only dispatch expectations agree with `tests/support/proof/dispatch.rs` and the transient redelivery code. Actors preserves explicit source omissions. M10e/f retain their obligations.
+- All applicable contract slots are Accepted or Provisional. The F-only tree and reuse map, eight blocking roots, deterministic counters and replay, diagnostic provenance, unchanged public surfaces and self-model, performance checks, final gates and separate engineering and specification reviews are specified.
+- Independently matched all 44 d deadlines in the 1,651-row schedule, all 69 M10c manifest entries and their digest, and the normalized 726-input source pin. The 43 portable additions and one local fault match the plan.
+- The mandatory gate covers the fatal exits in `check/smt_solver/staged.rs` before any non-test exposure. M10d remains test-only. Worker failure aborts the request without publishing evidence, and elapsed time cannot determine a verdict.
+
+Read-only assessment. No builds, tests, formatters or gates ran. The validator checkpoint, proposed execution evidence and isolation rehearsal remain unverified implementation work.
+
+### M10d handoff
+
+Only the two pending readiness labels changed after review. The [approved plan](m10-standard-library-migration.plan.md#m10d-implementation-appendix--actors-transactions-and-waits) hashes to `73a09ff81aca117ef8a5940ab4f3e665af02b153036ddb84bd8e22cbb6787ecd`. The [watchdog isolation prerequisite](m10-standard-library-migration.plan.md#mandatory-watchdog-isolation-before-activation) remains open before any non-test exposure. No implementation authorized.
