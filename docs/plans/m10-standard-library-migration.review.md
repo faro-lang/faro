@@ -552,3 +552,100 @@ This was a read-only assessment. No builds, tests, solver runs, formatters or ga
 ### M10e handoff
 
 The [approved appendix](m10-standard-library-migration.plan.md#m10e-implementation-appendix--effects-retries-sources-and-faults) has plan SHA-256 `6d7550a66565ca91330abfca21566d5e0e9fb470bc5c00821338ecc853f61d4b`. After independent verification the coordinator changed two readiness labels and made the critic’s paired counter range and guard explicit for finding 8. The original 1,315 lines are unchanged. Implementation and [watchdog isolation](m10-standard-library-migration.plan.md#mandatory-watchdog-isolation-before-activation) remain separate work.
+
+### M10f independent plan critique
+
+F `bfa26d6d6b443afda076493cf059825afd78790a`, S `0e25b7ca9dc123434c3a4007320d56b57352d185`. Independent read-only critique of the [draft appendix](m10-standard-library-migration.plan.md#m10f-implementation-appendix--scoped-evidence-lifts-and-replay) at plan SHA-256 `97c8da1f48aba54af0244b545eda2b7ff54c3f8e38a69be4696c0257b3faee63`.
+
+## Verdict
+
+Sound with fixes. Resolve the checkout validator conflict, incomplete mutation controls, replay identity and registration blockers before GO.
+
+## Findings
+
+1. **[Major] The designated checkout path requires an operand the selected validator rejects.** Plan lines 1644 and 1736 require `complete_for(..., false)` and unmatched refund tags. The actual branch reads `c2_refund_payment.outcome` (`examples/acme-platform/.faro/app/commerce/checkout.faro:434–437`). Only the alternate validation mode registers those operands (`candidate/core.rs:238–244,285–292`, `candidate/calls/static_checks.rs:275–279,558–580`). `candidate/m10c_tests.rs:652–666` explicitly asserts ordinary analysis fails for this operand. Add the exact skipped-refund positive case and invalid-tag contrast to the first checkpoint. Preserve the validator stop and obtain a separate decision if the valid case fails. An unconditional else transfer loses the required evidence.
+2. **[Major] Generated ack lacks a demonstrably proved control.** Lines 1714 and 1722 require a completed PROVED original before kill credit. The generated source has two lifecycle slots, so `operational/drivers.rs:64` and `explore/operational/roots.rs:92–105` report uncovered slots. An enabled ack environment error also yields `broker_response` (`explore/operational.rs:614–621`). `candidate/operational/dependencies.rs:17–19,126–149` preserves these gaps for quiescent invariants. Require a concrete complete bounded control or separate the generated success-path delta and leak with zero kill credit from a separately proved single-slot obligation control. Preserve the original gaps and never filter the error branch to earn credit.
+3. **[Major] The earlier static harness will select the new test.** Lines 1630–1633 and 1740–1742 omit `tools/ci/m10/static_audit.py`. Its lines 17–19 and 392–398 run the `candidate::m10_tests::` prefix with `M10_RUN` alone and require the old listing. Adding `driver::registered` breaks that listing and violates f's partial-selector rule. Add this file and restrict the static run to its original 18 exact test names. Check both isolated listings and invocations, preserving the earlier projected hashes.
+4. **[Major] The compiled-only mutation has no specified route into every compilation and replay.** Lines 1712–1716 construct a `Plan`, but `check(&Analysis, &PathCase, ProofOptions)` has no explicit prepared operand or resolved proof request. `candidate/operational/admission.rs:109–116,140–147` compiles the preliminary family and each incremental invariant set with an edition only. `candidate/evidence/input.rs:64–76,154–162` has no mutation context. Add `operational/admission.rs` to the tree and carry one immutable authorized variant context through both compilation paths, parent assessment and fresh replay. Include request, resolved focus, options, lifted identities and checked mutation operand. Reject a replay silently using the original generated modifier or another focus.
+5. **[Major] World intersection across a transition is underspecified.** Lines 1731–1733 require a consistent assignment despite changing locals, history and actor reuse. `operational/paths/groups.rs:37–74` groups different bindings, `explore/feasibility.rs:186–206` clears rollback data, `explore/operational/edges.rs:9–29,45–50` removes definitions and deduplicates routed worlds, and `explore/operational.rs:49–56` clears completed slots. Record the actual relation from each `Binding.source` through its validated result to the routed canonical world before deduplication. Compose those relations with explicit invocation and slot generations. Test two distinct inputs converging after rollback, a skipped result on a back edge and a new delivery reusing the completed slot. Reject a splice even when the final state and local suffix agree.
+6. **[Major] The grant contract needs an executable representation.** Lines 1663–1669 and 1695 require independent current, ceiling and revision grants. The proposed driver receives one `Scope`. Existing `Access` stores only viewer and ceiling (`inspection/access.rs:16–42`), and the assessment recreates `Access` from the same scope twice (`inspection.rs:180`). Two different local scopes can have different shared audiences and file rights. Specify a trusted harness-owned grant bundle and a private intersection checked before every probe and again during projection. Include different old/current locals, revoked file rights, an invalid lifted revision and a public-to-private change. Keep grants and private source preimages outside caller-controlled probes.
+7. **[Major] Omitting empty vectors introduces an uncharged payload transition.** Line 1691 preserves the old empty `Debug` layout and appends two vectors to the existing budget mechanism. `inspection.rs:398–415,434–445` prices an empty summary and charges each element separately. The first element of a previously omitted field also introduces its label, delimiters and separator. Charge the first-field overhead exactly once for each vector and reserve mandatory comparison/replay status before optional details. Assert a bound against the complete emitted representation at first-record, both-vector and decimal-width boundaries, with unchanged earlier empty results.
+8. **[Minor] A moved file still changes the operational comparison record.** Lines 1705–1707 require location-independent verification identity for unchanged semantics. `operational/report.rs:67–89` strips offsets but retains the file path in `Occurrence.site` (`check/e3/model/checked.rs:20–22`). `refresh/verification.rs:179–191` compares entire actor directions. Pin a moved-file control containing an actual executed call and generated broker or timer occurrence. Normalize source coordinates separately from structural occurrence identity for f, preserving current display locations and earlier contexts.
+
+## Missed or underexplored
+
+- Specify an explicit `check_vacuity` off/on comparison. `evidence.rs:769–805` currently constructs an empty operational vacuity map and uses `NoMutants` for a reached constant-true advisory. Keep bounded-unreachable, tautological, requested mutation work and unavailable replay separately observable.
+- Reconcile the file tree, source-match records, existing digest pairs and negative-control counts after incorporating the actual harness and compilation changes. The reviewed 87-file M10e manifest reproduced `d7474f56d27f2cecabaa4cb4a3e9b502478cc72d993f81f3d5845511ab7214c7`.
+- Read-only review of the supplied F and S revisions and draft digest. No edits, builds, tests, solver runs or quality gates were performed.
+
+## Path options
+
+### A — Integrated review with early feasibility checks (recommended)
+
+- Keep one combined engineering review and separate specification audit. Require the exact validator pair, control eligibility, isolated test listings, variant propagation and world-lineage checks before the full sweep.
+- Preserves the accepted scope and minimizes repeated review. A failed validator checkpoint still requires a separate decision.
+
+### B — Separate authorization and disclosure checkpoint
+
+- Review the grant bundle, lookup precedence, paired projection, invalid paths and complete budget accounting independently before connecting replay.
+- Isolates disclosure failures earlier at the cost of another review snapshot. Retain all feasibility checks and final combined reviews.
+
+## Questions for you
+
+- Prefer A or B for the review sequence?
+- If ordinary validation rejects the required refund-outcome control, should a separate narrowly scoped validator proposal be prepared before resuming f?
+- For generated ack, accept a zero-credit exact generated-path comparison alongside an independently proved bounded control, or require a demonstrably complete generated original before proceeding?
+
+### M10f user decisions
+
+The user accepted all three recommendations on 2026-12-20 for planning only.
+
+- **A · Integrated review.** Require early feasibility checks, then engineering review and a separate specification audit on the same combined snapshot.
+- **Preserve the validator stop.** Check the exact skipped-refund pair first. If ordinary validation cannot distinguish the intended valid and invalid cases, preserve the evidence and stop for a separate validator decision. No change to validation is authorized.
+- **Generated acknowledgement.** Record the exact generated path with zero mutation-kill credit. Require an independently proved bounded control before crediting its own mutation. Retain all unresolved source and broker behavior.
+
+Implementation requires separate authorization.
+
+### M10f critique disposition
+
+**Verdict — All eight planning findings resolved.** The accepted validator stop remains an execution prerequisite. No additional blocking finding from this delta review.
+
+Verified F `bfa26d6d6b443afda076493cf059825afd78790a`, S `0e25b7ca9dc123434c3a4007320d56b57352d185`, plan SHA-256 `81b7232f5cdddb6531e1729ea535fb6a00a43ad4c749bfe31e9186d0f97bac1e` and review SHA-256 `c672a61e3201bffaa2b80f9da40ed993958384bda5f913c265c6a0cd93242e8a`. Review lines 599–607 record the three user decisions.
+
+| ID | Disposition and evidence |
+|---|---|
+| 1 | **Closed by mandatory stop.** Lines 1646–1658 require the actual skipped-refund guard and one-literal negative before other f work. `calls/static_checks.rs:275–279,558–580`, `calls.rs:153–168,218–233` and `m10c_tests.rs:652–666` support expecting ordinary validation to reject the intended positive. Preserve the observed pair and stop for a separate decision if so. No validator change or substitute is authorized. |
+| 2 | **Closed.** Lines 1747 and 1754–1756 separate the generated S598 diagnostic mutation with zero credit from the authored one-slot S569 derivative. The fixture definitions and `expected/operations/e.json:61689–61723` support the distinction. The latter requires its own completed proof and legal replay. |
+| 3 | **Closed.** Lines 1634 and 1771–1773 explicitly replace the earlier prefix selection with the exact 18 `static_audit.py:13–19` names. Both listing and execution are isolated from the single f root and its selector contract. |
+| 4 | **Closed.** Lines 1628, 1734–1740 carry the authorized immutable variant through both `operational/admission.rs:109–116,140–147` compilation sites and fresh replay. Missing-plan, restored-operand and changed-focus challenges close the silent fallback. |
+| 5 | **Closed.** Lines 1628–1630 and 1760–1763 preserve the binding relation before rollback, transfer, sorting, deduplication and slot clearing. Explicit generation and predecessor checks address `paths/groups.rs:37–74`, `feasibility.rs:186–206` and `operational/edges.rs:9–50`. |
+| 6 | **Closed.** Lines 1677–1685 specify trusted preimages, four grants and path-specific file rights through binding, assessment and projection. The differing-local, revoked-file and invalid-revision controls address the earlier two-scope limitation. Apply the same restrictions to revision impact sites, including the namespace-only `refresh/impact.rs:288–300` path. |
+| 7 | **Closed.** Lines 1709–1719 reserve mandatory status, charge first-field overhead and require the complete emitted representation to fit. `query/mod.rs:41–60` takes the maximum of lexical and byte estimates. Use the specified whole-representation repricing or track both components for incremental charging. |
+| 8 | **Closed.** Lines 1725–1730 require an executed broker control, structural occurrence identities, coordinate-free policy comparison and current display mappings while retaining prior-edition identity behavior. |
+
+**Additional checks.** Line 1693 separates trigger advisories, requested mutation work, individual dispositions and full enumeration. It accounts for the single-step skip in `check/e3/vacuity.rs:213–261`. Lines 1662 and 1777 reconcile the checkpoint sequence and revised inventory. The four added modification paths are outside the historical owner index. The proposed counts reconcile to 824 portable inputs, 55 pairs and 230 inventory challenges.
+
+Read-only planning verification only. No edits, builds, tests, solver runs or quality gates were performed. Independent readiness, separate implementation authorization and the mandatory first validator checkpoint remain outstanding.
+
+### M10f readiness verification
+
+**GO — implementation plan ready.** No outstanding planning blocker or open contract slot. Implementation requires separate authorization. The likely validator failure remains a mandatory stop at the first feasibility checkpoint.
+
+**Reviewed snapshot.** F `bfa26d6d6b443afda076493cf059825afd78790a`, S `0e25b7ca9dc123434c3a4007320d56b57352d185`, both on main. F has only appended planning changes. S retains its local ignore file, skill and owner index. Both indexes have no staged changes.
+
+| F document | SHA-256 before this report |
+|---|---|
+| `docs/plans/m10-standard-library-migration.plan.md`, M10f appendix lines 1592–1817 and governing contract lines 217–240 | `81b7232f5cdddb6531e1729ea535fb6a00a43ad4c749bfe31e9186d0f97bac1e` |
+| `docs/plans/m10-standard-library-migration.review.md`, critique, user decisions and disposition lines 556–628 | `dd3ced6be24d3680ad67abf0ed566c791fc82efa72f62f68d60cc338c8a05711` |
+
+**Consistency and critique.** The concrete gateway example, checkout-qualified file tree, reuse map, eight blocking comparisons and final gates agree with M10 §0, shipping 03, locked 04, ADRs 001–009 and the prior staged boundaries. The three decisions at review lines 599–607 are preserved. All eight critique findings have executable dispositions.
+
+- **1–2.** The skipped-refund guard matches `checkout.faro:434–438`. Ordinary validation omits the prior outcome domain in `candidate/core.rs:238–244` and `calls/static_checks.rs:275–279,558–580`. `m10c_tests.rs:652–666` supports expecting rejection. After baseline authentication, require the intended positive and one-tag negative in both modes. On failure retain both inputs and complete diagnostics and stop for a separate validator decision. No alternate validator or substituted branch. Generated S598 keeps its omissions, violations and zero kill credit. Only the distinct one-slot S569 derivative can earn its own credit after completed proof and legal replay.
+- **3–5.** The 18 static tests and single registered f root have exact, disjoint selectors. The immutable variant covers both `operational/admission.rs` compilation sites and fresh replay. Binding lineage survives grouping, rollback, routing, deduplication and slot reuse. An unfiltered parent failure, precise trigger and single execution identity are required. No filtered kill, witness splice or replay repair.
+- **6–8.** Trusted grants precede lookup and constrain both revisions and reinspection. Include the namespace-based file checks at `refresh/impact.rs:54,290` when enforcing revision-relative rights. Project before ordering or charging. Reprice the complete emitted representation or account for both components of `estimate_tokens`. Moved-file tests distinguish structural verification identity from current display sites without changing prior contexts.
+
+**Contract locks.** Accepted ownership, Studio, grammar, IR, CLI/MCP, self-model and example boundaries preserve shipping behavior and keep f in private staged engine tests. Provisional kernel, disclosure, diagnostics, determinism, bounds and performance choices specify concrete checks. Ordered records, counter limits, full reason and witness joins, independent trigger and mutation dispositions, and aggregation before projection preserve mixed VIOLATED and UNKNOWN outcomes. No activation, proof reuse, catalog migration or host integration is credited.
+
+**Independent evidence.** Recomputed the 87-file M10e manifest `d7474f56d27f2cecabaa4cb4a3e9b502478cc72d993f81f3d5845511ab7214c7` and normalized 801-source pin `fd0ba0e35caafe8d73fc099efde0606316fed8c394ab8da2bf4f5b999d60a192`. Both owner index hashes matched. Verified all 425 + 24 regular blobs against pinned local Git trees, lengths and SHA-256. Counted 1,651 schedule rows, 123 field rows and 36 f assignments, comprising 35 portable memberships and local `fault.6`. Proposed counts reconcile to 497 portable cases and six local groups per mode, 824 inputs, 55 historical pairs and 230 inventory challenges. These remain future execution requirements.
+
+Read-only planning assessment. No edits, builds, tests, solver runs or quality gates. Require the ordered checkpoints, final gates and benchmarks, unified Studio regression, fresh engineering review and separate specification audit on the same final snapshot. Watchdog isolation remains mandatory before any non-test exposure.
