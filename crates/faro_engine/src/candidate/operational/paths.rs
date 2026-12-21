@@ -15,22 +15,18 @@ use super::{
 use crate::check::{e0_resolve::collect::returns, e3::model::operational::Channel};
 
 use crate::{
-    candidate::{calls::flow_nodes, operational::values::Space},
+    candidate::operational::values::Space,
     check::{
         e0_resolve::flows_cfg::collect_flat_flow,
         e3::model::{CompiledStepTarget, FlowModel, operational::Choice},
     },
 };
-use faro_syntax::syntax::{
-    ast::TopEntryKind,
-    ast_flow::{CatchAction, StepTransfer, TerminalTransfer as Terminal},
-    authored::Role,
-};
+use faro_syntax::syntax::{ast::TopEntryKind, ast_flow::StepTransfer};
 
 pub use groups::Alternative;
 mod groups;
 mod rejected;
-use rejected::{Failure, Trial};
+use rejected::{Disposition, Failure, Trial};
 pub struct Frame<'a> {
     pub model: &'a FlowModel,
     pub flow: &'a DeclId,
@@ -237,44 +233,12 @@ impl Engine<'_> {
         let mut remaining = vec![count; space.len()];
         let mut remaining_non_env = vec![non_env_count; space.len()];
         let partition = Partition::new(self.ctx);
-        let mut guards = vec![];
-        if let CompiledStepTarget::Conditional { arms, .. } = &compiled.next {
-            let (transfer, span, catch) = step
-                .transfer
-                .as_ref()
-                .map(|t| (t, step.span, &step.catch))
-                .or_else(|| {
-                    info.enclosing_blocks.iter().rev().find_map(|block| {
-                        block
-                            .transfer
-                            .as_ref()
-                            .map(|t| (t, block.span, &block.catch))
-                    })
-                })
-                .ok_or(THEORY)?;
-            let StepTransfer::IfElse { branches, .. } = transfer else {
-                return Err(THEORY);
-            };
-            if arms.len() != branches.len() {
-                return Err(THEORY);
-            }
-            let node = flow_nodes(d.file, d.node)
-                .get(&span.end)
-                .copied()
-                .ok_or(THEORY)?;
-            let caught = catch
-                .iter()
-                .flat_map(|c| &c.arms)
-                .filter(|a| matches!(a.action, CatchAction::Transfer(Terminal::ReturnOk(Some(_)))))
-                .count();
-            let mut marks = d.file.children(node, Role::Expression).skip(caught);
-            for (expr, term) in branches {
-                guards.push((expr, d.file.node(marks.next().ok_or(THEORY)?)));
-                if matches!(term, Terminal::ReturnOk(Some(_))) {
-                    marks.next().ok_or(THEORY)?;
-                }
-            }
-        }
+        let lexical = self.flow_reads(flow)?;
+        let guards = if let CompiledStepTarget::Conditional { arms, .. } = &compiled.next {
+            lexical.guards(info, *pc, arms.len())?
+        } else {
+            vec![]
+        };
         let mut exhausted = false;
         for (ordinal, (channel, condition)) in outcomes.enumerate() {
             if exhausted || (ordinal > 0 && !reached) {
@@ -328,11 +292,14 @@ impl Engine<'_> {
                     };
                     let mut input = Tuple::new();
                     let mut violation = None;
-                    for ((index, mark), arg) in call.actuals.iter().zip(&step.args) {
+                    for (n, ((index, mark), arg)) in call.actuals.iter().zip(&step.args).enumerate()
+                    {
                         let (name, domain) = &params[*index];
-                        let v = match eval
-                            .observed(&arg.value, &mut |name| remember(&mut actual_reads[i], name))
-                        {
+                        let v = match eval.observed_in(
+                            &arg.value,
+                            lexical.argument(*pc, n)?,
+                            &mut |name| remember(&mut actual_reads[i], name),
+                        ) {
                             Ok(v) => v,
                             Err(reason) => {
                                 let mut at = site.clone();
@@ -422,13 +389,11 @@ impl Engine<'_> {
                             violation = Some((condition, related));
                         }
                     }
-                    if actors
-                        && !failed
-                        && violation.is_some()
-                        && !work.validate(|_| {
+                    if actors && violation.is_some() {
+                        match work.validate(|_| {
                             self.verify_failure(
                                 frame,
-                                w,
+                                (i, w),
                                 &input,
                                 (&[], None),
                                 if invalid_input {
@@ -438,9 +403,14 @@ impl Engine<'_> {
                                 },
                                 *local - start,
                             )
-                        })
-                    {
-                        return Ok(vec![]);
+                        }) {
+                            Disposition::Confirmed => (),
+                            Disposition::Omitted => {
+                                permitted.push(None);
+                                continue 'inputs;
+                            }
+                            Disposition::Rejected => return Ok(vec![]),
+                        }
                     }
                     self.report.calls.push((
                         site.clone(),
@@ -785,34 +755,39 @@ impl Engine<'_> {
                     matched_reads = std::mem::take(&mut rest_reads);
                     std::mem::take(&mut rest)
                 } else {
-                    let (expr, mark) = guards.get(arm).ok_or(THEORY)?;
-                    current.mark = mark.clone();
+                    let (expr, guard) = guards.get(arm).ok_or(THEORY)?;
+                    current.mark = guard.mark().clone();
                     let mut take = vec![];
                     let mut skip = vec![];
                     let mut skip_reads = vec![];
                     let mut gap = None;
+                    let mut bits = None;
                     if relational(expr) && self.report.directions.interrupt.is_none() {
-                        for side in [true, false] {
-                            if let Err(r) = self.probe_guard(flow, work, &rest, expr, side) {
-                                gap = Some(r);
-                                break;
-                            }
+                        match self.probe_guard(flow, work, &rest, expr, guard, &flow_view) {
+                            Ok(values) => bits = Some(values.into_iter()),
+                            Err(reason) => gap = Some(reason),
                         }
                     }
                     if gap.is_none() {
-                        assert_eq!(rest.len(), rest_reads.len());
+                        if rest.len() != rest_reads.len() {
+                            return Err(values::MISSING);
+                        }
                         for (w, mut reads) in std::mem::take(&mut rest)
                             .into_iter()
                             .zip(std::mem::take(&mut rest_reads))
                         {
-                            let result = (Eval {
-                                input: &w.inputs,
-                                world: &w,
-                                result: None,
-                                machines: &flow_view,
-                            })
-                            .observed(expr, &mut |name| remember(&mut reads.0, name))
-                            .and_then(|v| v.boolean());
+                            let result = if let Some(bits) = bits.as_mut() {
+                                bits.next().ok_or(values::MISSING)
+                            } else {
+                                (Eval {
+                                    input: &w.inputs,
+                                    world: &w,
+                                    result: None,
+                                    machines: &flow_view,
+                                })
+                                .observed_in(expr, guard, &mut |name| remember(&mut reads.0, name))
+                                .and_then(|v| v.boolean())
+                            };
                             self.report.conditions.push((
                                 current.clone(),
                                 "guard",
@@ -945,22 +920,33 @@ impl Engine<'_> {
             .zip(&permitted)
             .zip(remaining)
             .position(|((v, t), left)| left == 0 && !*v && t.is_some())
+            && (!actors
+                || matches!(
+                    work.validate(|_| -> Result<Disposition> {
+                        Ok(self.verify_failure(
+                            frame,
+                            (i, space.get(i).ok_or(values::MISSING)?),
+                            permitted
+                                .get(i)
+                                .and_then(Option::as_ref)
+                                .ok_or(values::MISSING)?,
+                            (
+                                trials.get(i).ok_or(values::MISSING)?,
+                                records.get(i).and_then(Option::as_ref),
+                            ),
+                            Failure::Impossible,
+                            *local - start,
+                        ))
+                    })?,
+                    Disposition::Confirmed
+                ))
         {
-            if actors
-                && !work.validate(|_| {
-                    self.verify_failure(
-                        frame,
-                        &space[i],
-                        permitted[i].as_ref().unwrap(),
-                        (&trials[i], records[i].as_ref()),
-                        Failure::Impossible,
-                        *local - start,
-                    )
-                })
-            {
-                return Ok(vec![]);
-            }
-            self.impossible_call(flow, site, call, permitted[i].clone().ok_or(THEORY)?);
+            self.impossible_call(
+                flow,
+                site,
+                call,
+                permitted.get(i).and_then(Clone::clone).ok_or(THEORY)?,
+            );
         }
         if port_model.has_writes
             && let Some(i) = non_env
@@ -968,21 +954,30 @@ impl Engine<'_> {
                 .zip(&permitted)
                 .zip(remaining_non_env)
                 .position(|((v, t), left)| left == 0 && !*v && t.is_some())
+            && (!actors
+                || matches!(
+                    work.validate(|_| -> Result<Disposition> {
+                        Ok(self.verify_failure(
+                            frame,
+                            (i, space.get(i).ok_or(values::MISSING)?),
+                            permitted
+                                .get(i)
+                                .and_then(Option::as_ref)
+                                .ok_or(values::MISSING)?,
+                            (
+                                trials
+                                    .get(i)
+                                    .and_then(|r| r.get(..non_env_count))
+                                    .ok_or(values::MISSING)?,
+                                records.get(i).and_then(Option::as_ref),
+                            ),
+                            Failure::NonTotal,
+                            *local - start,
+                        ))
+                    })?,
+                    Disposition::Confirmed
+                ))
         {
-            if actors
-                && !work.validate(|_| {
-                    self.verify_failure(
-                        frame,
-                        &space[i],
-                        permitted[i].as_ref().unwrap(),
-                        (&trials[i][..non_env_count], records[i].as_ref()),
-                        Failure::NonTotal,
-                        *local - start,
-                    )
-                })
-            {
-                return Ok(vec![]);
-            }
             self.report.fail(
                 &Claim::Safety((*flow).clone()),
                 site,
@@ -993,6 +988,7 @@ impl Engine<'_> {
                 ],
             );
         }
+        super::binding::emitted(frame, &mut out);
         Ok(out)
     }
 }

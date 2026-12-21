@@ -12,11 +12,28 @@ use faro_syntax::syntax::{
 };
 use std::fmt::Write as _;
 
+use crate::candidate::operational::binding::Reads;
+
+#[derive(Clone)]
+struct FlowExpr<'a> {
+    expr: &'a Expr,
+    reads: Reads,
+}
+impl FlowExpr<'_> {
+    fn value(&self, eval: &Eval<'_>) -> Result<Value> {
+        eval.observed_in(self.expr, &self.reads, &mut |_| {})
+    }
+}
 enum Observer<'a> {
     Guard(&'a Expr),
-    Within(&'a Expr, Domain),
-    Call(Vec<(String, &'a Expr, Domain)>, &'a Expr, Option<&'a str>),
-    Return(&'a Expr, &'a Expr, Domain),
+    Transfer(FlowExpr<'a>),
+    Within(FlowExpr<'a>, Domain),
+    Call(
+        Vec<(String, FlowExpr<'a>, Domain)>,
+        &'a Expr,
+        Option<&'a str>,
+    ),
+    Return(FlowExpr<'a>, &'a Expr, Domain),
 }
 impl Observer<'_> {
     fn test(&self, world: &World, returned: &Value) -> Result<bool> {
@@ -28,13 +45,14 @@ impl Observer<'_> {
         };
         match self {
             Self::Guard(g) => eval.holds(Some(g)),
-            Self::Within(e, d) => Ok(eval.eval(e)?.fits(d)),
+            Self::Transfer(e) => e.value(&eval)?.boolean(),
+            Self::Within(e, d) => Ok(e.value(&eval)?.fits(d)),
             Self::Call(args, g, out) => {
                 let mut values = Tuple::new();
                 // Within observes domain membership separately. Name
                 // bindings use the same physical type as the real call.
                 for (name, e, d) in args {
-                    values.insert(name.clone(), eval.eval(e)?.normalized(d));
+                    values.insert(name.clone(), e.value(&eval)?.normalized(d));
                 }
                 let result = out.map(|_| returned);
                 Eval {
@@ -45,7 +63,7 @@ impl Observer<'_> {
                 .holds(Some(g))
             }
             Self::Return(e, g, d) => Eval {
-                result: Some(&eval.eval(e)?.normalized(d)),
+                result: Some(&e.value(&eval)?.normalized(d)),
                 ..eval
             }
             .holds(Some(g)),
@@ -53,9 +71,10 @@ impl Observer<'_> {
     }
     fn encode(&self, layout: &mut Layout) -> Result<String> {
         match self {
-            Self::Guard(g) => layout.encode(g),
+            Self::Guard(g) => layout.contract(g, false),
+            Self::Transfer(e) => layout.encode(e.expr),
             Self::Within(e, d) => {
-                let (value, d) = transfer(layout.term(e)?, d)?;
+                let (value, d) = transfer(layout.term(e.expr)?, d)?;
                 match d {
                     Domain::Bool if value.boolean().is_ok() => Ok("true".into()),
                     Domain::Int(lo, hi) if value.interval.is_some() => Ok(format!(
@@ -70,23 +89,30 @@ impl Observer<'_> {
             Self::Call(args, g, out) => {
                 let mut named = std::collections::BTreeMap::new();
                 for (name, e, d) in args {
-                    named.insert(format!("input.{name}"), transfer(layout.term(e)?, d)?.0);
+                    named.insert(
+                        format!("input.{name}"),
+                        transfer(layout.term(e.expr)?, d)?.0,
+                    );
                 }
                 if let Some(name) = out {
-                    named.insert("result".into(), layout.lookup(name)?);
+                    named.insert("result".into(), layout.lookup(Layout::local(name))?);
                 }
                 let saved = std::mem::replace(&mut layout.fields, named);
                 let scope = std::mem::take(&mut layout.present);
-                let code = layout.encode(g);
+                let code = layout.contract(g, out.is_some());
                 layout.present = scope;
                 layout.fields = saved;
                 code
             }
             Self::Return(e, g, d) => {
-                let value = transfer(layout.term(e)?, d)?.0;
-                layout.fields.insert("result".into(), value);
-                let code = layout.encode(g);
-                layout.fields.remove("result");
+                let value = transfer(layout.term(e.expr)?, d)?.0;
+                let saved = layout.fields.insert("result".into(), value);
+                let code = layout.contract(g, true);
+                if let Some(local) = saved {
+                    layout.fields.insert("result".into(), local);
+                } else {
+                    layout.fields.remove("result");
+                }
                 code
             }
         }
@@ -140,7 +166,7 @@ impl<'a> Engine<'a> {
     /// The kernel still checks each original operand and performs every step.
     #[allow(clippy::too_many_lines)]
     pub(in crate::candidate::operational) fn regions<'b>(
-        &self,
+        &mut self,
         flow: &DeclId,
         domain: &'b Domain,
         prior: Option<(&'b World, &'b DeclId, &'b str)>,
@@ -148,6 +174,7 @@ impl<'a> Engine<'a> {
     where
         'a: 'b,
     {
+        let index = self.flow_reads(flow)?;
         let target = &self.input.facts.actors[flow].target;
         let mut layout = Layout::default();
         if let Some((world, _, name)) = prior {
@@ -155,7 +182,12 @@ impl<'a> Engine<'a> {
                 .inputs
                 .iter()
                 .map(|(k, v)| (format!("input.{k}"), v))
-                .chain(world.locals.iter().map(|(k, v)| (k.clone(), v)))
+                .chain(
+                    world
+                        .locals
+                        .iter()
+                        .map(|(k, v)| (Layout::local(k).to_owned(), v)),
+                )
             {
                 let mut term = match value.clone().scalar() {
                     Value::Int(n) => Term::integer(numeral(n), (n, n)),
@@ -165,7 +197,7 @@ impl<'a> Engine<'a> {
                 term.owner = value.schema().cloned();
                 layout.fields.insert(key, term);
             }
-            layout.add(name, domain)?;
+            layout.add(Layout::local(name), domain)?;
         } else {
             layout.add("input", domain)?;
         }
@@ -184,7 +216,7 @@ impl<'a> Engine<'a> {
                 observers.push(Observer::Guard(req));
             } else {
                 // Read optional payloads only inside the admitted relation.
-                let _ = write!(formula, " {}", layout.encode(req)?);
+                let _ = write!(formula, " {}", layout.contract(req, false)?);
                 layout.present = presence;
                 prerequisite = Some(req);
             }
@@ -194,17 +226,21 @@ impl<'a> Engine<'a> {
                 observers.push(Observer::Guard(g));
             }
         }
-        for t in flat
+        for (i, t) in flat
             .steps
             .iter()
-            .filter_map(|s| s.step.transfer.as_ref())
-            .chain(flat.blocks.iter().filter_map(|b| b.block.transfer.as_ref()))
+            .map(|s| s.step.transfer.as_ref())
+            .chain(flat.blocks.iter().map(|b| b.block.transfer.as_ref()))
+            .enumerate()
         {
-            if let StepTransfer::IfElse { branches, .. } = t {
-                observers.extend(branches.iter().map(|(guard, _)| Observer::Guard(guard)));
+            if let Some(StepTransfer::IfElse { branches, .. }) = t {
+                for (arm, (expr, _)) in branches.iter().enumerate() {
+                    let reads = index.observer(i, arm)?.projected(prior)?;
+                    observers.push(Observer::Transfer(FlowExpr { expr, reads }));
+                }
             }
         }
-        for item in &flat.steps {
+        for (pc, item) in flat.steps.iter().enumerate() {
             let step = self.step(flow, &item.step.name);
             let call = self
                 .input
@@ -216,10 +252,14 @@ impl<'a> Engine<'a> {
             let port = self.ctx.declarations.ports[&call.target].body;
             let fields = domains::parameters(self.ctx, &call.target).ok_or(THEORY)?;
             let mut args = vec![];
-            for ((i, _), arg) in call.actuals.iter().zip(&item.step.args) {
+            for (n, ((i, _), arg)) in call.actuals.iter().zip(&item.step.args).enumerate() {
                 let (name, d) = fields.get(*i).ok_or(THEORY)?;
-                observers.push(Observer::Within(&arg.value, d.clone()));
-                args.push((name.clone(), &arg.value, d.clone()));
+                let e = FlowExpr {
+                    expr: &arg.value,
+                    reads: index.argument(pc, n)?.projected(prior)?,
+                };
+                observers.push(Observer::Within(e.clone(), d.clone()));
+                args.push((name.clone(), e, d.clone()));
             }
             if let Some(req) = port.body.as_ref().and_then(|b| b.requires.as_ref()) {
                 observers.push(Observer::Call(args.clone(), req, None));
@@ -238,9 +278,13 @@ impl<'a> Engine<'a> {
         }
         for exit in bounds::exits(self.ctx, flow) {
             let expected = domains::output(self.ctx, target).ok_or(THEORY)?;
-            observers.push(Observer::Within(exit.value, expected.clone()));
+            let e = FlowExpr {
+                expr: exit.value,
+                reads: index.exit_observer(&exit.mark)?.projected(prior)?,
+            };
+            observers.push(Observer::Within(e.clone(), expected.clone()));
             if let Some(post) = entry.body.as_ref().and_then(|b| b.ensures.as_ref()) {
-                observers.push(Observer::Return(exit.value, post, expected));
+                observers.push(Observer::Return(e, post, expected));
             }
         }
         let codes = observers

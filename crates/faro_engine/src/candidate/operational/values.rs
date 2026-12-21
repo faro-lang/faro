@@ -251,8 +251,26 @@ impl Eval<'_> {
     }
     /// Report only machine operands reached by this evaluation. Boolean
     /// short circuiting and local shadowing are resolved by the same stack.
-    #[allow(clippy::too_many_lines)]
     pub(super) fn observed(&self, expr: &Expr, read: &mut dyn FnMut(&str)) -> Result<Value> {
+        self.evaluate(expr, None, read)
+    }
+
+    pub(super) fn observed_in(
+        &self,
+        expr: &Expr,
+        reads: &super::binding::Reads,
+        read: &mut dyn FnMut(&str),
+    ) -> Result<Value> {
+        self.evaluate(expr, Some(reads), read)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn evaluate(
+        &self,
+        expr: &Expr,
+        reads: Option<&super::binding::Reads>,
+        read: &mut dyn FnMut(&str),
+    ) -> Result<Value> {
         let mut todo = vec![(expr, 0u8)];
         let mut stack: Vec<Value> = vec![];
         let mut n = 0;
@@ -305,46 +323,7 @@ impl Eval<'_> {
             }
             let mut pop = || stack.pop().ok_or(THEORY);
             let value = match e {
-                Expr::FieldPath(p) => {
-                    let [base] = p.path.segments.as_slice() else {
-                        return Err(THEORY);
-                    };
-                    let mut fields = p.fields.iter();
-                    let data = matches!(base.as_str(), "input" | "result")
-                        || self.world.locals.contains_key(base);
-                    if !data && p.fields.last().is_some_and(|s| s == "state") {
-                        let key = std::iter::once(base)
-                            .chain(p.fields.iter().take(p.fields.len() - 1))
-                            .cloned()
-                            .collect::<Vec<_>>()
-                            .join(".");
-                        let value = self
-                            .machines
-                            .get(&key)
-                            .ok_or(Reason::MissingEvidence("state"))?;
-                        read(&key);
-                        value.clone()
-                    } else if !data
-                        && p.fields.len() == 1
-                        && p.fields.first().is_some_and(|f| f == "outcome")
-                    {
-                        self.world.history.get(base).cloned().ok_or(MISSING)?
-                    } else {
-                        let mut v = match base.as_str() {
-                            "input" => self.input.get(fields.next().ok_or(MISSING)?),
-                            "result" => self.result,
-                            _ => self.world.locals.get(base),
-                        }
-                        .ok_or(MISSING)?;
-                        for f in fields {
-                            let Value::Record(r) = v else {
-                                return Err(MISSING);
-                            };
-                            v = r.get(f).ok_or(MISSING)?;
-                        }
-                        v.clone()
-                    }
-                }
+                Expr::FieldPath(p) => self.field(p, reads, read)?,
                 Expr::Literal(v) => literal(v)?,
                 Expr::Paren(_) | Expr::Some(_) => pop()?,
                 Expr::Binary { op, .. } => {
@@ -477,6 +456,7 @@ pub(in crate::candidate) fn prefix(
         return Err("flow");
     };
     let flat = collect_flat_flow(decl);
+    let index = super::binding::bind(input, ctx, flow).map_err(|_| "projection")?;
     let mut pc = 0;
     let mut attempt = 1u8;
     for (i, pin) in choices.iter().enumerate() {
@@ -508,9 +488,12 @@ pub(in crate::candidate) fn prefix(
             result: None,
             machines,
         };
-        for (arg, (index, _)) in step.args.iter().zip(&call.actuals) {
-            let (name, domain) = fields.get(*index).ok_or("arguments")?;
-            let value = eval.eval(&arg.value).map_err(|_| "projection")?;
+        for (i, (arg, (slot, _))) in step.args.iter().zip(&call.actuals).enumerate() {
+            let (name, domain) = fields.get(*slot).ok_or("arguments")?;
+            let value = index
+                .argument(pc, i)
+                .and_then(|r| eval.observed_in(&arg.value, r, &mut |_| {}))
+                .map_err(|_| "projection")?;
             row.insert(name.clone(), value.bind(domain).map_err(|_| "domain")?);
         }
         observed.push(row.clone());
@@ -566,6 +549,11 @@ pub(in crate::candidate) fn prefix(
         } else {
             if pin.output.is_some() {
                 return Err("output");
+            }
+            // Match the failed call's removal before a retry can substitute
+            // actuals. A failed rebind does not restore the earlier result.
+            if let Some(name) = &step.bind {
+                world.locals.remove(name);
             }
             if !last {
                 let Channel::Environment(tag) = outcome else {

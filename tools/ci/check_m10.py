@@ -63,6 +63,24 @@ E_ADDITIONS = {
     "tools/m10/expected/operations/e.json",
 }
 
+BINDING_ADDITIONS = {
+    "crates/faro_engine/src/candidate/operational/binding.rs",
+    "crates/faro_engine/src/candidate/operational/binding/tests.rs",
+}
+
+BINDING_MODIFICATIONS = {
+    "crates/faro_engine/src/candidate/m10c_tests.rs",
+    "crates/faro_engine/src/candidate/operational.rs",
+    "crates/faro_engine/src/candidate/operational/exits.rs",
+    "crates/faro_engine/src/candidate/operational/invocation.rs",
+    "crates/faro_engine/src/candidate/operational/paths.rs",
+    "crates/faro_engine/src/candidate/operational/paths/rejected.rs",
+    "crates/faro_engine/src/candidate/operational/regions.rs",
+    "crates/faro_engine/src/candidate/operational/relational.rs",
+    "crates/faro_engine/src/candidate/operational/values.rs",
+    "crates/faro_engine/src/check/e3/explore/operational.rs",
+}
+
 
 def registry():
     sources = [*DATA.glob("*.json"), *(DATA / "expected").rglob("*.json")]
@@ -110,7 +128,15 @@ def baseline(repo, revision, studio):
                 "docs/plans/m10c-implementation.review.md",
                 "docs/plans/m10d-implementation.review.md",
                 "docs/plans/m10e-implementation.review.md",
+                "docs/plans/m10f-prior-outcome-validator.plan.md",
+                "docs/plans/m10f-prior-outcome-validator.review.md",
+                "docs/plans/m10f-reference-history-correction.plan.md",
+                "docs/plans/m10f-reference-history-correction.review.md",
+                "docs/plans/m10f-operational-binding-correction.plan.md",
+                "docs/plans/m10f-operational-binding-correction.review.md",
+                "docs/plans/m10f-operational-binding-correction-implementation.review.md",
                 *E_ADDITIONS,
+                *BINDING_ADDITIONS,
                 "crates/faro_engine/src/candidate/m10d_tests.rs",
                 "crates/faro_engine/src/candidate/m10d_tests/accounting.rs",
                 "crates/faro_engine/src/candidate/m10d_tests/actors.rs",
@@ -224,8 +250,13 @@ def inventory_faults():
     from materialize import checked_delta
     hashes = sources()
     require(len(E_ADDITIONS) == 37 and E_ADDITIONS <= hashes.keys(), "M10e additions")
+    require(len(BINDING_ADDITIONS) == 2 and len(BINDING_MODIFICATIONS) == 10,
+            "operational binding paths")
+    reviewed = E_ADDITIONS | BINDING_ADDITIONS | BINDING_MODIFICATIONS
+    require(len(reviewed) == 49 and reviewed <= hashes.keys()
+            and reviewed.isdisjoint(STAGED_DELTAS), "distinct reviewed paths")
     failures = []
-    for path in sorted(E_ADDITIONS):
+    for path in sorted(reviewed):
         changed = hashes.copy()
         del changed[path]
         failures.append(reject("missing " + path, checked_inventory, changed))
@@ -235,7 +266,7 @@ def inventory_faults():
         checked_delta(path, old, hashes[path])
         failures.append(reject("historical " + path, checked_delta, path, "0"*64, new))
         failures.append(reject("current " + path, checked_delta, path, old, "0"*64))
-    require(len(failures) == 172, "inventory controls")
+    require(len(failures) == len(set(failures)) == 196, "inventory controls")
     return failures
 
 

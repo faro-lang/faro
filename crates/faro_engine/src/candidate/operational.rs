@@ -62,6 +62,7 @@ pub struct Engine<'a> {
     pub input: &'a CheckedModel,
     pub(super) ctx: &'a Context<'a>,
     pub report: Report,
+    bindings: BTreeMap<DeclId, values::Result<std::rc::Rc<binding::FlowReads<'a>>>>,
     responder: Option<std::process::Command>,
 }
 impl Engine<'_> {
@@ -400,6 +401,7 @@ pub(super) fn execute(
         input,
         ctx,
         report,
+        bindings: BTreeMap::new(),
         responder: controls.responder,
     };
     // Record backend availability even for interval-only obligations.
@@ -586,3 +588,5 @@ fn channels(port: &PortDecl) -> Vec<(Channel, Option<&Expr>)> {
         .map(|(c, guard)| (c.channel(), guard))
         .collect()
 }
+
+mod binding;

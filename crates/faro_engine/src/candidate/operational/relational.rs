@@ -48,7 +48,20 @@ pub(super) struct Layout {
     tags: BTreeMap<String, usize>,
     nodes: usize,
 }
+#[derive(Clone, Copy)]
+enum Scope {
+    Layout,
+    Contract { result: bool },
+}
+
 impl Layout {
+    // A result named input still occupies its original coordinates, but no
+    // authored flow path can use it in place of the reserved entry tuple.
+    // The dollar sign is outside the identifier alphabet.
+    fn local(name: &str) -> &str {
+        if name == "input" { "$input" } else { name }
+    }
+
     fn admitted(&mut self, port: &PortDecl) {
         if let Some(req) = port.body.as_ref().and_then(|b| b.requires.as_ref()) {
             terms::assume(req, true, &mut self.present);
@@ -179,8 +192,18 @@ impl Layout {
         t.boolean()?;
         Ok(t.code)
     }
-    #[allow(clippy::too_many_lines)]
+    // A region contains both flow and contract coordinates. Contract
+    // predicates may observe only their input and any supplied result.
+    fn contract(&mut self, expr: &Expr, result: bool) -> Result<String> {
+        let term = self.term_in(expr, Scope::Contract { result })?;
+        term.boolean()?;
+        Ok(term.code)
+    }
     fn term(&mut self, expr: &Expr) -> Result<Term> {
+        self.term_in(expr, Scope::Layout)
+    }
+    #[allow(clippy::too_many_lines)]
+    fn term_in(&mut self, expr: &Expr, scope: Scope) -> Result<Term> {
         enum Task<'a> {
             Read(&'a Expr),
             Apply(&'a Expr),
@@ -233,6 +256,23 @@ impl Layout {
             let mut pop = || stack.pop().ok_or(THEORY);
             let term = match ready {
                 Expr::FieldPath(path) => {
+                    if let Scope::Contract { result } = scope {
+                        let [root] = path.path.segments.as_slice() else {
+                            return Err(THEORY);
+                        };
+                        match root.as_str() {
+                            "input" => (),
+                            // Region contracts receive one explicit result
+                            // term. Never fall through to a dotted field of
+                            // a caller local also spelled result.
+                            "result" if result && path.fields.is_empty() => (),
+                            "result" => return Err(THEORY),
+                            _ if path.fields.last().is_some_and(|s| s == "state") => {
+                                return Err(Reason::MissingEvidence("state"));
+                            }
+                            _ => return Err(THEORY),
+                        }
+                    }
                     let name = path
                         .path
                         .segments
@@ -241,7 +281,8 @@ impl Layout {
                         .cloned()
                         .collect::<Vec<_>>()
                         .join(".");
-                    if path.fields.last().is_some_and(|s| s == "state")
+                    if matches!(scope, Scope::Layout)
+                        && path.fields.last().is_some_and(|s| s == "state")
                         && !self.fields.contains_key(&name)
                     {
                         return Err(Reason::MissingEvidence("state"));
@@ -760,14 +801,17 @@ impl Engine<'_> {
         work: &mut EntryLedger,
         space: &[World],
         e: &Expr,
-        positive: bool,
-    ) -> Result<()> {
+        reads: &super::binding::Reads,
+        machines: &Tuple,
+    ) -> Result<Vec<bool>> {
         use crate::check::e0_resolve::flows_cfg::collect_flat_flow;
         use faro_syntax::syntax::ast::TopEntryKind;
         use std::collections::BTreeSet;
-        let Some(first) = space.first() else {
-            return Ok(());
-        };
+        if space.is_empty() {
+            return Ok(vec![]);
+        }
+        let bits = reads.demand(e, space, machines)?;
+        let locals = reads.columns(space)?;
         let target = &self.input.facts.actors[flow].target;
         let mut layout = Layout::default();
         let fields = domains::parameters(self.ctx, target).ok_or(THEORY)?;
@@ -779,30 +823,22 @@ impl Engine<'_> {
             layout.add(&format!("input.{name}"), &d)?;
             columns.push((name, d, true));
         }
-        for item in collect_flat_flow(decl).steps {
-            if let Some(name) = &item.step.bind
-                && first.locals.contains_key(name)
-            {
-                let step = self.step(flow, &item.step.name);
-                let d =
-                    domains::output(self.ctx, self.input.facts.callees.get(&step).ok_or(THEORY)?)
-                        .ok_or(THEORY)?;
-                layout.add(name, &d)?;
-                columns.push((name.clone(), d, false));
-            }
+        let flat = collect_flat_flow(decl);
+        for (i, name) in locals {
+            let item = flat.steps.get(i).ok_or(THEORY)?;
+            let step = self.step(flow, &item.step.name);
+            let d = domains::output(self.ctx, self.input.facts.callees.get(&step).ok_or(THEORY)?)
+                .ok_or(THEORY)?;
+            layout.add(Layout::local(&name), &d)?;
+            columns.push((name, d, false));
         }
         // Every member of space has passed the entry requirement.
         layout.admitted(self.ctx.declarations.ports[target].body);
         let cond = layout.encode(e)?;
-        let mut formula = if positive {
-            cond
-        } else {
-            format!("(not {cond})")
-        };
         let mut rows = BTreeSet::new();
-        let mut least = None;
+        let mut least = [None, None];
         let mut bounds = vec![(i64::MAX, i64::MIN); layout.bounds.len()];
-        for world in space {
+        for (world, bit) in space.iter().zip(&bits) {
             let mut row = vec![];
             for (name, d, entry) in &columns {
                 let v = if *entry {
@@ -819,23 +855,18 @@ impl Engine<'_> {
                 *lo = (*lo).min(v);
                 *hi = (*hi).max(v);
             }
-            let eval = Eval {
-                input: &world.inputs,
-                world,
-                result: None,
-                machines: &Tuple::new(),
-            };
-            if eval.holds(Some(e))? == positive
-                && least.as_ref().is_none_or(|current| &row < current)
-            {
-                least = Some(row.clone());
+            let witness = if *bit { &mut least[0] } else { &mut least[1] };
+            if witness.as_ref().is_none_or(|current| &row < current) {
+                *witness = Some(row.clone());
             }
             rows.insert(row);
         }
         let product = bounds.iter().try_fold(1usize, |n, (a, b)| {
             n.checked_mul(usize::try_from(i128::from(*b) - i128::from(*a) + 1).ok()?)
         });
-        if product != Some(rows.len()) {
+        let correlation = if product == Some(rows.len()) {
+            None
+        } else {
             limits::product(
                 "formula_nodes",
                 rows.len(),
@@ -851,15 +882,24 @@ impl Engine<'_> {
                 }
                 exact.push(')');
             }
-            formula = format!("(and {formula} {exact}))");
+            Some(exact)
+        };
+        for (mut formula, witness) in [cond.clone(), format!("(not {cond})")]
+            .into_iter()
+            .zip(least)
+        {
+            if let Some(exact) = &correlation {
+                formula = format!("(and {formula} {exact}))");
+            }
+            confirm(
+                &mut self.report.solver,
+                &bounds,
+                &formula,
+                &mut work.remaining,
+                witness.as_deref(),
+            )?;
         }
-        confirm(
-            &mut self.report.solver,
-            &bounds,
-            &formula,
-            &mut work.remaining,
-            least.as_deref(),
-        )
+        Ok(bits)
     }
 }
 

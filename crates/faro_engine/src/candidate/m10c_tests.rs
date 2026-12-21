@@ -30,7 +30,7 @@ use crate::catalog::snapshot::{Snapshot, Source};
 
 // Only private operational probes admit the additional lexical operands.
 // Public analyze and all reference validation continue through complete.
-fn lexical_analyze(snapshot: Snapshot) -> Analysis {
+pub(super) fn lexical_analyze(snapshot: Snapshot) -> Analysis {
     let result = super::settled(&snapshot).and_then(|input| super::core::complete_for(input, true));
     drop(snapshot);
     Analysis {

@@ -2,14 +2,11 @@
 use super::{
     Claim, Domain, Engine, Eval, Value, channels, domains, evidence, limits,
     paths::{Alternative, Frame},
-    values::{Result, THEORY},
+    values::{MISSING, Result, THEORY},
 };
-use crate::{
-    candidate::calls::bounds,
-    check::{
-        e0_resolve::{collect::returns, flows_cfg::collect_flat_flow},
-        e3::{explore::ExitKind, model::operational::Channel},
-    },
+use crate::check::{
+    e0_resolve::{collect::returns, flows_cfg::collect_flat_flow},
+    e3::{explore::ExitKind, model::operational::Channel},
 };
 use faro_syntax::syntax::{
     ast::TopEntryKind,
@@ -29,7 +26,8 @@ impl Engine<'_> {
             unreachable!()
         };
         let flat = collect_flat_flow(decl);
-        let info = &flat.steps[frame.pc];
+        let info = flat.steps.get(frame.pc).ok_or(MISSING)?;
+        let mut scope_end = None;
         let mut site = alt.site.clone();
         let mut term = None;
         let mut transfer_site = None;
@@ -48,6 +46,7 @@ impl Engine<'_> {
                             .find_map(|b| b.transfer.as_ref().map(|t| (t, b.span)))
                     })
                 {
+                    scope_end = Some(scope.end);
                     if self.report.directions.edition.actors() {
                         let offset = match transfer {
                             StepTransfer::Terminal(_) => 0,
@@ -117,11 +116,14 @@ impl Engine<'_> {
         }
         let mut owner = Claim::Safety(flow.clone());
         let value = if let (ExitKind::Ok, Some(Terminal::ReturnOk(Some(e)))) = (exit, term) {
-            let found = bounds::exits(self.ctx, flow)
-                .into_iter()
-                .find(|x| std::ptr::eq(x.value, e))
-                .expect("bound exit expression");
-            site.mark = found.mark;
+            let index = self.flow_reads(flow)?;
+            site.mark = index
+                .terminal(
+                    scope_end,
+                    alt.arm,
+                    handler.as_ref().map(|m| m.location.span.start),
+                )?
+                .clone();
             if let Some(exact) = self
                 .report
                 .owners
@@ -130,7 +132,8 @@ impl Engine<'_> {
             {
                 owner = exact.clone();
             }
-            Some(e)
+            let reads = index.returned(&site.mark, frame.pc, alt.choice.channel == Channel::Ok)?;
+            Some((e, reads))
         } else {
             None
         };
@@ -157,7 +160,8 @@ impl Engine<'_> {
                 machines: &exit_view,
             };
             let supplied = value
-                .map(|e| eval.eval(e))
+                .as_ref()
+                .map(|(e, reads)| eval.observed_in(e, reads, &mut |_| {}))
                 .transpose()
                 .map(|v| v.unwrap_or(Value::Void));
             let invocation = Eval {

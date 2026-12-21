@@ -517,17 +517,36 @@ impl Execution {
                     continue;
                 }
             };
+            let mut rejected = BTreeSet::new();
             if table.is_some() && !alternatives.is_empty() {
-                work.validate(|_| {
+                let failures = work.validate(|_| {
                     engine.verify_rows(
                         &frame,
                         &key.bindings[actor],
                         &alternatives,
                         charges[2] + charges[4],
-                    );
+                    )
                 });
+                for (ordinal, _source, _kind, site, reason) in failures {
+                    omit(
+                        &mut engine.report,
+                        engine.input,
+                        entry,
+                        Some(model),
+                        &site,
+                        &reason,
+                    );
+                    if let Some(i) = ordinal {
+                        rejected.insert(i);
+                    } else {
+                        rejected.extend(0..alternatives.len());
+                    }
+                }
             }
             for (choice, alt) in alternatives.into_iter().enumerate() {
+                if rejected.contains(&choice) {
+                    continue;
+                }
                 if engine.blocked(model, &alt.site) {
                     continue;
                 }
