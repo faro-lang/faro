@@ -1,13 +1,15 @@
-"""Reviewed case ownership, deadline and execution groups for M10a through e."""
+"""Reviewed case ownership, deadline and execution groups for M10a through f."""
 import json
-from materialize import ROOT, digest, read, require
+from materialize import ROOT, digest, read, regular_bytes, require, unique
 
 DATA = ROOT / "tools/m10"
+DISCLOSURE_PIN = "0fc0b311b025018ae474c07f5454b345ea7ccc1c2dc2f6724050bce6c7022292"
 SCHEDULE_PIN = "dcb60ec1b1afa110c0d66b853e65ada3920c40c88f0109c9ddbaff6828122388"
 DEADLINE_PIN = "cdb2848baecdc63de751e8bcebf829e1cd43c02cc02af0bedf71cf56dacd7d18"
 RUNS = {"live": ("default", "staged"), "absent": ("default", "staged"),
         "supplement": ("live", "absent", "scripts"), "benchmark": ("bench",)}
-PORTABLE = {"oracle", "snapshot", "isolation", "m10_catalogs", "m10_audit", "m10_operations"}
+DISCLOSURE = "candidate::m10_tests::driver::registered"
+PORTABLE = {DISCLOSURE, "oracle", "snapshot", "isolation", "m10_catalogs", "m10_audit", "m10_operations"}
 # Each tuple lists concrete matrix rows, excluding headings, audit fields
 # (which have their own two schedules) and the non-normative decision log.
 MATRICES = {
@@ -32,12 +34,18 @@ CONTRACTS = {
     "i": [256, 258, 379, 380, 381, 382, 383, 436, 438, 511, 512, 513, 514],
 }
 RUNNERS = {"b": "m10_audit", "c": "m10_operations", "d": "m10_operations",
-           "e": "m10_operations", "f": "candidate::m10_tests::driver::registered",
+           "e": "m10_operations", "f": DISCLOSURE,
            "g": "m10_catalogs", "h": "m10_fixtures", "i": "handoff"}
 
 
 def deadlines(rows):
     return digest(json.dumps(sorted((r["case"], r["due"]) for r in rows)).encode())
+
+
+def disclosure_oracle():
+    raw = regular_bytes(DATA / "expected/operations/f.json")
+    require(digest(raw) == DISCLOSURE_PIN, "disclosure oracle")
+    return json.loads(raw, object_pairs_hook=unique)
 
 
 def resolved(rows):
@@ -63,6 +71,17 @@ def resolved(rows):
             all(r["solver"] == "both" and r["runner"] ==
                 ("mutations" if r["case"] == "fault.5" else "m10_operations") for r in due),
             "effects registration")
+    assignments = disclosure_oracle()["assignments"]
+    due = [r for r in rows if r["due"] == "f"]
+    require(len(due) == len(assignments) == 36 and "fault.6" in assignments
+            and set(assignments) == {r["case"] for r in due}, "disclosure registration")
+    for row in due:
+        key = row["case"]
+        require(row == assignments[key]["schedule"] and row["solver"] == "both"
+                and row["runner"] == ("mutations" if key == "fault.6" else DISCLOSURE)
+                and row["owner"] == {"fault": "driver", "matrix": "04", "contract": "M10f",
+                                     "risk": "release"}.get(key.partition(".")[0])
+                and row["expected"] == "pending/f/" + key, ("disclosure ownership", key))
     result = []
     for row in rows:
         key = row["case"]
@@ -79,6 +98,8 @@ def resolved(rows):
             require(row["expected"] == "pending/e/" + key, key)
             pointer = key if key == "fault.5" else "cases/" + key
             row = dict(row, expected="expected/operations/e.json#" + pointer)
+        if row["due"] == "f":
+            row = dict(row, expected="expected/operations/f.json#assignments/" + key)
         result.append(row)
     return result
 
@@ -88,7 +109,7 @@ def frozen():
     rows = read(path)
     require(digest(path.read_bytes()) == SCHEDULE_PIN and deadlines(rows) == DEADLINE_PIN,
             "unreviewed schedule or deadlines")
-    return [r for r in resolved(rows) if r["due"] in ("a", "b", "c", "d", "e")]
+    return [r for r in resolved(rows) if r["due"] in ("a", "b", "c", "d", "e", "f")]
 
 
 def portable_cases():

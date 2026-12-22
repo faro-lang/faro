@@ -1,4 +1,5 @@
 //! Internal half of staged static comparisons.
+mod driver;
 #[path = "../../../../tools/m10/rust/fixtures.rs"]
 pub(super) mod fixtures;
 pub(super) mod machines;

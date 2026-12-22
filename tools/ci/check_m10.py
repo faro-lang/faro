@@ -21,8 +21,64 @@ from mutations import faults, reject
 from portable import checked_inventory, environment, sources
 from technology import self_test
 
-REGISTRY_PIN = "dbadc4da9725567ca5f5a2d97222ef446bde49cfa4c61c10788f4107916161a8"
+REGISTRY_PIN = "4d9cf2590dc224ae1c16727cad7156d2e125263990c2478ec4fbd3edfb870a7c"
 
+
+F_ADDITIONS = {
+    "crates/faro_engine/src/candidate/inspection/operations.rs",
+    "crates/faro_engine/src/candidate/inspection/operations/changes.rs",
+    "crates/faro_engine/src/candidate/inspection/operations/claims.rs",
+    "crates/faro_engine/src/candidate/inspection/operations/paths.rs",
+    "crates/faro_engine/src/candidate/m10_tests/constructors.rs",
+    "crates/faro_engine/src/candidate/m10_tests/driver/cases.rs",
+    "crates/faro_engine/src/candidate/m10_tests/driver/claims.rs",
+    "crates/faro_engine/src/candidate/m10_tests/driver/lifts.rs",
+    "crates/faro_engine/src/candidate/m10_tests/driver/mutants.rs",
+    "crates/faro_engine/src/candidate/m10_tests/driver/paths.rs",
+    "crates/faro_engine/src/candidate/m10_tests/driver/records.rs",
+    "crates/faro_engine/src/candidate/m10_tests/driver/refresh.rs",
+    "crates/faro_engine/src/candidate/m10_tests/driver/views.rs",
+    "crates/faro_engine/src/candidate/operational/mutation.rs",
+    "crates/faro_engine/src/candidate/operational/mutation/delta.rs",
+    "crates/faro_engine/src/candidate/operational/overrides.rs",
+    "crates/faro_engine/src/candidate/operational/replay.rs",
+    "crates/faro_engine/src/check/e3/explore/operational/replay.rs",
+    "crates/faro_engine/src/check/e3/explore/operational/replay/hits.rs",
+    "tools/ci/m10/disclosure.py",
+    "tools/ci/m10/disclosure_contract.py",
+    "tools/ci/m10/replay_contract.py",
+    "tools/m10/expected/operations/f.json",
+}
+
+F_MODIFICATIONS = {
+    "crates/faro_engine/src/candidate/destinations_evidence.rs",
+    "crates/faro_engine/src/candidate/evidence.rs",
+    "crates/faro_engine/src/candidate/evidence/input.rs",
+    "crates/faro_engine/src/candidate/evidence/input/ports.rs",
+    "crates/faro_engine/src/candidate/hooks_evidence.rs",
+    "crates/faro_engine/src/candidate/inspection.rs",
+    "crates/faro_engine/src/candidate/inspection/access.rs",
+    "crates/faro_engine/src/candidate/inspection/api.rs",
+    "crates/faro_engine/src/candidate/inspection/proof.rs",
+    "crates/faro_engine/src/candidate/inspection/settings.rs",
+    "crates/faro_engine/src/candidate/m10_tests.rs",
+    "crates/faro_engine/src/candidate/m10_tests/driver.rs",
+    "crates/faro_engine/src/candidate/operational.rs",
+    "crates/faro_engine/src/candidate/operational/admission.rs",
+    "crates/faro_engine/src/candidate/operational/events.rs",
+    "crates/faro_engine/src/candidate/operational/paths/groups.rs",
+    "crates/faro_engine/src/candidate/operational/report.rs",
+    "crates/faro_engine/src/candidate/refresh/verification.rs",
+    "crates/faro_engine/src/candidate/routes.rs",
+    "crates/faro_engine/src/check/e3/explore/feasibility.rs",
+    "crates/faro_engine/src/check/e3/explore/invariants.rs",
+    "crates/faro_engine/src/check/e3/explore/mod.rs",
+    "crates/faro_engine/src/check/e3/explore/operational.rs",
+    "crates/faro_engine/src/check/e3/explore/operational/deferred.rs",
+    "crates/faro_engine/src/check/e3/explore/operational/dispatch.rs",
+    "crates/faro_engine/src/check/e3/explore/operational/edges.rs",
+    "crates/faro_engine/src/check/e3/explore/operational/roots.rs",
+}
 
 E_ADDITIONS = {
     "crates/faro_engine/src/candidate/m10e_tests.rs",
@@ -163,6 +219,9 @@ def baseline(repo, revision, studio):
                 "docs/plans/m10f-operational-binding-correction.plan.md",
                 "docs/plans/m10f-operational-binding-correction.review.md",
                 "docs/plans/m10f-operational-binding-correction-implementation.review.md",
+                "docs/plans/m10f-implementation.review.md",
+                *F_ADDITIONS,
+                *F_MODIFICATIONS,
                 *E_ADDITIONS,
                 *BINDING_ADDITIONS,
                 *REFERENCE_ADDITIONS,
@@ -289,6 +348,11 @@ def inventory_faults():
                 | REFERENCE_ADDITIONS | REFERENCE_MODIFICATIONS | VALIDATOR_ADDITIONS)
     require(len(reviewed) == 53 and reviewed <= hashes.keys()
             and reviewed.isdisjoint(STAGED_DELTAS), "distinct reviewed paths")
+    require(len(F_ADDITIONS) == 23 and len(F_MODIFICATIONS) == 27 and
+            F_MODIFICATIONS <= hashes.keys() and len(STAGED_DELTAS) == 54, "M10f tree")
+    reviewed |= F_ADDITIONS
+    require(len(reviewed) == 76 and reviewed <= hashes.keys() and
+            reviewed.isdisjoint(STAGED_DELTAS), "M10f path controls")
     failures = []
     for path in sorted(reviewed):
         changed = hashes.copy()
@@ -300,7 +364,7 @@ def inventory_faults():
         checked_delta(path, old, hashes[path])
         failures.append(reject("historical " + path, checked_delta, path, "0"*64, new))
         failures.append(reject("current " + path, checked_delta, path, old, "0"*64))
-    require(len(failures) == len(set(failures)) == 204, "inventory controls")
+    require(len(failures) == len(set(failures)) == 260, "inventory controls")
     return failures
 
 
@@ -363,6 +427,10 @@ def main():
         from effects import challenges as effect_challenges
         rows["fault.5"] = (read(out / "due/effects-commands.json"),
                            effect_challenges(actual["effects"], mode))
+        from disclosure import fault_record
+        rows["fault.6"] = (read(out / "due/disclosure-commands.json"),
+                           fault_record(out / "due", audit["run"], mode, actual["disclosure"]))
+        require(len(rows) == 6, "local fault groups")
         check_gate("mutations", rows)
         save_rows(out, audit["run"], mode, rows)
         sources()
@@ -372,7 +440,7 @@ def main():
     compare(read(DATA / "expected/audit/isolation.json"),
             {"default": actual["default"], "unified": actual["unified"],
              "tests": sorted(owned["isolation"]["assertions"])})
-    print("M10e", len(owned), "executed cases plus fault.1, fault.2, fault.3, fault.4 and fault.5, 150 snapshot and 240 paired syntax observations, no early credits", out)
+    print("M10f", len(owned), "executed cases plus fault.1, fault.2, fault.3, fault.4, fault.5 and fault.6, 150 snapshot and 240 paired syntax observations, no early credits", out)
 
 
 if __name__ == "__main__":

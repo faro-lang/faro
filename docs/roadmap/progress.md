@@ -16,13 +16,13 @@ Rules:
 
 | | |
 |---|---|
-| **Updated** | 2026-12-21 · [M8–M20 roadmap](roadmap.md#m8m20-roadmap) |
+| **Updated** | 2026-12-22 · [M8–M20 roadmap](roadmap.md#m8m20-roadmap) |
 | **Planning baseline** | M10 planning from `faro-lang` main at `39f1d9d` and sibling `faro-studio` main at `0e25b7c` with local work preserved. |
 | **Working branch** | Both `faro-lang` and `faro-studio` use `main` for the current handoff. |
-| **Current milestone** | M0–[M9](milestones/m9.md) complete. [M10](milestones/m10.md) has completed [M10a](../plans/m10a-implementation.review.md#option-a-verification), [M10b](../plans/m10b-implementation.review.md#final-independent-verification), [M10b.1](../plans/m10b.1-implementation.review.md), [M10b.2](../plans/m10b.2-implementation.review.md), [M10c](../plans/m10c-implementation.review.md), [M10d](../plans/m10d-implementation.review.md) and [M10e](../plans/m10e-implementation.review.md). [M8](milestones/m8.md) locked the [v0.3 specification](../lang/04-faro-v0.3-syntax-spec.md). v0.2 still ships. |
+| **Current milestone** | M0–[M9](milestones/m9.md) complete. [M10](milestones/m10.md) has completed [M10a](../plans/m10a-implementation.review.md#option-a-verification), [M10b](../plans/m10b-implementation.review.md#final-independent-verification), [M10b.1](../plans/m10b.1-implementation.review.md), [M10b.2](../plans/m10b.2-implementation.review.md), [M10c](../plans/m10c-implementation.review.md), [M10d](../plans/m10d-implementation.review.md), [M10e](../plans/m10e-implementation.review.md) and [M10f](../plans/m10f-implementation.review.md#independent-verification). [M8](milestones/m8.md) locked the [v0.3 specification](../lang/04-faro-v0.3-syntax-spec.md). v0.2 still ships. |
 | **Design context** | [Principles](../lang/design-principles.md) · [Technology profiles](../architecture/technology-profiles.md) · [Verification philosophy](../architecture/verification-philosophy.md) · [ADRs 001–009](../architecture/decisions/README.md) |
-| **Next step** | The [operational binding correction](../plans/m10f-operational-binding-correction-implementation.review.md#final-independent-verification) passed all gates and both reviews. The [Reference reconciliation](../plans/m10f-reference-history-correction.review.md#reconciliation-readiness) passed independent readiness. The [Reference implementation](../plans/m10f-reference-history-correction-implementation.review.md) is integrated. [A1 independent readiness](../plans/m10f-prior-outcome-validator.review.md#a1-independent-readiness) passed. Obtain separate authorization for a fresh isolated trial. Validator acceptance and M10f remain blocked. |
-| **Scope** | M10c operational assessment, M10d Actors and M10e Effects remain private to staged tests. No live migration. M11–M20 remain high level. |
+| **Next step** | M10g requires separate authorization and per-site author review. No catalog migration or activation has begun. |
+| **Scope** | M10c operational assessment, M10d Actors, M10e Effects and M10f scoped evidence remain private to staged tests. No live migration. M11–M20 remain high level. |
 
 **Last recorded M7 validation** (2026-12-06, historical)
 
@@ -45,7 +45,7 @@ Rules:
 | **M7** Phase-2 C# (Roslyn) / Rust code-drift conformance & test bindings (`bind > 0`) | ✅ Done — [details](milestones/m7.md) (`M7a` ✅ → `M7b` ✅ + 2-round dual-lens fresh-context review clear [`0 Critical / 0 High`], `make verify-gates` `90.56%` / `231` tests / `22/22` vacuity / `17/17` determinism, `make docs`, `make bench`, `../faro-studio` `ci-all` `90.46%` / `27` Rust tests + `5/5` Vitest + `14/14` live C# Roslyn checks) |
 | **[M8](milestones/m8.md)** v0.3 language specification | ✅ Specification locked · [review evidence](milestones/m8.md#m8e-review-evidence) |
 | **[M9](milestones/m9.md)** Named attribute sets | ✅ M9a–i complete · M9p adopted · [Final evidence](../plans/m9i-implementation.review.md) |
-| **[M10](milestones/m10.md)** Standard library migration | 🟡 M10a through M10e complete · M10f stopped at validation |
+| **[M10](milestones/m10.md)** Standard library migration | 🟡 M10a through M10f complete · M10g awaits authorization |
 | **M11** Toolchain and ecosystem | ⬜ v0.3 candidate |
 | **M12–M15** Verification transparency, profiles and concurrency | ⬜ v0.4 candidate |
 | **M16–M17** PostgreSQL and blind evaluation | ⬜ v0.5 candidate · evaluate before expanding scope |
@@ -103,7 +103,7 @@ Milestone scope and "done when": [`docs/roadmap/roadmap.md`](roadmap.md).
 
 The active milestone's remaining steps live in its progress file; this list holds only the next one or two concrete steps.
 
-- [ ] Require separate authorization for the fresh isolated A1 trial. Repeat the [validator prerequisites](../plans/m10f-prior-outcome-validator.plan.md) from scratch only after separate clearance. No validator integration or M10f restart. Preserve the [locked specification](../lang/04-faro-v0.3-syntax-spec.md), [cutover](roadmap.md#coordinated-v03-cutover) and [soundness priorities](known-issues-later.md#release-priorities).
+- [ ] Obtain separate M10g authorization and per-site author review before staging the four catalogs. Preserve the [locked specification](../lang/04-faro-v0.3-syntax-spec.md), [cutover](roadmap.md#coordinated-v03-cutover) and [soundness priorities](known-issues-later.md#release-priorities).
 
 ## 5. Known issues and open points
 
@@ -129,6 +129,10 @@ Standard commands from `/Users/pawelr/work/faro-studio/code/faro-lang` (`make he
 - `make -C ../faro-studio test-conformance-csharp` — build & run live C# Roslyn conformance extractor (`14/14` checks; requires `.NET SDK`)
 
 ## 7. Session log
+
+### 2026-12-22 — M10f complete
+
+- After [A1 integration](../plans/m10f-prior-outcome-validator-implementation.review.md) at `8eed3da`, [M10f passed both independent reviews and all exit gates](../plans/m10f-implementation.review.md#independent-verification). Both solver modes covered 497 portable and six local cases, 290 default and 1,581 staged tests. Two live runs each on native and offline Linux matched.
 
 ### 2026-12-21 — A1 validator planning
 
@@ -265,7 +269,7 @@ Review docs/plans/m9i-implementation.review.md and verify the 89-file hash.
 M9 is complete. Preserve CURRENT i, both pins, 2,251 active observations and zero pending.
 Keep the M9b proposal guard, M9p regressions, M9d field 823 and the M9h and M9i controls.
 Read docs/roadmap/milestones/m10.md and the M10 plan. Verify D1A–D4A and independent readiness evidence.
-Read docs/plans/m10a-implementation.review.md. Check the latest Git reconstruction fingerprints, review status and gate results, including the five previously corrected files. Read docs/plans/m10b-implementation.review.md. Preserve the verified inputs and review evidence. Read the M10b.1 appendix and docs/plans/m10b.1-implementation.review.md. Check the original and updated 89-path digests separately. Read the M10b.2 appendix, readiness review and docs/plans/m10b.2-implementation.review.md. Preserve N1, U1, S1 and the 694-input pin. Read the M10c appendix, readiness review and docs/plans/m10c-implementation.review.md. Verify the 726-input pin at 85ccffc6. Read the M10d appendix, readiness review and docs/plans/m10d-implementation.review.md. Verify the 764-input pin. Read the M10e appendix and independent readiness verification. Read docs/plans/m10e-implementation.review.md and verify its 87-file manifest and 801-input pin. Read the M10f appendix, user decisions and independent readiness verification. M10f stopped at the skipped-refund pair. Read docs/plans/m10f-prior-outcome-validator.plan.md and its review. Checkpoint 2 failed in both modes. Read docs/plans/m10f-reference-history-correction.plan.md and its review. Implementation stopped before tracking changes. Read docs/plans/m10f-operational-binding-correction.plan.md and its review. All six findings closed in planning. Read docs/plans/m10f-operational-binding-correction-implementation.review.md and verify the 803-input pin against its 15-file change manifest. Read the reconciled Reference plan and readiness review against 6fce0e6. Read docs/plans/m10f-reference-history-correction-implementation.review.md and verify the 805-input pin and ten-file manifest. Both independent reviewers cleared the four storage checks before migration. Read the A1 amendment and its independent readiness verdict. Reauthenticate the corrected working tree and freeze expectations before any separately authorized trial. Keep validator acceptance and M10f resumption blocked. Preserve the validator stop rule and watchdog isolation gate. Keep the 22 invariant identities and 30 enforcing pairs.
+Read docs/plans/m10a-implementation.review.md. Check the latest Git reconstruction fingerprints, review status and gate results, including the five previously corrected files. Read docs/plans/m10b-implementation.review.md. Preserve the verified inputs and review evidence. Read the M10b.1 appendix and docs/plans/m10b.1-implementation.review.md. Check the original and updated 89-path digests separately. Read the M10b.2 appendix, readiness review and docs/plans/m10b.2-implementation.review.md. Preserve N1, U1, S1 and the 694-input pin. Read the M10c appendix, readiness review and docs/plans/m10c-implementation.review.md. Verify the 726-input pin at 85ccffc6. Read the M10d appendix, readiness review and docs/plans/m10d-implementation.review.md. Verify the 764-input pin. Read the M10e appendix and independent readiness verification. Read docs/plans/m10e-implementation.review.md and verify its 87-file manifest and 801-input pin. Read the M10f appendix, user decisions and independent readiness verification. M10f stopped at the skipped-refund pair. Read docs/plans/m10f-prior-outcome-validator.plan.md and its review. Checkpoint 2 failed in both modes. Read docs/plans/m10f-reference-history-correction.plan.md and its review. Implementation stopped before tracking changes. Read docs/plans/m10f-operational-binding-correction.plan.md and its review. All six findings closed in planning. Read docs/plans/m10f-operational-binding-correction-implementation.review.md and verify the 803-input pin against its 15-file change manifest. Read the reconciled Reference plan and readiness review against 6fce0e6. Read docs/plans/m10f-reference-history-correction-implementation.review.md and verify the 805-input pin and ten-file manifest. Both independent reviewers cleared the four storage checks before migration. Read the A1 amendment and its independent readiness verdict. Read docs/plans/m10f-prior-outcome-validator-implementation.review.md for trial 03 and A1 integration. Verify the 829 inputs and 54 historical pairs against docs/plans/m10f-implementation.review.md. M10g requires separate authorization and per-site author review. Preserve the validator stop rule and watchdog isolation gate. Keep the 22 invariant identities and 30 enforcing pairs.
 Read both AGENTS files, M8 §5, M9, the roadmap, risk register, ADRs 001–009,
 the language and architecture guides, 03/04 and the reviewed M9 plan.
 Keep the shipping pair on 0.2. Discuss contradictions before changing the contract.

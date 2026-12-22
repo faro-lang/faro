@@ -1,552 +1,549 @@
-// Access only the private M9 builders and their checked construction predicates.
-// New revisions, fresh M10 records and separate private/public comparisons.
-pub(super) fn m10_constructors() -> usize {
-    let mut count = 0;
-    for assertion in parse_json(REF)
-        .unwrap()
-        .get("assertions")
-        .unwrap()
-        .as_array()
-        .unwrap()
-    {
-        let values = assertion.as_array().unwrap();
-        let Some(owner) = values[2]
-            .as_str()
-            .unwrap()
-            .strip_prefix(&format!("{SUITE}::"))
-        else {
-            continue;
+//! Private, isolated operational inspections. Portable observations require the complete selector group.
+mod cases;
+mod claims;
+mod lifts;
+mod mutants;
+mod paths;
+mod records;
+mod refresh;
+mod views;
+
+use super::fixtures::Fixture;
+use crate::{
+    candidate::{
+        Analysis, CheckedModel, DeclId, Stage, Status, analyze,
+        diagnostics::Location,
+        identity::Origin,
+        inspection::{
+            Access, ClaimRequest, Grants, INVALID, Inspection, Probe, ProofOptions, RequestError,
+            Scope, Selection, UNRESOLVED,
+        },
+        operational::overrides,
+    },
+    catalog::snapshot::{Change, Revision, Snapshot, Source},
+};
+use std::{collections::BTreeSet, env, path::PathBuf, sync::Arc};
+
+/// One submitted replacement. The ordinal and bytes must match the host inventory.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Replacement {
+    occurrence: usize,
+    path: String,
+    text: Option<String>,
+}
+
+impl Replacement {
+    fn change(&self) -> Change {
+        if self.path == "faro.toml" {
+            return Change::Manifest(self.text.clone());
+        }
+        let path = self.path.clone();
+        match &self.text {
+            Some(text) => Change::Put(Source {
+                path,
+                text: text.clone(),
+            }),
+            None => Change::Delete(path),
+        }
+    }
+}
+
+/// Host-owned exact inputs. Never constructed from submitted change data.
+struct Preimage {
+    id: &'static str,
+    before: Arc<Revision>,
+    changes: Vec<Replacement>,
+    paired: Option<Snapshot>,
+}
+
+impl Preimage {
+    fn capture(base: &Snapshot, id: &'static str) -> Result<Self, RequestError> {
+        let (asset, after) = cases::inventory(id).ok_or(INVALID)?;
+        let before = cases::fixture(base, asset).ok_or(INVALID)?.revision;
+        let paired = after
+            .map(|name| cases::fixture(base, name).ok_or(INVALID))
+            .transpose()?;
+        let changes = match (&paired, id) {
+            (Some(snapshot), "refresh.privacy.0" | "refresh.privacy.1" | "variant.scratch") => {
+                vec![Replacement {
+                    occurrence: 0,
+                    path: ".faro/a.faro".into(),
+                    text: Some(
+                        snapshot
+                            .revision
+                            .files
+                            .get("a.faro")
+                            .ok_or(INVALID)?
+                            .text
+                            .clone(),
+                    ),
+                }]
+            }
+            _ => vec![],
         };
-        let name = values[0].as_str().unwrap();
-        let (id, group, want) = scheduled(owner).into_iter().find(|r| r.0 == name).unwrap();
-        let label = id.splitn(3, '.').nth(2).unwrap();
-        let mut c = Case {
+        Ok(Self {
             id,
-            group,
-            label,
-            code: want,
-            stage: Stage::Destination,
-            files: vec![],
-            item: String::new(),
-            spread: false,
-        };
-        if group.starts_with("field-") {
-            field(&mut c, false);
-        } else {
-            fixture(&mut c);
-        }
-        m10_compare(&c, label);
-        count += 1;
-        if group.starts_with("field-") && label == "inline" {
-            let n = group[6..].parse::<usize>().unwrap();
-            if matches!(n, 705 | 906 | 929 | 944) {
-                constructor_names(&c, n);
-            }
-            if matches!(n, 703 | 709 | 904..=911 | 915..=917 | 929..=935 | 944..=950 | 958..=962) {
-                let body = render(row(group, "template"), "...probe");
-                let inputs = [source(&format!("{HEAD}attrs probe = [pure]\n{body}"))];
-                reject_receiver(group, "transport", &inputs, Stage::Syntax, "E_PARSE");
-            }
-        }
-        if group == "properties"
-            || group
-                .strip_prefix("field-")
-                .is_some_and(|s| matches!(s.parse::<usize>().unwrap(), 944..=950))
-        {
-            assert!(c.files[0].text.contains("[check: always]"));
-            c.files[0].text = c.files[0].text.replace(
-                "[check: always]",
-                "attrs trigger = [check: always] [...trigger]",
-            );
-            m10_compare(&c, &format!("{label}-trigger"));
-        }
-        if group.starts_with("field-") && label == "spread" {
-            receiver_misuse(group, &c.files);
-
-            repeated_field(group, &c.files);
-            count += 1;
-        }
-        if group.starts_with("field-")
-            && label == "invalid"
-            && row(group, "placement") == "shareable"
-        {
-            field(&mut c, true);
-            m10_compare(&c, "invalid-spread");
-            count += 1;
-        }
+            before,
+            changes,
+            paired,
+        })
     }
-    count
-}
 
-fn m10_compare(c: &Case, variant: &str) {
-    use super::{analyze, m10_tests::compare_revision};
-    let name = format!("b.{}.{}", c.group, variant);
-    let mut shifted = c.files.clone();
-    for file in &mut shifted {
-        file.text.insert_str(0, "// 🧪\n");
-    }
-    let snapshot = Snapshot::synthetic(&shifted).unwrap();
-    let revision = snapshot.revision.clone();
-    let analysis = analyze(snapshot.clone());
-    assert_eq!(analysis.status(), c.status(), "{name}");
-    compare_revision(&name, &shifted, &analysis);
-    let candidate = Case {
-        id: c.id,
-        group: c.group,
-        label: c.label,
-        code: c.code,
-        stage: c.stage,
-        files: shifted,
-        item: c.item.clone(),
-        spread: c.spread,
-    };
-    let (graph, lowered) = match analysis.result {
-        Err(e) if c.later().is_empty() => {
-            assert!(failure(&candidate, &e), "{name}");
-            return;
+    fn revision(&self, snapshot: &Snapshot, case: &Case) -> Result<Option<Snapshot>, RequestError> {
+        let request_matches = self.id == case.id && self.changes == case.changes;
+        if !request_matches || snapshot.revision != self.before {
+            return Err(INVALID);
         }
-        Err(e) => {
-            assert_eq!(
-                e.issues
-                    .iter()
-                    .map(|i| (i.code, source_at(&i.primary)))
-                    .collect::<Vec<_>>(),
-                c.later(),
-                "{name}"
-            );
-            super::settled(&snapshot).unwrap()
-        }
-        Ok(m) => (m.graph, m.lowered),
-    };
-    assert!(Arc::ptr_eq(&graph.catalog.0, &revision));
-    assert_eq!(lowered.products.len(), graph.source.table.generators.len());
-    for (id, p) in &lowered.products {
-        assert!(product(&candidate, &graph, &lowered, id, p), "{name}");
-    }
-    super::m10_tests::machines::transitions(&lowered, c.group, c.label);
-    validate_sites(&candidate, &graph, &lowered);
-    check_constructors(&candidate, &graph, &lowered);
-}
-
-fn repeated_field(group: &str, inputs: &[Source]) {
-    let mut files = inputs.to_vec();
-    let file = files
-        .iter_mut()
-        .find(|f| f.text.contains("...probe"))
-        .unwrap();
-    let first = file.text.find("...probe").unwrap();
-    file.text = file.text.replacen("...probe", "...probe, ...probe", 1);
-    let key = row(group, "item").split(':').next().unwrap();
-    let key_site = (
-        file.text.find("attrs probe = [").unwrap() + "attrs probe = [".len(),
-        key,
-    );
-    let a = super::analyze(Snapshot::synthetic(&files).unwrap());
-    let d = a.result.as_ref().unwrap_err();
-    assert_eq!(d.stage, Stage::Expansion, "{group}");
-    let [issue] = d.issues.as_slice() else {
-        panic!("{group}")
-    };
-    assert_eq!(issue.code, "E_DUPLICATE_ATTR");
-    let second = first + "...probe, ".len();
-    assert!(
-        ordered_sites(
-            &files[0],
-            issue,
-            (second, "...probe"),
-            &[(first, "...probe"), key_site, key_site]
-        ),
-        "{group}"
-    );
-    let Some(super::failure::Failure::Collision {
-        first: left,
-        later: right,
-    }) = issue.expansion.as_deref()
-    else {
-        panic!("{group}")
-    };
-    for (producer, at) in [(left, first), (right, second)] {
-        let path = producer.path();
-        assert_eq!(path.len(), 2);
-        assert!(exact(&files[0], &path[0], at, "...probe"));
-        assert!(exact(&files[0], &path[1], key_site.0, key_site.1));
-    }
-    super::m10_tests::compare_revision(&format!("b.{group}.repeated"), &files, &a);
-}
-
-fn receiver_misuse(group: &str, inputs: &[Source]) {
-    let mut files = inputs.to_vec();
-    let file = files
-        .iter_mut()
-        .find(|f| f.text.contains("...probe"))
-        .unwrap();
-    let ns = file
-        .text
-        .split_once("namespace ")
-        .unwrap()
-        .1
-        .split_whitespace()
-        .next()
-        .unwrap()
-        .to_owned();
-    file.text.push_str("\n[...probe] struct Forbidden {}");
-    reject_receiver(
-        group,
-        "wrong-target",
-        &files,
-        Stage::Destination,
-        "E_ATTR_TARGET",
-    );
-    for (variant, import, code) in [
-        (
-            "hidden",
-            format!("use {ns}::probe as alias"),
-            "E_VISIBILITY_VIOLATION",
-        ),
-        (
-            "missing",
-            format!("use {ns}::unavailable as alias"),
-            "E_UNRESOLVED_SYMBOL",
-        ),
-    ] {
-        let mut files = inputs.to_vec();
-        files.push(Source {
-            path: "viewer.faro".into(),
-            text: format!("namespace Viewer\n{import}"),
-        });
-        reject_receiver(group, variant, &files, Stage::Binding, code);
-    }
-}
-fn reject_receiver(group: &str, variant: &str, files: &[Source], stage: Stage, code: &str) {
-    let a = super::analyze(Snapshot::synthetic(files).unwrap());
-    let d = a.result.as_ref().unwrap_err();
-    assert_eq!(d.stage, stage, "{group}.{variant}");
-    assert_eq!(
-        d.issues.iter().map(|i| i.code).collect::<Vec<_>>(),
-        [code],
-        "{group}.{variant}"
-    );
-    rejection_sites(group, variant, files, &d.issues[0]);
-    super::m10_tests::compare_revision(&format!("b.{group}.{variant}"), files, &a);
-}
-
-fn constructor_names(c: &Case, n: usize) {
-    colliding_paths(c, n);
-    let (owner, duplicate) = match n {
-        705 => ("Paid", "component Paid {}"),
-        944 => ("safe", "invariant safe { true }"),
-        _ => ("c", "component c {}"),
-    };
-    let input = &c.files[0];
-    let other = |text| Source {
-        path: "other.faro".into(),
-        text,
-    };
-    let same = [
-        input.clone(),
-        other(input.text.replace("namespace App", "namespace Other")),
-    ];
-    let analyzed = super::analyze(Snapshot::synthetic(&same).unwrap());
-    super::m10_tests::compare_revision(&format!("b.{}.parallel", c.group), &same, &analyzed);
-    let m = analyzed.result.unwrap();
-    let l = &m.lowered;
-    let ids = match n {
-        705 => l.products.keys().collect::<Vec<_>>(),
-        906 => l.ports.keys().filter(|id| id.name() == "target").collect(),
-        929 => l.leases.keys().collect(),
-        944 => l.predicates.iter().map(|p| &p.owner).collect(),
-        _ => unreachable!(),
-    };
-    assert_eq!(ids.len(), 2);
-    assert_eq!(ids[0].name(), ids[1].name());
-    assert_eq!(ids[0].namespace, ["App"]);
-    assert_eq!(ids[1].namespace, ["Other"]);
-    for id in ids {
-        match n {
-            705 => assert!(l.products[id].members.iter().all(|member| member.namespace == id.namespace)),
-            906 => assert_eq!(m.effective.get(id).resources("writes")[0].namespace,id.namespace),
-            929 => assert!(l.leases[id].operations.iter().all(|(port,_)| port.namespace == id.namespace)),
-            944 => assert!(l.predicates.iter().any(|p| p.owner == *id && matches!(&p.test, Test::Bounded(counter,_,_) if counter.namespace == id.namespace))),
-            _ => unreachable!(),
-        }
-    }
-    let private = [
-        input.clone(),
-        source(&format!("namespace Viewer\nuse App::{owner} as hidden")),
-    ];
-    reject_receiver(
-        c.group,
-        "private-owner",
-        &private,
-        Stage::Binding,
-        "E_VISIBILITY_VIOLATION",
-    );
-    let mut twice = input.clone();
-    twice.text.push_str(duplicate);
-    reject_receiver(
-        c.group,
-        "duplicate-owner",
-        &[twice],
-        Stage::Binding,
-        "E_DUPLICATE_NAME",
-    );
-}
-
-fn collision_inputs(original: &Source, n: usize) -> (Vec<Source>, &'static str) {
-    let hook = source(&format!(
-        "{HEAD}{}",
-        render(row("field-705", "template"), row("field-705", "item"))
-            .replace("struct Settlement", "pub struct Settlement")
-            .replace("@std::http", "pub @std::http")
-    ));
-    match n {
-        705 => (
-            vec![
-                hook,
-                source("namespace App::Paid pub obligation Pending"),
-                source(
-                    "namespace Reader import App as Owner import App::Paid as Nested invariant both { obligation.active(Owner::Paid::Pending) || obligation.active(Nested::Pending) }",
-                ),
-            ],
-            "App::Paid::Pending",
-        ),
-        // A port cannot be declared at file scope, so a lock with exactly
-        // the same qualified spelling is the competing authored identity.
-        906 => (
-            vec![original.clone(), source("namespace App::c lock target")],
-            "App::c::target",
-        ),
-        929 => (
-            vec![
-                original.clone(),
-                source(
-                    "namespace App::c [states: ['Idle','Busy']] machine M { 'Idle' -> 'Busy' on timer(start) }",
-                ),
-            ],
-            "App::c::M",
-        ),
-        // Use the webhook's generated invariant as the other owner. Two
-        // file-level invariants with one spelling would be a duplicate.
-        944 => (
-            vec![
-                hook,
-                source(
-                    &original
-                        .text
-                        .replace("namespace App", "namespace App::Paid")
-                        .replace("safe", "NoSilentDrop"),
-                ),
-            ],
-            "App::Paid::NoSilentDrop",
-        ),
-        _ => unreachable!(),
-    }
-}
-
-fn colliding_paths(case: &Case, n: usize) {
-    use super::{cycles::qualified, identity::Top};
-    let (files, path) = collision_inputs(&case.files[0], n);
-    let analysis = super::analyze(Snapshot::synthetic(&files).unwrap());
-    super::m10_tests::compare_revision(
-        &format!("b.{}.same-display", case.group),
-        &files,
-        &analysis,
-    );
-    let model = analysis.result.unwrap();
-    let lowered = &model.lowered;
-    let declarations = &model.graph.source.table.declarations;
-    let matches = declarations
-        .keys()
-        .filter(|id| qualified(id) == path)
-        .collect::<Vec<_>>();
-    let [member, nested] = matches.as_slice() else {
-        panic!("{path}")
-    };
-    assert_ne!(member, nested);
-    let (parent, kind, other, role) = match n {
-        705 => (
-            "Paid",
-            Kind::Top(Top::Obligation),
-            Kind::Top(Top::Obligation),
-            "Pending",
-        ),
-        906 => ("c", Kind::Port, Kind::Top(Top::Lock), "target"),
-        929 => ("c", Kind::Top(Top::Machine), Kind::Top(Top::Machine), "M"),
-        944 => (
-            "Paid",
-            Kind::Top(Top::Invariant),
-            Kind::Top(Top::Invariant),
-            "NoSilentDrop",
-        ),
-        _ => unreachable!(),
-    };
-    let ns = DeclId::file(&["App".into()]);
-    let instance = parent == "Paid";
-    let outer = if instance {
-        ns.child(Kind::Generator, parent, Origin::Instance)
-    } else {
-        ns.child(Kind::Top(Top::Component), parent, Origin::Authored)
-    };
-    let origin = if instance {
-        Origin::Product {
-            rule: "std::http::webhook",
-            version: "0.3",
-            role,
-        }
-    } else {
-        Origin::Authored
-    };
-    let inner = DeclId::file(&["App".into(), parent.into()]).child(other, role, Origin::Authored);
-    let expected = outer.child(kind, role, origin);
-    let distinct = |left: &DeclId, right: &DeclId| *left == expected && *right == inner;
-    assert!(distinct(member, nested));
-    assert!(!distinct(nested, nested) && !distinct(nested, member));
-    assert_eq!(
-        declarations[*member].mark.location.path.as_ref(),
-        "app.faro"
-    );
-    assert_eq!(
-        declarations[*nested].mark.location.path.as_ref(),
-        format!("app/{}.faro", parent.to_lowercase())
-    );
-    match n {
-        705 => {
-            assert_eq!(lowered.products[&outer].pending.as_ref(), Some(*member));
-            let targets = model
-                .graph
-                .source
-                .references
-                .values()
-                .filter(|r| r.mark.ns == ["Reader"])
-                .map(|r| &r.lookup.settled().unwrap().target)
+        // Only exact, inventoried managed paths can reach the snapshot API.
+        if !case.changes.is_empty() {
+            let changes = case
+                .changes
+                .iter()
+                .map(Replacement::change)
                 .collect::<Vec<_>>();
-            assert_eq!(targets, [*member, *nested]);
+            let revised = snapshot.with_changes(&changes).map_err(|_| INVALID)?;
+            if self
+                .paired
+                .as_ref()
+                .is_none_or(|p| p.revision != revised.revision)
+            {
+                return Err(INVALID);
+            }
+            return Ok(Some(revised));
         }
-        906 => {
-            assert!(lowered.ports.contains_key(*member));
-            assert_eq!(
-                model.effective.get(member).resources("writes")[0].namespace,
-                ["App"]
-            );
-        }
-        929 => assert_eq!(lowered.leases[*member].origin.owner, **member),
-        944 => {
-            assert_eq!(
-                lowered.products[&outer].no_silent_drop.as_ref(),
-                Some(*member)
-            );
-            assert!(
-                lowered
-                    .predicates
-                    .iter()
-                    .any(|p| p.owner == **nested && p.origin.owner == **nested)
-            );
-        }
-        _ => unreachable!(),
+        Ok(self.paired.clone())
     }
 }
 
-fn rejection_sites(
-    group: &str,
-    variant: &str,
-    files: &[Source],
-    issue: &super::diagnostics::Issue,
-) {
-    let file = &files[0];
-    let text = &file.text;
-    let n = group[6..].parse::<usize>().unwrap();
-    let (owner, prefix) = match n {
-        705 => ("Paid", "webhook "),
-        944 => ("safe", "invariant "),
-        _ => ("c", "component "),
-    };
-    let locate =
-        |prefix: &str, word: &str| text.find(&format!("{prefix}{word}")).unwrap() + prefix.len();
-    match variant {
-        "hidden" | "missing" | "private-owner" => {
-            let viewer = files.last().unwrap();
-            let symbol = match variant {
-                "hidden" => "probe",
-                "missing" => "unavailable",
-                _ => owner,
-            };
-            let ns = text.split_whitespace().nth(1).unwrap();
-            let route = format!("{ns}::{symbol}");
-            assert!(
-                exact(
-                    viewer,
-                    &issue.primary,
-                    "namespace Viewer\nuse ".len(),
-                    &route
-                ),
-                "{group}.{variant}"
-            );
-            let related = issue.related_sites().collect::<Vec<_>>();
-            if variant == "missing" {
-                assert!(related.is_empty());
-            } else {
-                let head = if variant == "hidden" {
-                    "attrs "
-                } else {
-                    prefix
-                };
-                assert_eq!(related.len(), 1);
-                assert!(exact(file, related[0], locate(head, symbol), symbol));
-            }
-        }
-        "duplicate-owner" => {
-            let first = locate(prefix, owner);
-            let last = text.rfind(owner).unwrap();
-            assert!(first < last && ordered_sites(file, issue, (first, owner), &[(last, owner)]));
-        }
-        "wrong-target" => {
-            let (key, value) = row(group, "item")
-                .split_once(": ")
-                .map_or_else(|| (row(group, "item"), None), |(k, v)| (k, Some(v)));
-            let start = locate("attrs probe = [", key);
-            let mut related = vec![(start, key)];
-            if let Some(value) = value {
-                related.push((start + key.len() + 2, value));
-            }
-            related.push((locate("struct ", "Forbidden"), "Forbidden"));
-            let apply = text.rfind("...probe").unwrap();
-            assert!(
-                ordered_sites(file, issue, (apply, "...probe"), &related),
-                "{group}"
-            );
-            let Some(super::failure::Failure::Output(producer)) = issue.expansion.as_deref() else {
-                panic!("{group}")
-            };
-            let path = producer.path();
-            assert_eq!(path.len(), 2);
-            assert!(exact(file, &path[0], apply, "...probe") && exact(file, &path[1], start, key));
-        }
-        "transport" => {
-            let body = render(row(group, "template"), "...probe");
-            let enclosing = match n {
-                703 | 709 | 958 | 959 => "...probe",
-                904..=917 => body[body.find("@std").unwrap()..]
-                    .strip_suffix(" }")
-                    .unwrap(),
-                929..=935 => body[body.find("[per:").unwrap()..]
-                    .strip_suffix(" }")
-                    .unwrap(),
-                944..=950 => &body[body.find("[check:").unwrap()..],
-                960 => "a: c.p(...probe)",
-                961 => "port p() { returns { ok: void ...probe } }",
-                962 => "flow F for c.p { steps { a: c.p() } ...probe }",
-                _ => unreachable!(),
-            };
-            assert!(
-                ordered_sites(
-                    file,
-                    issue,
-                    (text.find("...probe").unwrap(), "..."),
-                    &[(text.find(enclosing).unwrap(), enclosing)]
-                ),
-                "{group}"
-            );
-        }
-        _ => unreachable!(),
+use crate::candidate::operational::mutation::{Comparison, Intent};
+
+struct Case {
+    mutation: Option<mutants::Descriptor>,
+    paths: Vec<paths::Registered>,
+    id: &'static str,
+    changes: Vec<Replacement>,
+    request: ClaimRequest,
+    selection: Selection,
+    options: ProofOptions,
+    budget: usize,
+    origin: Comparison,
+    lifts: Vec<Probe>,
+}
+
+/// Detached public evidence only. Rejections never carry this value.
+#[derive(Debug, Eq, PartialEq)]
+struct CaseRecord {
+    inspection: Inspection,
+    // A copy of the already priced, mandatory status. No unpriced detail.
+    outcome: crate::candidate::inspection::operations::changes::Summary,
+}
+impl CaseRecord {
+    fn scoped(inspection: Inspection) -> Result<Self, RequestError> {
+        let outcome = inspection.details.summary.ok_or(INVALID)?;
+        Ok(Self {
+            inspection,
+            outcome,
+        })
     }
+}
+
+impl Case {
+    fn targets(&self) -> &[Probe] {
+        match &self.request {
+            ClaimRequest::All => &[],
+            ClaimRequest::Targets(items) | ClaimRequest::Claims(items) => items,
+        }
+    }
+    fn viewers(&self) -> &[Probe] {
+        match &self.selection {
+            Selection::Targets(items) => items,
+            _ => &[],
+        }
+    }
+    fn object(&self) -> &[Probe] {
+        match &self.origin {
+            Comparison::Edit(probe)
+            | Comparison::Navigation(probe)
+            | Comparison::Exclusion(probe) => std::slice::from_ref(probe),
+            _ => &[],
+        }
+    }
+    fn authorize(&self, access: &Access<'_>) -> Result<bool, RequestError> {
+        let mut required = false;
+        for probes in [
+            self.targets(),
+            self.viewers(),
+            self.object(),
+            self.lifts.as_slice(),
+        ] {
+            access.authorize(probes)?;
+            required |= !probes.is_empty();
+        }
+        if (!self.changes.is_empty() || !self.paths.is_empty() || self.mutation.is_some())
+            && !access.full()
+        {
+            return Err(UNRESOLVED);
+        }
+        if self.mutation.is_some()
+            || mutants::descriptor(self.id).is_some()
+            || self.origin == Comparison::Mutation
+        {
+            mutants::authorize(self)?;
+            required = true;
+        }
+        if !self.paths.is_empty() || paths::designated(self.id).is_some() {
+            paths::authorize(self)?;
+            required = true;
+        }
+        if self.options.max_states == 0
+            || matches!(&self.selection,Selection::Targets(items) if items.is_empty())
+            || matches!(&self.selection,Selection::Boundary(ns)|Selection::WithBoundary(ns) if ns.is_empty())
+        {
+            return Err(INVALID);
+        }
+        Ok(required)
+    }
+    fn resolve(
+        &self,
+        access: &Access<'_>,
+        model: &CheckedModel,
+        earlier: Option<&CheckedModel>,
+    ) -> Result<BTreeSet<DeclId>, RequestError> {
+        let ids = access.resolve(model, self.targets())?;
+        access.claim_focus(model, &self.request, &ids)?;
+        let views = access.resolve(model, self.viewers())?;
+        let objects = access.resolve(model, self.object())?;
+        if let Some(old) = earlier {
+            // A formerly hidden owner or route cannot become a comparison oracle.
+            for (probes, targets) in [
+                (self.targets(), &ids),
+                (self.viewers(), &views),
+                (self.object(), &objects),
+            ] {
+                if &access.resolve(old, probes)? != targets {
+                    return Err(UNRESOLVED);
+                }
+            }
+        }
+        let lifted = overrides::resolve(access, model, &self.lifts)?;
+        if let Some(old) = earlier
+            && overrides::resolve(access, old, &self.lifts)? != lifted
+        {
+            return Err(UNRESOLVED);
+        }
+        if matches!(self.origin, Comparison::Edit(_)) {
+            return Err(
+                if objects
+                    .iter()
+                    .flat_map(|id| &id.owners)
+                    .any(|owner| matches!(owner.origin, Origin::Product { .. }))
+                {
+                    RequestError {
+                        code: "E_PATTERN_OWNED",
+                        message: "Edit the authored pattern application.",
+                    }
+                } else {
+                    INVALID
+                },
+            );
+        }
+        Ok(lifted)
+    }
+}
+
+fn run_case(snapshot: Snapshot, grant: Scope, case: &Case) -> Result<CaseRecord, RequestError> {
+    let grants = Grants::uniform(grant);
+    case.authorize(&Access::intersect(&grants, &case.selection))?;
+    let preimage = Preimage::capture(&snapshot, case.id)?;
+    run_authorized(snapshot, &grants, &preimage, case)
+}
+
+fn inspect(
+    source: &Snapshot,
+    analysis: &Analysis,
+    grants: &Grants,
+    case: &Case,
+    journal: &mut records::Journal,
+    observe: &mut impl FnMut(&Analysis, Option<crate::candidate::inspection::Assessment<'_>>),
+) -> Result<Inspection, RequestError> {
+    if analysis.result.is_err() {
+        let view = analysis.projected(grants, &case.selection)?;
+        if journal.recording() {
+            journal.phase(source, analysis, &view, None);
+        } else {
+            observe(analysis, None);
+        }
+        return Ok(view);
+    }
+    let proof = analysis.assess_with(
+        &grants.ceiling,
+        &case.request,
+        case.options,
+        crate::candidate::inspection::Capability::Effects,
+        crate::candidate::evidence::Inputs {
+            automatic: mutants::automatic(source, case, grants)?,
+            operational_grants: Some(grants.clone()),
+            intent: Intent::request(
+                case.id,
+                case.origin.clone(),
+                case.selection.clone(),
+                if analysis.lifted.is_empty() {
+                    vec![]
+                } else {
+                    case.lifts.clone()
+                },
+            ),
+            ..crate::candidate::evidence::Inputs::default()
+        },
+    )?;
+    assert_eq!(proof.raw.lifted, analysis.lifted);
+    assert!(proof.inputs.versions().0.ends_with("/operational-f"));
+    let view = if case.paths.is_empty() {
+        proof.projected(grants, &case.selection)?
+    } else {
+        paths::inspect(analysis, &proof, case, grants, journal)?
+    };
+    if journal.recording() {
+        journal.histories(analysis, &proof, case);
+        journal.phase(source, analysis, &view, Some(proof));
+    } else {
+        observe(analysis, Some(proof));
+    }
+    Ok(view)
+}
+
+fn run_authorized(
+    snapshot: Snapshot,
+    grants: &Grants,
+    preimage: &Preimage,
+    case: &Case,
+) -> Result<CaseRecord, RequestError> {
+    run_observed(snapshot, grants, preimage, case, |_, _| {})
+}
+
+// The observer stays inside the test harness. Only the detached inspection leaves it.
+fn run_observed(
+    snapshot: Snapshot,
+    grants: &Grants,
+    preimage: &Preimage,
+    case: &Case,
+    observe: impl FnMut(&Analysis, Option<crate::candidate::inspection::Assessment<'_>>),
+) -> Result<CaseRecord, RequestError> {
+    run_recorded(
+        snapshot,
+        grants,
+        preimage,
+        case,
+        &mut records::Journal::default(),
+        observe,
+    )
+}
+
+fn run_recorded(
+    snapshot: Snapshot,
+    grants: &Grants,
+    preimage: &Preimage,
+    case: &Case,
+    journal: &mut records::Journal,
+    mut observe: impl FnMut(&Analysis, Option<crate::candidate::inspection::Assessment<'_>>),
+) -> Result<CaseRecord, RequestError> {
+    let access = Access::intersect(grants, &case.selection);
+    let required = case.authorize(&access)?;
+    let paired = preimage.revision(&snapshot, case)?;
+    if let Some(selected) = case.mutation {
+        return mutants::inspect(
+            &snapshot,
+            paired.as_ref().unwrap_or(&snapshot),
+            grants,
+            case,
+            selected,
+            journal,
+        );
+    }
+    if matches!(case.selection, Selection::Changes) && paired.is_none() {
+        return Err(INVALID);
+    }
+    let base = analyze(snapshot.clone());
+    let (active, earlier, source) = if let Some(after) = paired {
+        let refreshed = analyze(snapshot)
+            .refresh(Ok(after.clone()))
+            .map_err(|_| INVALID)?;
+        (refreshed, base.result.as_ref().ok(), after)
+    } else {
+        (base, None, snapshot)
+    };
+    let Ok(model) = &active.result else {
+        if required {
+            return Err(UNRESOLVED);
+        }
+        let view = active.projected(grants, &case.selection)?;
+        journal.invalid_children(&active, &source, &view);
+        journal.phase(&source, &active, &view, None);
+        return CaseRecord::scoped(view.priced(case.budget)?);
+    };
+    let lifted = case.resolve(&access, model, earlier)?;
+    if journal.validation()
+        || matches!(case.origin, Comparison::Reinspect | Comparison::Refresh)
+            && matches!(case.selection, Selection::Changes)
+    {
+        let view = active.projected(grants, &case.selection)?;
+        journal.phase(&source, &active, &view, None);
+        return CaseRecord::scoped(view.priced(case.budget)?);
+    }
+    if lifted.is_empty() && !matches!(case.origin, Comparison::WhatIf | Comparison::Sensitivity) {
+        return CaseRecord::scoped(
+            inspect(&source, &active, grants, case, journal, &mut observe)?.priced(case.budget)?,
+        );
+    }
+    if active.update.is_some() {
+        active.projected(grants, &Selection::Changes)?;
+    }
+    let baseline = inspect(&source, &active, grants, case, journal, &mut observe)?;
+    if matches!(case.origin, Comparison::WhatIf | Comparison::Sensitivity) {
+        let empty = analyze(source.clone()).with_lift(BTreeSet::new());
+        let ordinary = inspect(&source, &empty, grants, case, journal, &mut observe)?;
+        assert_eq!(ordinary, baseline, "empty selection changed the baseline");
+    }
+    let scratch = analyze(source.clone()).with_lift(lifted);
+    if let Ok(variant) = &scratch.result {
+        case.resolve(&access, variant, earlier)?;
+    }
+    let projected = inspect(&source, &scratch, grants, case, journal, &mut observe);
+    drop(scratch);
+    let repeat = if active.update.is_some() {
+        inspect(&source, &active, grants, case, journal, &mut observe)?
+    } else {
+        inspect(
+            &source,
+            &analyze(source.clone()),
+            grants,
+            case,
+            journal,
+            &mut observe,
+        )?
+    };
+    assert_eq!(baseline, repeat, "scratch lift altered the baseline");
+    let mut variant = projected?;
+    crate::candidate::inspection::operations::changes::compare(&baseline, &mut variant);
+    CaseRecord::scoped(variant.priced(case.budget)?)
+}
+
+fn selectors() -> Option<(PathBuf, String)> {
+    let group = env::var_os("M10_GROUP");
+    let run = env::var_os("M10_RUN");
+    let output = env::var_os("M10_OUTPUT");
+    match (group, run, output) {
+        (None, None, None) => None,
+        (Some(group), Some(run), Some(output)) => {
+            assert_eq!(group, "f");
+            let run = run.into_string().expect("ASCII run ID");
+            assert!(
+                run.len() == 32
+                    && run
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            );
+            let dir = PathBuf::from(output);
+            assert_eq!(dir.canonicalize().unwrap().as_os_str(), dir.as_os_str());
+            assert_eq!(
+                dir.file_name().unwrap().to_str(),
+                Some(format!("m10-f-{run}").as_str())
+            );
+            let meta = dir.symlink_metadata().unwrap();
+            assert!(meta.is_dir());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+            }
+            assert!(dir.read_dir().unwrap().next().is_none());
+            Some((dir, run))
+        }
+        _ => panic!("M10_GROUP, M10_RUN and M10_OUTPUT must be supplied together"),
+    }
+}
+
+type Site = (usize, u32, u32, usize, u32, u32);
+
+fn pair([positive, negative]: [Snapshot; 2], digests: [&str; 2], path: &str, expected: [Site; 3]) {
+    assert_eq!(positive.revision.digest, digests[0]);
+    assert_eq!(negative.revision.digest, digests[1]);
+    let valid = analyze(positive);
+    assert_eq!(valid.status(), Status::Checked);
+    assert!(valid.result.unwrap().facts.warnings.is_empty());
+
+    let revision = negative.revision.clone();
+    let invalid = analyze(negative);
+    assert_eq!(invalid.status(), Status::Invalid(Stage::Static));
+    let Err(errors) = invalid.result else {
+        panic!("negative checked")
+    };
+    let [issue] = errors.issues.as_slice() else {
+        panic!("expected exactly one diagnostic")
+    };
+    assert_eq!(issue.stage, Stage::Static);
+    assert_eq!(issue.code, "E_UNKNOWN_OUTCOME_TAG");
+    let site = |loc: &Location| {
+        assert_eq!(loc.revision, revision);
+        assert_eq!(loc.path.as_ref(), path);
+        assert!(loc.operation.is_none());
+        let range = &loc.utf16;
+        (
+            loc.span.start,
+            range.start.line,
+            range.start.character,
+            loc.span.end,
+            range.end.line,
+            range.end.character,
+        )
+    };
+    let found = std::iter::once(&issue.primary)
+        .chain(issue.related_sites())
+        .map(site)
+        .collect::<Vec<_>>();
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn registered() {
+    let output = selectors();
+    let fixture = Fixture::new("first-spec");
+    let base = Snapshot::load(&fixture.0).unwrap();
+    pair(
+        cases::checkout(&base),
+        [
+            "f5fcaeb4eabc8e7a3723fc7f031e27d626bcc22d4e06758abc59e0ef1d9277c6",
+            "841890fde8c2b5bf97d06e1f23ae698ab9ab1f1131b730c6d6edff28cd92f0ab",
+        ],
+        "app/commerce/checkout.faro",
+        [
+            (3213, 122, 9, 3269, 122, 65),
+            (2892, 113, 4, 2909, 113, 21),
+            (1600, 61, 7, 1613, 61, 20),
+        ],
+    );
+    pair(
+        cases::handlers(&base),
+        [
+            "3098f973c0098b3eeeb2e732099d1356c27b2e581059e2479e4161fe17015511",
+            "68144b34905cd1daa38bcd0d51359b75d9e74ec1431326336f6076f1c62ffdc8",
+        ],
+        "app/ledger.faro",
+        [
+            (1284, 63, 14, 1301, 63, 31),
+            (1126, 57, 24, 1128, 57, 26),
+            (945, 46, 7, 951, 46, 13),
+        ],
+    );
+    lifts::controls(&base);
+    let native = claims::controls(&base);
+    records::comparisons(&base);
+    views::controls(&base);
+    refresh::controls(&base);
+    mutants::propagation(&base);
+    mutants::eligibility(&base);
+    paths::lineage(&base);
+    paths::executions(&base);
+    claims::vacuity(&base);
+    records::write_frames(&base, output, native.as_deref());
 }

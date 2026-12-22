@@ -184,6 +184,11 @@ pub(super) struct ProvenancedCounterexample {
 }
 
 pub(super) struct ViolationCollector {
+    /// Operational inspection only. Record each insertion before key suppression.
+    #[cfg(all(test, feature = "m9-stage"))]
+    occurrences: Option<feasibility::Occurrences>,
+    #[cfg(all(test, feature = "m9-stage"))]
+    path_checks: Option<operational::replay::hits::Sink>,
     #[cfg(all(test, feature = "m9-stage"))]
     choice: Option<super::model::operational::Choice>,
     #[cfg(all(feature = "m9-stage", test))]
@@ -221,6 +226,10 @@ impl ViolationCollector {
                 .count()
         };
         Self {
+            #[cfg(all(test, feature = "m9-stage"))]
+            occurrences: None,
+            #[cfg(all(test, feature = "m9-stage"))]
+            path_checks: None,
             #[cfg(feature = "m9-stage")]
             audit: None,
             #[cfg(all(test, feature = "m9-stage"))]

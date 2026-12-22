@@ -157,6 +157,46 @@ pub(super) fn finish_transition(
     }
 }
 
+fn terminal_step<'a>(
+    model: &'a FlowModel,
+    state: &'a State,
+    actor_idx: usize,
+    flow: &'a CompiledFlow,
+    step_name: &'a str,
+    step_locks: &'a [String],
+) -> impl Fn(String) -> TraceStep + 'a {
+    move |action| TraceStep {
+        actor: actor_idx,
+        owner_ns: fqn_owner_ns(model, &flow.fqn),
+        flow: flow.name.clone(),
+        step: step_name.to_owned(),
+        action,
+        state_summary: summarize_state(model, state),
+        snapshot: Some(build_trace_snapshot(
+            model,
+            state,
+            step_locks.to_vec(),
+            BTreeMap::new(),
+        )),
+    }
+}
+
+#[cfg(all(test, feature = "m9-stage"))]
+fn observe_exit_predicate(
+    collector: &mut ViolationCollector,
+    inv: &crate::check::e3::model::CompiledInvariant,
+    model: &FlowModel,
+    state: &State,
+    actor_idx: usize,
+) {
+    if let Some(audit) = &mut collector.audit {
+        audit
+            .predicates
+            .push(eval_pred(&inv.pred, model, state, Some(actor_idx)));
+    }
+    collector.observe_predicate(&inv.fqn);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_terminal_exit(
     model: &FlowModel,
@@ -175,20 +215,14 @@ pub(super) fn check_terminal_exit(
     states_explored: usize,
     collector: &mut ViolationCollector,
 ) {
-    let terminal = |action| TraceStep {
-        actor: actor_idx,
-        owner_ns: fqn_owner_ns(model, &flow.fqn),
-        flow: flow.name.clone(),
-        step: step_name.to_owned(),
-        action,
-        state_summary: summarize_state(model, state),
-        snapshot: Some(build_trace_snapshot(
-            model,
-            state,
-            step_locks.to_vec(),
-            BTreeMap::new(),
-        )),
-    };
+    #[cfg(all(test, feature = "m9-stage"))]
+    collector.observe_check(
+        state,
+        node_idx,
+        Some(actor_idx),
+        CompiledInvTrigger::FlowExit,
+    );
+    let terminal = terminal_step(model, state, actor_idx, flow, step_name, step_locks);
     for inv in &model.invariants {
         if inv.trigger != CompiledInvTrigger::FlowExit
             || target_inv_fqn.is_some_and(|want| inv.fqn != want)
@@ -197,12 +231,8 @@ pub(super) fn check_terminal_exit(
         }
         #[cfg(feature = "m9-stage")]
         collector.triggered(&inv.fqn, node_idx);
-        #[cfg(all(feature = "m9-stage", test))]
-        if let Some(audit) = &mut collector.audit {
-            audit
-                .predicates
-                .push(eval_pred(&inv.pred, model, state, Some(actor_idx)));
-        }
+        #[cfg(all(test, feature = "m9-stage"))]
+        observe_exit_predicate(collector, inv, model, state, actor_idx);
         let key = format!("inv:{}", inv.fqn);
         if collector.has_key(&key) {
             continue;
@@ -238,6 +268,15 @@ pub(super) fn check_terminal_exit(
     if target_inv_fqn.is_none() {
         let mask = state.actors[actor_idx].obligations;
         for (o_idx, obl) in model.obligations.iter().enumerate() {
+            #[cfg(all(test, feature = "m9-stage"))]
+            if !obl.partition_scope && o_idx < 64 {
+                collector.observe_obligation(
+                    o_idx,
+                    &obl.fqn,
+                    mask & (1u64 << o_idx) == 0
+                        || obl.allow_open_on_err && error_exit(exit_kind, collector.checked),
+                );
+            }
             if !obl.partition_scope && o_idx < 64 && (mask & (1u64 << o_idx)) != 0 {
                 let allowed = obl.allow_open_on_err && error_exit(exit_kind, collector.checked);
                 if !allowed {
@@ -288,6 +327,8 @@ pub(super) fn check_always_invariants(
     states_explored: usize,
     collector: &mut ViolationCollector,
 ) {
+    #[cfg(all(test, feature = "m9-stage"))]
+    collector.observe_check(state, node_idx, None, CompiledInvTrigger::Always);
     for inv in &model.invariants {
         if inv.trigger != CompiledInvTrigger::Always {
             continue;
@@ -305,6 +346,8 @@ pub(super) fn check_always_invariants(
                 .predicates
                 .push(eval_pred(&inv.pred, model, state, None));
         }
+        #[cfg(all(test, feature = "m9-stage"))]
+        collector.observe_predicate(&inv.fqn);
         let key = format!("inv:{}", inv.fqn);
         if collector.has_key(&key) {
             continue;
@@ -343,6 +386,8 @@ pub(super) fn check_quiescence(
     states_explored: usize,
     collector: &mut ViolationCollector,
 ) {
+    #[cfg(all(test, feature = "m9-stage"))]
+    collector.observe_check(state, node_idx, None, CompiledInvTrigger::Quiescence);
     for inv in &model.invariants {
         if inv.trigger != CompiledInvTrigger::Quiescence {
             continue;
@@ -360,6 +405,8 @@ pub(super) fn check_quiescence(
                 .predicates
                 .push(eval_pred(&inv.pred, model, state, None));
         }
+        #[cfg(all(test, feature = "m9-stage"))]
+        collector.observe_predicate(&inv.fqn);
         let key = format!("inv:{}", inv.fqn);
         if collector.has_key(&key) {
             continue;
@@ -387,6 +434,14 @@ pub(super) fn check_quiescence(
     }
     if target_inv_fqn.is_none() {
         for (o_idx, obl) in model.obligations.iter().enumerate() {
+            #[cfg(all(test, feature = "m9-stage"))]
+            if obl.partition_scope && o_idx < 64 {
+                collector.observe_obligation(
+                    o_idx,
+                    &obl.fqn,
+                    state.partition_obligations & (1u64 << o_idx) == 0,
+                );
+            }
             if obl.partition_scope
                 && o_idx < 64
                 && (state.partition_obligations & (1u64 << o_idx)) != 0

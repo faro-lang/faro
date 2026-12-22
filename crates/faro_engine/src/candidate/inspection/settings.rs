@@ -475,6 +475,15 @@ pub(super) fn project(a: &Access<'_>, input: &CheckedModel, out: &mut Inspection
     }
     for (id, (description, rationale)) in &table.premises {
         if a.selected(id) && a.visible(table, id) {
+            #[cfg(test)]
+            if a.operational()
+                && !table
+                    .mark(id)
+                    .is_some_and(|mark| a.file(&mark.ns, &mark.location.path))
+            {
+                out.restricted = true;
+                continue;
+            }
             out.details.premises.push(super::Premise {
                 owner: id.into(),
                 description: description.clone(),

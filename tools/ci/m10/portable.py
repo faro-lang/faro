@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import secrets
 import stat
@@ -19,7 +20,7 @@ from materialize import (BASE, FARO_PIN, WORKER_EXPORT, authenticated, exported,
 TOOL_PIN = "27b61b31d68537d95e13ca76b453307fdac1fec0016329736d4d0ba12cfa5450"
 
 
-SOURCE_PIN = "92e1c1c6a790d95cd47b3f44932e5c2b04b165deaf4595bca76068e8f41bb164"
+SOURCE_PIN = "c74b6b0a2497728b1e7d0d1a25431e16cde9f7409b33d90eb61b629a168f91fe"
 SHIMS = {
     "Darwin-arm64": "ec1b9233e7f72990ecd8e62063fa7f6c3dfc2bec8e97f88bff165f9100ac696a",
     "Linux-x86_64": "4acc9acc76d5079515b46346a485974457b5a79893cfb01112423c89aeb5aa10",
@@ -154,7 +155,7 @@ def source_pin(hashes):
 
 
 def checked_inventory(hashes):
-    require(len(hashes) == 806 and source_pin(hashes) == SOURCE_PIN, "source pin")
+    require(len(hashes) == 829 and source_pin(hashes) == SOURCE_PIN, "source pin")
 
 
 def sources(worker=False):
@@ -231,7 +232,23 @@ def worker(out, export):
             require(check_tools() == config, "tool drift")
     require(authenticated() == original, "worker export drift")
     require(sources(worker=True) == actual, "worker drift")
+    from disclosure import verify_index
+    observations = []
+    runs = []
+    for n in range(2):
+        audit = out / str(n) / "audit"
+        run = read(audit / "run.json")["run"]
+        runs.append(run)
+        observations.append(verify_index(audit, run, "live", read(audit / "portable.json")["disclosure"]))
+    distinct_runs(runs)
+    require(observations[0] == observations[1], "repeated physical disclosure drift")
     parity(out / "0", out / "1")
+
+
+def distinct_runs(runs):
+    require(all(isinstance(run, str) and re.fullmatch("[0-9a-f]{32}", run) for run in runs),
+            "invalid worker audit run")
+    require(len(set(runs)) == len(runs), "reused worker audit run")
 
 
 def parity(left, right):
@@ -278,6 +295,16 @@ def compare_workers(out):
             "different workers")
     for folder, arch in [(left, "Darwin-arm64"), (right, "Linux-x86_64")]:
         require(read(folder / "identity.json") == {arch: config[arch]}, "worker identity")
+    runs = [read(folder / repeat / "audit/run.json")["run"]
+            for folder in (left, right) for repeat in ("0", "1")]
+    distinct_runs(runs)
+    # Keep the four independent audit locations and change only the last ID.
+    try:
+        distinct_runs([*runs[:-1], runs[0]])
+    except ValueError as error:
+        require(str(error) == "reused worker audit run", "wrong duplicate rejection")
+    else:
+        raise ValueError("accepted reused worker audit run")
     parity(left / "0", right / "0")
     print("M10 native and Linux manifests match", out)
 

@@ -10,21 +10,27 @@ from cases import DATA, gate_cases, portable_cases
 
 def frame(path, run):
     require(not path.is_symlink() and path.is_file(), "report file")
-    pairs = []
     with path.open("rb") as stream:
-        while header := stream.read(8):
-            row = []
-            for n in range(2):
-                if n:
-                    header = stream.read(8)
-                require(len(header) == 8, "missing record size")
-                size = int.from_bytes(header, "little")
-                data = stream.read(size)
-                require(size == len(data), "partial record")
-                row.append(data.decode())
-            pairs.append(row)
+        return frame_stream(stream, path.name, run)
+
+
+def frame_stream(stream, name, run, fields=None):
+    pairs = []
+    while header := stream.read(8):
+        row = []
+        for n in range(2):
+            if n:
+                header = stream.read(8)
+            require(len(header) == 8, "missing record size")
+            size = int.from_bytes(header, "little")
+            data = stream.read(size)
+            require(size == len(data), "partial record")
+            row.append(data.decode())
+        pairs.append(row)
     report = unique(pairs)
-    require(report.pop("case", None) == path.name and report.pop("run", None) == run,
+    if fields is not None:
+        require(list(report) == fields, "frame field order")
+    require(report.pop("case", None) == name and report.pop("run", None) == run,
             "stale or foreign")
     require(report, "empty")
     return report
@@ -50,7 +56,7 @@ def check_gate(runner, ids):
             ("gate inventory", runner, set(ids) ^ required))
 
 
-def due(rows, current="e"):
+def due(rows, current="f"):
     seen = set()
     now = {}
     for row in rows:
@@ -297,7 +303,7 @@ def save_rows(out, run, mode, observations):
         require(commands and all(c["argv"] and c["sha256"] for c in commands), "missing command")
         require(exits == ([4] if case == "fault.1" else [0] * len(commands)), "command status")
         require(spec["solver"] in (mode, "both") and actual, "case evidence")
-        record = dict.fromkeys(schema, None if spec["due"] in ("b", "c", "d", "e") else "absent-0.2")
+        record = dict.fromkeys(schema, None if spec["due"] in ("b", "c", "d", "e", "f") else "absent-0.2")
         record.update(case=case, input_revision=BASE,
                       implementation=dict(variant=spec["variant"], source=SOURCE_PIN,
                                           executables=[c["sha256"] for c in commands]),
@@ -308,9 +314,9 @@ def save_rows(out, run, mode, observations):
                       ("historical", "performance", "portable") else "not-applicable")
         if spec["due"] == "b":
             staged_fields(record, actual, SOURCE_PIN)
-        elif spec["due"] in ("c", "d", "e"):
-            index = {"c": "operations", "d": "actors", "e": "effects"}[spec["due"]] + "-index.json"
-            fault = case in ("fault.3", "fault.4", "fault.5")
+        elif spec["due"] in ("c", "d", "e", "f"):
+            index = {"c": "operations", "d": "actors", "e": "effects", "f": "disclosure"}[spec["due"]] + "-index.json"
+            fault = case in ("fault.3", "fault.4", "fault.5", "fault.6")
             record.update(pair=["0.3", "0.3"], solver=tools.get("z3", "none"),
                           input_revision={"source": SOURCE_PIN, "base": BASE},
                           control="due/" + index if fault else index)

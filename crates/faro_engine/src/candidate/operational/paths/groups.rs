@@ -15,6 +15,24 @@ pub struct Alternative {
 }
 
 impl Alternative {
+    /// Preserve source ordinals even when different definitions later converge.
+    pub(crate) fn grouped(&self, inputs: &Space) -> Vec<events::Grouped> {
+        assert_eq!(self.bindings.len(), self.space.len());
+        self.bindings
+            .iter()
+            .zip(&self.space)
+            .enumerate()
+            .map(|(ordinal, (binding, output))| events::Grouped {
+                input: inputs
+                    .get(binding.source)
+                    .expect("verified input ordinal")
+                    .clone(),
+                binding: binding.clone(),
+                ordinal,
+                output: output.clone(),
+            })
+            .collect()
+    }
     // Even when two worlds select the same branch, evaluating one can
     // observe a transactional machine skipped by the other. Partition
     // before applying effects so future commit checks remain path-local.

@@ -32,12 +32,15 @@ mod exits;
 mod interfaces;
 mod invocation;
 pub mod limits;
+pub(super) mod mutation;
+pub(super) mod overrides;
 pub mod ownership;
 pub(super) mod partition;
 pub mod paths;
 pub(super) mod projections;
 pub(super) mod properties;
 mod relational;
+pub(super) mod replay;
 pub mod report;
 mod seed_checks;
 pub mod values;
@@ -139,8 +142,36 @@ impl Engine<'_> {
                     evidence::runtime::attach(self.ctx, &self.report, family, run, i, &mut w);
                 }
                 self.report.reach(&c);
+                if let Some(bindings) = &mut self.report.bindings {
+                    let key = (c.clone(), self.report.results[&c].witnesses.len());
+                    let origin = report::Origin::Hit {
+                        family: family.clone(),
+                        index: i,
+                        observed: Box::new(h.clone()),
+                        terminal: self
+                            .report
+                            .events
+                            .terminals
+                            .get(&(family.clone(), i))
+                            .copied(),
+                    };
+                    assert!(
+                        bindings
+                            .witnesses
+                            .insert(key, (origin, w.clone()))
+                            .is_none()
+                    );
+                }
                 self.report.owner(&c).witnesses.push(w);
             } else {
+                if let Some(bindings) = &mut self.report.bindings {
+                    assert!(
+                        bindings
+                            .unavailable
+                            .insert((family.clone(), i), c.clone())
+                            .is_none()
+                    );
+                }
                 self.report
                     .gap(&c, &self.site(entry), Reason::MissingEvidence("origin"));
             }
@@ -375,6 +406,74 @@ impl Engine<'_> {
         Ok((out, inputs))
     }
 }
+fn record_escalation(
+    report: &mut Report,
+    ctx: &Context<'_>,
+    claim: &Claim,
+    id: &DeclId,
+    result: Outcome,
+) {
+    if let Some(bindings) = &mut report.bindings {
+        for (ordinal, witness) in result.witnesses.iter().enumerate() {
+            assert!(
+                bindings
+                    .witnesses
+                    .insert(
+                        (claim.clone(), ordinal),
+                        (report::Origin::Static, witness.clone())
+                    )
+                    .is_none()
+            );
+        }
+        for reason in &result.reasons {
+            report.omissions.push((
+                claim.clone(),
+                Site::standalone(ctx.mark(id).expect("checked flow")),
+                reason.clone(),
+            ));
+        }
+    }
+    report.results.insert(claim.clone(), result);
+}
+
+fn record_realizability(
+    engine: &mut Engine<'_>,
+    claim: &Claim,
+    id: &DeclId,
+    limit: usize,
+    entries: &mut BTreeSet<DeclId>,
+) {
+    let mut work = EntryLedger::new(limit);
+    if engine.report.directions.edition.actors() {
+        work.begin(id, None, None);
+    }
+    if let Err(r) = engine.realizability(id, &mut work) {
+        let mut site = engine.standalone_site(id);
+        if matches!(r, Reason::MissingEvidence("solver")) {
+            site.related.extend(engine.output_type(id));
+        }
+        engine.report.gap(claim, &site, r);
+    }
+    if engine
+        .report
+        .owner(claim)
+        .reasons
+        .contains(&Reason::MissingEvidence("state"))
+    {
+        entries.extend(
+            engine
+                .input
+                .facts
+                .callees
+                .iter()
+                .filter(|(_, t)| *t == id)
+                .filter_map(|(s, _)| s.parent()),
+        );
+    }
+    work.seal();
+    engine.report.ledgers.insert(id.clone(), work);
+}
+
 pub(super) fn execute(
     input: &CheckedModel,
     ctx: &Context<'_>,
@@ -386,6 +485,17 @@ pub(super) fn execute(
     let owners = ownership::Owners::bind(input, &inventory.requested);
     let selected = focus.unwrap_or(&inventory.requested);
     let mut report = Report::new(owners, selected.clone(), controls.seed);
+    if controls.operational_grants.is_some() {
+        // The engine owns the private compilation trace through its f-only
+        // bindings. Earlier engines have neither this context nor a trace.
+        let variant = controls.variant.expect("authorized variant");
+        assert!(variant.matches(input, focus, options, &controls.intent, controls.edition));
+        report.bindings = Some(report::Bindings {
+            builds: Some(mutation::Trace::new(variant, controls.build_fault)),
+            lineage: controls.lineage.then(Box::default),
+            ..report::Bindings::default()
+        });
+    }
     report.directions.edition = controls.edition;
     report.events.probe = controls.probe;
     if let Some(guards) = controls.guards {
@@ -414,10 +524,13 @@ pub(super) fn execute(
         engine.report.owner(claim);
         match claim {
             Claim::Escalation(id) => {
-                engine
-                    .report
-                    .results
-                    .insert(claim.clone(), evidence::escalation(input, ctx, id));
+                record_escalation(
+                    &mut engine.report,
+                    ctx,
+                    claim,
+                    id,
+                    evidence::escalation(input, ctx, id),
+                );
             }
             Claim::Requirement(id, g) => {
                 let site = engine.requirement(id, *g);
@@ -426,34 +539,7 @@ pub(super) fn execute(
                     .gap(claim, &site, Reason::Unsupported("declared_requirement"));
             }
             Claim::Realizability(id) => {
-                let mut work = EntryLedger::new(options.max_states);
-                if engine.report.directions.edition.actors() {
-                    work.begin(id, None, None);
-                }
-                if let Err(r) = engine.realizability(id, &mut work) {
-                    let mut site = engine.standalone_site(id);
-                    if matches!(r, Reason::MissingEvidence("solver")) {
-                        site.related.extend(engine.output_type(id));
-                    }
-                    engine.report.gap(claim, &site, r);
-                }
-                if engine
-                    .report
-                    .owner(claim)
-                    .reasons
-                    .contains(&Reason::MissingEvidence("state"))
-                {
-                    entries.extend(
-                        input
-                            .facts
-                            .callees
-                            .iter()
-                            .filter(|(_, t)| *t == id)
-                            .filter_map(|(s, _)| s.parent()),
-                    );
-                }
-                work.seal();
-                engine.report.ledgers.insert(id.clone(), work);
+                record_realizability(&mut engine, claim, id, options.max_states, &mut entries);
             }
             _ => entries.extend(ownership::direction(claim)),
         }

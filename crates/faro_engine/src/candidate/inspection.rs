@@ -83,11 +83,11 @@ pub struct RequestError {
     /// Caller-safe guidance.
     pub message: &'static str,
 }
-const UNRESOLVED: RequestError = RequestError {
+pub(super) const UNRESOLVED: RequestError = RequestError {
     code: "E_UNRESOLVED_SYMBOL",
     message: "No accessible binding. Check the spelling or use a visible export.",
 };
-const INVALID: RequestError = RequestError {
+pub(super) const INVALID: RequestError = RequestError {
     code: "E_INVALID_REQUEST",
     message: "This operation requires a valid revision and a supported request.",
 };
@@ -118,6 +118,10 @@ pub struct Assessment<'a> {
     /// Active backend at execution.
     pub(super) solver: &'static str,
 }
+#[cfg(test)]
+pub(super) mod operations;
+#[cfg(test)]
+pub(super) use access::{FileRights, Grants};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Capability {
@@ -129,6 +133,89 @@ pub(super) enum Capability {
     #[cfg(test)]
     Effects,
 }
+impl Access<'_> {
+    /// Resolve authorized claim owners before admitting any part of a bundle.
+    ///
+    /// # Errors
+    /// A required owner without accessible claims is unavailable.
+    pub(in crate::candidate) fn claim_focus(
+        &self,
+        model: &CheckedModel,
+        request: &ClaimRequest,
+        ids: &BTreeSet<DeclId>,
+    ) -> Result<Option<BTreeSet<claims::Claim>>, RequestError> {
+        let focus = if matches!(request, ClaimRequest::All) {
+            None
+        } else {
+            let inventory = claims::inventory(model);
+            let mut selected = BTreeSet::new();
+            for id in ids {
+                let mut found = false;
+                for claim in &inventory.requested {
+                    // An entry selects its entire enforcement scope. In the
+                    // opposite direction a public invariant must not serve as
+                    // an oracle for otherwise invisible enforcing actors.
+                    if claim.entry() == Some(id)
+                        || claim.operation() == id
+                            && claim
+                                .entry()
+                                .is_none_or(|entry| self.visible(&model.graph.source.table, entry))
+                    {
+                        selected.insert(claim.clone());
+                        found = true;
+                    }
+                }
+                if !found && matches!(request, ClaimRequest::Claims(_)) {
+                    return Err(UNRESOLVED);
+                }
+            }
+            Some(selected)
+        };
+        Ok(focus)
+    }
+}
+
+#[cfg(test)]
+fn controlled_evidence<'a>(
+    model: &'a CheckedModel,
+    focus: Option<&BTreeSet<claims::Claim>>,
+    options: ProofOptions,
+    mut controls: evidence::Inputs,
+) -> Result<evidence::Assessment<'a>, RequestError> {
+    if let Some(rejected) = controls.rejected.take() {
+        assert!(controls.edition.actors() && controls.probe.is_some());
+        let result = evidence::rejected(model, focus, options, controls);
+        let reason = result.events.rejection().expect("rejection");
+        *rejected.borrow_mut() = Some(Box::new(result));
+        return Err(RequestError {
+            code: reason,
+            ..INVALID
+        });
+    }
+    assert!(
+        controls.probe.is_none()
+            || controls.edition.effects()
+                && controls.probe == Some(super::operational::events::Probe::ReverseVectors)
+    );
+    let lineage = controls.lineage;
+    let automatic = controls.automatic.take();
+    let mut raw = evidence::controlled(model, focus, options, controls);
+    if raw.operational_grants.is_some() {
+        super::operational::mutation::validate(&raw)
+            .map_err(|_| operations::claims::INVALID_EVIDENCE)?;
+        if lineage {
+            super::operational::replay::checked(
+                raw.operational
+                    .as_ref()
+                    .ok_or(operations::claims::INVALID_EVIDENCE)?,
+            )
+            .ok_or(operations::claims::INVALID_EVIDENCE)?;
+        }
+        operations::publish(&mut raw, focus, options, automatic.as_deref())?;
+    }
+    Ok(raw)
+}
+
 impl Analysis {
     /// Check a requested set, retaining all violations and limitations.
     ///
@@ -164,6 +251,43 @@ impl Analysis {
         )
     }
 
+    /// Run the operational inspection purpose with uniform host rights.
+    ///
+    /// # Errors
+    /// Rejects invalid input, options and inaccessible requests before execution.
+    #[cfg(test)]
+    pub(in crate::candidate) fn assess_operational(
+        &self,
+        scope: &Scope,
+        request: &ClaimRequest,
+        options: ProofOptions,
+    ) -> Result<Assessment<'_>, RequestError> {
+        self.assess_authorized(&Grants::uniform(scope.clone()), request, options)
+    }
+
+    /// Retain the whole authorization bundle for later operational projections.
+    ///
+    /// # Errors
+    /// Rejects invalid input, options and inaccessible requests before execution.
+    #[cfg(test)]
+    pub(in crate::candidate) fn assess_authorized(
+        &self,
+        grants: &Grants,
+        request: &ClaimRequest,
+        options: ProofOptions,
+    ) -> Result<Assessment<'_>, RequestError> {
+        self.assess_with(
+            &grants.ceiling,
+            request,
+            options,
+            Capability::Effects,
+            evidence::Inputs {
+                operational_grants: Some(grants.clone()),
+                ..Default::default()
+            },
+        )
+    }
+
     /// Keep private checked-seed controls behind identical authorization and selection.
     pub(super) fn assess_with(
         &self,
@@ -178,6 +302,15 @@ impl Analysis {
             ClaimRequest::Targets(items) | ClaimRequest::Claims(items) => items.as_slice(),
         };
         let access = Access::new(scope, scope, &Selection::All);
+        #[cfg(test)]
+        let access = controls
+            .operational_grants
+            .as_ref()
+            .map_or(access, |grants| {
+                assert_eq!(capability, Capability::Effects);
+                assert_eq!(scope, &grants.ceiling);
+                Access::intersect(grants, &Selection::All)
+            });
         access.authorize(probes)?;
         let model = self.result.as_ref().map_err(|_| {
             if probes.is_empty() {
@@ -187,33 +320,7 @@ impl Analysis {
             }
         })?;
         let ids = access.resolve(model, probes)?;
-        let focus = if matches!(request, ClaimRequest::All) {
-            None
-        } else {
-            let inventory = claims::inventory(model);
-            let mut selected = BTreeSet::new();
-            for id in &ids {
-                let mut found = false;
-                for claim in &inventory.requested {
-                    // An entry selects its entire enforcement scope. In the
-                    // opposite direction a public invariant must not serve as
-                    // an oracle for otherwise invisible enforcing actors.
-                    if claim.entry() == Some(id)
-                        || claim.operation() == id
-                            && claim.entry().is_none_or(|entry| {
-                                access.visible(&model.graph.source.table, entry)
-                            })
-                    {
-                        selected.insert(claim.clone());
-                        found = true;
-                    }
-                }
-                if !found && matches!(request, ClaimRequest::Claims(_)) {
-                    return Err(UNRESOLVED);
-                }
-            }
-            Some(selected)
-        };
+        let focus = access.claim_focus(model, request, &ids)?;
         if options.max_states == 0 {
             return Err(INVALID);
         }
@@ -235,23 +342,27 @@ impl Analysis {
             Capability::Operational | Capability::Actors | Capability::Effects => {
                 let mut controls = controls;
                 controls.edition = capability.edition();
-                if let Some(rejected) = controls.rejected.take() {
-                    assert!(controls.edition.actors() && controls.probe.is_some());
-                    let result = evidence::rejected(model, focus.as_ref(), options, controls);
-                    let reason = result.events.rejection().expect("rejection");
-                    *rejected.borrow_mut() = Some(Box::new(result));
-                    return Err(RequestError {
-                        code: reason,
-                        ..INVALID
-                    });
+                if let Some(grants) = &controls.operational_grants {
+                    use super::operational::mutation::Variant;
+                    let variant = Variant::authorize(
+                        model,
+                        grants,
+                        request,
+                        &self.lifted,
+                        options,
+                        &controls,
+                    )?;
+                    if variant.targets != ids || variant.focus != focus {
+                        return Err(operations::claims::INVALID_EVIDENCE);
+                    }
+                    controls.variant = Some(variant);
+                } else if controls.variant.is_some()
+                    || controls.build_fault.is_some()
+                    || controls.lineage
+                {
+                    return Err(INVALID);
                 }
-                assert!(
-                    controls.probe.is_none()
-                        || controls.edition.effects()
-                            && controls.probe
-                                == Some(super::operational::events::Probe::ReverseVectors)
-                );
-                let raw = evidence::controlled(model, focus.as_ref(), options, controls);
+                let raw = controlled_evidence(model, focus.as_ref(), options, controls)?;
                 let report = raw
                     .operational
                     .as_ref()
@@ -266,6 +377,10 @@ impl Analysis {
             ..raw
         };
         let inputs = super::refresh::Inputs::capture(&raw, request, &ids, solver, version);
+        #[cfg(test)]
+        if raw.operational_grants.is_some() && !inputs.identified() {
+            return Err(operations::claims::INVALID_EVIDENCE);
+        }
         Ok(Assessment {
             inputs,
             raw,
@@ -275,6 +390,39 @@ impl Analysis {
             targets: ids,
             solver,
         })
+    }
+
+    /// Inspect a scratch revision, including unavailable models, without proof.
+    ///
+    /// # Errors
+    /// Rejects inaccessible selections and inadequate budgets.
+    #[cfg(test)]
+    pub(in crate::candidate) fn inspect_authorized(
+        &self,
+        grants: &Grants,
+        selection: &Selection,
+        budget: usize,
+    ) -> Result<Inspection, RequestError> {
+        self.projected(grants, selection)?.priced(budget)
+    }
+
+    /// Detach the authorized revision before comparison and pricing.
+    ///
+    /// # Errors
+    /// Rejects inaccessible selections.
+    #[cfg(test)]
+    pub(in crate::candidate) fn projected(
+        &self,
+        grants: &Grants,
+        selection: &Selection,
+    ) -> Result<Inspection, RequestError> {
+        project_unpriced(
+            self.result.as_ref(),
+            None,
+            self.update.as_ref(),
+            &grants.current,
+            Access::intersect(grants, selection),
+        )
     }
 
     /// Inspect validation or unassessed evidence.
@@ -292,12 +440,45 @@ impl Analysis {
             None,
             self.update.as_ref(),
             scope,
-            selection,
+            Access::new(scope, scope, selection),
             budget,
         )
     }
 }
 impl Assessment<'_> {
+    /// Detach the proof under the original ceiling and the current grants.
+    ///
+    /// # Errors
+    /// Rejects other assessment purposes and inaccessible selections.
+    #[cfg(test)]
+    pub(in crate::candidate) fn projected(
+        &self,
+        grants: &Grants,
+        selection: &Selection,
+    ) -> Result<Inspection, RequestError> {
+        let earlier = self.raw.operational_grants.as_ref().ok_or(INVALID)?;
+        project_unpriced(
+            Ok(self.raw.input),
+            Some(self),
+            self.update,
+            &grants.current,
+            Access::intersect(grants, selection).retaining(earlier),
+        )
+    }
+    /// Reinspect a trusted operational execution with additional host restrictions.
+    ///
+    /// # Errors
+    /// Requires an operational inspection and a valid scoped selection and budget.
+    #[cfg(test)]
+    pub(in crate::candidate) fn reinspect(
+        &self,
+        grants: &Grants,
+        selection: &Selection,
+        budget: usize,
+    ) -> Result<Inspection, RequestError> {
+        self.projected(grants, selection)?.priced(budget)
+    }
+
     /// Project the original proof under both the original and the current authority.
     ///
     /// # Errors
@@ -308,12 +489,21 @@ impl Assessment<'_> {
         selection: &Selection,
         budget: usize,
     ) -> Result<Inspection, RequestError> {
+        let access = Access::new(scope, &self.ceiling, selection);
+        #[cfg(test)]
+        let access = self
+            .raw
+            .operational_grants
+            .as_ref()
+            .map_or(access, |grants| {
+                Access::intersect(grants, selection).viewing(scope)
+            });
         project(
             Ok(self.raw.input),
             Some(self),
             self.update,
             scope,
-            selection,
+            access,
             budget,
         )
     }
@@ -324,10 +514,22 @@ fn project(
     proof: Option<&Assessment<'_>>,
     update: Option<&super::refresh::Update>,
     scope: &Scope,
-    selection: &Selection,
+    access: Access<'_>,
     budget: usize,
 ) -> Result<Inspection, RequestError> {
-    let mut access = Access::new(scope, proof.map_or(scope, |a| &a.ceiling), selection);
+    let mut out = project_unpriced(model, proof, update, scope, access)?;
+    out.fit(budget)?;
+    Ok(out)
+}
+
+fn project_unpriced(
+    model: Result<&CheckedModel, &super::diagnostics::Diagnostics>,
+    proof: Option<&Assessment<'_>>,
+    update: Option<&super::refresh::Update>,
+    scope: &Scope,
+    mut access: Access<'_>,
+) -> Result<Inspection, RequestError> {
+    let selection = access.selection;
     let probes = match selection {
         Selection::Targets(items) => items.as_slice(),
         Selection::Boundary(ns) | Selection::WithBoundary(ns) if ns.is_empty() => {
@@ -336,6 +538,10 @@ fn project(
         _ => &[],
     };
     access.authorize(probes)?;
+    #[cfg(test)]
+    if let Ok(input) = model {
+        access.protect(input);
+    }
     if matches!(selection, Selection::Targets(_)) {
         if probes.is_empty() {
             return Err(INVALID);
@@ -390,12 +596,41 @@ fn project(
             proof::project(&access, input, proof, &mut out);
         }
     }
-    out.fit(budget)?;
+    #[cfg(test)]
+    {
+        // A failed lookup discloses only the caller's spelling. On invalid
+        // input only actual withheld diagnostics contribute a marker.
+        out.restricted |= model.is_ok() && access.limited();
+        if access.operational() {
+            operations::changes::begin(&mut out, proof.is_some());
+            if let Some(p) = proof.filter(|_| !matches!(selection, Selection::Changes)) {
+                operations::paths::project(&access, &p.raw, &mut out);
+            }
+        }
+    }
     Ok(out)
 }
 
 impl Inspection {
+    /// Consume the complete projected result once.
+    ///
+    /// # Errors
+    /// The mandatory summary must fit in the requested budget.
+    #[cfg(test)]
+    pub(in crate::candidate) fn priced(mut self, budget: usize) -> Result<Self, RequestError> {
+        assert_eq!(
+            (self.cost, self.summary_cost, self.truncated),
+            (0, 0, false)
+        );
+        self.fit(budget)?;
+        Ok(self)
+    }
+
     fn fit(&mut self, budget: usize) -> Result<(), RequestError> {
+        #[cfg(test)]
+        if self.details.summary.is_some() {
+            return operations::changes::fit(self, budget);
+        }
         // Reserve both flag states and charge each complete optional record.
         let mut details = std::mem::take(&mut self.details);
         // Reserve the longer spelling of both possible version sources

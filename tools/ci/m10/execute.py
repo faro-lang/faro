@@ -8,6 +8,7 @@ import subprocess
 import sys
 from materialize import ROOT, require, unique, read, digest, regular_bytes
 from cases import version_groups, version_rows
+from disclosure import execute_disclosure, validate_disclosure
 from effects import execute_effects, validate_effects
 from actors import execute_actors, validate_actors
 from operations import execute_operations, validate_operations
@@ -266,33 +267,40 @@ def snapshots(out, env, commands=None, views_out=None, mode="live"):
 
 def executed_cases(result, mode="live"):
     require(set(result) == {"default", "unified", "oracles", "cli", "records", "versions", "views", "static",
-                            "operations", "actors", "effects"},
+                            "operations", "actors", "effects", "disclosure"},
             "unexpected execution groups")
     compare(version_groups(), result["versions"])
     validate_views(result["views"], mode)
     ids = [*result["records"], *result["versions"], "oracles", "isolation"]
     ids.extend(rows_for(result))
-    prior = {k: v for k, v in result.items() if k not in ("actors", "operations", "effects")}
+    prior = {k: v for k, v in result.items() if k not in ("actors", "operations", "effects", "disclosure")}
     pins = {"live": "d5fff7b7af7837b63a6bcef6a516b9e23dd7ee874db3a8315eff60b3f5aa1fed",
             "absent": "67b6e9715326df59410fe4b70d49763105cf78e93fcbfb41abf88820fb2d24d8"}
     require(len(ids) == 293 and digest(json.dumps(prior, sort_keys=True).encode()) == pins[mode],
             "M10b.2 portable projection")
     ids.extend(validate_operations(result["operations"], mode))
     require(len(ids) == 321, "portable count")
-    prior = {k: v for k, v in result.items() if k not in ("actors", "effects")}
+    prior = {k: v for k, v in result.items() if k not in ("actors", "effects", "disclosure")}
     pins = {"live": "c298e2099c65a9a706da38a099a3daf5594445c472e798659fb74d217d0c451b",
             "absent": "90ba6676d1c76e3c8844d9722f7bd2e3a9be94eb2fc1274a7566fe9ae2a71477"}
     require(digest(json.dumps(prior, sort_keys=True).encode()) == pins[mode],
             "M10c portable projection")
     ids.extend(validate_actors(result["actors"], mode))
     require(len(ids) == 364, "actor portable count")
-    prior = {k: v for k, v in result.items() if k != "effects"}
+    prior = {k: v for k, v in result.items() if k not in ("effects", "disclosure")}
     pins = {"live": "2e887e816562f5628f10266780c5ce12d5cc490ddd7bc2e9bdb5cf78d80101f5",
             "absent": "4501759abcd00a379dd3e1271c1b678656f3c70231baa13870874fe695b71c29"}
     require(digest(json.dumps(prior, sort_keys=True).encode()) == pins[mode],
             "M10d portable projection")
     ids.extend(validate_effects(result["effects"], mode))
     require(len(ids) == 462, "effects portable count")
+    prior = {k: v for k, v in result.items() if k != "disclosure"}
+    pins = {"live": "696fffcbdf0518e7cb54d0007eea61a1ae5309b80935cd1bf320680a44917edc",
+            "absent": "d632607e3f0eb4e3b4402c4208b250afd0eda27caba3675a16a6720fb22572ed"}
+    require(digest(json.dumps(prior, sort_keys=True).encode()) == pins[mode],
+            "M10e portable projection")
+    ids.extend(validate_disclosure(result["disclosure"], mode))
+    require(len(ids) == 497, "disclosure portable count")
     check_gate("portable.audit", ids)
     require(set(result["cli"]) == set(CATALOGS), "CLI inventory")
     for case, rows in result["records"].items():
@@ -404,6 +412,10 @@ def execute(out, mode, local=False, worker_export=None):
     result["effects"] = effects
     for case, ids in validate_effects(effects, mode).items():
         observations[case] = commands, {"variants": [effects[key] for key in ids]}
+    commands = []
+    result["disclosure"] = execute_disclosure(out, env, run, mode, commands, local=local)
+    for case, record in result["disclosure"].items():
+        observations[case] = commands, record
     path = out / "portable.json"
     path.write_text(json.dumps(result, sort_keys=True))
     require(read(path) == result and executed_cases(result, mode) == observations.keys(), "run rows")

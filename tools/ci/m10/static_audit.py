@@ -390,7 +390,7 @@ def execute_static(out, env, run, commands):
     require(audience == read(DATA / "expected/audit/audience.json"), "candidate interfaces")
     cargo(out, scoped, "faro_engine", "m10_operations", "m9-stage", ["static_operations"], commands)
     args = ["cargo", "test", "--offline", "--locked", "-p", "faro_engine", "--features",
-            "m9-stage", "--lib", "--", "candidate::m10_tests::"]
+            "m9-stage", "--lib", "--", "--exact", *TESTS]
     for phase, extra, check in [("list", ["--list"], listing), ("execute", [], legacy.check_run)]:
         data = command(args + extra, commands, env=dict(env, M10_STATIC=str(folder), M10_RUN=run),
                        cwd=ROOT, stdout=subprocess.PIPE)

@@ -42,11 +42,31 @@ pub(super) fn route(
     edge: &SuccEdge,
     actor: usize,
 ) -> Alternative {
-    let mut result = feasibility::edge_bindings(source, flow, pc, edge, actor);
+    route_observed(source, flow, pc, edge, actor, None)
+}
+
+pub(super) fn route_observed(
+    source: &Alternative,
+    flow: &CompiledFlow,
+    pc: usize,
+    edge: &SuccEdge,
+    actor: usize,
+    mut trace: Option<&mut replay::Route>,
+) -> Alternative {
+    let mut result =
+        feasibility::edge_bindings(source, flow, pc, edge, actor, trace.as_deref_mut());
     if let ActorPc::Step(next) = edge.state.actors[actor].pc {
         advance(flow, usize::from(next), pc, &mut result.space);
+        if let Some(trace) = &mut trace {
+            trace.advanced(&result.space);
+        }
         result.space.sort();
         result.space.dedup();
+        if let Some(trace) = trace {
+            trace.canonical(&result.space);
+        }
+    } else if let Some(trace) = trace {
+        trace.advanced(&result.space);
     }
     result
 }
@@ -79,7 +99,9 @@ pub(super) fn execute(
         vector: row.ordinal,
         ..EventId::new(family, node, Participant::Actor(actor, pc), work)
     });
+    let observe = collector.path_checks.is_some();
     let generate = |collector: &mut ViolationCollector| {
+        collector.path_checks = observe.then(replay::hits::Sink::default);
         collector
             .audit
             .as_mut()
@@ -264,6 +286,10 @@ pub(super) fn crash(
     let flow = &model.flows[usize::from(state.actors[actor].flow_idx)];
     let step = &flow.steps[pc];
     let (mut edge, batch) = feasibility::collect(model, node, options, |batch| {
+        batch.path_checks = collector
+            .path_checks
+            .is_some()
+            .then(replay::hits::Sink::default);
         let mut out = vec![];
         if engine.report.directions.edition.effects() {
             batch.audit.as_mut().unwrap().current_event = Some(EventId::new(
@@ -447,7 +473,7 @@ pub(super) fn emit(
     bindings: Vec<Space>,
     ready: Option<&State>,
     cause: Cause,
-    operands: Option<std::rc::Rc<events::Operands>>,
+    route: Option<replay::Route>,
     charges: [usize; 5],
 ) {
     let actors = engine.report.directions.edition.actors();
@@ -469,7 +495,7 @@ pub(super) fn emit(
             &mut edge,
             ready,
             cause.clone(),
-            operands,
+            None,
             collector,
         ) {
             return;
@@ -496,7 +522,8 @@ pub(super) fn emit(
         .get(actor)
         .is_some_and(|a| matches!(a.pc, ActorPc::Done(_)));
     let next = edge.state;
-    let mut target = Key::new(next, bindings);
+    let mut exits = engine.report.lineage().map(|_| replay::Exits::default());
+    let mut target = Key::recording(next, bindings, exits.as_mut());
     target.progress = key.progress;
     target.retain_payload(model, key);
     target.history.clone_from(&key.history);
@@ -549,6 +576,14 @@ pub(super) fn emit(
         event.progress = target.progress;
         if let Some((canonical, _)) = visited.get_key_value(&target) {
             assert_eq!(canonical, &target);
+        }
+        if let Some(exits) = exits {
+            let i = engine.report.events.edges.len();
+            engine
+                .report
+                .lineage()
+                .expect("active observer")
+                .edge(i, &event, route, exits, &target, work);
         }
         Some(event)
     } else {

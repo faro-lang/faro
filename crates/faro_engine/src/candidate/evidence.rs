@@ -143,6 +143,12 @@ pub struct Run {
 /// Inputs and policy decisions are borrowed from exactly the revision assessed.
 #[derive(Debug)]
 pub(super) struct Assessment<'a> {
+    /// Validated operational records only, excluded from older assessment purposes.
+    #[cfg(test)]
+    pub review: Option<super::inspection::operations::Review>,
+    /// Present only for the operational inspection purpose.
+    #[cfg(test)]
+    pub operational_grants: Option<super::inspection::Grants>,
     /// Accepted premise overrides, independent of the selected claims or actors.
     #[cfg(test)]
     pub lifted: BTreeSet<DeclId>,
@@ -659,6 +665,16 @@ pub(super) fn execute<'a>(
 #[cfg(test)]
 #[derive(Default)]
 pub(super) struct Inputs {
+    /// Private host preimages, independent of submitted files and proof options.
+    pub automatic: Option<Box<super::inspection::operations::Automatic>>,
+    /// Full authority and comparison provenance remain private to f.
+    pub intent: super::operational::mutation::Intent,
+    pub variant: Option<std::rc::Rc<super::operational::mutation::Variant>>,
+    pub build_fault: Option<super::operational::mutation::Fault>,
+    /// Retain the checked world relation for a private authorized traversal.
+    pub lineage: bool,
+    /// Private host authority also distinguishes the inspection purpose.
+    pub operational_grants: Option<super::inspection::Grants>,
     pub edition: super::operational::Edition,
     pub additional_seeds: Vec<super::operational::values::Seed>,
     pub seed: Option<super::operational::values::Seed>,
@@ -751,6 +767,7 @@ fn execute_inner<'a>(
 
     #[cfg(test)]
     if let Some(controls) = operational {
+        let operational_grants = controls.operational_grants.clone();
         let mut ctx = ctx;
         ctx.declarations.primary.clone_from(&input.lowered.primary);
         let report =
@@ -788,6 +805,10 @@ fn execute_inner<'a>(
             }
         }
         for c in &report.vacuous {
+            if operational_grants.is_some() {
+                // Operational trigger advisories are distinct from mutation work.
+                continue;
+            }
             if matches!(c, Claim::Invariant(..))
                 && outcomes
                     .get(c)
@@ -805,6 +826,8 @@ fn execute_inner<'a>(
             }
         }
         return Assessment {
+            review: None,
+            operational_grants,
             lifted: BTreeSet::new(),
             input,
             reverse,
@@ -860,6 +883,10 @@ fn execute_inner<'a>(
     }
     let (warnings, status) = aggregate(input, &ctx, &runs, &outcomes, &vacuity);
     Assessment {
+        #[cfg(test)]
+        review: None,
+        #[cfg(test)]
+        operational_grants: None,
         #[cfg(test)]
         operational: None,
         #[cfg(test)]

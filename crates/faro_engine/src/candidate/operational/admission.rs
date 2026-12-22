@@ -83,7 +83,30 @@ pub(super) const fn lower<'a>(
     }
 }
 impl Families<'_> {
+    /// Take the invocation context from this engine, including on rejected additions.
+    pub(crate) fn next_for(
+        &mut self,
+        work: &mut EntryLedger,
+        engine: &mut Engine<'_>,
+    ) -> Option<Unit> {
+        let edition = engine.report.directions.edition;
+        if let Some(bindings) = engine.report.bindings.as_mut() {
+            let trace = bindings.builds.as_mut().expect("authorized builds");
+            return self.next_with(work, edition, Some(trace));
+        }
+        self.next_plan(work, edition)
+    }
+
     pub fn next_plan(&mut self, work: &mut EntryLedger, edition: super::Edition) -> Option<Unit> {
+        self.next_with(work, edition, None)
+    }
+
+    fn next_with(
+        &mut self,
+        work: &mut EntryLedger,
+        edition: super::Edition,
+        mut trace: Option<&mut super::mutation::Trace>,
+    ) -> Option<Unit> {
         let peer = self.next.take()?;
         if edition.actors() {
             work.begin(peer, None, None);
@@ -106,13 +129,13 @@ impl Families<'_> {
         let mut peer_seeds = BTreeMap::new();
         let mut excluded = BTreeMap::new();
         let mut active = vec![];
-        let mut admission = self.input.compile_family(
+        let mut admission = self.input.compile_variant(
             self.entry,
             &active,
             &mut gaps,
             &mut peer_seeds,
             Some(peer),
-            edition,
+            (edition, trace.as_deref_mut()),
         );
         if let Some(path) = peer_seeds.get(peer) {
             match path {
@@ -137,13 +160,13 @@ impl Families<'_> {
             }
             active.push(id.clone());
             let mut reasons = BTreeSet::new();
-            match self.input.compile_family(
+            match self.input.compile_variant(
                 self.entry,
                 &active,
                 &mut reasons,
                 &mut peer_seeds,
                 Some(peer),
-                edition,
+                (edition, trace.as_deref_mut()),
             ) {
                 Ok(m) => admission = Ok(m),
                 Err(g) => {

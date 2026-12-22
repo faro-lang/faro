@@ -18,6 +18,95 @@ type Condition = (
     Result<bool, Reason>,
 );
 pub type Family = (DeclId, DeclId);
+
+/// Semantic role of a source reference in a directed execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::candidate) enum Operand {
+    Call,
+    Handler,
+    Block,
+    Acquisition,
+    Update,
+    Counter,
+    Timer,
+    Effect,
+    Channel,
+    Broker(&'static str, &'static str),
+    Generated(crate::expand::Hook, &'static str, &'static str, bool),
+}
+
+impl Directions {
+    /// Resolve every operational occurrence on the original revision.
+    /// No normalized record is returned if any link cannot be identified.
+    /// Earlier purposes retain the separate identity operation below.
+    pub(in crate::candidate) fn comparison(
+        &self,
+        mut identify: impl FnMut(&crate::check::e3::model::checked::Occurrence, Operand) -> Option<()>,
+    ) -> Option<Self> {
+        use crate::check::e3::model::checked::Occurrence;
+        let mut clear = |o: &mut Occurrence, role| {
+            identify(o, role)?;
+            o.site = ("".into(), 0, 0);
+            Some(())
+        };
+        let mut copy = self.clone();
+        for policies in copy.policies.values_mut() {
+            let p = std::rc::Rc::make_mut(policies);
+            for step in p.actors.iter_mut().flat_map(|a| &mut a.steps) {
+                clear(&mut step.call, Operand::Call)?;
+                for handler in step.handlers.values_mut() {
+                    clear(&mut handler.site, Operand::Handler)?;
+                }
+                if let Some(tx) = &mut step.transaction {
+                    clear(tx, Operand::Block)?;
+                }
+                for o in &mut step.origins {
+                    clear(o, Operand::Acquisition)?;
+                }
+            }
+            for (update, counter) in p.updates.values_mut() {
+                clear(update, Operand::Update)?;
+                clear(counter, Operand::Counter)?;
+            }
+            for timer in &mut p.timers {
+                clear(&mut timer.site, Operand::Timer)?;
+            }
+            if let Some(b) = p.driver.as_mut().and_then(|d| d.broker.as_mut()) {
+                clear(&mut b.product, Operand::Broker(b.role, b.version))?;
+            }
+            for plan in p.effects.values_mut() {
+                clear(&mut plan.call, Operand::Effect)?;
+                for (_, channel) in &mut plan.channels {
+                    clear(channel, Operand::Channel)?;
+                }
+                if let Some(b) = &mut plan.broker {
+                    clear(&mut b.product, Operand::Broker(b.role, b.version))?;
+                }
+                // Written producer indices are revision-local provenance.
+                // The effective model and operands, not the spelling of an
+                // equivalent spread, govern semantic comparison.
+                for (field, source) in std::mem::take(&mut plan.producers) {
+                    if let crate::candidate::destination::Source::Generated(origin) = source {
+                        for (is_argument, m) in
+                            [(false, &origin.invocation), (true, &origin.operand)]
+                        {
+                            let loc = &m.location;
+                            let mut occurrence = Occurrence {
+                                owner: origin.owner.clone(),
+                                site: (loc.path.clone(), loc.span.start, loc.span.end),
+                            };
+                            clear(
+                                &mut occurrence,
+                                Operand::Generated(origin.rule, origin.version, field, is_argument),
+                            )?;
+                        }
+                    }
+                }
+            }
+        }
+        Some(copy)
+    }
+}
 /// Selection precedes admission. Eligibility can be refined by a checked
 /// concrete seed. Visits require an actual queue pop.
 #[derive(Debug, Default, PartialEq, Eq, Clone)]
@@ -101,7 +190,7 @@ impl Directions {
         }
     }
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Site {
     pub family: Option<Family>,
     pub node: Option<usize>,
@@ -136,8 +225,35 @@ impl Site {
         }
     }
 }
+/// The retained witness ordinal is claim-local. A site node is never a trace index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::candidate) enum Origin {
+    Static,
+    Site {
+        index: usize,
+        at: Box<Site>,
+    },
+    Hit {
+        family: Family,
+        index: usize,
+        observed: Box<crate::check::e3::explore::audit::Hit>,
+        terminal: Option<usize>,
+    },
+}
+
+/// Private insertion records, checked against finalized outcomes before projection.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(in crate::candidate) struct Bindings {
+    pub lineage: Option<Box<crate::check::e3::explore::operational::replay::Graph>>,
+    pub builds: Option<super::mutation::Trace>,
+    pub witnesses: BTreeMap<(Claim, usize), (Origin, Witness)>,
+    pub occurrences: BTreeMap<Family, Vec<usize>>,
+    pub unavailable: BTreeMap<(Family, usize), Claim>,
+}
+
 #[derive(Debug)]
 pub struct Report {
+    pub(in crate::candidate) bindings: Option<Bindings>,
     pub(in crate::candidate) selected: BTreeSet<Claim>,
     pub owners: Owners,
     pub(in crate::candidate) blocked: BTreeMap<DeclId, Vec<super::admission::Blocked>>,
@@ -164,6 +280,23 @@ pub struct Report {
     pub(in crate::candidate) vacuous: BTreeSet<Claim>,
 }
 impl Report {
+    /// Exclusive sink for world observations on the selected traversal.
+    pub(crate) fn lineage(
+        &mut self,
+    ) -> Option<&mut crate::check::e3::explore::operational::replay::Graph> {
+        self.bindings.as_mut()?.lineage.as_deref_mut()
+    }
+    /// Whether this invocation requires the full pre-deduplication index.
+    pub(crate) const fn captures_occurrences(&self) -> bool {
+        self.bindings.is_some()
+    }
+    /// Keep a distinct occurrence index for each directed execution.
+    pub(crate) fn record_occurrences(&mut self, family: &Family, hits: Vec<usize>) {
+        if let Some(bindings) = &mut self.bindings {
+            assert!(bindings.occurrences.insert(family.clone(), hits).is_none());
+        }
+    }
+
     pub(crate) fn omitted_family(&self, family: &Family) -> bool {
         self.omissions
             .iter()
@@ -174,6 +307,7 @@ impl Report {
     }
     pub(super) fn new(owners: Owners, selected: BTreeSet<Claim>, seed: Option<Seed>) -> Self {
         Self {
+            bindings: None,
             events: super::events::Events::default(),
             owners,
             blocked: BTreeMap::new(),
@@ -242,14 +376,28 @@ impl Report {
     }
     pub(super) fn fail(&mut self, c: &Claim, site: &Site, code: &'static str, related: Vec<Mark>) {
         self.reach(c);
-        self.hit_sites
-            .push((site.clone(), self.results[c].witnesses.len()));
-        self.owner(c).witnesses.push(Witness {
+        let witness = Witness {
             code,
             primary: site.mark.clone(),
             related,
             runtime: site.node,
-        });
+        };
+        if let Some(bindings) = &mut self.bindings {
+            let key = (c.clone(), self.results[c].witnesses.len());
+            let origin = Origin::Site {
+                index: self.hit_sites.len(),
+                at: Box::new(site.clone()),
+            };
+            assert!(
+                bindings
+                    .witnesses
+                    .insert(key, (origin, witness.clone()))
+                    .is_none()
+            );
+        }
+        self.hit_sites
+            .push((site.clone(), self.results[c].witnesses.len()));
+        self.owner(c).witnesses.push(witness);
     }
 }
 
@@ -609,5 +757,109 @@ impl Engine<'_> {
             cap.mark = d.file.mark(span);
         }
         cap
+    }
+}
+
+impl Directions {
+    /// Compare detached link tables only. Rebase the deleted prefix by
+    /// structural call identity, then compare every surviving occurrence.
+    pub(super) fn edit(&self, edit: super::overrides::Edit, after: &Self) -> Option<()> {
+        use super::overrides::Edit;
+        use crate::check::e3::explore::policies::Action;
+        let mut view = self.clone();
+        let mut policy = view.policies.values_mut();
+        let p = std::rc::Rc::make_mut(policy.next()?);
+        if policy.next().is_some() {
+            return None;
+        }
+        let [actor] = p.actors.as_mut_slice() else {
+            return None;
+        };
+        if p.effects.len() != actor.steps.len() {
+            return None;
+        }
+        if let Some((step, port)) = edit.deleted() {
+            let first = actor.steps.first()?;
+            if first.step.name() != step
+                || first.call.owner.name() != port
+                || !first.actions.is_empty()
+                || first.transaction.is_some()
+                || !first.decisions.is_empty()
+                || p.effects.get(&(0, 0))?.call != first.call
+            {
+                return None;
+            }
+            actor.steps = actor.steps.get(1..)?.to_vec();
+            p.effects = actor
+                .steps
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    let effect = p.effects.get(&(0, i + 1))?;
+                    (s.call == effect.call).then(|| ((0, i), effect.clone()))
+                })
+                .collect::<Option<_>>()?;
+        }
+        let next = after.policies.values().next()?;
+        for (i, s) in actor.steps.iter_mut().enumerate() {
+            let new = next.actors.first()?.steps.get(i)?;
+            if s.step != new.step
+                || p.effects.get(&(0, i))?.producers != next.effects.get(&(0, i))?.producers
+            {
+                return None;
+            }
+            if edit == Edit::Unlock {
+                if s.actions != [Action::Scope(0, 0)]
+                    || s.origins.len() != 1
+                    || s.origins.first()?.owner.name() != "gate"
+                {
+                    return None;
+                }
+                s.origins.clear();
+                s.actions.clear();
+                if s.step.name() == "w" {
+                    if s.explicit_transfer || !new.explicit_transfer {
+                        return None;
+                    }
+                    s.explicit_transfer = true;
+                }
+            }
+            if edit == Edit::Move && s.step.name() == "q" {
+                if !matches!(
+                    s.actions.as_slice(),
+                    [Action::Transaction(0, 0), Action::Schema(_)]
+                ) || s.origins.first()? != s.transaction.as_ref()?
+                    || s.origins.len() != 2
+                    || s.decisions.len() != new.decisions.len() + 2
+                    || s.explicit_transfer
+                    || !new.explicit_transfer
+                {
+                    return None;
+                }
+                s.origins = s.origins.get(1..)?.to_vec();
+                s.actions = s.actions.get(1..)?.to_vec();
+                s.transaction = None;
+                s.explicit_transfer = true;
+                s.decisions.truncate(new.decisions.len());
+            }
+        }
+        let mut occurrences = vec![];
+        let old = view.comparison(|occ, role| {
+            let (path, a, b) = &occ.site;
+            occurrences.push((
+                role,
+                occ.owner.clone(),
+                path.clone(),
+                edit.offset(*a)?,
+                edit.offset(*b)?,
+            ));
+            Some(())
+        })?;
+        let mut expected = occurrences.into_iter();
+        let new = after.comparison(|occ, role| {
+            let (path, a, b) = &occ.site;
+            (expected.next()? == (role, occ.owner.clone(), path.clone(), *a, *b)).then_some(())
+        })?;
+        (expected.next().is_none() && new == old).then_some(())
     }
 }

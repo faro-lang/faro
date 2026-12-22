@@ -8,7 +8,7 @@ pub fn explore(engine: &mut Engine<'_>, entry: &DeclId, options: ProofOptions) {
     let mut work = EntryLedger::new(options.max_states);
     let mut queue = Queue::new();
     let mut runs = vec![];
-    while let Some(unit) = families.next_plan(&mut work, engine.report.directions.edition) {
+    while let Some(unit) = families.next_for(&mut work, engine) {
         let (peer, mut run) = match unit {
             Unit::Plan(p, m) => {
                 direction.planned.insert(p.clone());
@@ -127,6 +127,13 @@ pub fn explore(engine: &mut Engine<'_>, entry: &DeclId, options: ProofOptions) {
             continue;
         }
         let mut collector = ViolationCollector::new(model, options, None);
+        collector.path_checks = engine
+            .report
+            .lineage()
+            .map(|_| replay::hits::Sink::default());
+        if engine.report.captures_occurrences() {
+            collector.occurrences = Some(feasibility::Occurrences::default());
+        }
         collector.checked = true;
         collector.audit = Some(audit::Audit::default());
         let mut trace = vec![];
@@ -284,6 +291,9 @@ pub fn explore(engine: &mut Engine<'_>, entry: &DeclId, options: ProofOptions) {
                 work.duplicate_roots += 1;
                 continue;
             }
+            if let Some(graph) = engine.report.lineage() {
+                graph.root(&family, node, &key, &desc, (i, assignment), &work);
+            }
             engine
                 .report
                 .directions
@@ -402,6 +412,10 @@ pub fn explore(engine: &mut Engine<'_>, entry: &DeclId, options: ProofOptions) {
     }
     for mut exec in runs {
         deferred::check(engine, &mut exec, options);
+        if let Some(checks) = exec.collector.path_checks.take() {
+            let graph = engine.report.lineage().expect("active path observer");
+            assert!(graph.checks.insert(exec.family.clone(), checks).is_none());
+        }
         exec.run.audit = exec.collector.audit.take().expect("collector");
         exec.run.traces = exec.collector.counterexamples;
         let model = exec.run.admission.as_ref().expect("admitted");
@@ -440,6 +454,11 @@ pub fn explore(engine: &mut Engine<'_>, entry: &DeclId, options: ProofOptions) {
             direction.explored.insert(exec.family.1.clone());
         }
         if engine.report.events.rejection().is_none() {
+            if let Some(occurrences) = exec.collector.occurrences.take() {
+                engine
+                    .report
+                    .record_occurrences(&exec.family, occurrences.hits);
+            }
             engine.runtime(&exec.family, &exec.run);
         }
         engine.report.runs.insert(exec.family, *exec.run);

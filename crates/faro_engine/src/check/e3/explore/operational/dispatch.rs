@@ -325,6 +325,10 @@ pub(super) fn visit(
                 merged: false,
             };
             let Some(world) = world else {
+                let i = engine.report.events.deliveries.len();
+                if let Some(graph) = engine.report.lineage() {
+                    graph.delivery(i, &record, None, work);
+                }
                 engine.report.events.deliveries.push(record);
                 continue;
             };
@@ -349,6 +353,7 @@ pub(super) fn visit(
                 break;
             }
             record.merged = visited.contains_key(&target);
+            let retained = engine.report.lineage().map(|_| target.clone());
             let room = work.room();
             let discovered = search::discover(
                 visited,
@@ -396,6 +401,15 @@ pub(super) fn visit(
                     gap(engine, &reason);
                     settlement = Settlement::Unknown;
                 }
+            }
+            if let Some(retained) = retained {
+                let i = engine.report.events.deliveries.len();
+                engine.report.lineage().expect("active observer").delivery(
+                    i,
+                    &record,
+                    Some((slot, &retained)),
+                    work,
+                );
             }
             engine.report.events.deliveries.push(record);
         }

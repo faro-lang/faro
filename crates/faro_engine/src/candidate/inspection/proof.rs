@@ -36,7 +36,7 @@ pub(in crate::candidate) const fn kind(c: &Check) -> &'static str {
         Check::Realizability(_) => "realizability",
     }
 }
-const fn limitation(reason: &Reason, full: bool) -> Limitation {
+pub(super) const fn limitation(reason: &Reason, full: bool) -> Limitation {
     let (category, dimension, bounds) = match reason {
         Reason::MissingEvidence(d) => ("missing_evidence", Some(*d), None),
         Reason::Unsupported(d) => ("unsupported_semantics", Some(*d), None),
@@ -51,7 +51,7 @@ const fn limitation(reason: &Reason, full: bool) -> Limitation {
     }
 }
 
-fn step(
+pub(super) fn step(
     a: &Access<'_>,
     raw: &evidence::Assessment<'_>,
     run: &evidence::Run,
@@ -135,18 +135,37 @@ fn step(
         machines: vec![],
     })
 }
+/// Check the model owner before detaching an operational evidence mark.
+#[cfg(test)]
+pub(super) fn mark_site(a: &Access<'_>, model: &CheckedModel, mark: &Mark) -> Option<Site> {
+    let at = &mark.location;
+    if !a.evidence_site(model, &at.path, at.span.start, at.span.end) {
+        return None;
+    }
+    a.site(&mark.location, &mark.ns)
+}
+
 fn witness(
     a: &Access<'_>,
     raw: &evidence::Assessment<'_>,
     claim: &Check,
     w: &evidence::Witness,
 ) -> Witness {
+    #[cfg(test)]
+    let site = |m: &Mark| mark_site(a, raw.input, m);
+    #[cfg(not(test))]
     let site = |m: &Mark| a.site(&m.location, &m.ns);
     let primary = site(&w.primary);
     let related = w.related.iter().filter_map(site).collect::<Vec<_>>();
     let mut restricted = primary.is_none() || related.len() != w.related.len();
     let mut trace = vec![];
-    if let Some(index) = w.runtime {
+    // Operational witness ordinals are checked against directed families.
+    // A site node is never an index into a reference trace.
+    #[cfg(test)]
+    let runtime = w.runtime.filter(|_| raw.review.is_none());
+    #[cfg(not(test))]
+    let runtime = w.runtime;
+    if let Some(index) = runtime {
         if let Some(run) = claim.entry().and_then(|id| raw.runs.get(id))
             && let Some(hit) = run.audit.hits.get(index)
             && let Some(runtime) = run.traces.get(index).filter(|t| t.code == w.code)
@@ -208,6 +227,14 @@ fn claim(
     let location = outcome
         .and_then(|o| o.contract.as_ref().map(|contract| &contract.site))
         .or(mark.as_ref());
+    #[cfg(test)]
+    let location = raw
+        .and_then(|r| r.review.as_ref())
+        .and_then(|review| review.exits.get(c))
+        .or(location);
+    #[cfg(test)]
+    let site = location.and_then(|m| mark_site(a, model, m));
+    #[cfg(not(test))]
     let site = location.and_then(|m| a.site(&m.location, &m.ns));
     let trigger = match raw.and_then(|r| r.trigger(c)) {
         Some(Trigger::Reached) => "reached",
@@ -221,12 +248,23 @@ fn claim(
         Vacuity::Unavailable => "unavailable",
         Vacuity::Survived => "survived",
     });
+    #[cfg(test)]
+    let vacuity = if raw.is_some_and(|r| r.operational_grants.is_some()) && !a.full() {
+        None
+    } else {
+        vacuity
+    };
     let mut witnesses = vec![];
     let mut reasons = BTreeSet::new();
     if let (Some(raw), Some(o)) = (raw, outcome) {
         for w in &o.witnesses {
             let row = witness(a, raw, c, w);
             out.restricted |= row.restricted;
+            #[cfg(test)]
+            if a.operational() && !a.full() && row.primary.is_none() {
+                super::operations::paths::context(out, row.related);
+                continue;
+            }
             if a.full() || !witnesses.contains(&row) {
                 witnesses.push(row);
             }
@@ -246,7 +284,7 @@ fn claim(
     });
 }
 
-fn search(raw: &evidence::Assessment<'_>, run: &evidence::Run) -> Option<Search> {
+pub(super) fn search(raw: &evidence::Assessment<'_>, run: &evidence::Run) -> Option<Search> {
     let model = run.admission.as_ref().ok()?;
     let audit = &run.audit;
     let mut initial = vec![];
@@ -279,6 +317,11 @@ fn search(raw: &evidence::Assessment<'_>, run: &evidence::Run) -> Option<Search>
 }
 
 fn coverage(a: &Access<'_>, raw: &evidence::Assessment<'_>, out: &mut Inspection) {
+    #[cfg(test)]
+    if let Some(review) = &raw.review {
+        super::operations::coverage(a, raw, review, out);
+        return;
+    }
     let table = &raw.input.graph.source.table;
     for (entry, run) in &raw.runs {
         if !a.selected(entry) || !a.visible(table, entry) {
@@ -304,14 +347,18 @@ fn coverage(a: &Access<'_>, raw: &evidence::Assessment<'_>, out: &mut Inspection
     }
 }
 
-fn site(
+pub(super) fn site(
     a: &Access<'_>,
     m: &CheckedModel,
     (path, start, end): &(std::sync::Arc<str>, usize, usize),
 ) -> Option<Site> {
     let input = m.graph.catalog.0.files.get(path.as_ref())?;
     let doc = m.graph.catalog.1.get(path.as_ref())?;
-    if !a.files(&doc.namespace.segments) {
+    #[cfg(test)]
+    if !a.evidence_site(m, path, *start, *end) {
+        return None;
+    }
+    if !a.file(&doc.namespace.segments, path) {
         return None;
     }
     Some(Site {
@@ -345,6 +392,13 @@ fn warnings(a: &Access<'_>, raw: &evidence::Assessment<'_>, out: &mut Inspection
         let restricted =
             (primary.is_none() && w.site.is_some()) || related.len() != w.related.len();
         out.restricted |= restricted;
+        #[cfg(test)]
+        if a.operational() && !a.full() && primary.is_none() && w.site.is_some() {
+            // Only the aggregate category survives. An authorized relative
+            // of a hidden warning cannot take ownership of its code.
+            super::operations::paths::context(out, related);
+            continue;
+        }
         let reason = limitation(&w.reason, a.full());
         let message = if matches!(w.reason, Reason::NoClaims) {
             "no_claims. Select or enforce a claim.".to_owned()
@@ -370,6 +424,10 @@ fn warnings(a: &Access<'_>, raw: &evidence::Assessment<'_>, out: &mut Inspection
         rows.dedup();
     }
     out.details.diagnostics.extend(rows);
+    #[cfg(test)]
+    if let Some(review) = &raw.review {
+        super::operations::advisories(a, raw, review, out);
+    }
 }
 
 /// Preserve proof scope and aggregate on a separate impact inspection.
@@ -407,6 +465,10 @@ pub(super) fn summary(
         .collect::<BTreeSet<_>>();
     out.presence.unknowns = !categories.is_empty();
     out.reasons = categories.into_iter().collect();
+    #[cfg(test)]
+    if let Some(review) = &raw.review {
+        out.presence = review.presence;
+    }
 }
 
 /// Retain the complete outcome before projecting individual claims.

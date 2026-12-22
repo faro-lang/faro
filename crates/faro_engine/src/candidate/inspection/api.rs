@@ -276,7 +276,8 @@ pub struct Configuration {
 }
 
 /// Projected facts, clipped only at complete records.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[cfg_attr(not(test), derive(Debug))]
+#[derive(Clone, Default, Eq, PartialEq)]
 pub struct Details {
     /// Parse and comparison facts on an explicit changes request.
     pub refresh: Option<crate::candidate::Refresh>,
@@ -302,6 +303,42 @@ pub struct Details {
     pub dependencies: Vec<Dependency>,
     /// Full authority only. Logical work and maximum expansion depth.
     pub expansion: Option<(usize, usize)>,
+    #[cfg(test)]
+    pub(in crate::candidate) summary: Option<super::operations::changes::Summary>,
+    #[cfg(test)]
+    pub(in crate::candidate) operations: Vec<super::operations::paths::Operation>,
+    #[cfg(test)]
+    pub(in crate::candidate) replay: Vec<super::operations::paths::Segment>,
+}
+
+// Keep the pre-operational representation byte-for-byte, including pretty Debug.
+#[cfg(test)]
+impl std::fmt::Debug for Details {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut d = f.debug_struct("Details");
+        d.field("refresh", &self.refresh)
+            .field("impacts", &self.impacts)
+            .field("diagnostics", &self.diagnostics)
+            .field("claims", &self.claims)
+            .field("configuration", &self.configuration)
+            .field("coverage", &self.coverage)
+            .field("premises", &self.premises)
+            .field("declarations", &self.declarations)
+            .field("settings", &self.settings)
+            .field("activation", &self.activation)
+            .field("dependencies", &self.dependencies)
+            .field("expansion", &self.expansion);
+        if let Some(summary) = self.summary {
+            d.field("summary", &summary);
+        }
+        if !self.operations.is_empty() {
+            d.field("operations", &self.operations);
+        }
+        if !self.replay.is_empty() {
+            d.field("replay", &self.replay);
+        }
+        d.finish()
+    }
 }
 
 /// Validation on the actual revision.

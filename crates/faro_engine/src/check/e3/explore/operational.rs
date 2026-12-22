@@ -20,13 +20,14 @@ pub mod dispatch;
 mod edges;
 mod joins;
 pub(super) mod reads;
+pub mod replay;
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct Key {
-    progress: events::Progress,
-    pub(super) state: State,
-    pub(super) bindings: Vec<Space>,
-    pub(super) payload: Option<crate::candidate::operational::values::Tuple>,
+    pub(crate) progress: events::Progress,
+    pub(crate) state: State,
+    pub(crate) bindings: Vec<Space>,
+    pub(crate) payload: Option<crate::candidate::operational::values::Tuple>,
     pub(crate) applications: BTreeMap<usize, effects::History>,
     pub(crate) history: BTreeMap<usize, attempts::History>,
 }
@@ -46,9 +47,21 @@ impl Key {
     }
 
     /// Canonicalize completed slots and empty their invocation state.
-    pub(crate) fn new(mut state: State, mut bindings: Vec<Space>) -> Self {
-        for (actor, values) in state.actors.iter_mut().zip(&mut bindings) {
+    pub(crate) fn new(state: State, bindings: Vec<Space>) -> Self {
+        Self::recording(state, bindings, None)
+    }
+    fn recording(
+        mut state: State,
+        mut bindings: Vec<Space>,
+        mut exits: Option<&mut replay::Exits>,
+    ) -> Self {
+        for (slot, (actor, values)) in state.actors.iter_mut().zip(&mut bindings).enumerate() {
             if matches!(actor.pc, ActorPc::Done(_)) {
+                if let Some(sink) = &mut exits
+                    && !values.is_empty()
+                {
+                    assert!(sink.insert(slot, (actor.clone(), values.clone())).is_none());
+                }
                 values.clear();
                 actor.attempt = 1;
                 actor.tracked_outcomes.clear();
@@ -95,7 +108,11 @@ impl search::Family<Key> for Execution {
         collector: &mut ViolationCollector,
         apply: impl Fn(&mut ViolationCollector),
     ) {
-        event_checks::triggers::observe(model, at, node, options, collector, apply);
+        let observe = collector.path_checks.is_some();
+        event_checks::triggers::observe(model, at, node, options, collector, |batch| {
+            batch.path_checks = observe.then(replay::hits::Sink::default);
+            apply(batch);
+        });
     }
     fn scope(&self) -> Option<audit::SearchScope> {
         Some(audit::SearchScope::enter(
@@ -143,6 +160,9 @@ impl Execution {
             );
         }
         engine.arrive(entry);
+        if let Some(graph) = engine.report.lineage() {
+            graph.visit(&self.family, node, key);
+        }
         engine
             .report
             .states
@@ -349,6 +369,9 @@ impl Execution {
                     Ok((prepared, Some(wait))) => {
                         event_checks::wait(model, p, state, &prepared, &wait)
                             .expect("wait predecessor");
+                        if let Some(graph) = engine.report.lineage() {
+                            graph.wait(&self.family, node, &wait, &prepared, charges, work);
+                        }
                         collector
                             .audit
                             .as_mut()
@@ -791,10 +814,19 @@ impl Execution {
                             let mut observed = *edge.verified.take().unwrap();
                             observed.charges = charges;
                             observed.applied = None;
+                            let i = engine.report.events.edges.len();
+                            if let Some(graph) = engine.report.lineage() {
+                                graph.unresolved(i, &observed, work);
+                            }
                             engine.report.events.edges.push(observed);
                             continue;
                         }
-                        let alt = edges::route(&alt, flow, pc, &edge, actor);
+                        let mut route = engine
+                            .report
+                            .lineage()
+                            .map(|_| replay::Route::new(&alt, &key.bindings[actor]));
+                        let alt =
+                            edges::route_observed(&alt, flow, pc, &edge, actor, route.as_mut());
                         let mut bindings = key.bindings.clone();
                         bindings[actor].clone_from(&alt.space);
 
@@ -834,7 +866,7 @@ impl Execution {
                             bindings,
                             Some(&before),
                             cause,
-                            None,
+                            route,
                             charges,
                         );
                     }

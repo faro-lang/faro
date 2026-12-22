@@ -46,6 +46,7 @@ pub(super) fn check(engine: &mut Engine<'_>, exec: &mut Execution, options: Proo
         let state = &events.states[&(owner.clone(), *node)];
         events.inescapable.insert((owner.clone(), *node));
         exec.collector.audit.as_mut().unwrap().current = *node;
+        let observe = exec.collector.path_checks.is_some();
         event_checks::triggers::observe(
             model,
             Some((state, true)),
@@ -53,6 +54,7 @@ pub(super) fn check(engine: &mut Engine<'_>, exec: &mut Execution, options: Proo
             options,
             &mut exec.collector,
             |batch| {
+                batch.path_checks = observe.then(replay::hits::Sink::default);
                 invariants::check_quiescence(
                     model,
                     state,

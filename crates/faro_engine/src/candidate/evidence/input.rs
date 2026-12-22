@@ -1,6 +1,8 @@
 //! Translate sealed semantic identities to kernel operands. The syntax tape
 //! is used only for the unchanged statements and already-resolved occurrences.
 use super::{CheckedModel, Context, DeclId, File, Index};
+#[cfg(test)]
+use crate::candidate::operational::mutation::{Build, Trace};
 use crate::check::e3::model::flows::Site;
 use crate::{
     candidate::{
@@ -161,6 +163,35 @@ impl CheckedModel {
         family: Option<&DeclId>,
         #[cfg(test)] edition: crate::candidate::operational::Edition,
     ) -> Result<FlowModel> {
+        self.compile_variant(
+            entry,
+            enforced,
+            gaps,
+            peers,
+            family,
+            #[cfg(test)]
+            (edition, None),
+        )
+    }
+
+    /// One compilation record for every actual call, including failed preflight.
+    ///
+    /// # Errors
+    /// Propagates the checked admission gap without manufacturing a model.
+    pub(in crate::candidate) fn compile_variant(
+        &self,
+        entry: &DeclId,
+        enforced: &[DeclId],
+        gaps: &mut BTreeSet<Gap>,
+        peers: &mut BTreeMap<DeclId, Path>,
+        family: Option<&DeclId>,
+        #[cfg(test)] invocation: (crate::candidate::operational::Edition, Option<&mut Trace>),
+    ) -> Result<FlowModel> {
+        #[cfg(test)]
+        let (edition, trace) = invocation;
+        #[cfg(test)]
+        let mut build =
+            trace.map(|log| log.begin(self, entry, family.expect("operational peer"), enforced));
         #[cfg(test)]
         history::begin(entry, family, edition, enforced);
         let result = self.compile_family_inner(
@@ -170,10 +201,14 @@ impl CheckedModel {
             peers,
             family,
             #[cfg(test)]
-            edition,
+            (edition, build.as_deref_mut()),
         );
         #[cfg(test)]
         history::finish(&result);
+        #[cfg(test)]
+        if let Some(record) = build {
+            record.finish(&result);
+        }
         result
     }
     fn compile_family_inner(
@@ -183,8 +218,10 @@ impl CheckedModel {
         gaps: &mut BTreeSet<Gap>,
         peers: &mut BTreeMap<DeclId, Path>,
         family: Option<&DeclId>,
-        #[cfg(test)] edition: crate::candidate::operational::Edition,
+        #[cfg(test)] invocation: (crate::candidate::operational::Edition, Option<&mut Build>),
     ) -> Result<FlowModel> {
+        #[cfg(test)]
+        let (edition, build) = invocation;
         #[cfg(all(test, feature = "m9-stage"))]
         crate::candidate::inspection::COMPILES.with(|n| n.set(n.get() + 1));
         let files = File::all(&self.graph.catalog);
@@ -275,7 +312,12 @@ impl CheckedModel {
             extra_initial_states: vec![],
             unsupported_reason: None,
         };
-        b.populate(&mut model, layout)?;
+        b.populate(
+            &mut model,
+            layout,
+            #[cfg(test)]
+            build,
+        )?;
         Ok(model)
     }
 }
@@ -374,7 +416,12 @@ impl<'a> Bindings<'a> {
             isolation_relaxations: premises("isolation"),
         })
     }
-    fn populate(&mut self, model: &mut FlowModel, layout: scope::Layout) -> Result<()> {
+    fn populate(
+        &mut self,
+        model: &mut FlowModel,
+        layout: scope::Layout,
+        #[cfg(test)] mut build: Option<&mut Build>,
+    ) -> Result<()> {
         let all = &self.checked.graph.source.table.declarations;
         let dependencies = layout.dependencies;
         let ids = |kind| {
@@ -425,7 +472,12 @@ impl<'a> Bindings<'a> {
         }
         self.machines(model, layout.machines)?;
         for id in ids(Kind::Port) {
-            model.ports.push(self.port(model, id)?);
+            model.ports.push(self.port(
+                model,
+                id,
+                #[cfg(test)]
+                build.as_deref_mut(),
+            )?);
         }
         for flow in &self.flows {
             model.flows.push(self.compile_flow(model, flow)?);

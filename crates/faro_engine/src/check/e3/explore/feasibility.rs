@@ -156,10 +156,14 @@ pub(super) fn edge_bindings(
     pc: usize,
     edge: &super::SuccEdge,
     actor: usize,
+    trace: Option<&mut super::operational::replay::Route>,
 ) -> Alternative {
     let mut result = source.clone();
     let step = &flow.steps[pc];
     let Some(tx) = step.enclosing_tx else {
+        if let Some(trace) = trace {
+            trace.transferred(&result, false);
+        }
         return result;
     };
     let after = &edge.state.actors[actor];
@@ -204,6 +208,9 @@ pub(super) fn edge_bindings(
             }
         }
     }
+    if let Some(trace) = trace {
+        trace.transferred(&result, aborted);
+    }
     result
 }
 
@@ -244,6 +251,7 @@ pub(super) fn collect<T: std::fmt::Debug + Eq>(
         "witness replay mismatch"
     );
     assert_eq!(batch.pending, check.pending);
+    assert_eq!(batch.path_checks, check.path_checks);
     (result, batch)
 }
 
@@ -263,6 +271,13 @@ fn generate<T>(
     });
     let result = apply(&mut batch);
     (result, batch)
+}
+
+/// First retained hit for each original collector key, in publication order.
+#[derive(Default)]
+pub(super) struct Occurrences {
+    retained: std::collections::BTreeMap<String, usize>,
+    pub(super) hits: Vec<usize>,
 }
 
 pub(super) fn publish(
@@ -312,6 +327,13 @@ pub(super) fn publish(
         target
             .validated
             .push((hit.clone(), cex.code, terminal.is_some()));
+        if let Some(occurrences) = &mut collector.occurrences {
+            let retained = *occurrences
+                .retained
+                .entry(key.clone())
+                .or_insert(target.hits.len());
+            occurrences.hits.push(retained);
+        }
         if !collector.has_key(&key) {
             let target = collector.audit.as_mut().expect("checked collector");
             target.source_failure = hit.source_failure;
@@ -323,6 +345,13 @@ pub(super) fn publish(
             collector.record_bfs(key, hit.invariant.as_deref(), cex, hit.provenance, node);
             collector.audit.as_mut().unwrap().current_event = None;
         }
+    }
+    if let Some(rows) = batch.path_checks {
+        collector
+            .path_checks
+            .as_mut()
+            .expect("active path observer")
+            .append(rows);
     }
 }
 

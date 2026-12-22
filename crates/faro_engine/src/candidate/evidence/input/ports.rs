@@ -62,7 +62,12 @@ impl Bindings<'_> {
         }
         Ok(out)
     }
-    fn channels(&self, id: &DeclId, p: &mut PortDef) -> Result<()> {
+    fn channels(
+        &self,
+        id: &DeclId,
+        p: &mut PortDef,
+        #[cfg(test)] build: Option<&mut super::Build>,
+    ) -> Result<()> {
         if let Some(ret) = returns(self.port_decl(id)?) {
             if let Some(ok) = &ret.ok {
                 if ok.guard.is_some() && !self.operational() {
@@ -71,7 +76,15 @@ impl Bindings<'_> {
                 let mods = self.mods(id, ok.span, &ok.obl_mods)?;
                 p.creates_on_ok = mods.creates;
                 p.discharges_on_ok = mods.discharges;
-                p.discharges_if_active_on_ok = mods.conditional;
+                let conditional = mods.conditional;
+                #[cfg(test)]
+                let conditional = match build {
+                    Some(record) => {
+                        record.conditional(id, conditional, |pending| self.slots.get(pending))?
+                    }
+                    None => conditional,
+                };
+                p.discharges_if_active_on_ok = conditional;
                 p.transforms_on_ok = mods.transforms;
             }
             for (env, channel) in [(true, &ret.env_err), (false, &ret.logic_err)] {
@@ -109,7 +122,12 @@ impl Bindings<'_> {
         }
         Ok(())
     }
-    pub(super) fn port(&self, model: &FlowModel, id: &DeclId) -> Result<PortDef> {
+    pub(super) fn port(
+        &self,
+        model: &FlowModel,
+        id: &DeclId,
+        #[cfg(test)] build: Option<&mut super::Build>,
+    ) -> Result<PortDef> {
         let decl = self.port_decl(id)?;
         let mut p = checked::port(id, decl);
         if !self.used.contains(id) {
@@ -186,7 +204,12 @@ impl Bindings<'_> {
                     .push(self.predicate(model, id, req, d.file, node)?);
             }
         }
-        self.channels(id, &mut p)?;
+        self.channels(
+            id,
+            &mut p,
+            #[cfg(test)]
+            build,
+        )?;
         Ok(p)
     }
 }

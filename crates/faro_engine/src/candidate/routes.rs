@@ -649,6 +649,15 @@ impl Table {
     /// Bind one authorized external probe using the same path traversal as
     /// authored references. Never select one route from an ambiguity.
     pub(super) fn probe(&self, binding: &[String], spelling: &str) -> Option<Route> {
+        let mut routes = self.probe_routes(binding, spelling)?;
+        if routes.len() != 1 {
+            return None;
+        }
+        routes.pop()
+    }
+
+    /// Retain settled, complete routes in binding order for authorized kind checks.
+    pub(super) fn probe_routes(&self, binding: &[String], spelling: &str) -> Option<Vec<Route>> {
         #[cfg(test)]
         super::inspection::LOOKUPS.with(|n| n.set(n.get() + 1));
         let file = DeclId::file(binding);
@@ -673,9 +682,13 @@ impl Table {
                 found.follow(self, &file, &root, tail, &fields, split == 0);
             }
         }
-        if found.pending || found.blocked || found.complete.len() != 1 {
+        if found.pending
+            || found.blocked
+            || found.complete.is_empty()
+            || found.complete.iter().any(|route| route.conditional)
+        {
             return None;
         }
-        found.complete.pop().filter(|route| !route.conditional)
+        Some(found.complete)
     }
 }
