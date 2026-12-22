@@ -92,3 +92,54 @@ I reproduced the archived pair’s exact bytes and framed revisions, guard range
 Require the exact pair first, then all 21 safety observations per mode, including 19 valid and two invalid inputs. A confirmed mismatch requires a separate compiler correction plan and approval. An inconclusive result also blocks progression. Preserve independent engineering review and specification audit on the same final fingerprint, all conditional gates and separate M10f resumption authority.
 
 Read-only assessment. No edits, builds, tests, solver runs or quality gates.
+
+## A1 independent critique
+
+The preceding readiness covered the original trial only. That trial failed at checkpoint 2. This fresh High critique covers amended draft `612fb12a829f66c39684559cab73dc42af7a6dfafa24dc687973fe4272b16a1c` on the integrated Reference working tree. The independent report follows verbatim.
+
+## Verdict
+
+Sound with fixes. A1 preserves the failed trial and requires the correct guarded refusals and independent forced executions. Two evidence checks need clarification before readiness.
+
+## Findings
+
+1. **[Minor] Pin the actual guarded H and K history values.** The plan at lines 302–306, 361–365 and 420–422 checks producer identity, tracking flags, routing and witnesses. The mandatory incoming captures at lines 403–405 focus on the unguarded H/T controls. An invented nonmatching value on H_bypass could still take the required else branch. An absent value and a stored nonmatching value both fall through at `crates/faro_engine/src/check/e3/explore/eval_pred.rs:271–286`. Require incoming observation on both guarded H admissions and all six K admissions. At b require no slot 1 on bypass and exactly slot 1 with `'ok'` on direct execution. At each K guard require exactly slot 0 with `'ok'` and separately join the incoming success or error action. Corrupt the captured slot or value independently and require rejection. The existing observer at `explore/audit.rs:314–410` supports these single-actor cases.
+2. **[Minor] Make the two housekeeping checks unconditional during future integration.** Lines 250–252 and 432 require both reviewed AGENTS.md digests. `tools/ci/check_m10.py:107–116` iterates only paths differing from the fixed base or newly present. A digest check placed solely inside that loop misses a tracked file restored byte-for-byte to its old base. Require both owner-specific regular-file and digest checks outside that loop, retain the literal delta permission inside it, and include restoration to the base bytes in the isolated controls. No tooling edit is authorized now.
+
+## Missed or underexplored
+
+- Distinguish the raw `Read.simple` candidate from an actual history binding in M. At `candidate/evidence/input/history.rs:454–485` the permissive helper can identify label x at index 3 even when `Operand::Local(3)` has no history producer. The renamed case lacks that incidental candidate. Preserve the raw difference while requiring the same Shape refusal, no lowering and no tracking in both cases.
+- I verified the requested draft hash, both AGENTS.md hashes, the untracked Reference implementation report, the ten-file receipt and the 805 current source digests. Independent normalization reproduced `b1572581d7488dd98f1c3cb6db50c1dfaccc9554832c1c7e729a09ce5bc53828`. The 75/87 and 11/15 historical overlaps, 204 projected inventory rejections, 1,580 unified tests and conditional f arithmetic reconcile. The archived trial order and M/H/T guard ranges match the draft.
+- Read-only review. No edits, builds, tests, solver runs or gates. No validator acceptance or M10f credit.
+
+## Path options
+
+### A — Clarify evidence in place (recommended)
+
+- Add the two checks and the M distinction to the existing plan. Keep all original assets, selectors, authorities and counts. Use the existing recorders without expanding product scope.
+
+### B — Specify the same checks in the pre-observation freeze
+
+- This preserves the trial scope but leaves the exact acceptance criteria outside the independently reviewed plan. The freeze would need independent verification before observation.
+
+## Questions for you
+
+- None. The existing decisions cover these clarifications. Separate rerun authorization remains required.
+
+## A1 disposition
+
+The accepted [A1 decision](m10f-reference-history-correction.review.md#user-decisions) already requires attributed refusals and separate route evidence. Both findings concern how to verify that decision. The revision specifies the evidence in the plan under option A so the independent reviewer can check it before any trial. No change to the user's guard forms, order, safety stop or authority boundaries.
+
+1. The [ordered checkpoints](m10f-prior-outcome-validator.plan.md#3-ordered-feasibility-checkpoints) require incoming records on both admitted H cases and all six admitted K cases. Check the actual slots, values and arrival actions, including distinct error channels, against independent expectations. Reject corrupt records. The mixed case distinguishes the incidental label candidate from the actual local binding.
+2. The future pre-integration check authenticates each owner's tracked regular AGENTS.md on every invocation, outside the changed-path loop. Restore the base bytes as an isolated negative. Both root changes currently fall outside the fixed M10 permissions. No tooling or permission changes are authorized by this amendment.
+
+## A1 independent readiness
+
+The locked plan SHA-256 is `65aafd3b53f6f28625167167406c04db86704b7eed80962a88c41d1a99ac1044`. **Independent High verdict on December 21, 2026 — GO only for a fresh isolated A1 rerun after separate authorization.** No planning blocker remains. The reviewer assessed the plan above and the review before this verdict at SHA-256 `217d873461450c495771114f14cc0d2b9f0a016d034876751d0567ddc17d1faa`.
+
+- **Baseline.** The working tree on F `6fce0e695b068508c01552765b41217b75f31fc1` includes the integrated Reference delta and three untracked files. S remained on `0e25b7ca9dc123434c3a4007320d56b57352d185`. The reviewer reconstructed all ten changed inputs, 805 raw entries, normalized pin `b1572581d7488dd98f1c3cb6db50c1dfaccc9554832c1c7e729a09ce5bc53828`, 75/87 M10e and 11/15 binding identities, both instruction digests and archived 290 default and 1,576 unified listings per mode. The failed trial archive, frozen expectations, 23 original sources and framed revisions, guard spans and forced H digest checked out.
+- **Critique closure.** The original six findings and disclosure case retain their controls. Both A1 findings and the mixed-data clarification are resolved at plan lines 308, 337, 363, 424 and 434. The reviewer confirmed the current M10 restriction on both AGENTS.md changes. Tooling edits and due runs remain reserved for separately authorized integration.
+- **Evidence feasibility.** The private [history recorder](../../crates/faro_engine/src/candidate/evidence/input/history.rs#L679-L930), [assessor retries](../../crates/faro_engine/src/candidate/evidence.rs#L234-L265), [incoming observer](../../crates/faro_engine/src/check/e3/explore/audit.rs#L314-L410) and [forced controls](../../crates/faro_engine/src/candidate/evidence/input/history/tests.rs#L1992-L2383) support the proposed checks. The 21-case expectation is 19 Checked (nine attributed refusals, nine reached leaks and one reached proof) and two invalid inputs. Missing or masked evidence blocks progression.
+- **Consistency.** All eight contract slots are Accepted or Provisional. The reviewer checked M10 §0, the locked examples, ADRs, ownership, ordinary guard forms, order, precedence, diagnostic and UNKNOWN behavior, file tree, reuse, eight blocking comparisons, conditional gates, reviews and verified cleanup. The validator projections reconcile to 806 inputs, 49 pairs, 53 other challenged paths, 204 inventory rejections, 309/307 negatives and 1,580 unified tests. Conditional f projections of 829 inputs, 55 pairs, 76 other paths, 262 rejections and 1,581 unified tests remain estimates.
+
+This was a read-only assessment. No builds, tests, solver runs or implementation gates ran. Trial 02 remains failed. Reauthenticate the final reviewed bytes and freeze expectations before any separately authorized observation. Require independent trial review, separate validator acceptance, later integration authorization and review, and an explicit M10f restart decision.

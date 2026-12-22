@@ -304,6 +304,9 @@ pub(super) fn search(
         check_deterministic_escalation(model, collector);
     }
 
+    #[cfg(all(test, feature = "m9-stage"))]
+    let observe =
+        collector.checked && collector.audit.is_some() && super::audit::incoming::start(model);
     let initial_states = initial_states_for(model, collector.checked);
     let mut visited: BTreeMap<State, usize> = BTreeMap::new();
     let mut queue = Queue::new();
@@ -425,6 +428,12 @@ pub(super) fn search(
                         visited.len(),
                     ));
                 }
+                #[cfg(all(test, feature = "m9-stage"))]
+                let incoming = if observe {
+                    super::audit::incoming::before(node_idx, state, &edge, &canon, &visited)
+                } else {
+                    None
+                };
                 let Ok(next_node) = discover(
                     &mut visited,
                     canon,
@@ -449,6 +458,10 @@ pub(super) fn search(
                         );
                     },
                 );
+                #[cfg(all(test, feature = "m9-stage"))]
+                if let Some(edge) = incoming {
+                    edge.discovered(next_node);
+                }
                 if track_source_graph && !edge.is_adversarial_fault {
                     rev_edges[next_node].push(node_idx);
                 }
@@ -460,6 +473,10 @@ pub(super) fn search(
         quiescent_nodes[node] = true;
     }
     let stopped_early = collector.should_stop(states_explored);
+    #[cfg(all(test, feature = "m9-stage"))]
+    if observe && (hit_cap || stopped_early) {
+        super::audit::incoming::clipped();
+    }
     if track_source_graph && !hit_cap && !stopped_early && !env_deferred.is_empty() {
         check_inescapable_env_quiescence(
             model,

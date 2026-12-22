@@ -806,14 +806,6 @@ fn guard_row(
         };
         world.locals.insert("x".into(), value);
     }
-    if id.ends_with("_x") {
-        let history = if bypass {
-            Value::Skipped
-        } else {
-            Value::Tag(if success { "'ok'" } else { "'Bad'" }.into())
-        };
-        world.history.insert("x".into(), history);
-    }
     let present = success || merge;
     let expected = Row {
         parent,
@@ -838,6 +830,9 @@ fn guard_row(
     let [world] = r.states[&(f.clone(), node)][0].as_slice() else {
         return false;
     };
+    if !world.history.is_empty() {
+        return false;
+    }
     let mut incoming = r.edges.iter().filter(|e| e.2 == node);
     let Some((edge, ..)) = incoming.next() else {
         return false;
@@ -1207,8 +1202,7 @@ fn compare(
 
     let leak = source.contains("goto leak");
     let missing = !leak && !id.starts_with("record_success") && id != "merge";
-    let tracked = id.ends_with("_x");
-    let label = if tracked || id == "merge" {
+    let label = if id.ends_with("_x") || id == "merge" {
         "x"
     } else {
         "read_step"
@@ -1241,7 +1235,7 @@ fn compare(
             || native.ports[step.callee_port].name != callee
             || step.enclosing_tx.is_some() != transaction
             || step.bind.as_deref() != (name == label).then_some("x")
-            || step.track_outcome != (tracked && name == label)
+            || step.track_outcome
         {
             return false;
         }
@@ -2213,10 +2207,7 @@ fn consumer(v: &View<'_>, returns: bool) {
     for node in nodes {
         let world = v.world(node);
         let ok = world.locals.contains_key("x");
-        assert_eq!(
-            world.history["x"],
-            Value::Tag(if ok { "'ok'" } else { "'Bad'" }.into())
-        );
+        assert!(world.history.is_empty());
         supplied += usize::from(ok);
         if returns {
             v.exit(node, &Channel::Ok, ok.then_some(&ready));
@@ -2697,14 +2688,7 @@ fn batch(
                 i64::try_from(i).unwrap()
             })
         );
-        if optional {
-            assert!(w.history.is_empty());
-        } else {
-            assert_eq!(
-                w.history["x"],
-                Value::Tag(if missing { "'Bad'" } else { "'ok'" }.into())
-            );
-        }
+        assert!(w.history.is_empty());
         if missing {
             assert!(!w.locals.contains_key("x"));
         } else if optional {

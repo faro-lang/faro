@@ -23,6 +23,7 @@ use faro_syntax::syntax::ast::{MachineMember, MachineTail, PortDecl, TopEntryKin
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
+mod history;
 mod machines;
 mod ports;
 mod predicates;
@@ -152,6 +153,30 @@ impl CheckedModel {
         scope::eligibility(self, ctx, flow).expect("bound actor")
     }
     pub(in crate::candidate) fn compile_family(
+        &self,
+        entry: &DeclId,
+        enforced: &[DeclId],
+        gaps: &mut BTreeSet<Gap>,
+        peers: &mut BTreeMap<DeclId, Path>,
+        family: Option<&DeclId>,
+        #[cfg(test)] edition: crate::candidate::operational::Edition,
+    ) -> Result<FlowModel> {
+        #[cfg(test)]
+        history::begin(entry, family, edition, enforced);
+        let result = self.compile_family_inner(
+            entry,
+            enforced,
+            gaps,
+            peers,
+            family,
+            #[cfg(test)]
+            edition,
+        );
+        #[cfg(test)]
+        history::finish(&result);
+        result
+    }
+    fn compile_family_inner(
         &self,
         entry: &DeclId,
         enforced: &[DeclId],
@@ -432,11 +457,14 @@ impl<'a> Bindings<'a> {
         Ok(())
     }
     fn compile_flow(&self, model: &FlowModel, id: &DeclId) -> Result<model::CompiledFlow> {
+        #[cfg(test)]
+        history::participate(id);
         let d = self.ctx.declarations.entries.get(id).ok_or(LINK)?;
         let TopEntryKind::Flow(flow) = &d.body.kind else {
             return Err(LINK);
         };
         let flat = collect_flat_flow(flow);
+        let guards = self.guards(id, &flat)?;
         let mut inputs = checked::Statements::default();
         #[cfg(test)]
         {
@@ -465,29 +493,11 @@ impl<'a> Bindings<'a> {
                 .insert(i, self.slots.get(blocks.get(&end).ok_or(LINK)?)?);
             bind_retry(end, Site::Block(i))?;
         }
-        let calls = self
-            .checked
-            .lowered
-            .calls
-            .iter()
-            .map(|c| (&c.step, c))
-            .collect::<BTreeMap<_, _>>();
         for (i, row) in flat.steps.iter().enumerate() {
-            let step = row.step;
-            let name = self
-                .checked
-                .graph
-                .source
-                .table
-                .member(id, &step.name)
-                .ok_or(LINK)?;
-            let call = calls.get(name).ok_or(LINK)?;
-            let slot = self.slots.get(&call.target)?;
-            inputs.calls.insert(i, slot);
-            bind_retry(step.span.end, Site::Step(i))?;
-            inputs
-                .parameters
-                .insert(i, call.actuals.iter().map(|(i, _)| *i).collect());
+            let (slot, actuals) = guards.calls.get(i).ok_or(LINK)?;
+            inputs.calls.insert(i, *slot);
+            bind_retry(row.step.span.end, Site::Step(i))?;
+            inputs.parameters.insert(i, actuals.clone());
             if !row.enclosing_txns.is_empty()
                 && row.enclosing_blocks.iter().any(|b| {
                     sites.get(&b.span.end).is_some_and(|r| r.source.is_some())
@@ -497,7 +507,9 @@ impl<'a> Bindings<'a> {
                 return Err(Gap::Unsupported("lock_retry_in_transaction"));
             }
         }
-        checked::compile_statements(model, id, flow, &inputs)
+        let mut program = checked::compile_statements(model, id, flow, &inputs)?;
+        self.check_history(&flat, &mut program, &guards)?;
+        Ok(program)
     }
     fn port_decl(&self, id: &DeclId) -> Result<&'a PortDecl> {
         if let Some(d) = self.ctx.declarations.ports.get(id) {
@@ -531,4 +543,213 @@ impl<'a> Bindings<'a> {
         };
         Ok(members)
     }
+}
+
+// Validate every possible PC change before publication, including handlers
+// that the search may never visit. Actor creation (including dispatch) starts
+// with fresh history at zero. Exit and crash have no same-actor successor.
+#[cfg(test)]
+type Edge = (usize, usize);
+#[cfg(test)]
+type Crossings = (Edge, Edge);
+
+#[derive(Debug)]
+struct Successors {
+    local: Vec<Vec<usize>>,
+    owner: Vec<Option<usize>>,
+    shared: Vec<Vec<usize>>,
+}
+
+impl Successors {
+    // All members of one contiguous transaction lie on the same side of
+    // every remaining producer: transaction producers were refused first.
+    // Its shared handlers therefore cross the same relevant intervals from
+    // any member. Expand them once, from an actual reachable source.
+    fn walk(&self, mut visit: impl FnMut(usize, usize) -> Result<()>) -> Result<()> {
+        if self.local.is_empty() {
+            return Ok(());
+        }
+        let mut seen = BTreeSet::new();
+        let mut expanded = BTreeSet::new();
+        let mut stack = vec![0];
+        while let Some(i) = stack.pop() {
+            if !seen.insert(i) {
+                continue;
+            }
+            let extra = match *self.owner.get(i).ok_or(LINK)? {
+                Some(tx) if expanded.insert(tx) => self.shared.get(tx).ok_or(LINK)?.as_slice(),
+                _ => &[],
+            };
+            for &j in self.local.get(i).ok_or(LINK)?.iter().chain(extra) {
+                if j >= self.local.len() {
+                    return Err(LINK);
+                }
+                stack.push(j);
+                visit(i, j)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn add_target(
+    next: &mut Vec<usize>,
+    target: &model::CompiledSimpleTarget,
+    size: usize,
+) -> Result<()> {
+    use model::CompiledSimpleTarget as Target;
+    match target {
+        Target::Step(to) if *to < size => next.push(*to),
+        Target::Step(_) => return Err(LINK),
+        Target::Ok | Target::LogicErr(_) | Target::EnvErr(_) => {}
+    }
+    Ok(())
+}
+
+fn successors(
+    flat: &crate::check::e0_resolve::flows_cfg::FlatFlowIndex<'_>,
+    program: &model::CompiledFlow,
+) -> Result<Successors> {
+    use model::CompiledStepTarget as Next;
+    let size = program.steps.len();
+    if size != flat.steps.len() {
+        return Err(LINK);
+    }
+    let mut edges = Successors {
+        local: Vec::with_capacity(size),
+        owner: Vec::with_capacity(size),
+        shared: Vec::with_capacity(program.tx_blocks.len()),
+    };
+    let mut txs = BTreeMap::new();
+    let mut compiled = program.tx_blocks.iter().enumerate();
+    for (i, block) in flat
+        .blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.is_transaction)
+    {
+        let Some(entry) = block.first_step else {
+            continue;
+        };
+        let (index, tx) = compiled.next().ok_or(LINK)?;
+        let first = program.steps.get(tx.entry_step_idx).ok_or(LINK)?;
+        if tx.block_id != i
+            || first.name != entry
+            || first.enclosing_tx != Some(index)
+            || txs.insert(block.block.span.end, index).is_some()
+        {
+            return Err(LINK);
+        }
+        let mut shared = vec![];
+        for target in tx.on_env_err.values() {
+            add_target(&mut shared, target, size)?;
+        }
+        if tx.max_attempts > 1 && !tx.retry_env.is_empty() {
+            shared.push(tx.entry_step_idx);
+        }
+        edges.shared.push(shared);
+    }
+    if compiled.next().is_some() {
+        return Err(LINK);
+    }
+    for (i, (info, step)) in flat.steps.iter().zip(&program.steps).enumerate() {
+        let mut next = Vec::new();
+        let mut add = |target| add_target(&mut next, target, size);
+        match &step.next {
+            Next::Simple(t) => add(t)?,
+            Next::Conditional { arms, else_target } => {
+                for (_, t) in arms {
+                    add(t)?;
+                }
+                add(else_target)?;
+            }
+        }
+        for t in step.on_logic_err.values().chain(step.on_env_err.values()) {
+            add(t)?;
+        }
+        let expected = info
+            .enclosing_blocks
+            .iter()
+            .rev()
+            .find_map(|b| txs.get(&b.span.end))
+            .copied();
+        if step.name != info.step.name
+            || step.enclosing_tx != expected
+            || expected.is_some() == info.enclosing_txns.is_empty()
+        {
+            return Err(LINK);
+        }
+        if let Some(tx) = expected {
+            let entry = program.tx_blocks.get(tx).ok_or(LINK)?.entry_step_idx;
+            if i < entry || (i > entry && edges.owner.last() != Some(&expected)) {
+                return Err(LINK);
+            }
+        }
+        edges.owner.push(expected);
+        if step.max_attempts > 1 && !step.retry_env.is_empty() {
+            next.push(i);
+        }
+        edges.local.push(next);
+    }
+    Ok(edges)
+}
+
+// A backward transition i -> j invalidates history on (j,i]. A forward
+// transition k -> l skips producers on (k,l). Only reachable sources can
+// contribute. Difference arrays avoid walking every crossed interval.
+fn ambiguous(edges: &Successors, tracked: &BTreeSet<usize>) -> Result<BTreeSet<usize>> {
+    if tracked.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let mut changes = vec![[0_i64; 2]; edges.local.len().checked_add(1).ok_or(LINK)?];
+    edges.walk(|i, j| {
+        let start = i.min(j).checked_add(1).ok_or(LINK)?;
+        let (axis, end) = if j < i {
+            (0, i.checked_add(1).ok_or(LINK)?)
+        } else {
+            (1, j)
+        };
+        if start < end {
+            for (idx, delta) in [(start, 1), (end, -1)] {
+                let n = changes
+                    .get_mut(idx)
+                    .and_then(|row| row.get_mut(axis))
+                    .ok_or(LINK)?;
+                *n = n.checked_add(delta).ok_or(LINK)?;
+            }
+        }
+        Ok(())
+    })?;
+    let mut counts = [0_i64; 2];
+    let mut stale = BTreeSet::new();
+    for (p, change) in changes.into_iter().enumerate() {
+        for (count, delta) in counts.iter_mut().zip(change) {
+            *count = count.checked_add(delta).filter(|n| *n >= 0).ok_or(LINK)?;
+        }
+        if counts.iter().all(|n| *n > 0) && tracked.contains(&p) {
+            stale.insert(p);
+        }
+    }
+    if counts != [0, 0] {
+        return Err(LINK);
+    }
+    Ok(stale)
+}
+
+#[cfg(test)]
+fn offending(edges: &Successors, p: usize) -> Option<Crossings> {
+    let mut back = None;
+    let mut skip = None;
+    edges
+        .walk(|i, j| {
+            if j < p && i >= p {
+                back.get_or_insert((i, j));
+            }
+            if i < p && j > p {
+                skip.get_or_insert((i, j));
+            }
+            Ok(())
+        })
+        .ok()?;
+    Some((back?, skip?))
 }

@@ -51,3 +51,13 @@ make verify-gates  # make ci + .faro fmt-check + strict EBNF parse + 4-catalog v
 make verify-eval   # deterministic offline replay of Trial 1 + Trial 2A/2B/2C/2D
 make docs          # verify tutorial snippets + build Astro Starlight Learn site
 ```
+
+## Mandatory verified cleanup
+
+The coordinator must finish every implementation session with verified cleanup, including isolated trials, fixes, retries and blocked handoffs. Read-only reviewers never delete files.
+
+1. At the start, record free space and existing build directories. Prefer dedicated session directories. Track exact output paths across all attempts, including temporary workspaces and worker outputs.
+2. After reviews and gates finish or stop, check that no process still uses the outputs. Immediately before cleanup, snapshot each affected repository's HEAD, index, working changes and untracked file hashes. Preserve all source code, Git changes, plans, reviews, logs, receipts and evidence, including failed attempts.
+3. Remove only verified, inactive, session-owned build caches and redundant generated outputs. Before removing duplicate evidence, verify the retained archive's integrity and compare every original path and file digest with its archived copy. Keep the archive, manifest and retrieval location. Honor any requirement to retain originals.
+4. Use exact paths. Leave shared, pre-existing, linked, changed or uncertain paths untouched. Never run broad clean, reset or prune commands. If a check fails, keep the affected files and report the reason.
+5. Recheck Git state and protected files against the pre-cleanup snapshot, verify retained evidence remains accessible and measure free space again. Report what was removed, observed space change and anything retained or blocked. Record a verified no-op when nothing qualifies. Flag any mismatch immediately and leave cleanup marked incomplete until resolved.

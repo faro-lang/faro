@@ -65,3 +65,70 @@ No edits, builds, tests, solver runs or quality gates were performed. Trial 02 r
 ### Handoff fingerprint
 
 After verification the coordinator changed only the plan status on line 3 to link this verdict. The handoff plan SHA-256 is `d4c4d1fd05af5795bf12b2e6c228b1ecad9b17204fdf089a3d75a8a9a9c01106`. Restoring the pending status reproduces the reviewed digest.
+
+# Reconciliation against binding commit 6fce0e6
+
+The preceding review and clearance describe the original snapshot. The following independent High critique covers the reconciled draft. Its full text follows.
+
+## Verdict
+
+Sound with fixes. Preserve A + A1 and both stops, but close the retry-policy and regression-coverage gaps before readiness.
+
+## Findings
+
+1. **[Major] Narrowing can change external retry admission.** Plan §§2–3 treat incidental flags as storage, seed-width and ledger inputs. `candidate/operational/interfaces.rs:69–88` also rejects a retry contract when `step.track_outcome` is set. `operational/actors.rs:294–301` installs that contract, and `operational/admission.rs:381–393` uses its presence to permit an otherwise blocked environment alternative. An unbound, retryable external step named x can collide with a separate data binding x used in a later guard. None of the 20 cases exercises this dependency. Add a paired label-only variant of the M10d debit control with an incidental flag, plus a genuine history control. Freeze the old policy and omission, compare the narrowed policy and actual retry routes against the renamed control, and verify keys, consent, prior application, suppression, gaps and witnesses. Disallow any new capability beyond the existing renamed behavior. Stop for separate disposition on an unexplained change. This is a source-derived risk, not an observed run.
+2. **[Major] The migrated assertions lose a discriminator for other consumers.** Plan lines 133–141 correctly identify the four storage checks. However, `operational/binding/tests.rs:2189–2220,2679–2707,2917–2955` currently tests absent locals while same-name history is present at actual arguments, returns and relational guards. Removing that history makes a fallback to an absent history key produce the same missing result. `shared_history` at lines 2032–2088 covers a finite guard only. Keep the four migrations and add private companion cases in a new history root using an earlier genuine x guard, then a later successful or failed `let x` and the disputed argument, return or arithmetic guard. Require the genuine slot to remain populated at use, correct success, and precise missing evidence on failure with no fabricated transfer, argument violation, bad return or solver work. Keep ordinary comparisons and the original binding archive intact.
+3. **[Major] No execution distinguishes a slot needed only by a catch or return.** Plan line 151 expressly retains an existing slot when an incidental guard is its only allocator but a genuine catch or return needs it. `catch_history` at `operational/binding/tests.rs:3009–3042` has either a genuine allocating guard or no allocation. `shared_history` also has a genuine allocating guard. An implementation retaining only genuine guard producers could pass both. Add a private case with p producing history, a reached catch reading `p.outcome`, and a later homonymous local with an unreachable data guard as the sole allocator. Require the old and narrowed flag and real return value. Remove the allocator separately and require unresolved history. Repeat for a normal return and check transaction exclusion on a retained transaction producer. Record the consumer role and ordinal so catch and return decisions cannot be mistaken for guards.
+4. **[Minor] Reversing a single selected entry is vacuous.** Lines 188–190 specify reversed execution with Safety and that entry’s invariant. `candidate/operational.rs:403–466` reverses only the list of selected entries. Require at least one multi-entry focus in both orders, verify the recorded entry sequence actually changed, then compare keyed outcomes, omissions and family attempts. Keep single-entry selection checks separately.
+
+## Missed or underexplored
+
+- The graph intervals, normal-first binding points, all-edition transaction refusal, Reference retry sequence, directed-family early rejection, and staged-delta and incoming-merge observations agree with the inspected code. The retired `m10c_tests.rs` visibility edit is correctly absent.
+- I verified both checkout heads and local inventories, draft SHA-256 `c957377025fa922dc03a2f00637093a5186a2076b1bb751e93323c205fb23755`, all three external archive hashes, both earlier freeze hashes, the 20 exact source pairs against history01, the 87-row e manifest and eight replacements, the 15-file binding manifest, and the 803-file raw and normalized maps. The proposed 805 inputs, 202 inventory rejections, 307/305 negatives, 75 unchanged e digests, 11 unchanged binding digests and 1,576 unified tests are consistent projections if the new controls stay inside the six roots. No edits, builds, tests, solver runs or gates were performed.
+
+## Path options
+
+### A — Preserve the decisions and strengthen the controls (recommended)
+
+- Keep the four storage migrations subject to archive and independent review. Add the paired retry and genuine-history cases and a meaningful reverse-order comparison within the planned tests. This retains the proposed paths and counts and makes any policy or evidence change explicit.
+
+### B — Stop on an unexplained retry-policy change
+
+- If the narrowed collision case diverges from its renamed control or changes a genuine retry limitation, retain the evidence and seek a separate disposition before any wider repair. No runtime or policy change is justified by this review.
+
+## Questions for you
+
+- None at planning time. The existing decisions cover these checks. Reference implementation, validator amendment and rerun, acceptance, integration and M10f restart remain separately blocked.
+
+## Reconciliation disposition
+
+Applied A with the B stop condition. Both preserve the accepted decisions. The new controls test consequences of narrowing under existing policy. Any unexplained divergence stops work. The original reviewer returned the following verification.
+
+## Delta verification
+
+**Sound. All four findings are closed in draft `2c71e0832f80e9b68a10bf6b1f8723cb290b3dd9dbd2dc2859c5a39f41050bee`. No remaining planning blocker.**
+
+1. **Retry admission — closed.** The debit source exists in `tools/m10/expected/operations/d.json`. The label-only pair and genuine-history companion distinguish the Actors contract, reached Timeout omission and actual retry routes. The separate Operational and Effects expectations match `operational/admission.rs:208–217,381–393` and `operational/actors.rs:34–55`. For the debit cases, §2’s named-entry instruction means `Probe::new("App::Payments", "debit_flow")`. The §5 `A::f` example applies to the singleton harness.
+2. **Data consumers — closed.** The earlier genuine x guard keeps history present through the later successful or failed rebind. The argument, return and relational comparisons distinguish missing data from fallback. The arithmetic test’s two rows and solver expectations match `operational/relational.rs:798–903` and `operational/binding/tests.rs:2679–2765`.
+3. **Exit-only history — closed.** The unreachable data guard is the sole allocator. Removing it separates required retention from fabrication. The transaction version uses a block transfer, preserving the clean baseline under `operational/actors.rs:194–237`. The refusal must identify q’s catch or normal return, independently of d.
+4. **Entry reversal — closed.** The paired three-entry focus sets, observed sequence reversal and keyed per-family comparisons exercise the actual ordering in `candidate/operational.rs:403–469`.
+
+The added controls fit the existing roots. No inventory or test-count revision is indicated. This was a read-only source review. No execution, gate results or implementation authority are implied.
+
+## Reconciliation readiness
+
+A fresh High reviewer returned the following assessment after delta verification.
+
+**GO for the reconciled Reference correction plan, subject to separate implementation authorization.** No unresolved contract slot or planning blocker.
+
+I reviewed `F/docs/plans/m10f-reference-history-correction.plan.md` at SHA-256 `2c71e0832f80e9b68a10bf6b1f8723cb290b3dd9dbd2dc2859c5a39f41050bee` and its `.review.md` at `8bccd3332fd60159d5f38f3dc922b79d0a138f76ba478fdea2467385cdd7b074`. Both checkout heads and local inventories matched the assignment.
+
+- The seven original findings and four reconciliation findings have concrete dispositions. The four storage assertions require archive and independent review before migration. Genuine shared and exit-only history, missing data at other consumers, retry policy and actual entry reversal have separate discriminators. These agree with `candidate/operational/binding.rs:59–101`, `interfaces.rs:69–88`, `admission.rs:85–159,381–393` and `candidate/operational.rs:403–469`.
+- The binding handoff’s ordered stops, six Reference roots, per-attempt attribution, all-edition transaction exclusion and separate forced routes remain intact. The observer uses actual discovery and preserves canonical merges, staged state and commit provenance. Ordered traversal, checked bounds, precise UNKNOWN reasons and independent violations preserve the engine boundary and accepted decisions.
+- I verified all three archive hashes, both earlier freeze hashes, the 20 operational source pairs, the 87-path M10e manifest at both historical revisions, eight replacements, the 15-file binding manifest and both 803-input maps. The projected 805 inputs, 202 inventory rejections, 307/305 negatives, 75 unchanged e digests, 11 unchanged binding digests and 1,576 unified tests are consistent.
+
+No edits, builds, tests, solver runs or gates were performed. The projections require future execution. Trial 02 and history01 remain failed. Pin changes, validator amendment and rerun, acceptance, integration and M10f restart remain separately blocked.
+
+### Reconciled handoff
+
+The coordinator changed only the status on line 3 of the reviewed plan. The locked plan SHA-256 is `9c5c9385252c03d67d1a38de51d93ccf29114d10af8a3d6df9002c156ad8076a`. Restore the opening words “Reconciled draft. Independent critique and readiness pending.” to reproduce the reviewed plan digest. After separate authorization start at §1, repeat §2 with the original flags and preserve the archive before any narrowing.

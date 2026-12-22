@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -82,6 +83,20 @@ BINDING_MODIFICATIONS = {
 }
 
 
+REFERENCE_ADDITIONS = {
+    "crates/faro_engine/src/candidate/evidence/input/history.rs",
+    "crates/faro_engine/src/candidate/evidence/input/history/tests.rs",
+}
+
+REFERENCE_MODIFICATIONS = {
+    "crates/faro_engine/src/check/e3/explore/search.rs",
+}
+
+VALIDATOR_ADDITIONS = {
+    "crates/faro_engine/src/candidate/evidence/input/history/outcome_tests.rs",
+}
+
+
 def registry():
     sources = [*DATA.glob("*.json"), *(DATA / "expected").rglob("*.json")]
     return {str(p.relative_to(DATA)): digest(regular_bytes(p)) for p in sorted(sources)}
@@ -97,18 +112,29 @@ def validate_schedule(rows, mirror=None):
 def baseline(repo, revision, studio):
     require(revision == (STUDIO_BASE if studio else BASE), "stale baseline")
     git(repo, "merge-base", "--is-ancestor", revision, "HEAD")
+    require(repo == (STUDIO if studio else ROOT), "wrong baseline owner")
+    for owner, expected in (
+        (ROOT, "7eb21fceeafee2d970c4691e68f28a58d34501c3a2f300e75b71261b58a8427a"),
+        (STUDIO, "244f65666accd8dd3b6d2e0df9437abbeb61b377b91484a167b74fbd52d768ab"),
+    ):
+        entry = git(owner, "ls-files", "--stage", "-z", "--", "AGENTS.md")
+        require(re.fullmatch(rb"100(?:644|755) [0-9a-f]{40} 0\tAGENTS\.md\0", entry),
+                f"{owner.name}: expected one tracked regular AGENTS.md")
+        require(digest(regular_bytes(owner / "AGENTS.md")) == expected,
+                f"{owner.name}: unreviewed AGENTS.md")
     changed = git(repo, "diff", "--no-ext-diff", "--name-only", "-z", revision, "--").decode().split("\0")
     tracked = git(repo, "ls-files", "-co", "--exclude-standard", "-z").decode().split("\0")
     original = set(git(repo, "ls-tree", "-r", "--name-only", "-z", revision).decode().split("\0"))
     for path in (set(changed) | (set(tracked) - original)) - {""}:
         if studio:
             # Git housekeeping and local agent instructions are not fixture inputs.
-            permitted = path == ".gitignore" or path.startswith((".agents/", "tools/m10/inputs/"))
+            permitted = path in {".gitignore", "AGENTS.md"} or path.startswith((".agents/", "tools/m10/inputs/"))
         else:
             permitted = path in STAGED_DELTAS or path.startswith((
                                          "crates/faro_engine/src/candidate/m10_tests/",
                                          "tools/m10/", "tools/ci/m10/",
                                          "crates/faro_engine/tests/support/m10/")) or path in {
+                "AGENTS.md",
                 "docs/roadmap/progress.md", "docs/roadmap/roadmap.md",
                 "docs/roadmap/milestones/m10.md", "docs/plans/m10a-implementation.review.md",
                 "docs/plans/m10-standard-library-migration.plan.md",
@@ -130,13 +156,17 @@ def baseline(repo, revision, studio):
                 "docs/plans/m10e-implementation.review.md",
                 "docs/plans/m10f-prior-outcome-validator.plan.md",
                 "docs/plans/m10f-prior-outcome-validator.review.md",
+                "docs/plans/m10f-prior-outcome-validator-implementation.review.md",
                 "docs/plans/m10f-reference-history-correction.plan.md",
                 "docs/plans/m10f-reference-history-correction.review.md",
+                "docs/plans/m10f-reference-history-correction-implementation.review.md",
                 "docs/plans/m10f-operational-binding-correction.plan.md",
                 "docs/plans/m10f-operational-binding-correction.review.md",
                 "docs/plans/m10f-operational-binding-correction-implementation.review.md",
                 *E_ADDITIONS,
                 *BINDING_ADDITIONS,
+                *REFERENCE_ADDITIONS,
+                *VALIDATOR_ADDITIONS,
                 "crates/faro_engine/src/candidate/m10d_tests.rs",
                 "crates/faro_engine/src/candidate/m10d_tests/accounting.rs",
                 "crates/faro_engine/src/candidate/m10d_tests/actors.rs",
@@ -252,8 +282,12 @@ def inventory_faults():
     require(len(E_ADDITIONS) == 37 and E_ADDITIONS <= hashes.keys(), "M10e additions")
     require(len(BINDING_ADDITIONS) == 2 and len(BINDING_MODIFICATIONS) == 10,
             "operational binding paths")
-    reviewed = E_ADDITIONS | BINDING_ADDITIONS | BINDING_MODIFICATIONS
-    require(len(reviewed) == 49 and reviewed <= hashes.keys()
+    require(len(REFERENCE_ADDITIONS) == 2 and len(REFERENCE_MODIFICATIONS) == 1,
+            "Reference history paths")
+    require(len(VALIDATOR_ADDITIONS) == 1, "validator paths")
+    reviewed = (E_ADDITIONS | BINDING_ADDITIONS | BINDING_MODIFICATIONS
+                | REFERENCE_ADDITIONS | REFERENCE_MODIFICATIONS | VALIDATOR_ADDITIONS)
+    require(len(reviewed) == 53 and reviewed <= hashes.keys()
             and reviewed.isdisjoint(STAGED_DELTAS), "distinct reviewed paths")
     failures = []
     for path in sorted(reviewed):
@@ -266,7 +300,7 @@ def inventory_faults():
         checked_delta(path, old, hashes[path])
         failures.append(reject("historical " + path, checked_delta, path, "0"*64, new))
         failures.append(reject("current " + path, checked_delta, path, old, "0"*64))
-    require(len(failures) == len(set(failures)) == 196, "inventory controls")
+    require(len(failures) == len(set(failures)) == 204, "inventory controls")
     return failures
 
 

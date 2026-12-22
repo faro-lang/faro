@@ -293,3 +293,137 @@ impl Audit {
                 .is_some_and(|visit| visit.parent.is_none() && visit.depth == 0)
     }
 }
+
+/// Exercise the same dispatch allocator both on a new and a reused slot.
+#[cfg(test)]
+pub fn check_fresh_dispatch(model: &FlowModel) {
+    use super::{ExitKind, sources::spawn_actor_into};
+    let mut actors = vec![];
+    assert_eq!(spawn_actor_into(model, &mut actors, 0, Some(0)), 0);
+    let initial = actors[0].clone();
+    assert_eq!(initial.pc, ActorPc::Step(0));
+    assert!(initial.tracked_outcomes.is_empty());
+    actors[0].pc = ActorPc::Done(ExitKind::Ok);
+    actors[0].tracked_outcomes.push((0, "'ok'".into()));
+    assert_eq!(spawn_actor_into(model, &mut actors, 0, Some(0)), 0);
+    assert_eq!(actors, [initial]);
+}
+
+/// Optional incoming-edge evidence for a single small checked Reference search.
+/// Kept outside Audit so enabling it cannot affect ordinary projections.
+#[cfg(test)]
+pub mod incoming {
+    use super::{FlowModel, State, StepProvenance, TraceStep};
+    use std::{cell::RefCell, collections::BTreeMap};
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Edge {
+        pub from: usize,
+        pub before: State,
+        pub step: TraceStep,
+        pub provenance: StepProvenance,
+        pub tx_error: Option<String>,
+        pub after: State,
+        pub key: State,
+        pub seen: Option<usize>,
+        pub to: usize,
+        pub merged: bool,
+    }
+    #[derive(Default)]
+    struct Capture {
+        edges: Vec<Edge>,
+        started: bool,
+        incomplete: bool,
+    }
+    thread_local! {
+        static CAPTURE:RefCell<Option<Capture>>=const{RefCell::new(None)};
+    }
+
+    /// Missing, oversized or interrupted searches yield no usable evidence.
+    pub fn observe<T>(run: impl FnOnce() -> T) -> (T, Option<Vec<Edge>>) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                CAPTURE.with(RefCell::take);
+            }
+        }
+        CAPTURE.with_borrow_mut(|slot| {
+            assert!(slot.is_none());
+            *slot = Some(Capture::default());
+        });
+        let _guard = Reset;
+        let result = run();
+        let log = CAPTURE
+            .with(RefCell::take)
+            .filter(|c| c.started && !c.incomplete);
+        (result, log.map(|c| c.edges))
+    }
+
+    pub(in crate::check::e3::explore) fn start(model: &FlowModel) -> bool {
+        CAPTURE.with_borrow_mut(|slot| {
+            let Some(log) = slot else {
+                return false;
+            };
+            log.incomplete |= log.started
+                || model.source.is_some()
+                || model.max_actors != 1
+                || !matches!(model.flows.as_slice(),[f] if f.steps.len()<=8 && f.tx_blocks.len()<=1)
+                || model.machines.len() > 2
+                || model.machines.iter().any(|m| m.instances != 1);
+            log.started = true;
+            !log.incomplete
+        })
+    }
+
+    pub(in crate::check::e3::explore) fn before(
+        from: usize,
+        state: &State,
+        edge: &super::super::SuccEdge,
+        key: &State,
+        visited: &BTreeMap<State, usize>,
+    ) -> Option<Edge> {
+        CAPTURE.with_borrow_mut(|slot| {
+            let log = slot.as_mut()?;
+            log.incomplete |= log.edges.len() >= 256
+                || [state, &edge.state].iter().any(|s| {
+                    !matches!(s.actors.as_slice(),[a] if a.tracked_outcomes.len()<=8)
+                        || s.machine_states.len() > 2
+                        || s.machine_states.iter().any(|m| m.len() != 1)
+                });
+            if log.incomplete {
+                return None;
+            }
+            let seen = visited.get(key).copied();
+            Some(Edge {
+                from,
+                before: state.clone(),
+                step: edge.step.clone(),
+                provenance: edge.provenance,
+                tx_error: edge.tx_error.clone(),
+                after: edge.state.clone(),
+                key: key.clone(),
+                seen,
+                merged: seen.is_some(),
+                to: 0,
+            })
+        })
+    }
+    impl Edge {
+        pub(in crate::check::e3::explore) fn discovered(mut self, to: usize) {
+            self.to = to;
+            CAPTURE.with_borrow_mut(|slot| {
+                if let Some(log) = slot {
+                    log.edges.push(self);
+                }
+            });
+        }
+    }
+
+    pub(in crate::check::e3::explore) fn clipped() {
+        CAPTURE.with_borrow_mut(|slot| {
+            if let Some(log) = slot {
+                log.incomplete = true;
+            }
+        });
+    }
+}

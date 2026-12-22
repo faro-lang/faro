@@ -217,7 +217,7 @@ STAGED_DELTAS = {
         "94546684109d1629be4bd950fff315cc092206d135c7abec8791bbdc29bf1d74"),
     "crates/faro_engine/src/candidate/calls/static_checks.rs": (
         "bd09363ed24f76712f09b840872778083101172225d1106cd4dc008b75dd6877",
-        "f94e8f2f8f8abbb2a46cf9dae63007ad9513d73fdd10c7170c65bc3b93e8d2fd"),
+        "4af2035742e582a9bb2d9ee7f37a0d40d5fc7c91edfc3f49c08ee79d7861adbb"),
     "crates/faro_engine/src/candidate/calls/types.rs": (
         "81ab7d0f8b108c7eaba53b79b6fdc10d0213c934d6d5e920397aadf35cf6ca66",
         "3c9b189fd772eb6c74ee8451b96c4a67555ee08c0c85a472d61bb22f6674a2e7"),
@@ -271,7 +271,7 @@ STAGED_DELTAS = {
         "b7fc4cb88b524ee3104179e45802b1d1302d4d4323551063ca9826eb9b7e9309"),
     "crates/faro_engine/src/candidate/evidence/input.rs": (
         "871a0cd614d37d2fc9c5331c626f357c8a25de053d0d8a96e1b8af72a8277b27",
-        "7ab69f6e798742ff3ba63f52cefa7b3e63d25313d4126ea0d283d026b4616d63"),
+        "80b0252264e3e0f271f50eb64cbc47c0f5df8ec1582ec71b736c07958e75ab9d"),
     "crates/faro_engine/src/candidate/evidence/input/machines.rs": (
         "71d8ef55d2e542cdc1143c93098349fa85d74398d6d63ef3029a22431804dbc2",
         "3e5e69fc925f9f77b017b53d100a9d9dc2221d3f24a0145fdc4f3d1284f1f7b0"),
@@ -301,7 +301,7 @@ STAGED_DELTAS = {
         "bdb2fbed6001da09e5d80c9419623b63340406af67c277da963c95667105c834"),
     "crates/faro_engine/src/check/e3/explore/audit.rs": (
         "6848ddd7205fe1578165639f40cbcf0c1934e91ff3049758fbe8e137cd3c61d3",
-        "7ee171c15ee462577be1dd379a06bd69a83432000b171ebb23a510d66e6b61d8"),
+        "5253c46a5fe3968d51faa964416e5babe4460619c35409d06f6706e2d147c7e3"),
     "crates/faro_engine/src/check/e3/explore/mod.rs": (
         "ffbb891f68be4089b63998bb170e51a98d3d0ec0bbf27505a6e6294833d2c144",
         "2cd5b2aa112288bfcb831f01f824765ac337b152799a9c30c0f7f9cd53a5bea3"),

@@ -1,7 +1,8 @@
 //! E2 static checks consume the selected signatures and resolved source
 //! occurrences. A range that is not a subset supplies no counterexample.
 use super::{
-    Context, Environment, Expressions, Family, File, Mark, Signatures, Type, parameters, returned,
+    Context, DeclId, Environment, Expressions, Family, File, Mark, Signatures, Type, parameters,
+    returned,
 };
 use crate::{
     candidate::{
@@ -21,12 +22,14 @@ use crate::{
 };
 use faro_syntax::syntax::{
     ast::{
-        AttrItem, AttrVal, BaseType, BinaryOp, ErrChannel, Expr, MachineMember, MachineTail,
-        TopEntryKind, TransitionRhs, TransitionTrigger, TypeExpr, UnaryOp,
+        AttrItem, AttrVal, BaseType, BinaryOp, ErrChannel, Expr, Literal, MachineMember,
+        MachineTail, TopEntryKind, TransitionRhs, TransitionTrigger, TypeExpr, UnaryOp,
     },
     ast_flow::{CatchAction, StepTransfer, TerminalTransfer},
     authored::{NodeId, Role},
 };
+
+use std::collections::BTreeMap;
 
 fn types(ctx: &mut Context<'_>, at: &Mark, ty: &TypeExpr) {
     let mut todo = vec![ty];
@@ -168,6 +171,86 @@ fn arithmetic(ctx: &mut Context<'_>, env: &Environment, at: &Mark, value: &Expr)
     result
 }
 
+/// An ordinary step transfer can refer to an earlier executable call.
+/// Ordinals follow the flat flow, including compensation after normal steps.
+#[derive(Clone, Copy)]
+struct Guard<'a> {
+    flow: &'a DeclId,
+    facts: &'a Facts,
+    order: &'a BTreeMap<&'a str, usize>,
+    current: usize,
+}
+
+fn peel(mut expr: &Expr) -> &Expr {
+    while let Expr::Paren(inner) = expr {
+        expr = inner;
+    }
+    expr
+}
+
+/// Leave the path tape untouched unless the whole expression is a supported
+/// comparison. A declared outcome says nothing about reachability.
+fn prior_guard(
+    ctx: &Context<'_>,
+    env: &Environment,
+    guard: &Guard<'_>,
+    expr: &Expr,
+    paths: &[Mark],
+    related: &mut Vec<Mark>,
+) -> Option<super::Evaluation> {
+    let [path] = paths else { return None };
+    let (left, tags) = match peel(expr) {
+        Expr::Binary {
+            left,
+            op: BinaryOp::Eq,
+            right,
+        } => {
+            let Expr::Literal(literal) = right.as_ref() else {
+                return None;
+            };
+            (left, std::slice::from_ref(literal))
+        }
+        Expr::InList { expr, items } if !items.is_empty() => (expr, items.as_slice()),
+        _ => return None,
+    };
+    let Expr::FieldPath(field) = peel(left) else {
+        return None;
+    };
+    let [name] = field.path.segments.as_slice() else {
+        return None;
+    };
+    if field.fields != ["outcome"]
+        || matches!(name.as_str(), "input" | "result")
+        || env.locals.contains_key(name)
+        || ctx.reference(path).is_some()
+        || !tags.iter().all(|item| matches!(item, Literal::Tag(_)))
+    {
+        return None;
+    }
+    let producer = ctx.index.source.table.member(guard.flow, name)?;
+    if producer.kind() != Kind::Step
+        || producer.parent().as_ref() != Some(guard.flow)
+        || *guard.order.get(producer.name())? >= guard.current
+    {
+        return None;
+    }
+    let step = ctx.mark(producer)?;
+    if step.location.path != path.location.path {
+        return None;
+    }
+    let target = guard.facts.callees.get(producer)?;
+    let signature = guard.facts.signatures.get(target)?;
+    let port = ctx.mark(target)?;
+    for item in tags {
+        let Literal::Tag(tag) = item else { return None };
+        if tag != "'ok'" && !signature.logic.contains_key(tag) && !signature.env.contains_key(tag) {
+            related.extend([step, port]);
+            return Some(Err("E_UNKNOWN_OUTCOME_TAG"));
+        }
+    }
+    Some(Ok(Type::new(Family::Bool)))
+}
+
 fn evaluate(
     ctx: &mut Context<'_>,
     env: &Environment,
@@ -175,6 +258,7 @@ fn evaluate(
     node: NodeId,
     expr: &Expr,
     want: &Type,
+    guard: Option<Guard<'_>>,
 ) {
     let at = file.node(node);
     // A settled property hook is one Boolean operand. Its arguments were
@@ -204,13 +288,18 @@ fn evaluate(
         .into_iter();
     arithmetic(ctx, env, &at, expr);
     let mut nested = Vec::new();
-    let actual = Expressions {
-        ctx,
-        env,
-        paths,
-        nested: &mut nested,
-    }
-    .eval(expr);
+    let actual = guard
+        .as_ref()
+        .and_then(|g| prior_guard(ctx, env, g, expr, paths.as_slice(), &mut nested))
+        .unwrap_or_else(|| {
+            Expressions {
+                ctx,
+                env,
+                paths,
+                nested: &mut nested,
+            }
+            .eval(expr)
+        });
     let mut keys = None;
     if let Err(code) = actual.and_then(|t| {
         super::types::check_with_owners(ctx, &t, want, |_, _, left, right| {
@@ -255,12 +344,18 @@ pub(super) fn terminal<'a>(t: &'a TerminalTransfer, out: &mut Vec<(&'a Expr, boo
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Traverse the ordered expression tape once with the current flow environment"
+)]
 fn flows(
     ctx: &mut Context<'_>,
     sigs: &Signatures<'_>,
     facts: &Facts,
     #[cfg(test)] operational: bool,
 ) {
+    #[cfg(not(test))]
+    let operational = false;
     for (id, actor) in &facts.actors {
         let Some(d) = ctx.declarations.entries.get(id) else {
             continue;
@@ -289,16 +384,24 @@ fn flows(
         };
         let expected = returned(ctx, &actor.target, &entry, at);
         let flat = collect_flat_flow(flow);
+        let order = (!operational).then(|| {
+            flat.steps
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (s.step.name.as_str(), i))
+                .collect::<BTreeMap<_, _>>()
+        });
         let nodes = super::flow_nodes(file, d.node);
         for (end, catch, next, step) in flat
             .steps
             .iter()
-            .map(|s| {
+            .enumerate()
+            .map(|(i, s)| {
                 (
                     s.step.span.end,
                     &s.step.catch,
                     &s.step.transfer,
-                    Some(s.step),
+                    Some((i, s.step)),
                 )
             })
             .chain(
@@ -310,7 +413,7 @@ fn flows(
             let Some(&node) = nodes.get(&end) else {
                 continue;
             };
-            if let Some(step) = step {
+            if let Some((_, step)) = step {
                 for (arg, n) in step
                     .args
                     .iter()
@@ -327,9 +430,9 @@ fn flows(
                 }
             }
             for ((value, _), n) in checks.into_iter().zip(&mut expressions) {
-                evaluate(ctx, &env, file, n, value, &expected);
+                evaluate(ctx, &env, file, n, value, &expected, None);
             }
-            if let Some(step) = step
+            if let Some((_, step)) = step
                 && let Some(name) = step.bind.as_ref().filter(|n| n.as_str() != "_")
                 && let Some(target) = ctx
                     .index
@@ -354,6 +457,16 @@ fn flows(
                     n,
                     value,
                     if guard { &boolean } else { &expected },
+                    if guard {
+                        step.zip(order.as_ref()).map(|((current, _), order)| Guard {
+                            flow: id,
+                            facts,
+                            order,
+                            current,
+                        })
+                    } else {
+                        None
+                    },
                 );
             }
         }
@@ -500,7 +613,7 @@ pub(in crate::candidate) fn validate(
         if let Some(req) = &body.requires
             && let Some(n) = exprs.next()
         {
-            evaluate(ctx, &env, file, n, req, &boolean);
+            evaluate(ctx, &env, file, n, req, &boolean, None);
             for (p, t) in sig.params.iter().zip(parameters(ctx, id, &sig)) {
                 env.inputs.insert(p.name.clone(), t.clone());
                 env.locals.insert(p.name.clone(), t);
@@ -533,6 +646,7 @@ pub(in crate::candidate) fn validate(
                         file.child(n, Role::Expression),
                         expr,
                         &boolean,
+                        None,
                     );
                 }
             }
@@ -551,7 +665,7 @@ pub(in crate::candidate) fn validate(
             {
                 ctx.error(&at, "E_STATE_IN_DATA_ENSURES", ctx.mark(id));
             } else {
-                evaluate(ctx, &env, file, n, ens, &boolean);
+                evaluate(ctx, &env, file, n, ens, &boolean, None);
             }
         }
     }

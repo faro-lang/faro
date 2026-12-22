@@ -19,7 +19,7 @@ from materialize import (BASE, FARO_PIN, WORKER_EXPORT, authenticated, exported,
 TOOL_PIN = "27b61b31d68537d95e13ca76b453307fdac1fec0016329736d4d0ba12cfa5450"
 
 
-SOURCE_PIN = "d70ea728c58eec2da42d452443f8e8e19104b350507ceb9dccefc131074cfbbf"
+SOURCE_PIN = "92e1c1c6a790d95cd47b3f44932e5c2b04b165deaf4595bca76068e8f41bb164"
 SHIMS = {
     "Darwin-arm64": "ec1b9233e7f72990ecd8e62063fa7f6c3dfc2bec8e97f88bff165f9100ac696a",
     "Linux-x86_64": "4acc9acc76d5079515b46346a485974457b5a79893cfb01112423c89aeb5aa10",
@@ -154,7 +154,7 @@ def source_pin(hashes):
 
 
 def checked_inventory(hashes):
-    require(len(hashes) == 803 and source_pin(hashes) == SOURCE_PIN, "source pin")
+    require(len(hashes) == 806 and source_pin(hashes) == SOURCE_PIN, "source pin")
 
 
 def sources(worker=False):
