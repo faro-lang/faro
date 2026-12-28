@@ -37,7 +37,7 @@
   },
   "dockerfile": "1b34426b1fedb04ebd6a0225830154ace3cd44c51f88b29e9e271e3623da26d4",
   "rust_base": "rust@sha256:6258907abe69656e41cd992e0b705cdcfabcbbe3db374f92ed2d47121282d4a1",
-  "linux": "sha256:4ae73b8ab6bf35937292516c4a9657c227b16dbcd443416fbc3627d9ef3cfb5b",
+  "linux": "sha256:b944c9224ff1c366eedbe7a5989836075f1792b28bfa296f84ff54f0c21a3b4c",
   "postgres": "postgres@sha256:8689d381567b857f523c0ec651a5b9143b352dc8b6c96c6823c566ba54a7458a",
   "postgres_version": "16.16-1.pgdg12+1",
   "package": "ea6f8b31e4ab7912b9293f7a8acbbc3b74f3c36162fa3ce578d6bf17d2164e53"

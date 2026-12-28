@@ -1740,3 +1740,14 @@ The user decided on 28 December 2026 to leave the first limit as it is. The fina
 3. **Some refusals have no test**, such as a failed key column which is not an FK. The first check in `classify` can no longer be true.
 4. **The wrong letter case in the output path stops an official round late.** Use the exact spelling.
 5. **Some runner checks have no control of their own:** a wrong donor or stage number, the 65,536-byte border and two steps of the join.
+
+#### New Linux image, 28 December 2026
+
+A Docker cleanup removed the pinned Linux image `sha256:4ae73b8a…` before the official runs of this version. It was built locally and no copy existed. The user allowed a rebuild and the change of the pins.
+
+- **Investigation** (required by `m10a-implementation.review.md` for a different build): the recipe, the base image and the Z3 package have the recorded hashes. `rustc`, `cargo`, `python3`, `z3` and `rustup` in the new image have the pinned hashes. Two builds in a row also gave two image IDs. They differ only in the content of `var/log/dpkg.log` and in file times. The lost image can no longer be compared directly. The K2 test program built in it on the same day equals the one built in the new image byte for byte.
+- **Changed pins:** `linux` in `tools/m10/toolchains.json` is now `sha256:b944c9224ff1c366eedbe7a5989836075f1792b28bfa296f84ff54f0c21a3b4c`. `TOOL_PIN` and `SOURCE_PIN` in `tools/ci/m10/portable.py` follow from it. The source pin is now `e342d5835809d0b07f59379690a955867b0fb07b2bb1e073bf7b21f614076318`. Nothing else in the 839 files changed.
+- **Reviews:** the GO and the binding record of `7181ae27…` do not cover this version. Both final reviews were repeated and are GO on the new source pin. The new binding record is `5ba0590367cea08e04d8e49f052144d7e5201a4660b28429aa7c611f783e6160` (`pin01`). This version has no acceptance and no official runs yet.
+- **Earlier evidence keeps the old image ID.** Do not rewrite it. The Linux runs of older versions, including the accepted `210920f1…`, cannot be repeated unchanged.
+- **Backup:** the custodian keeps a saved copy of the new image as `image01/save/faro-m10-linux.tar`, SHA-256 `aefddf4bb870e78844401073ffd63f2cfb320c220fa61abb43d2ae920b9def7e`. It was loaded back with the same ID.
+- **Outdated above:** version `7181ae27…` was committed on local `main` as `7612889`. That commit has the old image pin. The version with the new pin is the commit that adds this section. The warnings about an uncommitted version and an old Git index no longer apply.

@@ -18,10 +18,10 @@ from inventory import DATA, active_projection
 from materialize import (BASE, FARO_PIN, WORKER_EXPORT, authenticated, exported, git,
                          ACTIVE_BASE, revision_map, unique, worker_folder)
 
-TOOL_PIN = "27b61b31d68537d95e13ca76b453307fdac1fec0016329736d4d0ba12cfa5450"
+TOOL_PIN = "a6c353420248238f80db23abcdce4a9a27e61b73ec6d74a342d9bb250a53106f"
 
 
-SOURCE_PIN = "7181ae270a590d6b939e5064a6411b5773561c960664b5d8abab3cb3452338de"
+SOURCE_PIN = "e342d5835809d0b07f59379690a955867b0fb07b2bb1e073bf7b21f614076318"
 LINUX_OUT = Path("/out/run")
 SHIMS = {
     "Darwin-arm64": "ec1b9233e7f72990ecd8e62063fa7f6c3dfc2bec8e97f88bff165f9100ac696a",
