@@ -97,15 +97,16 @@ pub struct Premise {
 /// A visible source dependency or inferred relationship.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Dependency {
-    /// Reference kind.
+    /// Reference kind. A `column value` identifies the public opaque type
+    /// of a column and implies no authored relationship or navigation right.
     pub kind: &'static str,
     /// Declaration containing the consumer.
     pub consumer: Identity,
-    /// Authored route in hop order.
+    /// Authored route in hop order, empty for a column value.
     pub route: Vec<Identity>,
     /// Resolved target.
     pub target: Identity,
-    /// Occurrence in the consumer.
+    /// Occurrence in the consumer, absent for a column value.
     pub site: Option<Site>,
 }
 

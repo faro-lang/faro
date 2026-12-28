@@ -144,6 +144,7 @@ pub(super) fn observe(
 ) {
     let src = q(text);
     if let Err(d) = &a.result {
+        let d = d.language_ref();
         let activity = start.elapsed();
         let diagnostics = array(d.issues.iter().map(|i| {
             diagnostic(

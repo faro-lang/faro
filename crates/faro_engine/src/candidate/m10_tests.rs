@@ -55,7 +55,7 @@ pub(super) fn compare_revision(name: &str, files: &[Source], cold: &super::Analy
         if scope == Scope::Full {
             let issues = match &cold.result {
                 Ok(model) => &model.facts.warnings,
-                Err(e) => &e.issues,
+                Err(e) => &e.language_ref().issues,
             };
             assert_eq!(issues.len(), details.diagnostics.len());
             for (issue, diag) in issues.iter().zip(&details.diagnostics) {
@@ -106,12 +106,15 @@ pub(super) fn compare_revision(name: &str, files: &[Source], cold: &super::Analy
         }
         report.insert(format!("{scope:?}"), format!("{view:?}"));
     }
-    if warm.result.is_err() {
+    if matches!(
+        warm.result,
+        Err(crate::candidate::CheckFailure::Language(_))
+    ) {
         repair(name, files, warm);
     }
     report.insert(
         "status".into(),
-        match cold.status() {
+        match cold.status().expect("unexpected refusal") {
             Status::Checked => "Checked".into(),
             Status::Invalid(stage) => format!("{stage:?}"),
         },
@@ -171,7 +174,10 @@ fn refreshed(name: &str, files: &[Source]) -> super::Analysis {
     }
     assert_eq!(
         syntax.is_err(),
-        matches!(after.status(), super::Status::Invalid(super::Stage::Syntax)),
+        matches!(
+            after.status().expect("unexpected refusal"),
+            super::Status::Invalid(super::Stage::Syntax)
+        ),
         "{name}"
     );
     after
@@ -229,4 +235,39 @@ fn repair(name: &str, files: &[Source], invalid: super::Analysis) {
         Some((1, 1)),
         "{name}"
     );
+}
+
+/// Only the authenticated first-spec reconstruction can open the isolated
+/// direct-lift control. An ordinary registered descriptor has no template.
+pub(super) struct CaptureTemplate(Snapshot);
+
+impl CaptureTemplate {
+    pub(super) fn expected(&self) -> [Snapshot; 2] {
+        driver::extended_capture(&self.0)
+    }
+}
+
+/// Ask for the registered refreshes which the recorder expects.
+pub(super) fn driven_refreshes() {
+    let root = fixtures::Fixture::new("first-spec");
+    let base = Snapshot::load(&root.0).unwrap();
+    super::binding::k2::tests::cases::measure::driven_checks(&base);
+}
+
+/// Ask for the proofs of registered inputs which the recorder expects.
+pub(super) fn registered_proofs() {
+    let root = fixtures::Fixture::new("first-spec");
+    let base = Snapshot::load(&root.0).unwrap();
+    super::binding::k2::tests::cases::measure::proof_checks(&base);
+}
+
+pub(super) use driver::{registered_input, registered_run};
+
+/// Make every direct authorization through the recorder.
+pub(super) fn capture_controls(
+    record: &mut super::binding::k2::tests::cases::measure::Directs<'_>,
+) {
+    let root = fixtures::Fixture::new("first-spec");
+    let template = CaptureTemplate(Snapshot::load(&root.0).unwrap());
+    driver::capture_controls(&template, record);
 }

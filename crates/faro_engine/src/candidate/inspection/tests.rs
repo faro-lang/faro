@@ -277,7 +277,7 @@ fn proof_view_preserves_aggregate_without_private_counts() {
         let project = |source: &str| {
             let input = catalog(source, "lock visible");
             assert_eq!(
-                input.status(),
+                input.status().expect("unexpected refusal"),
                 crate::candidate::Status::Checked,
                 "{:?}",
                 inspect(&input, &Scope::Full)

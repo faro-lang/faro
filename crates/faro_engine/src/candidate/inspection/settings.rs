@@ -1,4 +1,6 @@
 //! Transform checked facts without rebinding any author-scope name.
+#[cfg(test)]
+use super::measure;
 use super::{
     Access, Activation, CheckedModel, DeclId, Dependency, Identity, Inspection, Origin, Setting,
 };
@@ -323,6 +325,8 @@ impl Fields<'_, '_> {
 }
 fn append(out: &mut Inspection, row: Setting) {
     out.restricted |= row.restricted;
+    #[cfg(test)]
+    measure::stage("setting", out.details.settings.len());
     out.details.settings.push(row);
 }
 fn activation(a: &Access<'_>, input: &CheckedModel, out: &mut Inspection) {
@@ -341,6 +345,8 @@ fn activation(a: &Access<'_>, input: &CheckedModel, out: &mut Inspection) {
         );
         out.restricted |= restricted;
         if a.visible(table, &actor.target) {
+            #[cfg(test)]
+            measure::stage("activation", out.details.activation.len());
             out.details.activation.push(Activation {
                 actor: flow.into(),
                 operation: flow.into(),
@@ -371,6 +377,8 @@ fn activation(a: &Access<'_>, input: &CheckedModel, out: &mut Inspection) {
             let missing = operands(a, table, &d.missing, &mut hidden);
             let veto = operands(a, table, &d.veto, &mut hidden);
             out.restricted |= hidden;
+            #[cfg(test)]
+            measure::stage("activation", out.details.activation.len());
             out.details.activation.push(Activation {
                 actor: flow.into(),
                 operation: (&d.operation).into(),
@@ -386,26 +394,54 @@ fn activation(a: &Access<'_>, input: &CheckedModel, out: &mut Inspection) {
         }
     }
 }
-fn dependencies(a: &Access<'_>, input: &CheckedModel, out: &mut Inspection) {
+fn dependencies(a: &Access<'_>, input: &CheckedModel, index: &Index<'_>, out: &mut Inspection) {
+    let facts = super::column_values::indexed(input, index);
+    let projection = super::column_values::Projection::from(facts);
     let source = &input.graph.source;
     let table = &source.table;
+    let selection = super::column_values::Selection::new(&projection, table, a);
     let mut add = |kind, consumer: &DeclId, target: &DeclId, hops: &[DeclId], mark: &Mark| {
-        if !a.selected(consumer) || !a.visible(table, consumer) {
+        #[cfg(test)]
+        measure::dependency(kind, consumer);
+        macro_rules! test {
+            ($name:literal,$id:expr,$value:expr) => {{
+                let yes = $value;
+                #[cfg(test)]
+                measure::access_check("o", concat!("test.", $name), $id, yes);
+                yes
+            }};
+        }
+        if !test!("selected", consumer, a.selected(consumer))
+            || !test!("visible", consumer, a.visible(table, consumer))
+        {
             return;
         }
-        if !a.visible(table, target) || hops.iter().any(|id| !a.visible(table, id)) {
+        if !test!("visible", target, a.visible(table, target))
+            || hops
+                .iter()
+                .any(|id| !test!("visible", id, a.visible(table, id)))
+        {
             out.restricted = true;
             return;
+        }
+        let site = a.site(&mark.location, &mark.ns);
+        #[cfg(test)]
+        {
+            measure::projected_site(site.is_some());
+            measure::stage("dependency", out.details.dependencies.len());
         }
         out.details.dependencies.push(Dependency {
             kind,
             consumer: consumer.into(),
             target: target.into(),
             route: hops.iter().map(Into::into).collect(),
-            site: a.site(&mark.location, &mark.ns),
+            site,
         });
     };
     for (id, r) in &source.references {
+        if selection.suppresses(id) {
+            continue;
+        }
         if let Some(route) = r.lookup.settled() {
             add("reference", &id.author, &route.target, &route.hops, &r.mark);
         }
@@ -425,7 +461,11 @@ fn dependencies(a: &Access<'_>, input: &CheckedModel, out: &mut Inspection) {
     // Graph edges identify endpoints and one witness, not all the
     // resolution and producer hops that authorized the operation. Only
     // reconstruct author-bound references in a narrowed traversal.
-    if !a.full() {
+    let full = a.full();
+    #[cfg(test)]
+    measure::check("o", "test.full", full);
+    if !full {
+        selection.append(out);
         return;
     }
     let edges = &input.facts.edges;
@@ -441,6 +481,7 @@ fn dependencies(a: &Access<'_>, input: &CheckedModel, out: &mut Inspection) {
             }
         }
     }
+    selection.append(out);
 }
 
 /// Project declarations, settings, dependencies and activated behavior.
@@ -448,6 +489,8 @@ pub(super) fn project(a: &Access<'_>, input: &CheckedModel, out: &mut Inspection
     let table = &input.graph.source.table;
     if a.full() {
         let totals = &input.graph.budget;
+        #[cfg(test)]
+        measure::stage("expansion", 0);
         out.details.expansion = Some((
             totals.catalog,
             totals
@@ -469,6 +512,8 @@ pub(super) fn project(a: &Access<'_>, input: &CheckedModel, out: &mut Inspection
         if id.kind() == Kind::Namespace || !a.selected(id) || !a.visible(table, id) {
             continue;
         }
+        #[cfg(test)]
+        measure::stage("declaration", out.details.declarations.len());
         out.details
             .declarations
             .push(record(a, id, "declaration", Some(&d.mark.location)));
@@ -484,6 +529,8 @@ pub(super) fn project(a: &Access<'_>, input: &CheckedModel, out: &mut Inspection
                 out.restricted = true;
                 continue;
             }
+            #[cfg(test)]
+            measure::stage("premise", out.details.premises.len());
             out.details.premises.push(super::Premise {
                 owner: id.into(),
                 description: description.clone(),
@@ -534,5 +581,5 @@ pub(super) fn project(a: &Access<'_>, input: &CheckedModel, out: &mut Inspection
         }
     }
     activation(a, input, out);
-    dependencies(a, input, out);
+    dependencies(a, input, &fields.index, out);
 }

@@ -13,6 +13,8 @@ use crate::check::e0_resolve::{collect::returns, requires_binding};
 use faro_syntax::syntax::ast::{OutcomeSpec, TopEntryKind};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(test)]
+use super::binding::k2::tests::cases::measure;
 mod edges;
 mod flows;
 mod lock_depth;
@@ -182,7 +184,9 @@ pub(super) fn validate(
     e: &Effective,
     lifted: &BTreeSet<DeclId>,
     #[cfg(test)] operational: bool,
-) -> Result<Facts, Diagnostics> {
+) -> super::CheckResult<Facts> {
+    #[cfg(test)]
+    measure::window("source.static", "static");
     // Destination validation selected nominal keys from both column flags and table constraints.
     ctx.declarations.primary.clone_from(&l.primary);
     let mut facts = Facts::default();
@@ -234,7 +238,13 @@ pub(super) fn validate(
         facts.actors.insert(id.clone(), actor);
     }
     facts.timers(e);
-    edges::validate(ctx, l, e, &mut facts);
+    let agreement = edges::validate(ctx, l, e, &mut facts);
+    #[cfg(test)]
+    {
+        let g = &facts.edges;
+        measure::graphs(&g.imports, &g.components, &g.foreign, &g.locks);
+        measure::finish_graph();
+    }
     super::calls::static_checks::validate(
         ctx,
         l,
@@ -258,8 +268,21 @@ pub(super) fn validate(
         }
     }
     if !errors.is_empty() {
-        return Err(Diagnostics::new(Stage::Static, errors).with_access(&ctx.index.source.table));
+        let failure = Diagnostics::new(Stage::Static, errors)
+            .with_access(&ctx.index.source.table)
+            .into();
+        #[cfg(test)]
+        measure::failed_facts(&failure, &facts.warnings);
+        return Err(failure);
     }
+    #[cfg(test)]
+    measure::warnings(&facts.warnings);
+    #[cfg(test)]
+    match &agreement {
+        Ok(()) => measure::finish("Facts"),
+        Err(fault) => measure::failed_check(&super::CheckFailure::Refused(*fault)),
+    }
+    agreement?;
     facts.warnings = Diagnostics::new(Stage::Static, facts.warnings).issues;
     Ok(facts)
 }
@@ -271,12 +294,12 @@ impl CheckedModel {
     /// # Errors
     /// Invalid variants retain only the fresh validation diagnostics.
     #[cfg(test)]
-    pub(super) fn with_lift(mut self, lifted: &BTreeSet<DeclId>) -> Result<Self, Diagnostics> {
+    pub(super) fn with_lift(mut self, lifted: &BTreeSet<DeclId>) -> super::CheckResult<Self> {
         self.facts = self.lift(lifted)?;
         Ok(self)
     }
     /// Recompute all checks for an internal, trusted lift selection.
-    pub(super) fn lift(&self, lifted: &BTreeSet<DeclId>) -> Result<Facts, Diagnostics> {
+    pub(super) fn lift(&self, lifted: &BTreeSet<DeclId>) -> super::CheckResult<Facts> {
         let files = File::all(&self.graph.catalog);
         let mut ctx = Context::new(
             Index::new(&self.graph.source, &files),
@@ -296,7 +319,7 @@ impl CheckedModel {
 /// Complete the settled graph, publishing no partial model on failure.
 pub(super) fn complete(
     (graph, lowered): (CheckedGraph, Lowered),
-) -> Result<CheckedModel, Diagnostics> {
+) -> super::CheckResult<CheckedModel> {
     complete_for(
         (graph, lowered),
         #[cfg(test)]
@@ -306,13 +329,24 @@ pub(super) fn complete(
 pub(super) fn complete_for(
     (graph, lowered): (CheckedGraph, Lowered),
     #[cfg(test)] operational: bool,
-) -> Result<CheckedModel, Diagnostics> {
+) -> super::CheckResult<CheckedModel> {
+    #[cfg(test)]
+    measure::window("source.complete_for", "static");
+    #[cfg(test)]
+    measure::mode(operational);
     let files = File::all(&graph.catalog);
     let ctx = Context::new(Index::new(&graph.source, &files), &lowered.expansion);
     let effective = effective::resolve(&ctx, &lowered);
     #[cfg(test)]
+    measure::effective_rows(&effective);
+    #[cfg(test)]
     if operational {
-        let facts = validate(&mut { ctx }, &lowered, &effective, &BTreeSet::new(), true)?;
+        let facts = validate(&mut { ctx }, &lowered, &effective, &BTreeSet::new(), true);
+        match &facts {
+            Ok(_) => measure::finish("Model"),
+            Err(failure) => measure::failed_check(failure),
+        }
+        let facts = facts?;
         return Ok(CheckedModel {
             graph,
             lowered,
@@ -328,6 +362,12 @@ pub(super) fn complete_for(
         effective,
         facts: Facts::default(),
     };
-    model.facts = model.lift(&BTreeSet::new())?;
+    let validation = model.lift(&BTreeSet::new());
+    #[cfg(test)]
+    match &validation {
+        Ok(_) => measure::finish("Model"),
+        Err(failure) => measure::failed_check(failure),
+    }
+    model.facts = validation?;
     Ok(model)
 }

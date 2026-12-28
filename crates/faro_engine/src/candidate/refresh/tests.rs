@@ -633,7 +633,10 @@ fn optional_generator_parentheses_have_no_execution_cost() {
     let invalid = analyze(loaded(&app(
         "namespace App component c {port run() port work()} flow f for c.run {steps {s:c.work}}",
     )));
-    assert!(invalid.result.is_err());
+    assert!(matches!(
+        invalid.result,
+        Err(crate::candidate::CheckFailure::Language(_))
+    ));
 }
 
 #[test]

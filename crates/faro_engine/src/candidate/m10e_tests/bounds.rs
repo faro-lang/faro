@@ -68,7 +68,10 @@ pub(super) fn policy_and_runtime() {
         .unwrap();
         let catalog = versions::validate(&snap).unwrap();
         let graph = binding::collect(&catalog).unwrap();
-        match (graph::preflight((catalog, graph)), expected) {
+        match (
+            graph::preflight((catalog, graph)).map_err(crate::candidate::CheckFailure::language),
+            expected,
+        ) {
             (Ok(checked), Ok(total)) => assert_eq!(checked.budget.catalog, total),
             (Err(d), Err(code)) => assert_eq!(d.issues[0].code, code),
             (Err(d), Ok(_)) => panic!("unexpected preflight failure {:?}", d.issues),

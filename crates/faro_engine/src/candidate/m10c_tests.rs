@@ -33,11 +33,7 @@ use crate::catalog::snapshot::{Snapshot, Source};
 pub(super) fn lexical_analyze(snapshot: Snapshot) -> Analysis {
     let result = super::settled(&snapshot).and_then(|input| super::core::complete_for(input, true));
     drop(snapshot);
-    Analysis {
-        result,
-        update: None,
-        lifted: std::collections::BTreeSet::new(),
-    }
+    Analysis::from_check(result)
 }
 fn fixture(body: &str) -> Analysis {
     fixture_with(body, super::analyze)
@@ -660,9 +656,15 @@ fn path_regressions() {
             }])
             .unwrap()
         };
-        assert!(super::analyze(probe(&src)).result.is_err());
+        assert!(matches!(
+            super::analyze(probe(&src)).result,
+            Err(crate::candidate::CheckFailure::Language(_))
+        ));
         let invalid = src.replacen("'Bad' {goto bad}", "'Bogus' {goto bad}", 1);
-        assert!(lexical_analyze(probe(&invalid)).result.is_err());
+        assert!(matches!(
+            lexical_analyze(probe(&invalid)).result,
+            Err(crate::candidate::CheckFailure::Language(_))
+        ));
         let a = lexical_fixture(&src);
         let p = assessment(&a);
         assert!(

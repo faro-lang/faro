@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import secrets
 import shutil
 import subprocess
 import sys
@@ -16,6 +15,7 @@ from static_audit import execute_static, rows_for
 from compare import (check_gate, compare, evidence, listing, command, projection, reference,
                      prepare_discovery, check_discovery, save_rows, oracle_pairs, validate_oracle_pairs)
 from inventory import DATA, CATALOGS
+import k2
 sys.path.insert(0, str(ROOT / "tools/ci"))
 import check_m9 as legacy
 
@@ -327,17 +327,19 @@ def dispatch(kind, argv, env, commands):
     return banner
 
 
-def execute(out, mode, local=False, worker_export=None):
+def execute(out, mode, *, audit_id, local=False, worker_export=None, scope="ordinary"):
     from materialize import WORKER_EXPORT
-    from portable import check_tools
+    from portable import check_tools, distinct_runs
     from mutations import execution_faults, reject
+    distinct_runs([audit_id])
+    k2.check_environment(os.environ, worker_export)
     check_tools(mode == "absent")
     out.mkdir(mode=0o700)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("M9_", "M10_"))}
     if worker_export is not None:
         require(not local and os.environ.get(WORKER_EXPORT) == str(worker_export), "worker mode")
         env[WORKER_EXPORT] = str(worker_export)
-    run = secrets.token_hex(16)
+    run = audit_id
     records = out / "records"
     records.mkdir()
     result, observations, rejected = {}, {}, []
@@ -416,6 +418,8 @@ def execute(out, mode, local=False, worker_export=None):
     result["disclosure"] = execute_disclosure(out, env, run, mode, commands, local=local)
     for case, record in result["disclosure"].items():
         observations[case] = commands, record
+    # Keep K2 observations out of the frozen schedule and legacy portable comparison.
+    k2.run_tests(out, env, mode, worker_export, run, scope=scope, local=local)
     path = out / "portable.json"
     path.write_text(json.dumps(result, sort_keys=True))
     require(read(path) == result and executed_cases(result, mode) == observations.keys(), "run rows")

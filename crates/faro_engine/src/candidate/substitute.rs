@@ -145,6 +145,8 @@ pub(super) fn instantiate_with(
     if walk.errors.is_empty() {
         return Ok(walk.output);
     }
+    #[cfg(test)]
+    super::binding::k2::tests::cases::measure::expanded_rows(&walk.output.arena);
     let definitions: Vec<_> = walk
         .definitions
         .iter()
@@ -630,8 +632,11 @@ mod tests {
 
     fn failure(text: &str) -> Diagnostics {
         let analysis = analyze(input(text));
-        assert_eq!(analysis.status(), Status::Invalid(Stage::Expansion));
-        let errors = analysis.result.unwrap_err();
+        assert_eq!(
+            analysis.status().expect("unexpected refusal"),
+            Status::Invalid(Stage::Expansion)
+        );
+        let errors = analysis.result.unwrap_err().language();
         assert!(errors.retained.is_empty());
         errors
     }
@@ -821,7 +826,7 @@ attrs reverse(a: Int, b: Int) = [...options(y: a, x: b)]
         assert_eq!(probe.totals.catalog, 6130);
         take_starts();
         text.push_str("attrs w11 = [...w10, ...w10]");
-        let failed = analyze(input(&text)).result.unwrap_err();
+        let failed = analyze(input(&text)).result.unwrap_err().language();
         assert_eq!(take_starts(), 0);
         assert_eq!(failed.stage, Stage::Preflight);
         assert_eq!(failed.issues[0].code, "E_POLICY_ROOT_WORK");

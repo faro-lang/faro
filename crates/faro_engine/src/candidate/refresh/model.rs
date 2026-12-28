@@ -6,6 +6,7 @@ use crate::candidate::{
     consent::Gate,
     destination::Data,
     identity::{File, Kind, Top},
+    inspection::column_values,
     parameters::integer,
 };
 use faro_syntax::syntax::{
@@ -18,12 +19,14 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The ownership index and the execution inputs have separate equality.
 pub(super) struct Record {
     pub ownership: Ownership,
+    pub values: column_values::Captured,
     pub model: Model,
 }
 impl Record {
     pub fn capture(input: &CheckedModel) -> Self {
         Self {
             ownership: Ownership::capture(input),
+            values: column_values::Captured::collect(input),
             model: Model::capture(input),
         }
     }

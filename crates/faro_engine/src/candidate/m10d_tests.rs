@@ -91,3 +91,7 @@ fn project(
         bounds::project(id, request, model, assessment, fields, raw);
     }
 }
+
+pub(super) fn lexical_analyze(snapshot: crate::catalog::snapshot::Snapshot) -> super::Analysis {
+    records::lexical_analyze(snapshot)
+}

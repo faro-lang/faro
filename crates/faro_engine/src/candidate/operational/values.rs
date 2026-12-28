@@ -679,3 +679,308 @@ pub(in crate::candidate) fn enumerate(domain: &Domain) -> Result<Vec<Value>> {
     }
     Ok(choices)
 }
+
+#[test]
+fn k2_transfer() {
+    let mut total_signatures = 0;
+    let mut total_attempts = 0;
+    for (source, target) in [("holds_one", "holds_two"), ("holds_two", "holds_one")] {
+        for case in ["bare", "erase", "acquire", "same", "cross"] {
+            let ends = transfer_ends(case, source, target);
+            let a = transfer_analysis(case, source, target, &ends);
+            if case == "cross" {
+                continue;
+            }
+            let (signatures, attempts) = transfer_model(case, &ends, &a);
+            total_signatures += signatures;
+            total_attempts += attempts;
+        }
+    }
+    assert_eq!((total_signatures, total_attempts), (12, 18));
+    crate::candidate::binding::k2::tests::cases::measure::assigned(7);
+}
+
+/// The argument, the result and the scalar of one transfer.
+#[cfg(test)]
+fn transfer_ends(case: &str, source: &str, target: &str) -> [Domain; 3] {
+    use crate::candidate::binding::k2::tests::cases::domain;
+    let result = match case {
+        "erase" => None,
+        "same" => Some(source),
+        _ => Some(target),
+    };
+    [
+        domain("A", (case != "acquire").then_some(source)),
+        domain("A", result),
+        domain("A", None),
+    ]
+}
+
+/// Bind the values of one recorded analysis, in the given direction.
+#[cfg(test)]
+pub(in crate::candidate) fn transferred(
+    case: &str,
+    forward: bool,
+    analysis: &crate::candidate::Analysis,
+) {
+    let (source, target) = if forward {
+        ("holds_one", "holds_two")
+    } else {
+        ("holds_two", "holds_one")
+    };
+    let counts = transfer_model(case, &transfer_ends(case, source, target), analysis);
+    assert_eq!(counts, if case == "bare" { (3, 6) } else { (1, 1) });
+}
+
+/// Read each registered signature, then bind one value along each hop.
+#[cfg(test)]
+fn transfer_model(
+    case: &str,
+    [from, to, scalar]: &[Domain; 3],
+    a: &crate::candidate::Analysis,
+) -> (usize, usize) {
+    use crate::candidate::{
+        binding::k2::tests::cases::measure, calls::domains, destination::Context, graph::Index,
+        identity::File,
+    };
+    let bare = case == "bare";
+    let model = a.result.as_ref().unwrap();
+    let files = File::all(&model.graph.catalog);
+    let mut ctx = Context::new(
+        Index::new(&model.graph.source, &files),
+        &model.lowered.expansion,
+    );
+    ctx.declarations.primary.clone_from(&model.lowered.primary);
+
+    let mut signatures = vec![];
+    let mut slots = vec![];
+    let ports: &[&str] = if bare {
+        &["enter", "bridge", "take"]
+    } else {
+        &["enter"]
+    };
+    for &port in ports {
+        let mut ids = ctx.declarations.ports.keys().filter(|id| id.name() == port);
+        let id = ids.next().unwrap();
+        assert!(ids.next().is_none());
+        let (params, result) = domains::signature(&ctx, id).expect("registered transfer domain");
+        for (ordinal, (name, domain)) in params
+            .iter()
+            .map(|(n, d)| (Some(n.as_str()), d))
+            .chain(std::iter::once((None, &result)))
+            .enumerate()
+        {
+            let owner = match domain {
+                Domain::Distinct(id, _) => Some(id.clone()),
+                Domain::Opaque(Some(_)) | Domain::Void => None,
+                _ => panic!("unexpected transfer domain"),
+            };
+            let slot = [signatures.len(), ordinal];
+            measure::transfer_slot(slot, id, name, domain);
+            slots.push((
+                signatures.len(),
+                ordinal,
+                id,
+                name.map(str::to_owned),
+                domain.clone(),
+                owner,
+            ));
+        }
+        let (input, output) = match port {
+            "enter" => (from, to),
+            "bridge" => (scalar, scalar),
+            "take" => (to, &Domain::Void),
+            _ => unreachable!(),
+        };
+        assert_eq!(params, [("k".into(), input.clone())]);
+        assert_eq!(&result, output);
+        signatures.push((*id, params, result));
+    }
+    assert_eq!(slots.len(), if bare { 6 } else { 2 });
+    let mut attempts = 0;
+    transfer_hops(case, bare, &signatures, &mut attempts);
+    (signatures.len(), attempts)
+}
+
+#[cfg(test)]
+fn transfer_analysis(
+    case: &str,
+    source: &str,
+    target: &str,
+    [from, to, scalar]: &[Domain; 3],
+) -> crate::candidate::Analysis {
+    use crate::candidate::binding::k2::tests::cases::{Check, analyze, pair};
+    use crate::catalog::snapshot::Source;
+    let mut schedule = vec![];
+    let bare = case == "bare";
+    let body = if bare {
+        schedule.push(Check {
+            hop: "bridge.k",
+            site: 599..606,
+            from: from.clone(),
+            to: scalar.clone(),
+            compatible: true,
+        });
+        schedule.push(Check {
+            hop: "take.k",
+            site: 618..621,
+            from: scalar.clone(),
+            to: to.clone(),
+            compatible: true,
+        });
+        format!(
+            "component c {{
+  port enter(k: Id<commerce_db.{source}>) {{ returns {{ ok: Id<commerce_db.{target}> }} }}
+  port bridge(k: HoldKey) {{ returns {{ ok: HoldKey }} }}
+  port take(k: Id<commerce_db.{target}>)
+}}
+flow f for c.enter {{ steps {{ a: let raw = c.bridge(input.k) b: c.take(raw) return ok(raw) }} }}
+"
+        )
+    } else {
+        let input = if case == "acquire" {
+            "HoldKey".into()
+        } else {
+            format!("Id<commerce_db.{source}>")
+        };
+        let output = match case {
+            "erase" => "HoldKey".into(),
+            "same" => format!("Id<commerce_db.{source}>"),
+            _ => format!("Id<commerce_db.{target}>"),
+        };
+        format!(
+            "component c {{ port enter(k: {input}) {{ returns {{ ok: {output} }} }} port work() }}
+flow f for c.enter {{ steps {{ s: c.work() return ok(input.k) }} }}
+"
+        )
+    };
+    schedule.push(Check {
+        hop: "result",
+        site: match case {
+            "bare" => 633..636,
+            "erase" | "acquire" => 495..502,
+            _ => 513..520,
+        },
+        from: if bare { scalar.clone() } else { from.clone() },
+        to: to.clone(),
+        compatible: case != "cross",
+    });
+    analyze(
+        &[Source {
+            path: "a.faro".into(),
+            text: format!("{}{body}", pair()),
+        }],
+        schedule,
+    )
+}
+
+#[cfg(test)]
+type TransferSignature<'a> = (
+    &'a crate::candidate::identity::DeclId,
+    Vec<(String, Domain)>,
+    Domain,
+);
+
+#[cfg(test)]
+fn transfer_hops(
+    case: &str,
+    bare: bool,
+    signatures: &[TransferSignature<'_>],
+    total_attempts: &mut usize,
+) {
+    use crate::candidate::binding::k2::tests::cases::measure;
+    let (_, enter, ok) = &signatures[0];
+    let initial = Value::Opaque(enter[0].1.clone(), 0);
+    let mut hops = vec![];
+    let mut ownership = vec![];
+    let mut step = |name: &'static str, input: &Value, dest: &Domain| {
+        let ordinal = hops.len();
+        let Value::Opaque(origin, 0) = input else {
+            panic!("unexpected transfer input")
+        };
+        *total_attempts += 1;
+        measure::transfer_attempt(ordinal, name, input, dest);
+        let actual = input.clone().bind(dest);
+        measure::transfer_bound(ordinal, name, input, dest, &actual);
+        let before = input.schema();
+        let (state, after) = match &actual {
+            Ok(value) => {
+                assert_eq!(value, &Value::Opaque(dest.clone(), 0), "{name}");
+                let after = value.schema();
+                let state = match (before, after) {
+                    (Some(_), None) => "erased",
+                    (None, Some(_)) => "acquired",
+                    _ => {
+                        assert_eq!(before, after);
+                        "unchanged"
+                    }
+                };
+                (state, after)
+            }
+            Err(intact) => {
+                assert_eq!(intact, input);
+                ("rejected", intact.schema())
+            }
+        };
+        measure::transfer_owner(ordinal, name, input, dest, [before, after], state);
+        hops.push((
+            ordinal,
+            name,
+            origin.clone(),
+            dest.clone(),
+            input.clone(),
+            actual.clone(),
+            before.cloned(),
+            after.cloned(),
+        ));
+        ownership.push(state);
+        actual
+    };
+    if bare {
+        let (_, bridge, raw) = &signatures[1];
+        let (_, take, _) = &signatures[2];
+        let erased = step("bridge.k", &initial, &bridge[0].1).unwrap();
+        let returned = step("bridge.ok", &erased, raw).unwrap();
+        step("take.k", &returned, &take[0].1).unwrap();
+        step("enter.ok", &returned, ok).unwrap();
+        step("direct.take.k", &initial, &take[0].1).unwrap_err();
+        step("direct.enter.k", &initial, &enter[0].1).unwrap();
+    } else {
+        step("enter.ok", &initial, ok).unwrap();
+    }
+    let expected: &[&str] = if bare {
+        &[
+            "bridge.k",
+            "bridge.ok",
+            "take.k",
+            "enter.ok",
+            "direct.take.k",
+            "direct.enter.k",
+        ]
+    } else {
+        &["enter.ok"]
+    };
+    assert!(hops.iter().map(|h| h.1).eq(expected.iter().copied()));
+    if bare {
+        assert_eq!(
+            ownership,
+            [
+                "erased",
+                "unchanged",
+                "acquired",
+                "acquired",
+                "rejected",
+                "unchanged"
+            ]
+        );
+    } else {
+        assert_eq!(
+            ownership,
+            [match case {
+                "erase" => "erased",
+                "acquire" => "acquired",
+                _ => "unchanged",
+            }]
+        );
+    }
+}

@@ -936,7 +936,11 @@ fn refund_observe(id: &str, source: &str, digest: &str, hash: &str, valid: bool)
     let public = analysis
         .inspect(&Scope::Public, &Selection::All, usize::MAX)
         .unwrap();
-    let rejection = if !valid && analysis.result.is_err() {
+    let rejection = if !valid
+        && matches!(
+            analysis.result,
+            Err(crate::candidate::CheckFailure::Language(_))
+        ) {
         Some(
             analysis
                 .assess(&Scope::Full, &ClaimRequest::All, ProofOptions::default())
@@ -947,7 +951,7 @@ fn refund_observe(id: &str, source: &str, digest: &str, hash: &str, valid: bool)
     };
     println!(
         "CASE {id} revision={digest} status={:?} model={} assessment_error={rejection:?} internal={:?} Full={full:?} Public={public:?}",
-        analysis.status(),
+        analysis.status().expect("unexpected refusal"),
         analysis.result.is_ok(),
         analysis.result.as_ref().err()
     );
@@ -964,7 +968,10 @@ fn refund_observe(id: &str, source: &str, digest: &str, hash: &str, valid: bool)
         Ok(model) => {
             assert_eq!(model.graph.catalog.0, revision);
             assert!(model.facts.warnings.is_empty());
-            assert_eq!(analysis.status(), Status::Checked);
+            assert_eq!(
+                analysis.status().expect("unexpected refusal"),
+                Status::Checked
+            );
             for view in [&full, &public] {
                 assert_eq!(view.status, Validation::Checked);
                 assert!(view.details.diagnostics.is_empty());
@@ -972,7 +979,11 @@ fn refund_observe(id: &str, source: &str, digest: &str, hash: &str, valid: bool)
             valid
         }
         Err(errors) => {
-            assert_eq!(analysis.status(), Status::Invalid(Stage::Static));
+            let errors = errors.language_ref();
+            assert_eq!(
+                analysis.status().expect("unexpected refusal"),
+                Status::Invalid(Stage::Static)
+            );
             assert_eq!(full.status, Validation::Invalid(Some(Stage::Static)));
             assert_eq!(public.status, Validation::Invalid(None));
             assert!(errors.retained.is_empty());
@@ -1829,14 +1840,15 @@ fn boundary_row(id: &str, digest: &str, source: &str) -> bool {
     let analysis = analyze(snapshot);
     println!(
         "STATIC {id} status={:?} errors={:?}",
-        analysis.status(),
+        analysis.status().expect("unexpected refusal"),
         analysis.result.as_ref().err()
     );
     let model = match &analysis.result {
         Err(errors) => {
+            let errors = errors.language_ref();
             println!(
                 "SUMMARY {id} status={:?} model=false compilation=none assessment=none verdict=none",
-                analysis.status()
+                analysis.status().expect("unexpected refusal")
             );
             let (Some((stage, code, primary, related)), [issue]) =
                 (rejection, errors.issues.as_slice())
@@ -5108,17 +5120,20 @@ fn ordinary(case: &ExtCase, input: &Snapshot, a: &Analysis) {
     println!(
         "ORDINARY {id} input={:?} status={:?} errors={:?}",
         input.revision,
-        a.status(),
+        a.status().expect("unexpected refusal"),
         a.result.as_ref().err()
     );
     if case.issues.is_empty() {
-        assert_eq!(a.status(), Status::Checked);
+        assert_eq!(a.status().expect("unexpected refusal"), Status::Checked);
         let m = a.result.as_ref().unwrap();
         assert_eq!(m.graph.catalog.0, input.revision);
         println!("EXT_FACTS {id} {:?}", m.facts);
     } else {
-        let errors = a.result.as_ref().unwrap_err();
-        assert_eq!(a.status(), Status::Invalid(errors.stage));
+        let errors = a.result.as_ref().unwrap_err().language_ref();
+        assert_eq!(
+            a.status().expect("unexpected refusal"),
+            Status::Invalid(errors.stage)
+        );
         exact_errors(input, errors, case.issues);
     }
     if case.issues.is_empty() || id.starts_with("section_") || id.starts_with("same_") {
@@ -6410,7 +6425,7 @@ fn shifted_refunds() {
             .unwrap();
         println!(
             "ORDINARY {id} {:?} {:?} {view:?}",
-            a.status(),
+            a.status().expect("unexpected refusal"),
             a.result.as_ref().err()
         );
         assert!(!view.truncated && view.verdict.is_none() && view.targets.is_empty());
@@ -6425,7 +6440,11 @@ fn shifted_refunds() {
                 BTreeSet::from(["nc", "rb"])
             );
         } else {
-            exact_errors(&input, a.result.as_ref().unwrap_err(), case.issues);
+            exact_errors(
+                &input,
+                a.result.as_ref().unwrap_err().language_ref(),
+                case.issues,
+            );
             let [row] = view.details.diagnostics.as_slice() else {
                 panic!()
             };
@@ -6446,10 +6465,13 @@ fn refresh_case(prior: Option<Analysis>, input: &Snapshot, id: &str) -> Analysis
     println!(
         "REFRESH {id} {:?} {:?} {:?}",
         input.revision,
-        next.status(),
+        next.status().expect("unexpected refusal"),
         next.result.as_ref().err()
     );
-    assert_eq!(next.status(), cold.status());
+    assert_eq!(
+        next.status().expect("unexpected refusal"),
+        cold.status().expect("unexpected refusal")
+    );
     assert!(next.update.is_none() && next.lifted.is_empty());
     match (&next.result, &cold.result) {
         (Ok(a), Ok(b)) => {
@@ -6487,7 +6509,7 @@ fn check_lift(id: &str) {
     );
     let unchanged = m.lift(&BTreeSet::new()).unwrap();
     assert_eq!(format!("{unchanged:?}"), format!("{:?}", m.facts));
-    let lifted = m.lift(r);
+    let lifted = m.lift(r).map_err(crate::candidate::CheckFailure::language);
     println!("LIFT {id} selected={r:?} original={unchanged:?} result={lifted:?}");
     if id == "strict_lift" {
         exact_errors(
@@ -6561,11 +6583,11 @@ fn revision_and_lift() {
         let input = refund_disk(&temp, source, digest, hash);
         let a = refresh_case(resident, &input, id);
         if valid {
-            assert_eq!(a.status(), Status::Checked);
+            assert_eq!(a.status().expect("unexpected refusal"), Status::Checked);
         } else {
             exact_errors(
                 &input,
-                a.result.as_ref().unwrap_err(),
+                a.result.as_ref().unwrap_err().language_ref(),
                 &[ExtIssue {
                     stage: "Static",
                     code: "E_UNKNOWN_OUTCOME_TAG",

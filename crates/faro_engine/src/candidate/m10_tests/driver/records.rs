@@ -1,11 +1,12 @@
 //! Private comparison records. These never become part of a caller's inspection.
 use super::{
-    CaseRecord, Comparison, Grants, Preimage, Scope, Snapshot,
+    CaseRecord, Comparison, Grants, Preimage, Scope, Snapshot, UNAVAILABLE,
     cases::{self, LiftPair},
     lifts, run_observed,
 };
 use crate::candidate::{
     DeclId,
+    binding::k2::tests::cases::{managed, measure},
     claims::{Claim, Guarantee, Inventory},
     evidence::{Outcome, Reason, Status, Trigger, Warning},
     inspection::{Assessment, ProofOptions, Validation, operations::Review},
@@ -1042,6 +1043,23 @@ pub(super) struct Journal {
     boundary: Option<Box<Boundary>>,
 }
 impl Journal {
+    /// Commit the complete operation, including ordinary denials. Internal
+    /// refusal leaves the caller's journal exactly as supplied.
+    pub(super) fn stage<T>(
+        &mut self,
+        work: impl FnOnce(&mut Self) -> Result<T, RequestError>,
+    ) -> Result<T, RequestError> {
+        let mut staged = Self {
+            owner: self.owner,
+            ..Self::default()
+        };
+        let result = work(&mut staged);
+        if !matches!(result, Err(UNAVAILABLE)) {
+            *self = staged;
+        }
+        result
+    }
+
     pub(super) const fn recording(&self) -> bool {
         self.owner.is_some()
     }
@@ -1066,6 +1084,7 @@ impl Journal {
         } else {
             &[]
         };
+        measure::histories(owner.id, self.phases.len());
         paths::histories(analysis, proof, asset, case, ordered, self);
     }
     pub(super) fn phase(
@@ -1076,6 +1095,7 @@ impl Journal {
         proof: Option<Assessment<'_>>,
     ) {
         let Some(owner) = self.owner else { return };
+        measure::journal_phase(owner.id, self.phases.len(), proof.is_some());
         if let Some(ref parent) = proof
             && owner.asset.starts_with("surface")
             && owner.purpose == Purpose::Proof
@@ -1100,7 +1120,7 @@ impl Journal {
         }
         let issues = match &analysis.result {
             Ok(model) => model.facts.warnings.as_slice(),
-            Err(errors) => errors.issues.as_slice(),
+            Err(errors) => errors.language_ref().issues.as_slice(),
         };
         self.phases.push(Phase {
             revision: source.revision.clone(),
@@ -1191,8 +1211,10 @@ impl Journal {
         }
     }
     pub(super) fn trial(&mut self, trial: Trial) {
+        measure::recording_trial(self.recording());
         if self.recording() {
             assert!(self.trial.replace(Box::new(trial)).is_none());
+            measure::journal_trial();
         }
     }
 }
@@ -1354,34 +1376,29 @@ fn refresh_phase(
     grants: &Grants,
     options: ProofOptions,
     journal: &mut Journal,
-) {
+) -> Result<(), RequestError> {
+    analysis.available()?;
     let Ok(model) = &analysis.result else {
-        let view = analysis.projected(grants, &Selection::All).unwrap();
+        let view = analysis.projected(grants, &Selection::All)?;
         journal.phase(source, analysis, &view, None);
-        return;
+        return Ok(());
     };
     assert_eq!(model.graph.catalog.0, source.revision);
-    let p = analysis
-        .assess_with(
-            &grants.ceiling,
-            &case.request,
-            options,
-            crate::candidate::inspection::Capability::Effects,
-            crate::candidate::evidence::Inputs {
-                operational_grants: Some(grants.clone()),
-                intent: Intent::request(
-                    case.id,
-                    case.origin.clone(),
-                    case.selection.clone(),
-                    vec![],
-                ),
-                ..crate::candidate::evidence::Inputs::default()
-            },
-        )
-        .expect("fresh authorized comparison side");
-    let view = p.projected(grants, &Selection::All).unwrap();
+    let inputs = crate::candidate::evidence::Inputs {
+        operational_grants: Some(grants.clone()),
+        intent: Intent::request(case.id, case.origin.clone(), case.selection.clone(), vec![]),
+        ..crate::candidate::evidence::Inputs::default()
+    };
+    let p = measure::assessing_side(grants, &case.request, options, || {
+        let effects = crate::candidate::inspection::Capability::Effects;
+        analysis.assess_with(&grants.ceiling, &case.request, options, effects, inputs)
+    })?;
+    let view = measure::projecting(grants, &Selection::All, Some(grants), || {
+        p.projected(grants, &Selection::All)
+    })?;
     journal.histories(analysis, &p, case);
     journal.phase(source, analysis, &view, Some(p));
+    Ok(())
 }
 fn paired(
     source: &Snapshot,
@@ -1390,99 +1407,117 @@ fn paired(
     grants: &Grants,
     journal: &mut Journal,
 ) -> Result<CaseRecord, RequestError> {
-    // Check both scoped requests before installing the pair or doing proof work.
-    let pair = Pair::install(source.clone(), after.clone(), grants.clone())?;
-    let projection = pair.project(source, after, after, grants)?;
-    let owner = journal.owner.unwrap();
-    for child in dependents(owner) {
-        let start = counters();
-        let rights = child.grants();
-        let current = if child.id == "joint.reduce.stale" {
-            source
-        } else {
-            after
+    journal.stage(|journal| {
+        // Check both scoped requests before installing the pair or doing proof work.
+        let pair = Pair::install(source.clone(), after.clone(), grants.clone())?;
+        let projection = pair.project(source, after, after, grants)?;
+        let owner = journal.owner.unwrap();
+        for child in dependents(owner) {
+            let start = counters();
+            let rights = child.grants();
+            let current = if child.id == "joint.reduce.stale" {
+                source
+            } else {
+                after
+            };
+            let presented = if child.id == "joint.reduce.unpaired" {
+                source
+            } else {
+                after
+            };
+            let view = pair.project(source, presented, current, &rights);
+            journal.children.push(dependent(
+                child,
+                &source.revision,
+                Some((after, current, presented)),
+                view,
+                start,
+                None,
+            ));
+        }
+        let (a, b) = pair.residents();
+        refresh_phase(source, a, case, grants, case.options, journal)?;
+        let options = ProofOptions {
+            max_states: if case.id == "refresh.budget.0" {
+                3
+            } else {
+                100_000
+            },
+            ..ProofOptions::default()
         };
-        let presented = if child.id == "joint.reduce.unpaired" {
-            source
-        } else {
-            after
-        };
-        let view = pair.project(source, presented, current, &rights);
-        journal.children.push(dependent(
-            child,
-            &source.revision,
-            Some((after, current, presented)),
-            view,
-            start,
-            None,
-        ));
-    }
-    let (a, b) = pair.residents();
-    refresh_phase(source, a, case, grants, case.options, journal);
-    let options = ProofOptions {
-        max_states: if case.id == "refresh.budget.0" {
-            3
-        } else {
-            100_000
-        },
-        ..ProofOptions::default()
-    };
-    refresh_phase(after, b, case, grants, options, journal);
-    CaseRecord::scoped(projection.priced(case.budget)?)
+        refresh_phase(after, b, case, grants, options, journal)?;
+        let priced = measure::priced("paired.operational", projection, case.budget)?;
+        CaseRecord::scoped(priced)
+    })
 }
 
-fn context(source: &Snapshot, case: &Case, grants: &Grants, journal: &mut Journal) -> Response {
-    let owner = journal.owner.expect("registered comparison");
-    assert_eq!(owner.id, case.id);
-    assert!(matches!(
-        case.id,
-        "refresh.unknown_backend" | "refresh.reserved_profile"
-    ));
-    assert!(owner.purpose == Purpose::Refresh && owner.after.is_none() && owner.trusted.is_none());
-    assert_eq!(owner.asset, "transport.ack");
-    assert_eq!(
-        source.revision.digest,
-        "2797d52343e37699e829330f287cff31be79bbcea823f72a35998fd3858c1e43"
-    );
-    assert_eq!(*grants, Grants::uniform(Scope::Full));
-    assert_eq!(case.origin, Comparison::Refresh);
-    assert_eq!(case.selection, Selection::Changes);
-    assert_eq!(case.request, super::ClaimRequest::All);
-    assert_eq!(case.options, ProofOptions::default());
-    assert_eq!(case.budget, usize::MAX);
-    assert!(
-        case.lifts.is_empty()
-            && case.changes.is_empty()
-            && case.mutation.is_none()
-            && case.paths.is_empty()
-    );
-    let input = analyze(source.clone());
-    for _ in 0..2 {
-        refresh_phase(source, &input, case, grants, case.options, journal);
-    }
-    let resource = input
-        .result
-        .as_ref()
-        .unwrap()
-        .graph
-        .source
-        .table
-        .declarations
-        .keys()
-        .find(|id| id.name() == "orders_db")
-        .unwrap();
-    let [a, b] = journal.phases.as_mut_slice() else {
-        panic!("comparison pair")
-    };
-    assert_eq!(a.revision, source.revision);
-    assert_eq!(b.revision, source.revision);
-    let left = &mut a.proof.as_mut().unwrap().run.inputs;
-    let right = &mut b.proof.as_mut().unwrap().run.inputs;
-    let (unknown, profile_checks) = left.context_controls(right, resource);
-    Response::Identity(if case.id == "refresh.unknown_backend" {
-        unknown
-    } else {
-        profile_checks
+fn context(
+    source: &Snapshot,
+    case: &Case,
+    grants: &Grants,
+    journal: &mut Journal,
+) -> Result<Response, RequestError> {
+    journal.stage(|journal| {
+        let owner = journal.owner.expect("registered comparison");
+        assert_eq!(owner.id, case.id);
+        assert!(matches!(
+            case.id,
+            "refresh.unknown_backend" | "refresh.reserved_profile"
+        ));
+        assert!(
+            owner.purpose == Purpose::Refresh && owner.after.is_none() && owner.trusted.is_none()
+        );
+        assert_eq!(owner.asset, "transport.ack");
+        assert_eq!(
+            source.revision.digest,
+            "2797d52343e37699e829330f287cff31be79bbcea823f72a35998fd3858c1e43"
+        );
+        assert_eq!(*grants, Grants::uniform(Scope::Full));
+        assert_eq!(case.origin, Comparison::Refresh);
+        assert_eq!(case.selection, Selection::Changes);
+        assert_eq!(case.request, super::ClaimRequest::All);
+        assert_eq!(case.options, ProofOptions::default());
+        assert_eq!(case.budget, usize::MAX);
+        assert!(
+            case.lifts.is_empty()
+                && case.changes.is_empty()
+                && case.mutation.is_none()
+                && case.paths.is_empty()
+        );
+        measure::window("context", "load");
+        let input = analyze(source.clone());
+        measure::recover(&input);
+        let available = input.available().is_ok();
+        measure::driver_available("test.context-available", case.id, available);
+        for _ in 0..2 {
+            refresh_phase(source, &input, case, grants, case.options, journal)?;
+        }
+        let resource = input
+            .result
+            .as_ref()
+            .unwrap()
+            .graph
+            .source
+            .table
+            .declarations
+            .keys()
+            .find(|id| id.name() == "orders_db")
+            .unwrap();
+        let [a, b] = journal.phases.as_mut_slice() else {
+            panic!("comparison pair")
+        };
+        assert_eq!(a.revision, source.revision);
+        assert_eq!(b.revision, source.revision);
+        let left = &mut a.proof.as_mut().unwrap().run.inputs;
+        let right = &mut b.proof.as_mut().unwrap().run.inputs;
+        let (unknown, profile_checks) = left.context_controls(right, resource);
+        Ok(Response::Identity(
+            if case.id == "refresh.unknown_backend" {
+                unknown
+            } else {
+                profile_checks
+            },
+        ))
     })
 }
 
@@ -1496,37 +1531,167 @@ fn refresh_request(
     if let Err(e) = case.authorize(&Access::intersect(grants, &case.selection)) {
         return Response::Denied(e);
     }
-    match case.id {
-        "refresh.Missing" | "refresh.Unreadable" => {
-            let loaded = if case.id == "refresh.Missing" {
-                source.with_changes(&[Change::Manifest(None)])
-            } else {
-                super::refresh::unreadable()
-            };
-            Response::Load(
-                analyze(source)
-                    .refresh(loaded)
-                    .err()
-                    .expect("failed load consumes old analysis"),
-            )
-        }
-        "refresh.unknown_backend" | "refresh.reserved_profile" => {
-            assert!(
-                preimage
+    journal
+        .stage(|journal| match case.id {
+            "refresh.Missing" | "refresh.Unreadable" => {
+                let loaded = if case.id == "refresh.Missing" {
+                    let edits = [Change::Manifest(None)];
+                    measure::driver_load("failed.load", &edits, || source.with_changes(&edits))
+                } else {
+                    measure::driver_load("failed.load", &[], super::refresh::unreadable)
+                };
+                measure::window("load-base", "load");
+                let seed = analyze(source);
+                measure::recover(&seed);
+                seed.available()?;
+                measure::window("failed.refresh", "load");
+                let replaced = seed.refresh(loaded);
+                measure::replacement(&replaced);
+                Ok(Response::Load(
+                    replaced.err().expect("failed load consumes old analysis"),
+                ))
+            }
+            "refresh.unknown_backend" | "refresh.reserved_profile" => {
+                let after = preimage
                     .revision(&source, case)
-                    .expect("context-only preimage")
-                    .is_none()
-            );
-            context(&source, case, grants, journal)
-        }
-        _ => {
-            let after = preimage
-                .revision(&source, case)
-                .expect("authorized revision")
-                .expect("registered pair");
-            detached(paired(&source, &after, case, grants, journal), false, None)
-        }
+                    .expect("context-only preimage");
+                measure::driver_gate("test.context-preimage", case.id, after.is_none());
+                assert!(after.is_none());
+                context(&source, case, grants, journal)
+            }
+            _ => {
+                let after = preimage
+                    .revision(&source, case)
+                    .expect("authorized revision");
+                measure::driver_gate("test.paired-present", case.id, after.is_some());
+                let after = after.expect("registered pair");
+                let result = paired(&source, &after, case, grants, journal);
+                if matches!(result, Err(UNAVAILABLE)) {
+                    return Err(UNAVAILABLE);
+                }
+                Ok(detached(result, false, None))
+            }
+        })
+        .unwrap_or_else(Response::Denied)
+}
+
+/// The input of one registered proof, its grants and the edits which made it.
+pub(in crate::candidate) fn registered_input(
+    base: &Snapshot,
+    id: &str,
+) -> (Snapshot, Grants, Vec<super::Batch>) {
+    let owner = OWNERS.iter().find(|owner| owner.id == id).unwrap();
+    assert!(owner.after.is_none());
+    let (input, batches) = managed(|| cases::pinned(base, owner.asset));
+    (input, owner.grants(), batches)
+}
+
+/// One prepared request. It gives back its answer and its caller's journal.
+type MeasuredRun<'a> = Box<dyn FnOnce() -> (measure::Answer, Vec<measure::Kept>) + 'a>;
+
+/// Prepare one registered request like `produce`, then let the recorder make
+/// it: whole, as its recorded run, or as the observed run around that. Only
+/// the budget and the selection may differ from the registration.
+pub(in crate::candidate) fn registered_run(
+    base: &Snapshot,
+    id: &str,
+    (method, budget, chosen): (measure::Method, usize, Option<Selection>),
+    record: impl FnOnce(measure::Registered<'_>, MeasuredRun<'_>),
+) {
+    let owner = OWNERS.iter().find(|owner| owner.id == id).unwrap();
+    assert!(dependents(owner).next().is_none());
+    let ((source, after), batches) = managed(|| {
+        let source = cases::pinned(base, owner.asset);
+        (source, owner.after.map(|asset| cases::pinned(base, asset)))
+    });
+    let mut case = owner.submitted(replacements(base, owner, after.as_ref()));
+    let refreshed = case.origin == Comparison::Refresh;
+    assert!(refreshed || method != measure::Method::Refresh);
+    assert!(case.paths.is_empty());
+    let allowed = std::mem::replace(&mut case.budget, budget);
+    let registered = case.selection.clone();
+    if let Some(chosen) = chosen {
+        case.selection = chosen;
     }
+    let preimage = Preimage {
+        id: owner.id,
+        before: source.revision.clone(),
+        changes: case.changes.clone(),
+        paired: after,
+    };
+    let grants = owner.grants();
+    let changes = case.changes.iter();
+    let input = measure::Registered {
+        id: owner.id,
+        asset: owner.asset,
+        after: owner.after,
+        base,
+        source: &source,
+        paired: preimage.paired.as_ref(),
+        batches,
+        changes: changes
+            .map(|row| (row.occurrence, row.path.as_str(), row.text.as_deref()))
+            .collect(),
+        grants: &grants,
+        usual: &registered,
+        selection: &case.selection,
+        claims: &case.request,
+        options: case.options,
+        origin: &case.origin,
+        lifts: &case.lifts,
+        mutation: case.mutation.map(|d| (d.original, d.result, d.rule)),
+        allowed,
+        budget: case.budget,
+    };
+    let request = source.clone();
+    let run = || {
+        let mut journal = Journal {
+            owner: Some(owner),
+            ..Journal::default()
+        };
+        let journal = &mut journal;
+        let answer = match method {
+            measure::Method::Refresh => {
+                match refresh_request(request, &preimage, &case, &grants, journal) {
+                    Response::Scoped(whole) => {
+                        assert!(whole.rendered.is_empty() && whole.artifact.is_none());
+                        Ok(whole.record)
+                    }
+                    Response::Denied(error) => Err(measure::Answer::Denied(error)),
+                    Response::Load(error) => Err(measure::Answer::Load(error)),
+                    Response::Identity(same) => Err(measure::Answer::Identity(same)),
+                    Response::Limit { .. } => panic!("unmeasured response"),
+                }
+            }
+            measure::Method::Recorded => {
+                super::run_recorded(request, &grants, &preimage, &case, journal, |_, _| {
+                    panic!("lost observation")
+                })
+                .map_err(measure::Answer::Denied)
+            }
+            measure::Method::Observed => {
+                run_observed(request, &grants, &preimage, &case, |_, _| {})
+                    .map_err(measure::Answer::Denied)
+            }
+        };
+        assert!(journal.replays.is_empty() && journal.children.is_empty());
+        assert!(journal.stale.is_none() && journal.boundary.is_none());
+        let completed = answer.is_ok() && case.mutation.is_some();
+        assert_eq!(journal.trial.take().is_some(), completed);
+        let kept = std::mem::take(&mut journal.phases).into_iter();
+        let kept = kept.map(|phase| measure::Kept {
+            revision: phase.revision,
+            issues: phase.issues,
+            view: phase.projection,
+            proved: phase.proof.is_some(),
+        });
+        let answer = answer.map_or_else(
+            |answer| answer,
+            |record| measure::Answer::Scoped(Box::new(record.inspection), record.outcome),
+        );
+        (answer, kept.collect())
+    };
+    record(input, Box::new(run));
 }
 
 fn produce(base: &Snapshot, owner: &'static Owner) -> Receipt {
@@ -1577,6 +1742,10 @@ fn produce(base: &Snapshot, owner: &'static Owner) -> Receipt {
             detached(view, owner.id.starts_with("limited.surface"), None)
         }
     };
+    assert!(
+        !matches!(response, Response::Denied(UNAVAILABLE)),
+        "refused registered evidence"
+    );
     let work = journal
         .children
         .iter()
@@ -2695,16 +2864,21 @@ mod wire {
         Navigation(probe),
         Exclusion(probe)
     );
-    tagged!(
-        mutation::Rejection,
-        Authority,
-        Revision,
-        Site,
-        Operand,
-        Context,
-        Compilation,
-        Collateral
-    );
+    impl Encode for mutation::Rejection {
+        fn encode(&self, out: &mut Output) {
+            match self {
+                Self::Authority => "Authority",
+                Self::Revision => "Revision",
+                Self::Site => "Site",
+                Self::Operand => "Operand",
+                Self::Context => "Context",
+                Self::Compilation => "Compilation",
+                Self::Collateral => "Collateral",
+                Self::Refused => panic!("a refusal cannot be encoded as trial evidence"),
+            }
+            .encode(out);
+        }
+    }
     tagged!(
         mutation::Rule,
         Ack { start },

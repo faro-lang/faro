@@ -108,6 +108,7 @@ fn stage(analysis: &Analysis) -> String {
     let Err(d) = &analysis.result else {
         return "null".into();
     };
+    let d = d.language_ref();
     q(match d.stage {
         Stage::Manifest => "Manifest",
         Stage::Header => "Header",
@@ -280,16 +281,21 @@ fn seed(value: &JsonValue) -> Seed {
 pub(super) fn string<'a>(r: &'a JsonValue, k: &str) -> Option<&'a str> {
     r.get(k).and_then(JsonValue::as_str)
 }
+pub(super) fn lexical_analyze(snapshot: Snapshot) -> Analysis {
+    let request = parse_json(r#"{"validation_mode":"lexical"}"#).unwrap();
+    let mut raw = String::new();
+    let mut attempted = false;
+    let a = analyze(snapshot, &request, &mut raw, &mut attempted);
+    assert!(!attempted && raw.is_empty());
+    a
+}
+
 fn analyze(snapshot: Snapshot, r: &JsonValue, raw: &mut String, attempted: &mut bool) -> Analysis {
     if string(r, "validation_mode") == Some("lexical") {
         assert!(r.get("lift").is_none());
         let result = candidate::settled(&snapshot)
             .and_then(|input| candidate::core::complete_for(input, true));
-        return Analysis {
-            result,
-            update: None,
-            lifted: std::collections::BTreeSet::new(),
-        };
+        return Analysis::from_check(result);
     }
     let a = candidate::analyze(snapshot);
     if let Some(keys) = r.get("lift").and_then(JsonValue::as_array)
@@ -453,9 +459,15 @@ pub(super) fn observe(id: &str, source: &str, request: &str, snapshot: Snapshot)
         analyze(snapshot, &r, &mut raw, &mut attempted)
     };
     let mut fields = initial(source, cap, mode);
-    writeln!(raw, "validation={:?}", a.status()).unwrap();
+    writeln!(
+        raw,
+        "validation={:?}",
+        a.status().expect("unexpected refusal")
+    )
+    .unwrap();
     match &a.result {
         Err(d) => {
+            let d = d.language_ref();
             if r.get("lift").is_some() {
                 fields.insert("searches", (EXPLORES.get() - start).to_string());
                 if !attempted {

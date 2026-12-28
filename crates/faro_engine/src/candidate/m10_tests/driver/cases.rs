@@ -13,7 +13,11 @@ fn overlay(base: &Snapshot, manifest: &str, path: &str, text: &str) -> Snapshot 
         path: format!(".faro/{path}"),
         text: text.to_owned(),
     }));
-    let input = base.with_changes(&changes).unwrap();
+    let input =
+        crate::candidate::binding::k2::tests::cases::overlay(base, &changes, "overlay", || {
+            base.with_changes(&changes)
+        })
+        .unwrap();
     let rev = &input.revision;
     assert_eq!(rev.manifest.as_ref().unwrap().text, manifest);
     assert_eq!(rev.files.len(), 1);
@@ -1605,7 +1609,13 @@ pub(super) fn managed_fixture(base: &Snapshot, digest: &str, files: Sources) -> 
             text: (*text).into(),
         })
     }));
-    let input = base.with_changes(&changes).ok()?;
+    let input = crate::candidate::binding::k2::tests::cases::overlay(
+        base,
+        &changes,
+        "managed_fixture",
+        || base.with_changes(&changes),
+    )
+    .ok()?;
     let revision = &input.revision;
     (revision.digest == digest
         && revision.manifest.as_ref()?.text == MANIFEST

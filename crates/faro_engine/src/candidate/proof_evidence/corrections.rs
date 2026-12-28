@@ -13,6 +13,7 @@ fn model(source: &str) -> CheckedModel {
     analyze(Snapshot::synthetic(&local(source)).unwrap())
         .result
         .unwrap_or_else(|d| {
+            let d = d.language();
             panic!(
                 "{source} {:?}",
                 d.issues

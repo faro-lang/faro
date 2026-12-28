@@ -79,10 +79,14 @@ pub(super) fn m10_contexts() {
 
 fn m10_effective(case: &Case, id: &str, group: &str, label: &str) {
     let analysis = super::analyze(Snapshot::synthetic(&case.files).unwrap());
-    assert_eq!(analysis.status(), case.status(), "{id}");
+    assert_eq!(
+        analysis.status().expect("unexpected refusal"),
+        case.status(),
+        "{id}"
+    );
     super::m10_tests::compare_revision(&format!("b.context.{id}"), &case.files, &analysis);
     match &analysis.result {
-        Err(d) => assert!(rejected(case, d), "{id}"),
+        Err(d) => assert!(rejected(case, d.language_ref()), "{id}"),
         Ok(m) if group == "billing" => assert!(billing_ok(case, m)),
         Ok(m) if matches!(label, "ordinary-exclusion" | "omitted-writers") => {
             assert!(mixed_ok(m, false));

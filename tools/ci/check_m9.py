@@ -26,7 +26,7 @@ PAIRED = ("m9_snapshot", "m9_binding", "m9_preflight", "m9_expansion",
           "m9_identity", "m9_scope")
 FIELD_PIN = "44dc1c648c331381a26281343dad699af27e412ecc5f190aaf71e4479b7052ce"
 # Append new pins only after review. Keep earlier IDs and deadlines immutable.
-INVENTORY = "3db3f0ff45977af4726655bc86eb3323f467b82cc26991fdac28503b5a8cab84"
+INVENTORY = "d7f71d77feaa4cd489d43857a9c4d4f2bb1fb10535219535ea692983a60d9e70"
 DEADLINES = "0c79685d7a1d8d75f1f10dd65cdab6fb99413aa2af1918eb1e9f3d23145defe7"
 OWNERS = {
     "m9_syntax": "faro_syntax",

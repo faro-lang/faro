@@ -106,7 +106,13 @@ fn boundaries(view: &Inspection) -> bool {
 pub(super) fn surface(base: &Snapshot, asset: &str) -> Inspection {
     let input = analyze(fixture(base, asset));
     let grants = Grants::uniform(Scope::Local("View".into()));
-    if input.result.is_err() {
+    if let Err(crate::candidate::CheckFailure::Refused(reason)) = &input.result {
+        panic!("surface refused: {reason:?}");
+    }
+    if matches!(
+        input.result,
+        Err(crate::candidate::CheckFailure::Language(_))
+    ) {
         assert_eq!(asset, "surface.invalid");
         input
             .projected(&grants, &Selection::All)

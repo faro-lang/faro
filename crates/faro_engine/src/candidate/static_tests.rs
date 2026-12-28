@@ -8,7 +8,9 @@ fn model(body: &str) -> Result<CheckedModel, Diagnostics> {
         path: "a.faro".into(),
         text: format!("namespace A\n{body}"),
     };
-    analyze(Snapshot::synthetic(&[source]).unwrap()).result
+    analyze(Snapshot::synthetic(&[source]).unwrap())
+        .result
+        .map_err(super::CheckFailure::language)
 }
 fn rejects(body: &str, codes: &[&str]) {
     let d = model(body).unwrap_err();
@@ -53,7 +55,7 @@ fn activation_changes_transaction_obligations() {
     let r = checked.facts.actors.values().next().unwrap().active.clone();
     assert_eq!(r.len(), 1);
     assert_eq!(
-        checked.lift(&r).unwrap_err().issues[0].code,
+        checked.lift(&r).unwrap_err().language().issues[0].code,
         "E_UNKNOWN_OUTCOME_TAG"
     );
 }

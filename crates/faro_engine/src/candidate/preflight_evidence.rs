@@ -44,16 +44,26 @@ fn inspect_revision(case: &Case, input: Snapshot, observe: impl FnOnce(&super::A
         usize::from(case.code.is_empty())
     );
     observe(&analysis);
-    assert_eq!(analysis.status(), case.status(), "{}", case.id);
+    assert_eq!(
+        analysis.status().expect("unexpected refusal"),
+        case.status(),
+        "{}",
+        case.id
+    );
 
     match result {
         Ok(checked) => {
             assert!(Arc::ptr_eq(&revision, &checked.catalog.0));
             assert_eq!(checked.budget, probe.totals);
             if case.status() == Status::Invalid(Stage::Expansion) {
-                expansion_failure(case, &checked, &revision, &analysis.result.unwrap_err());
+                expansion_failure(
+                    case,
+                    &checked,
+                    &revision,
+                    &analysis.result.unwrap_err().language(),
+                );
             } else if case.status() == Status::Invalid(Stage::Destination) {
-                let errors = analysis.result.unwrap_err();
+                let errors = analysis.result.unwrap_err().language();
                 destination(case, &errors);
             } else {
                 assert_eq!(checked.budget, analysis.result.unwrap().graph.budget);
@@ -77,7 +87,8 @@ fn inspect_revision(case: &Case, input: Snapshot, observe: impl FnOnce(&super::A
             }
         }
         Err(errors) => {
-            assert_eq!(errors, analysis.result.unwrap_err());
+            let errors = errors.language();
+            assert_eq!(errors, analysis.result.unwrap_err().language());
             let actual = diagnostics(&errors, &revision);
             assert_eq!(actual, expected(case), "{}", case.id);
             if case.code == AMBIGUOUS {
@@ -475,7 +486,7 @@ fn verify_cost(case: &Case, p: &Probe) {
 fn fault(case: &Case, change: impl FnOnce(&mut Failure)) {
     let input = Snapshot::synthetic(&case.files).unwrap();
     let revision = input.revision.clone();
-    let errors = super::analyze(input).result.unwrap_err();
+    let errors = super::analyze(input).result.unwrap_err().language();
     let mut actual = diagnostics(&errors, &revision);
     assert_eq!(actual, expected(case));
     change(&mut actual[0]);
@@ -520,7 +531,7 @@ fn comparator_faults() {
     );
     let input = Snapshot::synthetic(&unrelated.files).unwrap();
     let revision = input.revision.clone();
-    let failure = super::analyze(input).result.unwrap_err();
+    let failure = super::analyze(input).result.unwrap_err().language();
     assert_eq!(failure.stage, Stage::Binding);
     assert_ne!(diagnostics(&failure, &revision), expected(parallel));
 }
@@ -534,6 +545,7 @@ fn run(text: &str) -> Result<graph::CheckedGraph, Diagnostics> {
     super::analyze(Snapshot::synthetic(&fixture.files).unwrap())
         .result
         .map(|model| model.graph)
+        .map_err(super::CheckFailure::language)
 }
 
 #[test]
@@ -585,7 +597,8 @@ flow launch for c.start {
     fs::write(&file, text).unwrap();
     let errors = super::analyze(Snapshot::load(&temp.dir).unwrap())
         .result
-        .unwrap_err();
+        .unwrap_err()
+        .language();
     assert_eq!(errors.stage, Stage::Destination);
     assert_eq!(
         errors.issues.iter().map(|i| i.code).collect::<Vec<_>>(),
@@ -637,7 +650,8 @@ flow launch for c.start {
     fs::write(&file, format!("{text}\nattrs unused = [...unused]")).unwrap();
     let failure = super::analyze(Snapshot::load(&temp.dir).unwrap())
         .result
-        .unwrap_err();
+        .unwrap_err()
+        .language();
     assert_eq!(failure.issues[0].code, CYCLE);
 }
 
@@ -653,7 +667,10 @@ fn catalog_parameters() {
     drop(fixture);
     let (checked, expanded) = if full {
         let analysis = super::analyze(input);
-        assert_eq!(analysis.status(), Status::Checked);
+        assert_eq!(
+            analysis.status().expect("unexpected refusal"),
+            Status::Checked
+        );
         let super::core::CheckedModel { graph, lowered, .. } = analysis.result.unwrap();
         assert_eq!(lowered.ports.len(), 243);
         for p in lowered.ports.values() {
@@ -717,7 +734,7 @@ fn catalog_parameters() {
     );
     let input = Snapshot::synthetic(&case.files).unwrap();
     let revision = input.revision.clone();
-    let failure = super::analyze(input).result.unwrap_err();
+    let failure = super::analyze(input).result.unwrap_err().language();
     assert_eq!(diagnostics(&failure, &revision), expected(&case));
 }
 

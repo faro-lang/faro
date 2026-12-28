@@ -1,12 +1,17 @@
 """Verify the frozen M10a suite without writing or regenerating expectations."""
 import argparse
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import platform
 import sys
 import tempfile
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent / "m10"))
 from baseline import BASE
@@ -15,13 +20,15 @@ from compare import STUDIO_BASE, compare, due, check_gate, save_rows
 from execute import execute, executed_cases
 from historical import inventory as history
 from inventory import DATA, fields, items, schedule, verify_register
-from materialize import (STAGED_DELTAS, ROOT, STUDIO, git, PROBE_PIN, STUDIO_PIN, digest, materialize, read,
-                         require, authenticated, regular_bytes)
+import k2
+from materialize import (ROLE_PAIRS, STAGED_DELTAS, ROOT, STUDIO, git, PROBE_PIN, STUDIO_PIN, digest, materialize, read,
+                         require, authenticated, regular_bytes, unique)
 from mutations import faults, reject
-from portable import checked_inventory, environment, sources
+from portable import (check_assignment, checked_inventory, environment, guard_inputs, issue_ticket, parity, seal,
+                      sources)
 from technology import self_test
 
-REGISTRY_PIN = "4d9cf2590dc224ae1c16727cad7156d2e125263990c2478ec4fbd3edfb870a7c"
+REGISTRY_PIN = "b23b17a1539db20f12b13acf0ca9211b449768ace2a6b82bb4631d0ea3adbcc7"
 
 
 F_ADDITIONS = {
@@ -152,6 +159,19 @@ VALIDATOR_ADDITIONS = {
     "crates/faro_engine/src/candidate/evidence/input/history/outcome_tests.rs",
 }
 
+K2_ADDITIONS = {
+    "crates/faro_engine/src/candidate/binding/k2.rs",
+    "crates/faro_engine/src/candidate/binding/k2/confirm.rs",
+    "crates/faro_engine/src/candidate/binding/k2/flags.rs",
+    "crates/faro_engine/src/candidate/binding/k2/tests.rs",
+    "crates/faro_engine/src/candidate/binding/k2/tests/cases.rs",
+    "crates/faro_engine/src/candidate/binding/k2/written.rs",
+    "crates/faro_engine/src/candidate/inspection/column_values.rs",
+    "crates/faro_engine/tests/k2_eligibility.rs",
+    "tools/ci/m10/k2.py",
+    "tools/ci/m10/k2_cases.py",
+}
+
 
 def registry():
     sources = [*DATA.glob("*.json"), *(DATA / "expected").rglob("*.json")]
@@ -186,7 +206,7 @@ def baseline(repo, revision, studio):
             # Git housekeeping and local agent instructions are not fixture inputs.
             permitted = path in {".gitignore", "AGENTS.md"} or path.startswith((".agents/", "tools/m10/inputs/"))
         else:
-            permitted = path in STAGED_DELTAS or path.startswith((
+            permitted = path in ROLE_PAIRS or path in STAGED_DELTAS or path.startswith((
                                          "crates/faro_engine/src/candidate/m10_tests/",
                                          "tools/m10/", "tools/ci/m10/",
                                          "crates/faro_engine/tests/support/m10/")) or path in {
@@ -226,6 +246,7 @@ def baseline(repo, revision, studio):
                 *BINDING_ADDITIONS,
                 *REFERENCE_ADDITIONS,
                 *VALIDATOR_ADDITIONS,
+                *K2_ADDITIONS,
                 "crates/faro_engine/src/candidate/m10d_tests.rs",
                 "crates/faro_engine/src/candidate/m10d_tests/accounting.rs",
                 "crates/faro_engine/src/candidate/m10d_tests/actors.rs",
@@ -303,10 +324,11 @@ def baseline(repo, revision, studio):
         require(permitted, "unreviewed delta in sibling" if studio else f"unreviewed delta: {path}")
     if not studio:
         for path, sha in {
+            **{name: pair[1] for name, pair in ROLE_PAIRS.items()},
             "Makefile": "bc1198083daa73d52bbe67110695bed97ea926e441b94dbf39511c6d75a6d0fe",
             "crates/faro_engine/src/parallel/probe.rs": PROBE_PIN,
         }.items():
-            require(digest((repo / path).read_bytes()) == sha, "unreviewed baseline edit")
+            require(digest(regular_bytes(repo / path)) == sha, "unreviewed baseline edit")
     return tracked
 
 
@@ -349,10 +371,13 @@ def inventory_faults():
     require(len(reviewed) == 53 and reviewed <= hashes.keys()
             and reviewed.isdisjoint(STAGED_DELTAS), "distinct reviewed paths")
     require(len(F_ADDITIONS) == 23 and len(F_MODIFICATIONS) == 27 and
-            F_MODIFICATIONS <= hashes.keys() and len(STAGED_DELTAS) == 54, "M10f tree")
+            F_MODIFICATIONS <= hashes.keys(), "M10f tree")
     reviewed |= F_ADDITIONS
     require(len(reviewed) == 76 and reviewed <= hashes.keys() and
             reviewed.isdisjoint(STAGED_DELTAS), "M10f path controls")
+    reviewed |= K2_ADDITIONS
+    require(len(K2_ADDITIONS) == 10 and len(reviewed) == 86 and reviewed <= hashes.keys() and
+            len(STAGED_DELTAS) == 77 and reviewed.isdisjoint(STAGED_DELTAS), "K2 path controls")
     failures = []
     for path in sorted(reviewed):
         changed = hashes.copy()
@@ -364,7 +389,38 @@ def inventory_faults():
         checked_delta(path, old, hashes[path])
         failures.append(reject("historical " + path, checked_delta, path, "0"*64, new))
         failures.append(reject("current " + path, checked_delta, path, old, "0"*64))
-    require(len(failures) == len(set(failures)) == 260, "inventory controls")
+    require(len(failures) == len(set(failures)) == 326, "inventory controls")
+    from materialize import checked_pair
+    for path, (old, new) in sorted(ROLE_PAIRS.items()):
+        checked_pair(path, old, hashes[path])
+        failures.append(reject("historical " + path, checked_pair, path, new, new))
+        failures.append(reject("current " + path, checked_pair, path, old, old))
+    require(len(failures) == len(set(failures)) == 332, "revision pair controls")
+    return failures
+
+
+def revision_faults(mirror, manifest):
+    import copy
+    from inventory import project_spec
+    from materialize import M9_CASES, SPEC04, check_triplet, reversed_m9
+    from portable import receipt_faults
+    active = {path: regular_bytes(ROOT / path) for path in ROLE_PAIRS}
+    old = mirror.sources()[SPEC04]
+    history = {SPEC04: old, **reversed_m9(active)}
+    roles = check_triplet(history, active)
+    failures = [
+        reject("K2 mixed triplet", check_triplet, history, {**active, M9_CASES: history[M9_CASES]}),
+        reject("K2 missing role", check_triplet, {}, active),
+        reject("K2 stale role", check_triplet, history, history),
+        reject("K2 swapped roles", check_triplet, active, history),
+        reject("K2 stale worker reversal", reversed_m9, history),
+    ]
+    for n, field in ((7, 1), (8, 2), (96, 0)):
+        changed = copy.deepcopy(manifest["static"][SPEC04])
+        changed["occurrences"][n][field] += 1
+        failures.append(reject(f"K2 ordinal {n}", project_spec, changed, old, active[SPEC04]))
+    failures.extend(receipt_faults(roles))
+    require(len(failures) == len(set(failures)) == 46, "revision transition controls")
     return failures
 
 
@@ -378,10 +434,12 @@ def controls(out):
     require(items(mirror) == read(DATA / "items.json"), "historical item drift")
     require(history() == read(DATA / "history.json"), "trajectory drift")
     manifest = read(DATA / "fixtures.json")
-    verify_register(manifest, mirror, rows)
+    projection = verify_register(manifest, mirror, rows)
+    (out / "active-s0405.json").write_text(json.dumps(projection, sort_keys=True))
     commands = []
     failures = faults(rows, lambda candidate: validate_schedule(candidate, mirror), manifest, commands)
     failures.extend(inventory_faults())
+    failures.extend(revision_faults(mirror, manifest))
     failures.append(reject("stale base", baseline, ROOT, STUDIO_BASE, False))
     require(set(read(DATA / "decisions.json")["fault.1"]) <= set(failures), "fault.1")
     require(len(failures) == len(set(failures)) and len(failures) >= 30, "fault suite")
@@ -392,27 +450,407 @@ def controls(out):
     return {key: owned[key] for key in portable_cases()}
 
 
+def k2_input_faults(mode, refuse):
+    """The sealed inputs must not depend on any expected value."""
+    cases, name = k2.oracle(), next(n for n, owner in k2.owners(mode).items() if owner == 0)
+    row, wanted = k2.sealed_rows()[name], [k2.assigned_inputs(owner, mode) for owner in range(8)]
+    rows = [json.loads(line) for line in cases.metadata("rows.jsonl").splitlines()]
+    changed = b"\n".join(k2.canonical({**r, "prediction": "0" * 64, "measurements": []}) for r in rows)
+    read_metadata = cases.metadata
+    k2.sealed_rows.cache_clear()
+    with patch.multiple(cases, field=None, fields=None, iter_field=None, segment=None,
+                        metadata=lambda key: changed if key == "rows.jsonl" else read_metadata(key)):
+        require([k2.assigned_inputs(owner, mode) for owner in range(8)] == wanted,
+                "K2 input depends on an expected value")
+    k2.sealed_rows.cache_clear()
+    asked = k2.metadata("requests.json")
+    with patch.dict(asked, {row["request"]: {**asked[row["request"]], "budget": "1"}}):
+        refuse("changed request text", "K2 sealed request", k2.assigned_input, name, row)
+    with patch.object(cases, "asset", lambda sha: b"changed"):
+        refuse("changed source", "K2 sealed source", k2.assigned_input, name, row)
+    # The names which the Rust tables send, made from the archive. Then with one row changed.
+    known, owners = k2.sealed_rows(), k2.owners(mode)
+    tables = [f"{owner} {n}" for n, owner in owners.items() if k2.asked_kind(known[n])[1] == "table"]
+    fed = next(n for n, owner in owners.items() if owner == 5 and k2.asked_kind(known[n])[1] != "table")
+    moved, first = next(row for row in tables if row[0] == "5"), tables[0]
+
+    def tables_checked(rows):
+        k2.check_tables(mode, BytesIO("".join(row + "\n" for row in rows).encode()))
+
+    paired = [f"paired {fed}", *("paired" + row[1:] if row == moved else row for row in tables)]
+    tables_checked(tables)
+    tables_checked(paired)
+    for label, reason, rows in (
+            ("missing", "table", tables[1:]), ("missing paired", "table", [r for r in paired if moved[1:] not in r]),
+            ("extra", "table", [*tables, "5 " + fed]), ("repeated", "table", [*tables, first]),
+            ("both ways", "table", [*tables, "paired" + moved[1:]]),
+            ("of another test", "table", ["0" + first[1:], *tables[1:]]),
+            ("paired outside", "paired", [*tables, "paired " + name])):
+        refuse("table case " + label, f"K2 {reason} cases", tables_checked, rows)
+
+
+def edited(fields, name, path, value):
+    """Copy the fields of a frame with one inner value replaced."""
+    data = json.loads(fields[name])
+    at = data
+    for step in path[:-1]:
+        at = at[step]
+    at[path[-1]] = value
+    return {**fields, name: k2.canonical(data)}
+
+
+def k2_comparison_faults(refuse):
+    """Change one value of a recorded case which names its solver, then compare."""
+    cases = k2.oracle()
+    name = next(n for n in sorted(k2.metadata("diffs.json")) if n in k2.owners("live")
+                and k2.sealed_rows()[n]["key"][4] == "effects" and len(k2.version_places(n)) > 6)
+    linux, darwin = cases.fields(name, "Linux"), cases.fields(name, "Darwin")
+    old, view = k2.VERSIONS["Linux"], (0, 2, 1)
+    k2.matched(name, k2.comparable(name, linux, "Linux"), darwin)
+    require(k2.comparable(name, darwin, "Darwin") == darwin, "K2 changed macOS frame")
+
+    # The ordinary probes agree on both platforms, so only such a case shows a wrong choice of values.
+    here = k2.candidates()[name]
+    require(here == platform.system(), "K2 native values")
+    foreign = k2.encoded(name, "0" * 32, darwin if here == "Linux" else linux)
+    refuse("values of the other platform", f"K2 {name} field status differs ", k2.checked_frame, foreign,
+           name, "0" * 32, cases.fields(name, here))
+
+    def compared(fields):
+        k2.matched(name, k2.comparable(name, fields, "Linux"), darwin)
+
+    identity = json.loads(linux["status"])[7][0]
+    status, shown, work = (f"K2 {name} field {field} differs " for field in ("status", "view", "work"))
+    for label, reason, field, path, value in (
+            ("native value of the other platform", f"K2 {name} version place", "status", (7, 0, 4, 2), "5.4.1"),
+            ("version elsewhere", f"K2 {name} unlisted version", "status", (7, 0, 3), old),
+            ("missing version place", f"K2 {name} version places", "status", (7, 0, 4), ["z3", True]),
+            ("extra version place", f"K2 {name} unlisted version", "status", (2,), [old]),
+            ("lookalike version", status, "status", (7, 0, 3), old + "-1"),
+            ("identity order", status, "status", (7, 0), [*identity[1::-1], *identity[2:]]),
+            ("forged identity", f"K2 {name} unlisted version", "status", (7,),
+             [*json.loads(linux["status"])[7], identity]),
+            ("changed null", status, "status", (6, 0, 3), None),
+            ("stale guard", status, "status", (7, 0, 6, 2), [{"committed": {"id": 1}}]),
+            ("changed verdict", shown, "view", (*view, "details", "claims", 0, "verdict"), ["Proved"]),
+            ("changed cost", shown, "view", (*view, "cost"), 1),
+            ("changed cut", shown, "view", (*view, "truncated"), True),
+            ("event count", work, "work", ("windows", 0, 10, 0, 4, 0, 3), 99)):
+        refuse(label, reason, compared, edited(linux, field, path, value))
+    k2.section.cache_clear()
+    with patch.object(cases, "segment", lambda trace: [b"changed"]):
+        refuse("changed event text", "K2 section text", compared, linux)
+    data = json.loads(linux["work"])
+    last = data["windows"][0][10][-1]
+    rows = k2.events(last[-1])
+    last[-1] = k2.chain([*rows[:-1], rows[0]])
+    refuse("recalculated section", "K2 unknown section", compared, {**linux, "work": k2.canonical(data)})
+    k2_proof_faults(refuse)
+    # A shorter event moves every later block border. A hash over the old borders must not match.
+    long = k2.pack(*map(json.dumps, [["a", "x", [], "", [10]]] * 4000))
+    short, stale = long.replace(b"[10]", b"[9]", 1), bytes(32)
+    for block in (short[:65535], *(short[n:n + 65536] for n in range(65535, len(short), 65536))):
+        stale = hashlib.sha256(stale + len(block).to_bytes(8, "little") + block).digest()
+    require(len(short) > 65536 and len({k2.chain(long), k2.chain(short), stale.hex()}) == 3, "K2 block border")
+    listed = [[at, window, op, field, [size + 1 for size in new], old] for at, window, op, field, new, old in
+              k2.metadata("diffs.json")[name]]
+    with patch.dict(k2.metadata("diffs.json"), {name: listed}):
+        refuse("wrong listed length", f"K2 {name} event length", compared, linux)
+    # Compare the case with its partner without a solver, then one that never names a solver.
+    absent = cases.fields(k2.partners()[name], "absent")
+    k2.compare_modes(name, darwin, absent)
+    attempt = len(json.loads(absent["status"])[0]) - 1
+    for label, position in (("validation", 6), ("exit", 7), ("reason", 8)):
+        refuse("other " + label + " without a solver", f"K2 {name} outcome", k2.compare_modes, name, darwin,
+               edited(absent, "status", (0, attempt, position), ["Changed"]))
+    refuse("solver name elsewhere", f"K2 {name} solver place", k2.compare_modes, name, darwin,
+           edited(absent, "status", (7, 0, 3), "z3"))
+    solved = {part[-1] for window in json.loads(darwin["work"])["windows"] for part in window[10]}
+    parts = [part[-1] for window in json.loads(absent["work"])["windows"] for part in window[10]]
+    trace = next(part for part in parts if part not in solved)
+    read_events = k2.events
+    with patch.object(k2, "events", lambda at: read_events(at) + read_events(at)[-1:] * (at == trace)):
+        refuse("extra event without a solver", f"K2 {name} mode events", k2.compare_modes, name, darwin, absent)
+    for label, reason, path, value in (
+            ("window exit", "window", ("windows", 0, 7), "x"),
+            ("section phase", "phases", ("windows", 0, 10, 0, 2), "x"),
+            ("section pass", "phases", ("windows", 0, 10, 0, 3), "x"),
+            ("section storage", "phases", ("windows", 0, 10, 0, 5), "x"), ("work version", "windows", ("v",), 0),
+            ("hits", "mode hits", ("hits",), [["x"]])):
+        refuse("changed " + label + " without a solver", f"K2 {name} {reason}", k2.compare_modes, name, darwin,
+               edited(absent, "work", path, value))
+    plain = next(n for n in sorted(k2.owners("live")) if n not in k2.metadata("diffs.json"))
+    live, absent = cases.fields(plain, "Darwin"), cases.fields(k2.partners()[plain], "absent")
+    k2.compare_modes(plain, live, absent)
+    refuse("changed count without a solver", f"K2 {k2.partners()[plain]} field work differs ", k2.compare_modes,
+           plain, live, edited(absent, "work", ("bytes",), 1))
+    refuse("crossed partner", f"K2 {plain} partner", k2.compare_modes, plain, live, cases.fields(
+        k2.partners()[name], "absent"))
+    without, owned = k2.owners("absent"), k2.owners
+    first, second = sorted(without)[:2]
+    try:
+        for label, chosen in (("missing", {n: owner for n, owner in without.items() if n != first}),
+                              ("doubled", without)):
+            k2.partners.cache_clear()
+            known = k2.sealed_rows()
+            twice = {**known, first: known[second]} if label == "doubled" else known
+            with (patch.object(k2, "owners", lambda mode, rows=chosen: rows if mode == "absent" else owned(mode)),
+                  patch.object(k2, "sealed_rows", lambda rows=twice: rows)):
+                refuse(label + " partner without a solver", "K2 mode partners", k2.partners)
+    finally:
+        k2.partners.cache_clear()
+
+
+def k2_proof_faults(refuse):
+    """Exchange the stored and the donor proof of a view, or name another donor. Then hash its section again."""
+    cases, run = k2.oracle(), "0" * 32
+    for name in sorted(n for n in k2.metadata("diffs.json") if n in k2.owners("live")):
+        linux, darwin = cases.fields(name, "Linux"), cases.fields(name, "Darwin")
+        work = json.loads(linux["work"])
+        found = next(((part, n) for window in work["windows"] for part in window[10]
+                      for n, row in enumerate(k2.events(part[-1]))
+                      if row[1] == "sample.phase-link" and row[2][2] != row[2][6]), None)
+        if found:
+            break
+    part, at = found
+    rows = k2.events(part[-1])
+    stored, donor = rows[at][2][2], rows[at][2][6]
+    for label, change in (("exchanged proofs", {2: donor, 6: stored}), ("another donor", {6: stored})):
+        keys = [change.get(n, key) for n, key in enumerate(rows[at][2])]
+        part[-1] = k2.chain([*rows[:at], [*rows[at][:2], keys, *rows[at][3:]], *rows[at + 1:]])
+        forged = {**linux, "work": k2.canonical(work)}
+        reason = f"K2 {name} field work differs "
+        refuse(label, reason, k2.checked_frame, k2.encoded(name, run, forged), name, run, linux)
+        refuse(label + " between platforms", reason, lambda fields=forged: k2.matched(
+            name, k2.comparable(name, fields, "Linux"), darwin))
+
+
+def k2_run_faults(parent, refuse):
+    """Change the files, the index, the hits and the logs of small runs made from recorded values."""
+    cases, faults = k2.oracle(), k2.metadata("faults.json")
+    fault = next(n for n in sorted(faults) if n in k2.owners("live"))
+    sample = {n: k2.owners("live")[n] for n in (fault, faults[fault]["clean"], next(iter(k2.owners("live"))))}
+    other = {k2.partners()[n]: owner for n, owner in sample.items()}
+
+    def make(label, ticket):
+        folder = parent / label / "audit" / ("m10-k2-" + ticket["audit"])
+        native = ticket["worker"].split("-")[0]
+        for n, owner in (sample if ticket["mode"] == "live" else other).items():
+            (folder / str(owner)).mkdir(parents=True, exist_ok=True)
+            values = cases.fields(n, native if ticket["mode"] == "live" else "absent")
+            (folder / str(owner) / n).write_bytes(k2.encoded(n, ticket["audit"], values))
+        for older in ("manifest", "audit/portable.json"):
+            (parent / label / older).write_text("equal older results")
+        return ticket, folder.parent
+
+    tickets = [dict(worker=w, slot=slot, mode=m, audit=f"{n:032x}") for n, (w, slot, m) in enumerate(k2.JOIN)]
+    runs = [make(str(n), ticket) for n, ticket in enumerate(tickets)]
+    k2.join(runs, sample)
+    # Take the run pair out of the raw frames of a macOS run. This is the comparison text of parity01.
+    ticket, audit = runs[2]
+    listed = []
+    for n, owner in sorted(sample.items()):
+        frame = (audit / ("m10-k2-" + ticket["audit"]) / str(owner) / n).read_bytes()
+        work, pair = cases.fields(n, "Darwin")["work"], k2.pack("run", ticket["audit"])
+        text = frame.replace(pair, b"")
+        require(len(text) == len(frame) - len(pair) == json.loads(work)["bytes"] + 84 + 20 + len(work),
+                "K2 comparison length")
+        listed.append([n, k2.sealed_rows()[n]["key"], f"{owner}/{n}", "live", digest(text)])
+    require(all(k2.comparison_rows(*runs[n], sample) == listed for n in (0, 2, 3, 4, 5)), "K2 comparison form")
+    for label, changed in (("five runs", runs[:-1]), ("seven runs", [*runs, runs[-1]]),
+                           ("crossed runs", [*runs[:4], runs[0], runs[5]])):
+        refuse(label, "K2 join order", k2.join, changed, sample)
+    ticket, audit = runs[5]
+    path = audit / ("m10-k2-" + ticket["audit"]) / str(sample[fault]) / fault
+    kept = path.read_bytes()
+    path.write_bytes(kept.replace(b'"analyze"', b'"analyse"', 1))
+    refuse("changed joined value", f"K2 {fault} field status differs ", k2.join, runs, sample)
+    # The older comparison of two runs does not see this change.
+    with redirect_stdout(StringIO()):
+        parity(runs[3][1].parent, audit.parent)
+    path.write_bytes(kept)
+
+    def indexed():
+        return k2.assigned_index(path.parents[1], ticket["audit"], "live", "Linux", sample)[0]
+
+    rows = indexed()
+    values = cases.fields(fault, "Linux")
+    for label, reason, changed in (
+            ("frame without its hit", f"K2 {fault} hit count", edited(values, "work", ("hits",), [])),
+            ("malformed hits", f"K2 {fault} field work differs ", edited(values, "work", ("hits",), [[]])),
+            ("hit as an object", f"K2 {fault} field work differs ", edited(values, "work", ("hits",), [{"a": 1}])),
+            ("other value beside a hit", f"K2 {fault} field work differs ", edited(values, "work", ("bytes",), 1))):
+        path.write_bytes(k2.encoded(fault, ticket["audit"], changed))
+        refuse(label, reason, indexed)
+    path.write_bytes(kept)
+    spare, away = path.with_name("0" * 64), parent / "kept"
+    elsewhere = str(next(owner for owner in sample.values() if owner != sample[fault]))
+    for label, reason, change, undo in (
+            ("missing frame", "K2 frame files", lambda: path.rename(away), lambda: away.rename(path)),
+            ("extra frame", "K2 frame files", lambda: spare.write_bytes(kept), spare.unlink),
+            ("extra folder", "K2 test folders", (path.parents[1] / "9").mkdir, (path.parents[1] / "9").rmdir),
+            ("frame of another test", "K2 frame files", lambda: path.rename(path.parents[1] / elsewhere / fault),
+             lambda: (path.parents[1] / elsewhere / fault).rename(path)),
+            ("linked frame", "K2 frame file type", lambda: (path.rename(away), path.symlink_to(away)),
+             lambda: (path.unlink(), away.rename(path))),
+            ("second link", "K2 frame file type", lambda: os.link(path, away), away.unlink)):
+        change()
+        refuse(label, reason, indexed)
+        undo()
+    # Complete the run with logs, then change its records.
+    listing = "".join(test + ": test\n" for test in k2.TESTS).encode()
+    passed = ("".join(f"test {test} ... ok\n" for test in k2.TESTS) +
+              "test result: ok. 8 passed; 0 failed; 0 ignored;").encode()
+    runner = b"Running unittests src/lib.rs (target/debug/deps/faro_engine-0a)\n"
+    chosen = k2.selectors(ticket["audit"], "live", "/out/run/1/audit/" + path.parents[1].name)
+    commands = []
+    for (phase, argv, given), text in zip(k2.invocations("live", chosen), (listing, passed), strict=True):
+        (audit / ("k2." + phase)).write_bytes(text)
+        (audit / ("k2." + phase + ".stderr")).write_bytes(runner)
+        commands.append(dict(argv=argv, selectors=given, exit=0, sha256="c" * 64, executable="e" * 64,
+                             stdout=digest(text), stderr=digest(runner)))
+
+    def verified(cargo="c" * 64, executable="e" * 64, folder=chosen["M10_OUTPUT"]):
+        return k2.verify_assigned(audit, ticket["audit"], "live", "Linux", cargo, executable, folder, sample)
+
+    def record(name, value):
+        (audit / name).write_bytes(k2.canonical(value))
+
+    record("k2-commands.json", commands)
+    record("k2-index.json", rows)
+    require(verified()["hits"] == 1 and verified()["cases"] == 3, "K2 verified sample")
+    refuse("other tool", "K2 commands", verified, "d" * 64)
+    refuse("other program", "K2 commands", verified, "c" * 64, "d" * 64)
+    refuse("container path", "K2 commands", verified, "c" * 64, "e" * 64, str(path.parents[1]))
+    for label, value in (("missing command", commands[:1]), ("listing with selectors", [commands[1]] * 2)):
+        record("k2-commands.json", value)
+        refuse(label, "K2 commands", verified)
+    record("k2-commands.json", commands)
+    (audit / "k2.execute.stderr").write_bytes(b"\n" + runner)
+    refuse("changed log", "K2 commands", verified)
+    (audit / "k2.execute.stderr").write_bytes(runner)
+    first = rows[0]
+    changes = [("order", rows[::-1]), ("missing row", rows[1:])]
+    changes += [(key, [{**first, key: value}, *rows[1:]]) for key, value in (
+        ("key", rows[1]["key"]), ("sha256", rows[1]["sha256"]), ("run", "f" * 32), ("mode", "absent"))]
+    for label, value in changes:
+        record("k2-index.json", value)
+        refuse("index " + label, "K2 index", verified)
+    record("k2-index.json", rows)
+    k2_receipt_faults(audit, ticket, chosen["M10_OUTPUT"], sample, commands, refuse)
+    k2_hit_faults(fault, {name: json.loads(cases.fields(name, "Linux")["work"])["hits"] for name in sample}, refuse)
+
+
+def k2_receipt_faults(audit, ticket, folder, sample, commands, refuse):
+    """Give the receipt the wrong scope, path or files of a complete small run."""
+    (audit / "disclosure-commands.json").write_bytes(k2.canonical([{"executable": "e" * 64}] * 2))
+
+    def receipt(scope, change=None, seen=folder):
+        outputs = {str(path.relative_to(audit.parent)): digest(path.read_bytes())
+                   for path in audit.rglob("*") if path.is_file()}
+        return k2.verify_receipt(audit, ticket, "c" * 64, {**outputs, **(change or {})}, scope, seen, sample)
+
+    def output(name):
+        return {f"{audit.name}/{name}": "0" * 64}
+
+    frames = f"m10-k2-{ticket['audit']}"
+    require(receipt("assigned")["scope"] == "assigned", "K2 assigned receipt")
+    for label, reason, args in (
+            ("assigned run as ordinary", "K2 assigned evidence in assertion run", ("ordinary",)),
+            ("receipt scope", "K2 scope", ("assertions-only",)),
+            ("receipt path of another worker", "K2 commands", ("assigned", None, str(audit / frames))),
+            ("receipt frame", "K2 receipt frames", ("assigned", output(frames + "/0/" + "0" * 64))),
+            ("receipt log", "K2 receipt output k2.execute", ("assigned", output("k2.execute")))):
+        refuse(label, reason, receipt, *args)
+    # Turn the same run into an ordinary one: no selectors, no index and no frames.
+    shutil.rmtree(audit / frames)
+    (audit / "k2-index.json").unlink()
+    plain = [{**row, "argv": argv, "selectors": {}}
+             for row, (_, argv, _) in zip(commands, k2.invocations("live", {}), strict=True)]
+    (audit / "k2-commands.json").write_bytes(k2.canonical(plain))
+    require(receipt("ordinary")["scope"] == "assertions-only", "K2 ordinary receipt")
+    refuse("ordinary run as assigned", "K2 assigned folder", receipt, "assigned")
+
+
+def k2_hit_faults(fault, found, refuse):
+    """Change what one planned fault or its clean partner reports."""
+    clean = k2.metadata("faults.json")[fault]["clean"]
+    k2.check_hits(found)
+    armed, partner = found[fault][0], found[clean][0]
+    other = next(name for name in found if name not in (fault, clean))
+
+    def put(row, position, value):
+        return [*row[:position], value, *row[position + 1:]]
+
+    place, result = f"K2 {fault} hit place", f"K2 {fault} hit result"
+    for label, reason, change in (
+            ("missing", f"K2 {fault} hit count", {fault: []}),
+            ("doubled", f"K2 {fault} hit count", {fault: [armed] * 2}),
+            ("missing partner", f"K2 {fault} hit count", {clean: []}),
+            ("other partner", f"K2 {fault} hit partner", {fault: [put(armed, 1, fault)]}),
+            ("phase", place, {fault: [put(armed, 4, "refresh")]}), ("checkpoint", place, {fault: [put(armed, 5, "x")]}),
+            ("operand", place, {fault: [put(armed, 7, partner[7][:3])]}),
+            ("not armed", result, {fault: [put(armed, 11, False)]}), ("reason", result, {fault: [put(armed, 14, "x")]}),
+            ("armed partner", f"K2 {fault} clean result", {clean: [put(partner, 11, True)]}),
+            ("original", f"K2 {fault} hit original", {fault: [put(armed, 15, "x")]}),
+            ("unplanned", "K2 unplanned hit", {other: [put(armed, 0, other)]})):
+        refuse("hit " + label, reason, k2.check_hits, {**found, **change})
+
+
+def k2_faults(mode):
+    """Every K2 control on recorded values. None of them is a product observation."""
+    failures = k2.self_test(mode)
+
+    def refuse(label, reason, function, *args):
+        failures.append(k2.rejected(label, reason, function, *args))
+
+    k2_input_faults(mode, refuse)
+    k2_comparison_faults(refuse)
+    with tempfile.TemporaryDirectory(prefix="k2-controls-") as folder:
+        k2_run_faults(Path(folder).resolve(), refuse)
+    require(len(set(failures)) == len(failures), "K2 control labels")
+    return failures
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--due", action="store_true", required=True)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--require-z3", action="store_true")
     mode.add_argument("--without-solver", action="store_true")
+    parser.add_argument("--assignment")
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    out = Path(tempfile.mkdtemp(prefix="m10-evidence-")).resolve()
+    k2.check_environment(os.environ)
+    require((args.assignment is None) == (args.output is None), "an assigned run needs its folder")
+    if args.output:
+        out = args.output
+        require(out.is_absolute() and out.parent.resolve(strict=True) / out.name == out, "assigned folder")
+        out.mkdir(mode=0o700)
+    else:
+        out = Path(tempfile.mkdtemp(prefix="m10-evidence-")).resolve()
     print("M10 evidence", out, flush=True)
     mode = "absent" if args.without_solver else "live"
-    with environment(absent=args.without_solver):
-        technology = self_test(sources())
+    with environment(absent=args.without_solver) as config:
+        trusted = guard_inputs()
+        identity, scope = platform.system() + "-" + platform.machine(), "ordinary"
+        if args.assignment:
+            assignment = json.loads(args.assignment, object_pairs_hook=unique)
+            (ticket,), scope = check_assignment(assignment, trusted[2], identity, (("local", mode),))
+        else:
+            ticket = issue_ticket(identity, "local", mode)
+        (out / "k2-faults.json").write_text(json.dumps(k2_faults(mode)))
+        technology = self_test(trusted[0])
         (out / "technology.json").write_text(json.dumps(technology, sort_keys=True, indent=2) + "\n")
         owned = controls(out)
         if args.without_solver:
             os.environ["CARGO_TARGET_DIR"] = str(ROOT / ".m9/m10/without-solver/target")
         else:
             os.environ.setdefault("CARGO_TARGET_DIR", str(ROOT / ".m9/m10/target"))
-        actual = execute(out / "due", mode, local=True)
+        actual = execute(out / "due", mode, audit_id=ticket["audit"], local=True, scope=scope)
         require(set(owned) == executed_cases(actual, mode), "unexecuted case")
         audit = read(out / "due/run.json")
+        require(audit["run"] == ticket["audit"], "wrong local audit")
         rejected = read(out / "faults.json") + read(out / "due/rejected.json")
         from static_audit import challenges
         fault = challenges(out / "due/static", audit["run"])
@@ -433,13 +871,14 @@ def main():
         require(len(rows) == 6, "local fault groups")
         check_gate("mutations", rows)
         save_rows(out, audit["run"], mode, rows)
-        sources()
-    oracle = read(DATA / "expected/audit/oracles.json")
-    compare(oracle, {key: status for rows in actual["oracles"]["rust"].values()
-                     for key, status, _ in rows})
-    compare(read(DATA / "expected/audit/isolation.json"),
-            {"default": actual["default"], "unified": actual["unified"],
-             "tests": sorted(owned["isolation"]["assertions"])})
+        oracle = read(DATA / "expected/audit/oracles.json")
+        compare(oracle, {key: status for rows in actual["oracles"]["rust"].values()
+                         for key, status, _ in rows})
+        compare(read(DATA / "expected/audit/isolation.json"),
+                {"default": actual["default"], "unified": actual["unified"],
+                 "tests": sorted(owned["isolation"]["assertions"])})
+        require(guard_inputs() == trusted, "local postflight")
+    seal(out, ticket, trusted[2], config, scope)
     print("M10f", len(owned), "executed cases plus fault.1, fault.2, fault.3, fault.4, fault.5 and fault.6, 150 snapshot and 240 paired syntax observations, no early credits", out)
 
 

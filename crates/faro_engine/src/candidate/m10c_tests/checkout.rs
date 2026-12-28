@@ -196,6 +196,7 @@ pub(super) fn run() {
     let (files, source) = transform(&base);
     let snap = overlay(&base, &files);
     let model = super::lexical_analyze(snap).result.unwrap_or_else(|d| {
+        let d = d.language();
         panic!(
             "{:?}",
             d.issues
@@ -541,7 +542,7 @@ fn mapping(base: &Snapshot, files: &[Source]) {
         let result = super::lexical_analyze(snapshot).result;
         let reject = match variant {
             "missing_facade" | "recursive" => {
-                let d = result.unwrap_err();
+                let d = result.unwrap_err().language();
                 let codes = d.issues.iter().map(|i| i.code).collect::<Vec<_>>();
                 writeln!(raw, "{d:?}").unwrap();
                 if variant == "missing_facade" {

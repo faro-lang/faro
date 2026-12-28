@@ -2133,7 +2133,9 @@ fn static_orders(base: &Snapshot) {
         ("waits.acquires_reverse", Stage::Destination, reverse),
         ("waits.cycle", Stage::Static, cycle),
     ] {
-        let Err(errors) = analyze(source(base, id)).result else {
+        let Err(crate::candidate::CheckFailure::Language(errors)) =
+            analyze(source(base, id)).result
+        else {
             panic!("required rejection")
         };
         assert_eq!(errors.stage, stage);

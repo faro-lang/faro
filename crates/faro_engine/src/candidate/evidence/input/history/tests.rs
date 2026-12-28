@@ -326,7 +326,7 @@ fn observe(key: &str, id: &str, source: &str, cap: Capability, request: &ClaimRe
     };
     println!(
         "STATIC {key} status={:?} errors={:?}",
-        analysis.status(),
+        analysis.status().expect("unexpected refusal"),
         analysis.result.as_ref().err()
     );
     let Ok(model) = &analysis.result else {
@@ -2725,7 +2725,7 @@ fn k_controls() {
     let duplicate = REPEAT
         .replace("logic_err: ['Skip']", "logic_err: ['ok'], env_err: ['ok']")
         .replace("'Skip'", "'ok'");
-    let d = analyze(snapshot(&duplicate)).result.unwrap_err();
+    let d = analyze(snapshot(&duplicate)).result.unwrap_err().language();
     assert_eq!(d.stage, crate::candidate::Stage::Destination);
     assert!(d.issues.iter().any(|i| i.code == "E_DUPLICATE_OUTCOME_TAG"));
 }
@@ -3046,7 +3046,7 @@ fn guard_binding() {
             "a: c.pick() catch { 'Skip' => goto b }",
             &format!("a:c.tick() if {guard} == 'ok' {{goto p}} else {{goto b}}"),
         );
-        let diagnostic = analyze(snapshot(&text)).result.unwrap_err();
+        let diagnostic = analyze(snapshot(&text)).result.unwrap_err().language();
         assert_eq!(diagnostic.stage, crate::candidate::Stage::Static);
         assert!(
             diagnostic

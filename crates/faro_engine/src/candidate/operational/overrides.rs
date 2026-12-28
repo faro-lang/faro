@@ -1,8 +1,10 @@
 //! Resolve a whole lift request before touching checked premises.
 use crate::candidate::{
     CheckedModel, DeclId,
+    binding::k2::tests::cases::measure::{self, gated, passed},
     identity::{Kind, Top},
     inspection::{Access, Probe, RequestError, UNRESOLVED},
+    routes::Route,
 };
 use std::collections::BTreeSet;
 
@@ -16,7 +18,9 @@ pub(in crate::candidate) fn resolve(
     model: &CheckedModel,
     probes: &[Probe],
 ) -> Result<BTreeSet<DeclId>, RequestError> {
-    access.authorize(probes)?;
+    let authorized = access.authorize(probes);
+    measure::lifts_authorized(authorized.is_ok());
+    authorized?;
     let table = &model.graph.source.table;
     let mut lifted = BTreeSet::new();
     let mut first = None;
@@ -26,18 +30,14 @@ pub(in crate::candidate) fn resolve(
             .split("::")
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        let routes = table
-            .probe_routes(&binding, &probe.spelling)
+        let routes = measure::relaxing(probe, || table.probe_routes(&binding, &probe.spelling))
             .ok_or(UNRESOLVED)?;
-        if !routes.iter().all(|route| {
-            route
-                .hops
-                .iter()
-                .chain([&route.target])
-                .all(|id| access.visible(table, id))
-        }) {
+        let visible = |id: &DeclId| access.visible(table, id);
+        let shown = |r: &Route| r.hops.iter().chain([&r.target]).all(&visible);
+        if !measure::relaxed("test.lift-visible", probe, routes.iter().all(shown)) {
             return Err(UNRESOLVED);
         }
+        measure::relaxed("test.lift-unique", probe, routes.len() == 1);
         let [route] = routes.as_slice() else {
             first.get_or_insert(RequestError {
                 code: "E_AMBIGUOUS_ROUTE",
@@ -45,18 +45,20 @@ pub(in crate::candidate) fn resolve(
             });
             continue;
         };
-        if route.target.kind() != Kind::Top(Top::Relaxation) {
+        let kind = route.target.kind() == Kind::Top(Top::Relaxation);
+        if !measure::relaxed("test.lift-kind", probe, kind) {
             first.get_or_insert(RequestError {
                 code: "E_WRONG_KIND",
                 message: "Select a visible relaxation.",
             });
-        } else if model
-            .effective
-            .locals
-            .values()
-            .flatten()
-            .any(|id| id == &route.target)
-        {
+            continue;
+        }
+        let mut locals = model.effective.locals.values().flatten();
+        if measure::relaxed(
+            "test.lift-local",
+            probe,
+            locals.any(|id| id == &route.target),
+        ) {
             lifted.insert(route.target.clone());
         } else {
             return Err(UNRESOLVED);
@@ -294,8 +296,10 @@ pub(super) fn bounded(input: &CheckedModel, entry: &DeclId, changed: bool) -> Re
 }
 
 use super::mutation::{Reference, replacement};
-use crate::catalog::snapshot::Snapshot;
+use crate::candidate::inspection::{Grants, Scope};
+use crate::catalog::snapshot::{Revision, Snapshot};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// Authored structural edits with no direct compiled substitution.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -578,15 +582,64 @@ fn variant_revisions(id: &str) -> ResultOf<Revisions> {
     })
 }
 
-impl super::mutation::Proposal {
-    pub(super) fn validate_revisions(
+/// Consumed only inside the fixed direct authorization control. No caller
+/// can supply a permit digest or obtain an approved mutation from the control.
+pub(in crate::candidate) struct Permit {
+    before: Arc<Revision>,
+    after: Arc<Revision>,
+}
+
+const BEFORE: &str = "0b68b2c2b876a1af03454fedd8c19457913c6a86563589417f5d0a167d72dcbc";
+const AFTER: &str = "cc9a269af14a77a689b9d15f2ee6c068b8c6921c63c6cf1f2e6c47dc82d66bf4";
+
+/// Require one decision of an authorization, and let the recorder see it.
+fn gate(name: &'static str, ok: bool, reason: Rejection) -> ResultOf<()> {
+    require(gated(name, ok), reason)
+}
+fn authored(input: &Snapshot) -> ResultOf<String> {
+    let file = input.revision.files.get("a.faro");
+    file.map(|file| file.text.clone())
+        .ok_or(Rejection::Revision)
+}
+
+impl Permit {
+    fn check(
         &self,
+        proposal: &super::mutation::Proposal,
         base: &Snapshot,
         before: &Snapshot,
         after: &Snapshot,
-    ) -> ResultOf<()> {
+        grants: &Grants,
+    ) -> ResultOf<Revisions> {
         use super::mutation::Comparison;
         use crate::candidate::inspection::ClaimRequest;
+        gated("some", true);
+        gate(
+            "permitId",
+            proposal.id == "k2.lift.capture",
+            Rejection::Context,
+        )?;
+        let full = *grants == Grants::uniform(Scope::Full);
+        gate("uniformFull", full, Rejection::Authority)?;
+        let context = proposal.origin == Comparison::Sensitivity
+            && proposal.request == ClaimRequest::All
+            && proposal.ordered == [Probe::new("A", "nc")];
+        gate("permitContext", context, Rejection::Context)?;
+        let same = base.revision == before.revision;
+        gate("permitBase", same, Rejection::Revision)?;
+        let triple = base.revision == self.before
+            && before.revision == self.before
+            && after.revision == self.after;
+        gate("permitTriple", triple, Rejection::Revision)?;
+        Ok((Rule::Capture, BEFORE, BEFORE, AFTER))
+    }
+}
+
+impl super::mutation::Proposal {
+    fn ordinary_revisions(&self) -> ResultOf<Revisions> {
+        use super::mutation::Comparison;
+        use crate::candidate::inspection::ClaimRequest;
+        gated("none", true);
         let (origin, ordered) = match self.id {
             "variant.baseline" => (
                 Comparison::WhatIf,
@@ -601,18 +654,27 @@ impl super::mutation::Proposal {
         } else {
             ClaimRequest::All
         };
-        require(
-            self.origin == origin && self.ordered == ordered && self.request == request,
-            Rejection::Context,
-        )?;
-        let (rule, base_id, old_id, new_id) = revisions(self.id)?;
-        require(
-            rule == self.rule
-                && base.revision.digest == base_id
-                && before.revision.digest == old_id
-                && after.revision.digest == new_id,
-            Rejection::Revision,
-        )?;
+        let context = self.origin == origin && self.ordered == ordered && self.request == request;
+        gate("context", context, Rejection::Context)?;
+        passed("lookup", revisions(self.id))
+    }
+
+    pub(super) fn validate_revisions(
+        &self,
+        base: &Snapshot,
+        before: &Snapshot,
+        after: &Snapshot,
+        grants: &Grants,
+    ) -> ResultOf<()> {
+        let (rule, base_id, old_id, new_id) = match &self.permit {
+            None => self.ordinary_revisions()?,
+            Some(permit) => permit.check(self, base, before, after, grants)?,
+        };
+        let digests = rule == self.rule
+            && base.revision.digest == base_id
+            && before.revision.digest == old_id
+            && after.revision.digest == new_id;
+        gate("ruleDigests", digests, Rejection::Revision)?;
         if base.revision != before.revision {
             require(
                 self.id == "variant.scratch"
@@ -635,15 +697,9 @@ impl super::mutation::Proposal {
         }
         let expected = match self.rule {
             Rule::Ack { .. } => before.clone(),
-            Rule::Source(edit) => edit.replace(before)?,
+            Rule::Source(edit) => passed("sourceEdit", edit.replace(before))?,
             Rule::Bounded => {
-                let mut text = before
-                    .revision
-                    .files
-                    .get("a.faro")
-                    .ok_or(Rejection::Revision)?
-                    .text
-                    .clone();
+                let mut text = authored(before)?;
                 require(
                     before.revision.files.len() == 1
                         && text.get(446..477) == Some(" discharges_if_active [Pending]"),
@@ -653,19 +709,15 @@ impl super::mutation::Proposal {
                 replacement(before, text)?
             }
             Rule::Capture => {
-                let mut text = before
-                    .revision
-                    .files
-                    .get("a.faro")
-                    .ok_or(Rejection::Revision)?
-                    .text
-                    .clone();
-                require(text.get(381..382) == Some("1"), Rejection::Operand)?;
+                let mut text = passed("readBefore", authored(before))?;
+                let operand = text.get(381..382) == Some("1");
+                gate("editOperand", operand, Rejection::Operand)?;
                 text.replace_range(381..382, "2");
-                replacement(before, text)?
+                passed("replaceAfter", replacement(before, text))?
             }
         };
-        require(expected.revision == after.revision, Rejection::Revision)
+        let equal = expected.revision == after.revision;
+        gate("afterEqual", equal, Rejection::Revision)
     }
 }
 
@@ -855,4 +907,83 @@ impl Edit {
             Rejection::Collateral,
         )
     }
+}
+
+/// Execute a direct control internally. Neither a permit nor a model or
+/// admitted mutation can escape to the ordinary driver.
+pub(in crate::candidate) fn direct_capture(
+    template: Option<&crate::candidate::m10_tests::CaptureTemplate>,
+    mut proposal: super::mutation::Proposal,
+    before: &Snapshot,
+    after: &Snapshot,
+    grants: &Grants,
+    omit: bool,
+) -> ResultOf<()> {
+    use crate::candidate::{
+        binding::k2::tests::{Fault, at_edge},
+        inspection::{COMPILES, EXPLORES, INVALID, SPAWN_ATTEMPTS, SPAWNS, UNAVAILABLE},
+    };
+    assert!(proposal.permit.is_none());
+    if let Some(template) = template {
+        let [a, b] = template.expected();
+        assert_eq!(a.revision.digest, BEFORE);
+        assert_eq!(b.revision.digest, AFTER);
+        proposal.permit = Some(Permit {
+            before: a.revision,
+            after: b.revision,
+        });
+    }
+    let counters = || {
+        [
+            SPAWN_ATTEMPTS.get(),
+            SPAWNS.get(),
+            COMPILES.get(),
+            EXPLORES.get(),
+        ]
+    };
+    let authorize = || {
+        let start = counters();
+        let result = match proposal.authorize(before, before, after, grants) {
+            Ok((change, left, right)) => {
+                for input in [&left, &right] {
+                    assert_eq!(input.lifted.len(), 1);
+                    assert!(
+                        input
+                            .lifted
+                            .iter()
+                            .all(|id| id.namespace == ["A"] && id.name() == "nc")
+                    );
+                }
+                assert_eq!(change.site.trigger, "always");
+                assert!(
+                    matches!(&change.site.claim,Claim::Invariant(entry,id) if entry.name()=="f" && id.name()=="once")
+                );
+                assert!(
+                    matches!(&change.site.target,Target::Delta{machine,member:2,counter,port} if
+                    machine.name()=="Hold" && counter.name()=="captures" && port.name()=="charge")
+                );
+                Ok(())
+            }
+            Err(reason) => {
+                assert_eq!(
+                    crate::candidate::rejection_error(reason),
+                    if reason == Rejection::Refused {
+                        UNAVAILABLE
+                    } else {
+                        INVALID
+                    }
+                );
+                Err(reason)
+            }
+        };
+        assert_eq!(counters(), start);
+        result
+    };
+    crate::candidate::binding::k2::tests::observe_capture(omit, || {
+        if omit {
+            at_edge(after, "a.faro", 855..898, 2, Fault::Omit, authorize)
+        } else {
+            authorize()
+        }
+    })
 }

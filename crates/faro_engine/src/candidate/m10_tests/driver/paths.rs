@@ -2169,7 +2169,10 @@ fn refreshed_payments(base: &Snapshot) {
         let _delta = next.projected(&grants, &Selection::Changes).unwrap();
         for (asset, analysis, source) in [(left, &original, &first), (right, &next, &last)] {
             if asset == "pay.pin" {
-                assert!(analysis.result.is_err());
+                assert!(matches!(
+                    analysis.result,
+                    Err(crate::candidate::CheckFailure::Language(_))
+                ));
                 continue;
             }
             let intent = Intent::request(id, Comparison::Refresh, Selection::Changes, vec![]);

@@ -2,7 +2,7 @@
   "slice": "i",
   "spec_sha256": {
     "03": "cc16228bc98a01d9e77eee34fe1172d6de5340d6442ed26a86713b16e2a4761a",
-    "04": "cefa8ff54c6dd0e29204cfcb1843f2a6927cca4af371972b2e99caeab211b8d4"
+    "04": "96a99d7b76d1124ca146b3962f3c731e779c73d758ee38545c61510eaa2bb18f"
   },
   "03": [
     ["03-1-01", 1, 1, 4, "file", "retain syntax", "a04d53c144648f5589a508151bd5de8741fac149b9b9d3d0e76a0347d7dd508d"],

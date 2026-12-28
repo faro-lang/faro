@@ -506,6 +506,47 @@ fn parameters(ctx: &Context<'_>, id: &DeclId, sig: &Interface<'_>) -> Vec<Type> 
     params
 }
 
+// Keep checker-private families inside this module. The observer only sees
+// the already resolved, nonoptional opaque identity and its actual key.
+#[cfg(test)]
+fn transfer_operand(ctx: &Context<'_>, ty: &Type) -> domains::Domain {
+    use domains::Domain;
+    let Family::Nominal(id) = &ty.family else {
+        panic!("non-nominal transfer operand")
+    };
+    assert!(!ty.optional);
+    let entry = &ctx.declarations.entries[id];
+    let TopEntryKind::Type(def) = &entry.body.kind else {
+        panic!("missing nominal declaration")
+    };
+    assert!(matches!(def.rhs, faro_syntax::syntax::ast::TypeRhs::Opaque));
+    let scalar = Domain::Opaque(Some(id.clone()));
+    if let Some(key) = &ty.key {
+        assert_eq!(key.kind(), Kind::Schema);
+        assert!(ctx.index.source.table.declarations.contains_key(key));
+        Domain::Distinct(key.clone(), Box::new(scalar))
+    } else {
+        scalar
+    }
+}
+
+#[cfg(test)]
+fn observed_comparison(
+    ctx: &Context<'_>,
+    at: &Mark,
+    result: bool,
+    actual: &Type,
+    expected: &Type,
+    checked: Result<(), &'static str>,
+) {
+    super::binding::k2::tests::cases::comparison(at, result, checked, || {
+        (
+            transfer_operand(ctx, actual),
+            transfer_operand(ctx, expected),
+        )
+    });
+}
+
 fn argument(
     ctx: &mut Context<'_>,
     env: &Environment,
@@ -537,11 +578,15 @@ fn argument(
     }
     .eval(value);
     let code = match &actual {
-        Ok(ty) => types::check_with_owners(ctx, ty, expected, |_, _, left, right| {
-            owners.extend(ctx.mark(left));
-            owners.extend(ctx.mark(right));
-        })
-        .err(),
+        Ok(ty) => {
+            let checked = types::check_with_owners(ctx, ty, expected, |_, _, left, right| {
+                owners.extend(ctx.mark(left));
+                owners.extend(ctx.mark(right));
+            });
+            #[cfg(test)]
+            observed_comparison(ctx, &at, false, ty, expected, checked);
+            checked.err()
+        }
         Err(code) => Some(*code),
     };
     if let Some(code) = code {

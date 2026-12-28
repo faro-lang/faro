@@ -143,6 +143,8 @@ pub(super) fn bfs<K, R: Family<K>>(
 ) -> Summary {
     #[cfg(all(test, feature = "m9-stage"))]
     crate::candidate::inspection::EXPLORES.with(|n| n.set(n.get() + 1));
+    #[cfg(all(test, feature = "m9-stage"))]
+    crate::candidate::inspection::stepped("visit.explore");
     let mut states_explored = 0;
     let mut hit_cap = false;
     let mut first_ok_exit = None;

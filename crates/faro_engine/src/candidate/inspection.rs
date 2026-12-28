@@ -118,8 +118,12 @@ pub struct Assessment<'a> {
     /// Active backend at execution.
     pub(super) solver: &'static str,
 }
+pub(super) mod column_values;
 #[cfg(test)]
 pub(super) mod operations;
+// This import stays below Assessment, whose doctest has a pinned line.
+#[cfg(test)]
+use super::binding::k2::tests::cases::measure;
 #[cfg(test)]
 pub(super) use access::{FileRights, Grants};
 
@@ -200,6 +204,7 @@ fn controlled_evidence<'a>(
     let lineage = controls.lineage;
     let automatic = controls.automatic.take();
     let mut raw = evidence::controlled(model, focus, options, controls);
+    measure::spawned();
     if raw.operational_grants.is_some() {
         super::operational::mutation::validate(&raw)
             .map_err(|_| operations::claims::INVALID_EVIDENCE)?;
@@ -211,7 +216,11 @@ fn controlled_evidence<'a>(
             )
             .ok_or(operations::claims::INVALID_EVIDENCE)?;
         }
-        operations::publish(&mut raw, focus, options, automatic.as_deref())?;
+        measure::window("direct.publish", "proof");
+        let published = operations::publish(&mut raw, focus, options, automatic.as_deref());
+        measure::published(&raw, published.err());
+        measure::phase("request");
+        published?;
     }
     Ok(raw)
 }
@@ -221,6 +230,8 @@ impl Analysis {
     ///
     /// # Errors
     /// Rejects inaccessible or malformed probes and invalid analyses before proof.
+    /// On refusal, authorization and the nonzero state limit take precedence.
+    /// Otherwise returns `E_ANALYSIS_UNAVAILABLE` without a lookup or proof.
     pub fn assess(
         &self,
         scope: &Scope,
@@ -288,6 +299,38 @@ impl Analysis {
         )
     }
 
+    /// Run the directed kernel on an admitted request. The same grants, targets
+    /// and claims must authorize its private variant.
+    #[cfg(test)]
+    fn directed<'a>(
+        &self,
+        model: &'a CheckedModel,
+        request: &ClaimRequest,
+        ids: &BTreeSet<DeclId>,
+        focus: Option<&BTreeSet<claims::Claim>>,
+        options: ProofOptions,
+        mut controls: evidence::Inputs,
+    ) -> Result<(evidence::Assessment<'a>, &'static str, Option<String>), RequestError> {
+        if let Some(grants) = &controls.operational_grants {
+            use super::operational::mutation::Variant;
+            let variant =
+                Variant::authorize(model, grants, request, &self.lifted, options, &controls)?;
+            if variant.targets != *ids || variant.focus.as_ref() != focus {
+                return Err(operations::claims::INVALID_EVIDENCE);
+            }
+            controls.variant = Some(variant);
+        } else if controls.variant.is_some() || controls.build_fault.is_some() || controls.lineage {
+            return Err(INVALID);
+        }
+        let raw = controlled_evidence(model, focus, options, controls)?;
+        let report = raw
+            .operational
+            .as_ref()
+            .expect("explicit operational evidence");
+        let (name, version) = report.backend();
+        Ok((raw, name, version))
+    }
+
     /// Keep private checked-seed controls behind identical authorization and selection.
     pub(super) fn assess_with(
         &self,
@@ -311,16 +354,29 @@ impl Analysis {
                 assert_eq!(scope, &grants.ceiling);
                 Access::intersect(grants, &Selection::All)
             });
-        access.authorize(probes)?;
-        let model = self.result.as_ref().map_err(|_| {
-            if probes.is_empty() {
-                INVALID
-            } else {
-                UNRESOLVED
-            }
+        let authorized = access.authorize(probes);
+        #[cfg(test)]
+        {
+            measure::probe_gate("test.authorize", probes, authorized.is_ok());
+            measure::prerequisites(&self.result, authorized.is_ok(), options);
+        }
+        authorized?;
+        let model = self.result.as_ref().map_err(|failure| match failure {
+            super::CheckFailure::Refused(_) if options.max_states == 0 => INVALID,
+            super::CheckFailure::Refused(_reason) => UNAVAILABLE,
+            super::CheckFailure::Language(_) if probes.is_empty() => INVALID,
+            super::CheckFailure::Language(_) => UNRESOLVED,
         })?;
-        let ids = access.resolve(model, probes)?;
-        let focus = access.claim_focus(model, request, &ids)?;
+        #[cfg(test)]
+        let before = LOOKUPS.get();
+        let resolved = access.resolve(model, probes);
+        #[cfg(test)]
+        measure::resolved(probes, before, resolved.is_ok());
+        let ids = resolved?;
+        let focused = access.claim_focus(model, request, &ids);
+        #[cfg(test)]
+        measure::claim_focus(request, focused.is_ok(), options);
+        let focus = focused?;
         if options.max_states == 0 {
             return Err(INVALID);
         }
@@ -335,6 +391,8 @@ impl Analysis {
         let (raw, solver, version) = match capability {
             Capability::Reference => {
                 let mut backend = Z3SubprocessSolver::try_spawn();
+                #[cfg(test)]
+                measure::spawned();
                 let raw = evidence::assess(model, focus.as_ref(), options, &mut backend);
                 (raw, backend.name(), backend.staged_version())
             }
@@ -342,33 +400,7 @@ impl Analysis {
             Capability::Operational | Capability::Actors | Capability::Effects => {
                 let mut controls = controls;
                 controls.edition = capability.edition();
-                if let Some(grants) = &controls.operational_grants {
-                    use super::operational::mutation::Variant;
-                    let variant = Variant::authorize(
-                        model,
-                        grants,
-                        request,
-                        &self.lifted,
-                        options,
-                        &controls,
-                    )?;
-                    if variant.targets != ids || variant.focus != focus {
-                        return Err(operations::claims::INVALID_EVIDENCE);
-                    }
-                    controls.variant = Some(variant);
-                } else if controls.variant.is_some()
-                    || controls.build_fault.is_some()
-                    || controls.lineage
-                {
-                    return Err(INVALID);
-                }
-                let raw = controlled_evidence(model, focus.as_ref(), options, controls)?;
-                let report = raw
-                    .operational
-                    .as_ref()
-                    .expect("explicit operational evidence");
-                let (name, version) = report.backend();
-                (raw, name, version)
+                self.directed(model, request, &ids, focus.as_ref(), options, controls)?
             }
         };
         #[cfg(test)]
@@ -403,7 +435,12 @@ impl Analysis {
         selection: &Selection,
         budget: usize,
     ) -> Result<Inspection, RequestError> {
-        self.projected(grants, selection)?.priced(budget)
+        measure::authorizing(grants, selection, budget);
+        let view = self.projected(grants, selection)?;
+        measure::authorized(&view);
+        let found = view.priced(budget);
+        measure::authorized_end(&found, budget);
+        found
     }
 
     /// Detach the authorized revision before comparison and pricing.
@@ -429,20 +466,29 @@ impl Analysis {
     ///
     /// # Errors
     /// Rejects unsupported selections, inaccessible probes or insufficient summary space.
+    /// After structural checks and authorization, a refused attempt returns
+    /// `E_ANALYSIS_UNAVAILABLE` before lookup, projection or pricing.
     pub fn inspect(
         &self,
         scope: &Scope,
         selection: &Selection,
         budget: usize,
     ) -> Result<Inspection, RequestError> {
-        project(
+        #[cfg(test)]
+        measure::inspect_start(scope, selection, budget);
+        let result = project(
             self.result.as_ref(),
             None,
             self.update.as_ref(),
             scope,
             Access::new(scope, scope, selection),
             budget,
-        )
+        );
+        #[cfg(test)]
+        if let Ok(item) = &result {
+            measure::returned(item, budget);
+        }
+        result
     }
 }
 impl Assessment<'_> {
@@ -509,27 +555,36 @@ impl Assessment<'_> {
     }
 }
 
+pub(super) const UNAVAILABLE: RequestError = RequestError {
+    code: "E_ANALYSIS_UNAVAILABLE",
+    message: "Analysis unavailable. No result was published.",
+};
+
 fn project(
-    model: Result<&CheckedModel, &super::diagnostics::Diagnostics>,
+    model: Result<&CheckedModel, &super::CheckFailure>,
     proof: Option<&Assessment<'_>>,
     update: Option<&super::refresh::Update>,
     scope: &Scope,
     access: Access<'_>,
     budget: usize,
 ) -> Result<Inspection, RequestError> {
+    #[cfg(test)]
+    measure::window("inspect.0.unpriced", "request");
     let mut out = project_unpriced(model, proof, update, scope, access)?;
+    #[cfg(test)]
+    measure::unpriced(&out);
     out.fit(budget)?;
+    #[cfg(test)]
+    measure::fitted(&out, budget);
     Ok(out)
 }
 
-fn project_unpriced(
-    model: Result<&CheckedModel, &super::diagnostics::Diagnostics>,
-    proof: Option<&Assessment<'_>>,
-    update: Option<&super::refresh::Update>,
-    scope: &Scope,
-    mut access: Access<'_>,
-) -> Result<Inspection, RequestError> {
+fn authorized_probes<'a>(access: &Access<'a>) -> Result<&'a [Probe], RequestError> {
     let selection = access.selection;
+    #[cfg(test)]
+    if let Selection::Boundary(ns) | Selection::WithBoundary(ns) = selection {
+        measure::boundary(ns);
+    }
     let probes = match selection {
         Selection::Targets(items) => items.as_slice(),
         Selection::Boundary(ns) | Selection::WithBoundary(ns) if ns.is_empty() => {
@@ -537,16 +592,59 @@ fn project_unpriced(
         }
         _ => &[],
     };
-    access.authorize(probes)?;
+    let authorization = access.authorize(probes);
+    #[cfg(test)]
+    measure::probe_gate("test.authorize", probes, authorization.is_ok());
+    authorization?;
+    #[cfg(test)]
+    if matches!(selection, Selection::Targets(_)) {
+        measure::check("o", "test.targets", !probes.is_empty());
+    }
+    if matches!(selection, Selection::Targets(_)) && probes.is_empty() {
+        return Err(INVALID);
+    }
+    Ok(probes)
+}
+
+fn project_unpriced(
+    model: Result<&CheckedModel, &super::CheckFailure>,
+    proof: Option<&Assessment<'_>>,
+    update: Option<&super::refresh::Update>,
+    scope: &Scope,
+    mut access: Access<'_>,
+) -> Result<Inspection, RequestError> {
+    let selection = access.selection;
+    let probes = authorized_probes(&access)?;
+    #[cfg(test)]
+    measure::check(
+        "i",
+        "test.available",
+        !matches!(model, Err(super::CheckFailure::Refused(_))),
+    );
+    let model = match model {
+        Ok(input) => Ok(input),
+        Err(super::CheckFailure::Language(errors)) => Err(errors),
+        Err(super::CheckFailure::Refused(_)) => return Err(UNAVAILABLE),
+    };
     #[cfg(test)]
     if let Ok(input) = model {
         access.protect(input);
     }
     if matches!(selection, Selection::Targets(_)) {
-        if probes.is_empty() {
-            return Err(INVALID);
-        }
-        access.focus = Some(access.resolve(model.map_err(|_| UNRESOLVED)?, probes)?);
+        #[cfg(test)]
+        measure::check("o", "test.checked", model.is_ok());
+        let input = model.map_err(|_| UNRESOLVED)?;
+        #[cfg(test)]
+        let before = LOOKUPS.get();
+        let resolved = access.resolve(input, probes);
+        #[cfg(test)]
+        measure::resolved(probes, before, resolved.is_ok());
+        access.focus = Some(resolved?);
+    }
+    #[cfg(test)]
+    {
+        measure::check("o", "test.model", model.is_ok());
+        measure::phase("project");
     }
     let mut out = Inspection {
         synthetic_versions: match model {
@@ -575,6 +673,8 @@ fn project_unpriced(
         Err(errors) => {
             out.status = Validation::Invalid(access.full().then_some(errors.stage));
             diagnostics::issues(&access, &errors.issues, &errors.access, &mut out);
+            #[cfg(test)]
+            measure::kept_diagnostics(out.details.diagnostics.len());
         }
         Ok(input) if matches!(selection, Selection::Changes) => {
             super::refresh::project(&access, input, update, &mut out);
@@ -592,6 +692,8 @@ fn project_unpriced(
                 ),
                 &mut out,
             );
+            #[cfg(test)]
+            measure::kept_diagnostics(out.details.diagnostics.len());
             settings::project(&access, input, &mut out);
             proof::project(&access, input, proof, &mut out);
         }
@@ -633,6 +735,8 @@ impl Inspection {
         }
         // Reserve both flag states and charge each complete optional record.
         let mut details = std::mem::take(&mut self.details);
+        #[cfg(test)]
+        let records = details.records();
         // Reserve the longer spelling of both possible version sources
         // so equivalent managed and synthetic projections fit identically.
         let synthetic = std::mem::take(&mut self.synthetic_versions);
@@ -640,6 +744,8 @@ impl Inspection {
         // until their widths stabilize. False reserves the larger flag width.
         loop {
             let cost = estimate_tokens(&format!("{self:?}"));
+            #[cfg(test)]
+            measure::fit(cost, cost == self.cost, cost <= budget, false);
             if cost == self.cost {
                 break;
             }
@@ -648,6 +754,8 @@ impl Inspection {
         }
         self.synthetic_versions = synthetic;
         if self.cost > budget {
+            #[cfg(test)]
+            measure::summary_records("drop", &records);
             return Err(RequestError {
                 code: "E_BUDGET",
                 message: "Insufficient space for the result summary.",
@@ -671,7 +779,11 @@ impl Inspection {
                 for record in details.$field.drain(..) {
                     let cost = estimate_tokens(&format!("{record:?}, "));
                     let total = charge(self.cost, cost);
+                    #[cfg(test)]
+                    measure::fit(cost, true, total <= budget, true);
                     if total > budget {
+                        #[cfg(test)]
+                        measure::records("drop", &records[self.details.records().len()..]);
                         self.truncated = true;
                         return Ok(());
                     }
@@ -685,7 +797,11 @@ impl Inspection {
                 if let Some(record) = details.$field {
                     let cost = estimate_tokens(&format!("Some({record:?})"));
                     let total = charge(self.cost, cost);
+                    #[cfg(test)]
+                    measure::fit(cost, true, total <= budget, true);
                     if total > budget {
+                        #[cfg(test)]
+                        measure::records("drop", &records[self.details.records().len()..]);
                         self.truncated = true;
                         return Ok(());
                     }
@@ -709,6 +825,9 @@ impl Inspection {
         Ok(())
     }
 }
+
+#[cfg(all(test, feature = "m9-stage"))]
+pub use measure::stepped;
 
 #[cfg(test)]
 thread_local! {

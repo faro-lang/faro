@@ -104,6 +104,7 @@ fn stage(analysis: &Analysis) -> String {
     let Err(d) = &analysis.result else {
         return "null".into();
     };
+    let d = d.language_ref();
     q(match d.stage {
         Stage::Manifest => "Manifest",
         Stage::Header => "Header",
@@ -332,6 +333,7 @@ pub(super) fn observe(id: &str, source: &str, request: &str, snapshot: Snapshot)
         .collect::<Vec<_>>();
     match &a.result {
         Err(d) => {
+            let d = d.language_ref();
             fields.insert("validation", q("INVALID"));
             fields.insert("diagnostics", diagnostics(&d.issues));
             writeln!(raw, "{}", object(&fields)).unwrap();

@@ -34,7 +34,7 @@ pub(super) fn observe(id: &str, analysis: &Analysis) {
     views::observe(id, analysis, false, |full, public, proof| {
         let issues = match &analysis.result {
             Ok(m) => &m.facts.warnings,
-            Err(e) => &e.issues,
+            Err(e) => &e.language_ref().issues,
         };
         assert!(full.details.diagnostics.len() >= issues.len(), "{id}");
         for (d, i) in full.details.diagnostics.iter().zip(issues) {

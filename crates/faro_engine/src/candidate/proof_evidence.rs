@@ -18,6 +18,7 @@ fn inspect(c: &Case, input: Snapshot) {
     let a = super::analyze(input);
     super::view_tests::observe(c.id, &a);
     let model = a.result.unwrap_or_else(|d| {
+        let d = d.language();
         panic!(
             "{} {:?}",
             c.id,

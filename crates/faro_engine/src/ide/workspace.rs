@@ -605,7 +605,7 @@ fn diagnostic_visible_range(catalog: &Catalog, rel_path: &str, diag: &Diagnostic
 #[cfg(all(test, feature = "m9-stage"))]
 mod candidate_input {
     use crate::{
-        candidate::{Analysis, Stage, Status, analyze},
+        candidate::{Editor, EditorStep, Stage, Status, analyze},
         catalog::{
             overlay::Changes,
             snapshot::{Change, LoadError, Snapshot, Source},
@@ -613,23 +613,39 @@ mod candidate_input {
     };
     use std::{fs, path::PathBuf};
 
-    struct Workspace {
-        catalog: PathBuf,
-        buffers: Changes,
-        current: Option<Analysis>,
-    }
+    impl Editor {
+        pub(crate) fn open(catalog: PathBuf) -> Self {
+            Self {
+                catalog,
+                buffers: Changes::default(),
+                current: None,
+            }
+        }
 
-    impl Workspace {
-        fn refresh(&mut self, events: &[Change]) -> Result<Status, LoadError> {
+        fn refresh(&mut self, events: &[Change]) -> Result<Option<Status>, LoadError> {
+            self.watched(events, |_| {})
+        }
+
+        /// Refresh, and show each result before it is used.
+        pub(crate) fn watched(
+            &mut self,
+            events: &[Change],
+            mut watch: impl FnMut(EditorStep<'_>),
+        ) -> Result<Option<Status>, LoadError> {
             let previous = self.current.take();
             self.buffers.apply(events);
             let loaded = Snapshot::managed(&self.catalog, self.buffers.clone(), false);
-            let analysis = match previous {
-                Some(old) => old.refresh(loaded)?,
-                None => analyze(loaded?),
+            watch(EditorStep::Loaded(&loaded));
+            let installed = match previous {
+                Some(old) => old.refresh(loaded),
+                None => loaded.map(analyze),
             };
+            watch(EditorStep::Installed(&installed));
+            let analysis = installed?;
             let status = analysis.status();
-            self.current = Some(analysis);
+            if status.is_some() {
+                self.current = Some(analysis);
+            }
             Ok(status)
         }
     }
@@ -637,13 +653,9 @@ mod candidate_input {
     #[test]
     fn managed_ide_revision_withdrawal() {
         let temp = crate::candidate::fixtures::Temp::new();
-        let mut ws = Workspace {
-            catalog: temp.dir.clone(),
-            buffers: Changes::default(),
-            current: None,
-        };
-        let success = Ok(Status::Checked);
-        let bad = Ok(Status::Invalid(Stage::Header));
+        let mut ws = Editor::open(temp.dir.clone());
+        let success = Ok(Some(Status::Checked));
+        let bad = Ok(Some(Status::Invalid(Stage::Header)));
         let path = ".faro/app.faro";
         let fixed = Change::Put(Source {
             path: path.into(),
@@ -674,5 +686,24 @@ mod candidate_input {
         );
         assert!(ws.current.is_none());
         assert_eq!(ws.refresh(&[Change::CloseManifest]), success);
+        let replacement = Change::Put(Source {
+            path: path.into(),
+            text: "namespace App
+pub type Key = opaque
+pub datastore db: relational {
+    schema hidden { [pk] id: Key }
+    pub schema visible { key: Fk<db.hidden(id)> }
+}"
+            .into(),
+        });
+        let mut buffers = ws.buffers.clone();
+        buffers.apply(std::slice::from_ref(&replacement));
+        let input = Snapshot::managed(&ws.catalog, buffers, false).unwrap();
+        assert_eq!(
+            crate::candidate::refuse_ide(&input, || ws.refresh(&[replacement])),
+            Ok(None)
+        );
+        assert!(ws.current.is_none());
+        assert_eq!(ws.refresh(&[]), success);
     }
 }

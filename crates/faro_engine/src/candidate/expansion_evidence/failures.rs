@@ -231,7 +231,7 @@ fn check_failed_paths() {
         let catalog = versions::validate(&input).unwrap();
         let graph = binding::collect(&catalog).unwrap();
         let checked = graph::preflight((catalog, graph)).unwrap();
-        let errors = super::analyze(input).result.unwrap_err();
+        let errors = super::analyze(input).result.unwrap_err().language();
         assert_eq!(errors.stage, Stage::Expansion);
         assert_eq!(errors.issues.len(), 1);
         failure_paths(&checked, &errors);

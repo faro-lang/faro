@@ -1,9 +1,15 @@
 //! Reservation and comparison over already authorized, uncut projections.
+use super::super::column_values;
 use super::super::{Dependency, Details, Grants, INVALID, Origin, Selection, Validation, Verdict};
 use super::{Inspection, Presence, RequestError, paths::Operation};
+use crate::candidate::binding::k2::tests::cases::measure;
 use crate::query::estimate_tokens;
 use crate::{
-    candidate::{Analysis, CheckedModel, DeclId, analyze, identity::Kind, inspection::Access},
+    candidate::{
+        Analysis, CheckedModel, DeclId, Site, analyze,
+        identity::{Kind, Mark},
+        inspection::Access,
+    },
     catalog::snapshot::{Revision, Snapshot},
 };
 
@@ -114,21 +120,27 @@ pub(in crate::candidate) fn compare(base: &Inspection, variant: &mut Inspection)
 }
 
 impl Details {
-    fn records(&self) -> usize {
-        usize::from(self.refresh.is_some())
-            + self.impacts.len()
-            + self.diagnostics.len()
-            + usize::from(self.configuration.is_some())
-            + usize::from(self.expansion.is_some())
-            + self.claims.len()
-            + self.coverage.len()
-            + self.activation.len()
-            + self.settings.len()
-            + self.dependencies.len()
-            + self.premises.len()
-            + self.declarations.len()
-            + self.operations.len()
-            + self.replay.len()
+    /// Every optional record as its kind and position, in prefix order.
+    pub(in crate::candidate::inspection) fn records(&self) -> Vec<(&'static str, usize)> {
+        [
+            ("refresh", usize::from(self.refresh.is_some())),
+            ("impact", self.impacts.len()),
+            ("diagnostic", self.diagnostics.len()),
+            ("configuration", usize::from(self.configuration.is_some())),
+            ("expansion", usize::from(self.expansion.is_some())),
+            ("claim", self.claims.len()),
+            ("coverage", self.coverage.len()),
+            ("activation", self.activation.len()),
+            ("setting", self.settings.len()),
+            ("dependency", self.dependencies.len()),
+            ("premise", self.premises.len()),
+            ("declaration", self.declarations.len()),
+            ("operation", self.operations.len()),
+            ("replay", self.replay.len()),
+        ]
+        .into_iter()
+        .flat_map(|(kind, len)| (0..len).map(move |i| (kind, i)))
+        .collect()
     }
 
     /// The order is the original inspection order followed by the two new vectors.
@@ -174,12 +186,15 @@ impl Details {
 
 // Both cost fields start at their lower bounds. Increasing their decimal
 // widths can never decrease either the byte proxy or the lexical estimate.
-fn stabilize(view: &mut Inspection, summary: bool) {
+// Report whether the final cost is within the budget.
+fn stabilize(view: &mut Inspection, summary: bool, records: usize, budget: usize) -> bool {
     view.cost = view.summary_cost;
     loop {
         let cost = estimate_tokens(&format!("{view:?}"));
+        let within = cost <= budget;
+        measure::operational(records, cost, cost == view.cost, within);
         if cost == view.cost {
-            return;
+            return within;
         }
         assert!(cost > view.cost);
         view.cost = cost;
@@ -201,38 +216,47 @@ pub(in crate::candidate::inspection) fn fit(
     let restricted = std::mem::take(&mut view.restricted);
     let all = std::mem::take(&mut view.details);
     view.details.summary = all.summary;
-    stabilize(view, true);
-    if view.summary_cost > budget {
+    let records = all.records();
+    let mut kept = records.len();
+    if !stabilize(view, true, 0, budget) {
+        measure::summary_records("drop", &records);
         return Err(RequestError {
             code: "E_BUDGET",
             message: "Insufficient space for the result summary.",
         });
     }
     view.details = all;
-    stabilize(view, false);
-    if view.cost > budget {
+    if !stabilize(view, false, kept, budget) {
         // Each added record strictly grows the serialized representation.
         // Price whole prefixes, including the first field's label and brackets.
         let all = std::mem::take(&mut view.details);
-        let mut high = all.records();
+        let mut high = kept;
         let mut low = 0;
         while high - low > 1 {
             let mid = low + (high - low) / 2;
             view.details = all.prefix(mid);
-            stabilize(view, false);
-            if view.cost <= budget {
+            measure::summary_records("stage", &records[..mid]);
+            let within = stabilize(view, false, mid, budget);
+            measure::midpoint(view);
+            measure::summary_records("drop", &records[..mid]);
+            if within {
                 low = mid;
             } else {
                 high = mid;
             }
         }
         view.details = all.prefix(low);
-        stabilize(view, false);
+        stabilize(view, false, low, budget);
+        kept = low;
         view.truncated = true;
     }
     view.synthetic_versions = synthetic;
     view.restricted = restricted;
-    assert!(estimate_tokens(&format!("{view:?}")) <= view.cost && view.cost <= budget);
+    let restored = estimate_tokens(&format!("{view:?}"));
+    let within = restored <= view.cost && view.cost <= budget;
+    measure::operational(kept, view.cost, true, within);
+    assert!(within);
+    measure::records("drop", &records[kept..]);
     Ok(())
 }
 
@@ -262,10 +286,27 @@ impl Pair {
         after: Snapshot,
         authority: Grants,
     ) -> Result<Self, RequestError> {
-        let previous = analyze(before.clone());
-        let current = analyze(before.clone())
-            .refresh(Ok(after.clone()))
-            .map_err(|_| INVALID)?;
+        measure::window("Pair.install", "pair");
+        let resident = |role| {
+            measure::window(role, "load");
+            let resident = analyze(before.clone());
+            measure::recover(&resident);
+            available(role, &resident)?;
+            Ok(resident)
+        };
+        let previous = resident("previous")?;
+        // The seed of a managed catalog is recorded under its own role.
+        let seed = resident(if after.revision.catalog.is_some() {
+            "reload-seed"
+        } else {
+            "seed"
+        })?;
+        measure::window("successor", "load");
+        let current = seed.refresh(Ok(after.clone())).map_err(|_| INVALID)?;
+        measure::recover(&current);
+        measure::pair_test("test.pair-refresh", true);
+        available("successor", &current)?;
+        measure::finish("Pair");
         Ok(Self {
             before: before.revision,
             after: after.revision,
@@ -287,30 +328,72 @@ impl Pair {
         resident: &Snapshot,
         grants: &Grants,
     ) -> Result<Inspection, RequestError> {
-        if self.before != before.revision || self.after != after.revision {
-            return Err(INVALID);
+        measure::window("Pair.project", "request");
+        measure::pair_call([before, after, resident], grants, &self.authority);
+        for (op, paired) in [
+            ("test.pair-before", self.before == before.revision),
+            ("test.pair-after", self.after == after.revision),
+        ] {
+            measure::check("o", op, paired);
+            if !paired {
+                measure::finish("Denied");
+                return Err(INVALID);
+            }
         }
+        // The final outward rows follow the pricing which completes them.
+        let view = self.compare(resident, grants);
+        measure::pair_compared(view.as_ref());
+        view
+    }
+
+    fn compare(&self, resident: &Snapshot, grants: &Grants) -> Result<Inspection, RequestError> {
         let access = Access::intersect(grants, &Selection::Changes).retaining(&self.authority);
-        let mut view = super::super::project_unpriced(
+        measure::window("Pair.current.unpriced", "request");
+        let view = super::super::project_unpriced(
             self.current.result.as_ref(),
             None,
             self.current.update.as_ref(),
             &grants.current,
             access,
-        )?;
-        let Ok(current) = &self.current.result else {
+        );
+        measure::pair_child(view.as_ref());
+        let mut view = view?;
+        let current = self.current.result.as_ref();
+        measure::pair_test("test.pair-current", current.is_ok());
+        let Ok(current) = current else {
             return Ok(view);
         };
+        let split = view
+            .details
+            .dependencies
+            .partition_point(|row| row.kind != column_values::KIND);
+        let suffix = view.details.dependencies.split_off(split);
+        measure::pair_values("detach", split, suffix.len());
         let stale = self.after != resident.revision;
+        measure::pair_test("test.pair-stale", stale);
         if stale {
+            measure::records("drop", &[("refresh", 0)]);
+            for i in 0..view.details.impacts.len() {
+                measure::records("drop", &[("impact", i)]);
+            }
+            measure::pair_values("drop", split, suffix.len());
             view.details.impacts.clear();
             view.details.refresh = None;
             view.details.summary.as_mut().ok_or(INVALID)?.comparison = Comparison::Stale;
         }
-        let Ok(previous) = &self.previous.result else {
+        let previous = self.previous.result.as_ref();
+        measure::pair_test("test.pair-previous", previous.is_ok());
+        let Ok(previous) = previous else {
             return Ok(view);
         };
-        if !same_context(&self.before, &self.after) || (stale && resident.revision != self.before) {
+        let context = same_context(&self.before, &self.after);
+        measure::pair_test("test.pair-context", context);
+        let third = context && stale && {
+            let third = resident.revision != self.before;
+            measure::pair_test("test.pair-stale-third", third);
+            third
+        };
+        if !context || third {
             view.restricted = true;
             return Ok(view);
         }
@@ -319,12 +402,43 @@ impl Pair {
         old.protect(previous);
         new.protect(current);
         paired_bindings(&mut view, previous, current, &old, &new);
+        if !stale {
+            measure::pair_values("restore", view.details.dependencies.len(), suffix.len());
+            view.details.dependencies.extend(suffix);
+        }
         Ok(view)
     }
 }
 
+fn available(role: &'static str, resident: &Analysis) -> Result<(), RequestError> {
+    let result = resident.available();
+    measure::pair_available(role, resident.result.is_ok(), result.is_ok());
+    result
+}
+
 fn same_context(a: &Revision, b: &Revision) -> bool {
     a.root == b.root && a.catalog == b.catalog && (a.catalog.is_some() || a.origin == b.origin)
+}
+
+type AuthorGroup<'a> = Vec<(
+    &'a crate::candidate::identity::RefId,
+    &'a crate::candidate::binding::Reference,
+)>;
+
+fn references(
+    earlier: bool,
+    input: &CheckedModel,
+) -> std::collections::BTreeMap<&DeclId, AuthorGroup<'_>> {
+    let mut rows = std::collections::BTreeMap::new();
+    for (reference, binding) in &input.graph.source.references {
+        // RefId's ordering is author then original byte. Pair by
+        // ordinal within each owner, never by a sorted spelling.
+        measure::pair_group(earlier, reference);
+        rows.entry(&reference.author)
+            .or_insert_with(Vec::new)
+            .push((reference, binding));
+    }
+    rows
 }
 
 /// Do not revive objects merely because an alias or a public spelling
@@ -337,19 +451,33 @@ fn paired_bindings(
     old: &Access<'_>,
     new: &Access<'_>,
 ) {
+    let earlier_values = measure::pair_side(true, || column_values::collect(previous));
+    let later_values = measure::pair_side(false, || column_values::collect(current));
     let before = &previous.graph.source;
     let after = &current.graph.source;
-    let visible = |id: &DeclId| old.visible(&before.table, id) && new.visible(&after.table, id);
+    let visible = |id: &DeclId| {
+        let yes = old.visible(&before.table, id);
+        measure::pair_check(true, "o", "test.visible", id, yes);
+        yes && {
+            let yes = new.visible(&after.table, id);
+            measure::pair_check(false, "o", "test.visible", id, yes);
+            yes
+        }
+    };
     for (id, decl) in &after.table.declarations {
+        measure::pair_declaration(id);
         if id.kind() == Kind::Namespace || !visible(id) {
             continue;
         }
-        let Some(prior) = before.table.declarations.get(id) else {
+        let prior = before.table.declarations.get(id);
+        measure::pair_join("join.paired-declaration", id, prior.is_some());
+        let Some(prior) = prior else {
             continue;
         };
-        let site = old
-            .site(&prior.mark.location, &prior.mark.ns)
-            .and_then(|_| new.site(&decl.mark.location, &decl.mark.ns));
+        let site = paired_site((old, &prior.mark), (new, &decl.mark), |earlier, yes| {
+            measure::pair_check(earlier, "o", "test.site", id, yes);
+        });
+        measure::stage("declaration", view.details.declarations.len());
         view.details.declarations.push(Origin {
             role: "paired declaration",
             owner: id.into(),
@@ -357,51 +485,75 @@ fn paired_bindings(
             spelling: None,
         });
     }
-    let references = |input: &CheckedModel| {
-        let mut rows = std::collections::BTreeMap::new();
-        for (reference, binding) in &input.graph.source.references {
-            // RefId's ordering is author then original byte. Pair by
-            // ordinal within each owner, never by a sorted spelling.
-            rows.entry(reference.author.clone())
-                .or_insert_with(Vec::new)
-                .push((reference.clone(), binding.clone()));
-        }
-        rows
-    };
-    let original = references(previous);
-    for (id, marks) in references(current) {
-        let Some(prior) = original.get(&id) else {
+    let original = references(true, previous);
+    for (id, marks) in references(false, current) {
+        let prior = original.get(id);
+        measure::pair_join("join.paired-author", id, prior.is_some());
+        let Some(prior) = prior else {
             continue;
         };
         // A changed multiplicity has no unique occurrence correspondence.
-        if marks.len() != prior.len() || !visible(&id) {
+        measure::pair_multiplicity(prior.len(), marks.len());
+        if marks.len() != prior.len() || !visible(id) {
             continue;
         }
-        for ((a, earlier), (b, later)) in prior.iter().zip(&marks) {
-            let Some(route) = later.lookup.settled() else {
+        for (&(a, earlier), (b, later)) in prior.iter().zip(marks) {
+            let same = |op, yes| {
+                measure::pair_reference(op, a, b, yes);
+                yes
+            };
+            measure::pair_visit(a, b);
+            if column_values::transformed(true, &earlier_values, a, old)
+                || column_values::transformed(false, &later_values, b, new)
+            {
+                measure::pair_suppressed();
+                continue;
+            }
+            let route = later.lookup.settled();
+            measure::pair_mark(false, "test.settled", b, route.is_some());
+            let Some(route) = route else {
                 continue;
             };
-            if a.path != b.path
-                || a.fields != b.fields
-                || earlier.expected != later.expected
-                || earlier.lookup != later.lookup
-                || !route.hops.iter().chain([&route.target]).all(visible)
+            if !(same("test.path", a.path == b.path)
+                && same("test.fields", a.fields == b.fields)
+                && same("test.expected", earlier.expected == later.expected)
+                && same("test.lookup", earlier.lookup == later.lookup)
+                && route.hops.iter().chain([&route.target]).all(visible))
             {
                 continue;
             }
-            let site = old
-                .site(&earlier.mark.location, &earlier.mark.ns)
-                .and_then(|_| new.site(&later.mark.location, &later.mark.ns));
+            let site = paired_site((old, &earlier.mark), (new, &later.mark), |earlier, yes| {
+                measure::pair_mark(earlier, "test.site", if earlier { a } else { b }, yes);
+            });
             let row = Dependency {
                 kind: "paired reference",
-                consumer: (&id).into(),
+                consumer: id.into(),
                 route: route.hops.iter().map(Into::into).collect(),
                 target: (&route.target).into(),
                 site,
             };
-            if new.full() || !view.details.dependencies.contains(&row) {
+            let full = new.full();
+            measure::check("o", "test.full", full);
+            if full || !same("test.contains", view.details.dependencies.contains(&row)) {
+                measure::stage("dependency", view.details.dependencies.len());
                 view.details.dependencies.push(row);
             }
         }
     }
+    drop((earlier_values, later_values));
+    measure::dispose_projection();
+}
+
+/// Disclose current coordinates only with file rights in both revisions.
+fn paired_site(
+    (old, before): (&Access<'_>, &Mark),
+    (new, after): (&Access<'_>, &Mark),
+    record: impl Fn(bool, bool),
+) -> Option<Site> {
+    let earlier = old.site(&before.location, &before.ns);
+    record(true, earlier.is_some());
+    earlier?;
+    let later = new.site(&after.location, &after.ns);
+    record(false, later.is_some());
+    later
 }

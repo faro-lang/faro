@@ -370,7 +370,7 @@ CREATE TABLE "c" (
     #[test]
     fn private_target() {
         let text = SOURCE.replace("pub schema b", "schema b");
-        let errors = fixture(text).result.err().unwrap();
+        let errors = fixture(text).result.err().unwrap().language();
         assert_eq!(errors.stage, Stage::Binding);
         let sites = errors
             .issues

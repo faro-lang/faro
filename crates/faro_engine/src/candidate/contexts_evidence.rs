@@ -38,10 +38,16 @@ fn inspect(c: &Case, input: Snapshot) {
     let rev = input.revision.clone();
     let a = super::analyze(input);
     super::view_tests::observe(c.id, &a);
-    assert_eq!(a.status(), c.status(), "{}", c.id);
+    assert_eq!(
+        a.status().expect("unexpected refusal"),
+        c.status(),
+        "{}",
+        c.id
+    );
     let m = match a.result {
         Ok(m) => m,
         Err(d) => {
+            let d = d.language();
             for i in &d.issues {
                 for l in std::iter::once(&i.primary).chain(i.related_sites()) {
                     assert!(Arc::ptr_eq(&l.revision, &rev));
@@ -279,7 +285,8 @@ fn damaged_diagnostic() {
     let c = control("static", "missing-catch");
     let mut d = super::analyze(Snapshot::synthetic(&c.files).unwrap())
         .result
-        .unwrap_err();
+        .unwrap_err()
+        .language();
     assert!(rejected(&c, &d));
     d.issues[0].related.swap(0, 1);
     assert!(!rejected(&c, &d));

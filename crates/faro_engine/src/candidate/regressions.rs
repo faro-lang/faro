@@ -93,8 +93,14 @@ fn standalone_rechecks_disk_and_authority_on_close() {
     let restored = edited
         .with_changes(&[Change::Close("app.faro".into())])
         .unwrap();
-    assert_eq!(analyze(restored).status(), Status::Invalid(Stage::Header));
-    assert_eq!(analyze(initial).status(), Status::Checked);
+    assert_eq!(
+        analyze(restored).status().expect("unexpected refusal"),
+        Status::Invalid(Stage::Header)
+    );
+    assert_eq!(
+        analyze(initial).status().expect("unexpected refusal"),
+        Status::Checked
+    );
     fs::write(&manifest, "").unwrap();
     assert_eq!(edited.with_changes(&[]).err(), Some(LoadError::Path));
 }
@@ -107,7 +113,7 @@ fn missing_pair_and_malformed_selectors_are_independent() {
         let snapshot = base
             .with_changes(&[Change::Manifest(Some(text.into()))])
             .unwrap();
-        analyze(snapshot).result.unwrap_err().issues
+        analyze(snapshot).result.unwrap_err().language().issues
     };
     let issues = diagnose("");
     assert_eq!(issues.len(), 2);
@@ -127,7 +133,7 @@ fn missing_pair_and_malformed_selectors_are_independent() {
 fn failed_header_preserves_independent_lexical_evidence() {
     let text = "faro 0.4\nnamespace App\nlock x 🥐";
     let input = Snapshot::synthetic(&[source("app.faro", text)]).unwrap();
-    let errors = analyze(input).result.unwrap_err();
+    let errors = analyze(input).result.unwrap_err().language();
     assert_eq!(errors.stage, Stage::Header);
     assert_eq!(errors.issues.len(), 1);
     let issue = errors
@@ -147,7 +153,7 @@ fn failed_header_preserves_independent_lexical_evidence() {
 fn repeated_identical_labels_keep_order_and_occurrence() {
     let text = "namespace App\nattrs p(n: Int = A::outer(on: inner(relaxed_by: x, relaxed_by: x), unless_relaxed_by: x)) = [rank:n]";
     let input = Snapshot::synthetic(&[source("app.faro", text)]).unwrap();
-    let errors = analyze(input).result.unwrap_err();
+    let errors = analyze(input).result.unwrap_err().language();
     let codes: Vec<_> = errors.issues.iter().map(|i| i.code).collect();
     assert_eq!(
         codes,
@@ -232,7 +238,9 @@ fn structural_metadata_never_falls_back_to_another_tree() {
     let moved = manifest(&temp).replace(".faro", "new");
     run_manifest(&temp, &base, &moved, |input| {
         assert_eq!(
-            analyze(input.unwrap()).status(),
+            analyze(input.unwrap())
+                .status()
+                .expect("unexpected refusal"),
             Status::Invalid(Stage::Header)
         );
     });
@@ -251,7 +259,7 @@ fn structural_metadata_never_falls_back_to_another_tree() {
         &base,
         &missing.replace("faro = \"0.3\"\n", ""),
         |input| {
-            let errors = analyze(input.unwrap()).result.unwrap_err();
+            let errors = analyze(input.unwrap()).result.unwrap_err().language();
             assert_eq!(errors.stage, Stage::Manifest);
             assert_eq!(errors.issues.len(), 1);
             assert_eq!(errors.issues[0].code, "E_VERSION_REQUIRED");
@@ -276,7 +284,7 @@ fn qualified_keys_apply_only_in_selector_contexts() {
             text
         };
         run_manifest(&temp, &base, &text, |input| {
-            let errors = analyze(input.unwrap()).result.unwrap_err();
+            let errors = analyze(input.unwrap()).result.unwrap_err().language();
             assert_eq!(errors.issues.len(), 1 + usize::from(missing));
             assert_eq!(errors.issues[0].code, "E_UNSUPPORTED_LIBRARY");
             assert_eq!(written(&text, errors.issues[0].primary.span), "libs");
@@ -288,7 +296,7 @@ fn qualified_keys_apply_only_in_selector_contexts() {
     for selector in ["faro", "std"] {
         let text = valid.replace(&format!("{selector} ="), selector);
         run_manifest(&temp, &base, &text, |input| {
-            let errors = analyze(input.unwrap()).result.unwrap_err();
+            let errors = analyze(input.unwrap()).result.unwrap_err().language();
             assert_eq!(errors.issues.len(), 1);
             assert_eq!(errors.issues[0].code, "E_VERSION_INVALID");
             assert_eq!(written(&text, errors.issues[0].primary.span), "\"0.3\"");
@@ -297,14 +305,19 @@ fn qualified_keys_apply_only_in_selector_contexts() {
     for key in ["catalog . faro", "libs . std"] {
         let text = format!("{key} = \"0.3\"\n{valid}");
         run_manifest(&temp, &base, &text, |input| {
-            let errors = analyze(input.unwrap()).result.unwrap_err();
+            let errors = analyze(input.unwrap()).result.unwrap_err().language();
             assert!(errors.issues.iter().all(|i| i.code == "E_VERSION_INVALID"));
             assert_eq!(written(&text, errors.issues[0].primary.span), key);
         });
     }
     let text = format!("{valid}[layout]\ncatalog.faro = \"other\"\nlibs.std = \"a\"");
     run_manifest(&temp, &base, &text, |input| {
-        assert_eq!(analyze(input.unwrap()).status(), Status::Checked);
+        assert_eq!(
+            analyze(input.unwrap())
+                .status()
+                .expect("unexpected refusal"),
+            Status::Checked
+        );
     });
 }
 
@@ -319,7 +332,7 @@ fn header_continuation_precedes_independent_body_failures() {
             let input = base
                 .with_changes(&[Change::Put(source(path, &text))])
                 .unwrap();
-            let errors = analyze(input).result.unwrap_err();
+            let errors = analyze(input).result.unwrap_err().language();
             assert_eq!(errors.stage, Stage::Header);
             assert_eq!(errors.issues.len(), 1);
             let issue = &errors.issues[0];
@@ -333,12 +346,15 @@ fn header_continuation_precedes_independent_body_failures() {
     let input = base
         .with_changes(&[Change::Put(source(path, "faro 0.3\nnamespace App\n0.4"))])
         .unwrap();
-    assert_eq!(analyze(input).status(), Status::Invalid(Stage::Syntax));
+    assert_eq!(
+        analyze(input).status().expect("unexpected refusal"),
+        Status::Invalid(Stage::Syntax)
+    );
 }
 
 fn syntax_errors(text: &str) -> Vec<super::diagnostics::Issue> {
     let input = Snapshot::synthetic(&[source("app.faro", text)]).unwrap();
-    let errors = analyze(input).result.unwrap_err();
+    let errors = analyze(input).result.unwrap_err().language();
     assert_eq!(errors.stage, Stage::Syntax);
     errors.issues
 }

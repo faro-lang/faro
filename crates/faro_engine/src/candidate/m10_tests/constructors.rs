@@ -88,7 +88,11 @@ fn m10_compare(c: &Case, variant: &str) {
     let snapshot = Snapshot::synthetic(&shifted).unwrap();
     let revision = snapshot.revision.clone();
     let analysis = analyze(snapshot.clone());
-    assert_eq!(analysis.status(), c.status(), "{name}");
+    assert_eq!(
+        analysis.status().expect("unexpected refusal"),
+        c.status(),
+        "{name}"
+    );
     compare_revision(&name, &shifted, &analysis);
     let candidate = Case {
         id: c.id,
@@ -100,7 +104,10 @@ fn m10_compare(c: &Case, variant: &str) {
         item: c.item.clone(),
         spread: c.spread,
     };
-    let (graph, lowered) = match analysis.result {
+    let (graph, lowered) = match analysis
+        .result
+        .map_err(crate::candidate::CheckFailure::language)
+    {
         Err(e) if c.later().is_empty() => {
             assert!(failure(&candidate, &e), "{name}");
             return;
@@ -142,7 +149,7 @@ fn repeated_field(group: &str, inputs: &[Source]) {
         key,
     );
     let a = super::analyze(Snapshot::synthetic(&files).unwrap());
-    let d = a.result.as_ref().unwrap_err();
+    let d = a.result.as_ref().unwrap_err().language_ref();
     assert_eq!(d.stage, Stage::Expansion, "{group}");
     let [issue] = d.issues.as_slice() else {
         panic!("{group}")
@@ -219,7 +226,7 @@ fn receiver_misuse(group: &str, inputs: &[Source]) {
 }
 fn reject_receiver(group: &str, variant: &str, files: &[Source], stage: Stage, code: &str) {
     let a = super::analyze(Snapshot::synthetic(files).unwrap());
-    let d = a.result.as_ref().unwrap_err();
+    let d = a.result.as_ref().unwrap_err().language_ref();
     assert_eq!(d.stage, stage, "{group}.{variant}");
     assert_eq!(
         d.issues.iter().map(|i| i.code).collect::<Vec<_>>(),

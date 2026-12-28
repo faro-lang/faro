@@ -424,7 +424,7 @@ attrs bad = [{calls}]"
             ),
         }])
         .unwrap();
-        let errors = analyze(snapshot).result.unwrap_err();
+        let errors = analyze(snapshot).result.unwrap_err().language();
         assert_eq!(errors.issues.len(), 512);
         let example = &errors.issues[0];
         let Failure::Binding { frame: first, .. } = example.expansion.as_deref().unwrap() else {

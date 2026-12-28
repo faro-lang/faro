@@ -614,7 +614,7 @@ fn observe(key: &str, id: &str, source: &str, cap: Capability, request: &ClaimRe
     let analysis = analyze(snapshot);
     println!(
         "STATIC {key} status={:?} errors={:?}",
-        analysis.status(),
+        analysis.status().expect("unexpected refusal"),
         analysis.result.as_ref().err()
     );
     let Ok(model) = &analysis.result else {
@@ -2109,7 +2109,10 @@ fn history_identity() {
                 "a:c.tick() if {guard} {{goto good}} else {{goto p}} p:c.fire() catch {{'Bad'=>goto a}} return ok() {END}"
             ),
         );
-        assert!(analyze(snapshot(&text)).result.is_err());
+        assert!(matches!(
+            analyze(snapshot(&text)).result,
+            Err(crate::candidate::CheckFailure::Language(_))
+        ));
         assert!(
             lexical_analyze(snapshot(&text.replacen(
                 "'Bad' {goto good}",

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     candidate::{
+        CheckFailure,
         fixtures::Temp,
         inspection::{
             COMPILES, EXPLORES, FileRights, Identity, LOOKUPS, Setting, Validation, Verdict,
@@ -55,7 +56,12 @@ pub(super) fn refreshed(before: Snapshot, after: &Snapshot) -> Analysis {
     let old = analyze(before);
     let a = &original;
     let b = &after.revision;
-    let compatible = old.result.is_ok()
+    let checked = match &old.result {
+        Ok(_) => true,
+        Err(CheckFailure::Language(_)) => false,
+        Err(CheckFailure::Refused(reason)) => panic!("previous input refused: {reason:?}"),
+    };
+    let compatible = checked
         && a.catalog == b.catalog
         && a.root == b.root
         && (a.catalog.is_some() || a.origin == b.origin);
@@ -72,6 +78,9 @@ pub(super) fn refreshed(before: Snapshot, after: &Snapshot) -> Analysis {
     let current = old
         .refresh(Ok(after.clone()))
         .expect("consumed prior resident");
+    if let Err(CheckFailure::Refused(reason)) = &current.result {
+        panic!("current input refused: {reason:?}");
+    }
     let view = changes(&current);
     assert_eq!(prior, work());
     if let Ok(model) = &current.result {
@@ -87,6 +96,7 @@ pub(super) fn refreshed(before: Snapshot, after: &Snapshot) -> Analysis {
             );
         }
     } else {
+        assert!(matches!(current.result, Err(CheckFailure::Language(_))));
         assert!(matches!(view.status, Validation::Invalid(_)));
         assert!(view.verdict.is_none() && view.details.refresh.is_none());
         assert!(
@@ -1655,9 +1665,13 @@ struct Current {
     view: Inspection,
 }
 fn capture(asset: &str, analysis: &Analysis, input: &Snapshot) -> Option<Current> {
-    if analysis.result.is_err() {
-        rejected(asset, analysis);
-        return None;
+    match &analysis.result {
+        Err(CheckFailure::Language(_)) => {
+            rejected(asset, analysis);
+            return None;
+        }
+        Err(CheckFailure::Refused(reason)) => panic!("capture refused: {reason:?}"),
+        Ok(_) => {}
     }
     let grants = Grants::uniform(Scope::Full);
     let prior = work();

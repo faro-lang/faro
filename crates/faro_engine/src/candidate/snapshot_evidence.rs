@@ -91,7 +91,12 @@ fn evidence(case: &Case, snapshot: Snapshot) {
     let syntax = crate::catalog::versions::validate(&snapshot);
     let analysis = analyze(snapshot);
     super::view_tests::observe(&case.id, &analysis);
-    assert_eq!(Ok(analysis.status()), case.status, "{}", case.id);
+    assert_eq!(
+        Ok(analysis.status().expect("unexpected refusal")),
+        case.status,
+        "{}",
+        case.id
+    );
     match analysis.result {
         Ok(super::core::CheckedModel { graph, .. }) => {
             let (checked, docs) = graph.catalog;
@@ -110,6 +115,7 @@ fn evidence(case: &Case, snapshot: Snapshot) {
             }
         }
         Err(diags) => {
+            let diags = diags.language();
             assert_eq!(syntax.unwrap_err(), diags);
             assert_eq!(Ok(Status::Invalid(diags.stage)), case.status);
             assert!(diags.issues.iter().all(|i| i.stage == diags.stage));

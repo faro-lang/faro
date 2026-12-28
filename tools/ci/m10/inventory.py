@@ -6,7 +6,8 @@ from pathlib import Path
 from collections import Counter
 
 from cases import RUNNERS, RUNS, contrasts, gates, gate_cases, portable_cases
-from materialize import git, ROOT, authenticated, digest, read, regular_bytes, require
+from materialize import (M9_CASES, M9_CHECK, ROLE_PAIRS, SPEC04, git, ROOT, authenticated,
+                         digest, read, regular_bytes, require)
 
 DATA = ROOT / "tools/m10"
 sys.path.insert(0, str(ROOT / "tools/faro_ref"))
@@ -388,6 +389,41 @@ def check_observations(mode, label, rows):
     require(capture_digest(rows) == pins[mode][label], ("changed observations", mode, label))
 
 
+def project_spec(record, historical, active):
+    """Retain the original fixture and classify the active occurrences separately."""
+    require(record["id"] == "s0405" and record["targets"] == ["fixture.s0405"]
+            and len(record["occurrences"]) == 97 and record["sha256"] == digest(historical)
+            and (digest(historical), digest(active)) == ROLE_PAIRS[SPEC04], "04 register")
+    projection = producers([SPEC04], {SPEC04: active})[SPEC04]
+    for ordinal, (old, new) in enumerate(zip(record["occurrences"], projection["occurrences"],
+                                            strict=True)):
+        index, start, end, kind, owner, classification = old
+        shift = 1439 if ordinal >= 8 else 0
+        require(index == ordinal and new == [ordinal, start+shift, end+shift, kind, owner],
+                "04 ordinal or range")
+        token = active[new[1]:new[2]]
+        info = dict(links=[], exclusion=exclusion(SPEC04, new, token),
+                    disposition=projection["disposition"], split=None)
+        require(token == historical[start:end] and classification == info, "04 classification")
+        new.append(info)
+    return projection
+
+
+def active_projection(manifest, mirror):
+    raw = regular_bytes(DATA / "fixtures.json")
+    require(manifest == read(DATA / "fixtures.json"), "fixture inventory")
+    for path, key, count in ((M9_CASES, "d3d662a76899807e", 175), (M9_CHECK, "16abbdb417fcdc93", 16)):
+        record = manifest["static"][path]
+        old, new = ROLE_PAIRS[path]
+        require(record["id"] == key and record["sha256"] == new and len(record["occurrences"]) == count
+                and digest(regular_bytes(ROOT / path)) == new and raw.count(new.encode()) == 1,
+                "live M9 registration")
+        raw = raw.replace(new.encode(), old.encode())
+    require(digest(raw) == "e3f4f7fb7df13d950e67756bb5f2da2e15b36eab60eb47b0da7aa4f5fc1be191",
+            "historical fixture manifest")
+    return project_spec(manifest["static"][SPEC04], mirror.sources()[SPEC04], regular_bytes(SPEC))
+
+
 def verify_register(manifest, mirror=None, rows=None):
     from baseline import BASE
     from paths import PATH_SITES
@@ -412,3 +448,4 @@ def verify_register(manifest, mirror=None, rows=None):
     validate_targets(manifest["static"], rows or schedule(mirror))
     require(manifest["static"] == records and manifest["groups"] == list(map(list, groups)),
             "producer classification or observation drift")
+    return active_projection(manifest, mirror)

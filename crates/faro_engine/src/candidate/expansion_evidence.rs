@@ -113,13 +113,18 @@ fn inspect_revision(case: &Case, input: Snapshot, observe: impl FnOnce(&super::A
     let result = super::analyze(input);
     assert_eq!(substitute::take_starts(), 1);
     observe(&result);
-    assert_eq!(result.status(), case.status(), "{}", case.id);
+    assert_eq!(
+        result.status().expect("unexpected refusal"),
+        case.status(),
+        "{}",
+        case.id
+    );
     if case.code.is_empty() {
         let (g, c) = (checked, actual.unwrap());
         assert!(Arc::ptr_eq(&revision, &g.catalog.0));
         assert_eq!(g.budget, probe.totals);
         assert_eq!(g.budget, work.totals);
-        match result.result {
+        match result.result.map_err(super::CheckFailure::language) {
             Ok(super::core::CheckedModel { lowered, .. }) => assert_eq!(c, lowered.expansion),
             Err(errors) => assert_eq!(
                 errors.issues.iter().map(|i| i.code).collect::<Vec<_>>(),
@@ -148,7 +153,7 @@ fn inspect_revision(case: &Case, input: Snapshot, observe: impl FnOnce(&super::A
         );
         compare(case, &g, &c);
     } else {
-        let errors = result.result.unwrap_err();
+        let errors = result.result.unwrap_err().language();
         assert_eq!(errors, actual.unwrap_err());
         assert!(
             matches_error(case, &errors, &revision),

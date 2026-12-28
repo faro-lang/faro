@@ -180,11 +180,51 @@ fn foreign(ctx: &mut Context<'_>, l: &Lowered, e: &Effective, edges: &mut Edges<
                     ctx.mark(id).into_iter().chain(ctx.mark(&target)),
                 );
             }
-            if immediate(optional, deferred) {
+            let immediate = immediate(optional, deferred);
+            #[cfg(test)]
+            relationship(
+                ctx,
+                (id, &site, &target),
+                &member.kind,
+                [optional, deferred, immediate],
+            );
+            if immediate {
                 push(edges, id, &target, &site);
             }
         }
     }
+}
+
+/// Report the columns joined by one written key, in its column or table form.
+#[cfg(test)]
+fn relationship(
+    ctx: &Context<'_>,
+    (from, site, to): (&DeclId, &Mark, &DeclId),
+    member: &SchemaMemberKind,
+    flags: [bool; 3],
+) {
+    use std::slice::from_ref;
+    let (local, remote) = match member {
+        SchemaMemberKind::Column(col) => match &underlying(&col.ty).base {
+            BaseType::Fk { column, .. } => (from_ref(&col.name), from_ref(column)),
+            _ => return,
+        },
+        SchemaMemberKind::Fk(key) => (&key.columns[..], &key.target_columns[..]),
+        _ => return,
+    };
+    let bound = |table: &DeclId, names: &[String]| {
+        names
+            .iter()
+            .map(|name| ctx.index.source.table.member(table, name).cloned())
+            .collect::<Vec<_>>()
+    };
+    crate::candidate::binding::k2::tests::cases::measure::relationship(
+        ctx,
+        (from, site, to),
+        matches!(member, SchemaMemberKind::Column(_)),
+        [&bound(from, local), &bound(to, remote)],
+        flags,
+    );
 }
 
 fn acquisitions<'a>(e: &'a Effective, id: &DeclId) -> impl Iterator<Item = &'a DeclId> {
@@ -411,7 +451,12 @@ fn ranks(ctx: &mut Context<'_>, l: &Lowered, e: &Effective, edges: &mut Edges<Ma
     }
 }
 
-pub(super) fn validate(ctx: &mut Context<'_>, l: &Lowered, e: &Effective, facts: &mut Facts) {
+pub(super) fn validate(
+    ctx: &mut Context<'_>,
+    l: &Lowered,
+    e: &Effective,
+    facts: &mut Facts,
+) -> Result<(), crate::candidate::Refusal> {
     let table = &ctx.index.source.table;
     for (alias, target) in &table.imports {
         if let Some(h) = table.headers.get(alias) {
@@ -435,4 +480,5 @@ pub(super) fn validate(ctx: &mut Context<'_>, l: &Lowered, e: &Effective, facts:
     ] {
         cycles(ctx, edges, code);
     }
+    crate::candidate::binding::k2::confirm::edges(ctx, l, e, &g.foreign)
 }

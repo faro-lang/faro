@@ -22,6 +22,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Original expanded lists and final, typed receiver inputs for this revision.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Lowered {
+    /// Failed receiver comparisons. Never used to derive ordinary facts.
+    pub disputed: BTreeSet<super::identity::RefId>,
     /// Includes symbolic roots, applications and immediate suppliers.
     pub expansion: Contributions,
     /// Concrete settings in canonical receiver order.
@@ -333,7 +335,7 @@ impl Written<'_> {
 pub(super) fn validate_targets(
     graph: &CheckedGraph,
     expansion: Contributions,
-) -> Result<Lowered, Diagnostics> {
+) -> super::CheckResult<Lowered> {
     let files = File::all(&graph.catalog);
     let index = Index::new(&graph.source, &files);
     let mut ctx = Context::new(index, &expansion);
@@ -383,7 +385,7 @@ pub(super) fn validate_targets(
         sites: &sites,
         brackets: &brackets,
     };
-    receivers::validate(&mut ctx, &inputs);
+    let received = receivers::validate(&mut ctx, &inputs);
     let products = products::construct(&mut ctx, &inputs);
     let ports = library::ports(&mut ctx, &inputs);
     let leases = library::leases(&mut ctx, &inputs, &ports);
@@ -391,12 +393,14 @@ pub(super) fn validate_targets(
     let predicates = properties::lower(&mut ctx, &inputs, &products, &leases);
     let calls = calls::bind(&mut ctx, &products, &ports);
     if !ctx.errors.is_empty() {
-        return Err(
-            Diagnostics::new(Stage::Destination, ctx.errors).with_access(&graph.source.table)
-        );
+        return Err(Diagnostics::new(Stage::Destination, ctx.errors)
+            .with_access(&graph.source.table)
+            .into());
     }
+    let disputed = received.compare(&ctx, &inputs);
     let primary = ctx.declarations.primary;
     Ok(Lowered {
+        disputed,
         expansion,
         sites,
         brackets,

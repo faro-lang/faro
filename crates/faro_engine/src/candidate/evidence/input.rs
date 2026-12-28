@@ -203,6 +203,8 @@ impl CheckedModel {
             #[cfg(test)]
             (edition, build.as_deref_mut()),
         );
+        #[cfg(all(test, feature = "m9-stage"))]
+        crate::candidate::inspection::stepped("visit.compile");
         #[cfg(test)]
         history::finish(&result);
         #[cfg(test)]

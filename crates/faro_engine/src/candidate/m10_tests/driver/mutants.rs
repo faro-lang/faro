@@ -40,7 +40,7 @@ impl Pair<'_> {
         proposal(self.id, self.rule)
     }
 }
-fn proposal(id: &'static str, rule: Rule) -> Proposal {
+pub(super) fn proposal(id: &'static str, rule: Rule) -> Proposal {
     let (origin, ordered) = match id {
         "variant.baseline" => (
             Comparison::WhatIf,
@@ -56,6 +56,7 @@ fn proposal(id: &'static str, rule: Rule) -> Proposal {
         ClaimRequest::All
     };
     Proposal {
+        permit: None,
         id,
         origin,
         request,
@@ -1213,17 +1214,20 @@ pub(super) fn descriptor(id: &str) -> Option<Descriptor> {
         })
 }
 pub(super) fn authorize(case: &Case) -> Result<(), RequestError> {
-    let d = descriptor(case.id).ok_or(INVALID)?;
+    let found = descriptor(case.id);
+    super::measure::driver_gate("test.descriptor", case.id, found.is_some());
+    let d = found.ok_or(INVALID)?;
     let expected = proposal(case.id, d.rule);
-    if case.mutation != Some(d)
+    let other = case.mutation != Some(d)
         || !case.paths.is_empty()
         || case.selection != Selection::All
         || case.origin != expected.origin
         || case.request != expected.request
         || case.options != ProofOptions::default()
         || case.lifts != expected.ordered
-        || case.changes.len() != usize::from(case.id == "variant.scratch")
-    {
+        || case.changes.len() != usize::from(case.id == "variant.scratch");
+    super::measure::driver_gate("test.mutation", case.id, !other);
+    if other {
         return Err(INVALID);
     }
     Ok(())
@@ -1236,11 +1240,27 @@ pub(super) fn inspect(
     d: Descriptor,
     journal: &mut super::records::Journal,
 ) -> Result<CaseRecord, RequestError> {
+    super::measure::trying(CaseRecord::answer, || {
+        inspect_trial(base, before, grants, case, d, journal)
+    })
+}
+fn inspect_trial(
+    base: &Snapshot,
+    before: &Snapshot,
+    grants: &Grants,
+    case: &Case,
+    d: Descriptor,
+    journal: &mut super::records::Journal,
+) -> Result<CaseRecord, RequestError> {
     authorize(case)?;
-    if case.mutation != Some(d) {
+    let selected = case.mutation == Some(d);
+    super::measure::driver_gate("test.selected", case.id, selected);
+    if !selected {
         return Err(INVALID);
     }
-    let after = cases::fixture(base, d.result).ok_or(INVALID)?;
+    let after = super::measure::fixture(d.result, base, || cases::fixture(base, d.result));
+    super::measure::driver_gate("test.fixture", case.id, after.is_some());
+    let after = after.ok_or(INVALID)?;
     let pair = Pair {
         id: case.id,
         base,
@@ -1248,11 +1268,16 @@ pub(super) fn inspect(
         after: &after,
         rule: d.rule,
     };
-    let (proposal, input, candidate) = pair
-        .proposal()
-        .authorize(base, before, &after, grants)
-        .map_err(|_| INVALID)?;
-    let old = pair.execute(&input, Rc::new(proposal.clone()), None, None)?;
+    let sides = [base, before, &after];
+    let (proposal, input, candidate) =
+        super::measure::authorizing_trial(pair.proposal(), sides, grants).map_err(|why| {
+            super::measure::trial_rejected(why);
+            crate::candidate::rejection_error(why)
+        })?;
+    let (claims, full) = (pair.proposal().request, Grants::uniform(Scope::Full));
+    let asked = (&full, &claims, ProofOptions::default());
+    let control = || pair.execute(&input, Rc::new(proposal.clone()), None, None);
+    let old = super::measure::proving(0, asked, control, |proof| proof)?;
     let change = Rc::new(
         proposal
             .controlled(&old.raw)
@@ -1262,7 +1287,8 @@ pub(super) fn inspect(
         prepare(input.result.as_ref().map_err(|_| INVALID)?, &change)
             .map_err(|_| INVALID_EVIDENCE)?,
     );
-    let changed = pair.execute(&candidate, change, Some(plan), None)?;
+    let mutant = || pair.execute(&candidate, change, Some(plan), None);
+    let changed = super::measure::proving(1, asked, mutant, |proof| proof)?;
     let original_path = super::paths::mutation_path(&input, d.original, false).ok_or(INVALID)?;
     let modified_path = super::paths::mutation_path(&candidate, d.result, true);
     let (trial, views) = crate::candidate::inspection::operations::Trial::verify(
@@ -1274,10 +1300,16 @@ pub(super) fn inspect(
     let (original, mut result) = views.ok_or(INVALID_EVIDENCE)?;
     journal.phase(before, &input, &original, Some(old));
     journal.phase(&after, &candidate, &result, Some(changed));
+    let earlier = result.details.operations.len();
     changes::compare(&original, &mut result);
     result.details.operations.push(trial.projected(grants)?);
     journal.trial(trial);
-    CaseRecord::scoped(result.priced(case.budget)?)
+    super::measure::compared_view(&result, earlier);
+    CaseRecord::scoped(super::measure::priced(
+        "trial.operational",
+        result,
+        case.budget,
+    )?)
 }
 
 fn registered(base: &Snapshot) {
@@ -1352,21 +1384,34 @@ pub(super) fn automatic(
     case: &Case,
     grants: &Grants,
 ) -> Result<Option<Box<Automatic>>, RequestError> {
+    super::measure::check("o", "test.vacuity", case.options.check_vacuity);
+    let gate = |op, yes| super::measure::request_gate(op, case.id, yes);
     if !case.options.check_vacuity
-        || !super::Access::intersect(grants, &case.selection).full()
-        || case.request != ClaimRequest::All
-        || case.origin != Comparison::Proof
-        || !case.lifts.is_empty()
+        || !gate(
+            "test.full",
+            super::Access::intersect(grants, &case.selection).full(),
+        )
+        || !gate("test.all", case.request == ClaimRequest::All)
+        || !gate("test.proof", case.origin == Comparison::Proof)
+        || !gate("test.unlifted", case.lifts.is_empty())
     {
         return Ok(None);
     }
-    let (asset, skip, changed) = match case.id {
-        "held.auto.True" | "cap.auto.True" => ("held", "held.skip", "held.two"),
-        "held.loose.auto.True" => ("held.loose", "held.loose.skip", "held.loose.two"),
-        _ => return Ok(None),
+    let assets = match case.id {
+        "held.auto.True" | "cap.auto.True" => Some(("held", "held.skip", "held.two")),
+        "held.loose.auto.True" => Some(("held.loose", "held.loose.skip", "held.loose.two")),
+        _ => None,
     };
-    let get = |name| cases::fixture(source, name).ok_or(INVALID);
-    if get(asset)?.revision != source.revision {
+    gate("test.automatic", assets.is_some());
+    let Some((asset, skip, changed)) = assets else {
+        return Ok(None);
+    };
+    let get = |name| {
+        let found = super::measure::fixture(name, source, || cases::fixture(source, name));
+        super::measure::fixture_gate(name, found.is_some());
+        found.ok_or(INVALID)
+    };
+    if !gate("test.revision", get(asset)?.revision == source.revision) {
         return Err(INVALID);
     }
     Ok(Some(Box::new(Automatic {

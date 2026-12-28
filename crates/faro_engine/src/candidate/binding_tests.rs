@@ -34,7 +34,7 @@ fn revision(texts: &[&str]) -> Snapshot {
 fn later(texts: &[&str], codes: &[&str]) {
     let input = revision(texts);
     super::binding::collect(&versions::validate(&input).unwrap()).unwrap();
-    let failure = analyze(input).result.unwrap_err();
+    let failure = analyze(input).result.unwrap_err().language();
     assert_eq!(failure.stage, Stage::Static);
     assert_eq!(
         failure.issues.iter().map(|i| i.code).collect::<Vec<_>>(),
@@ -49,9 +49,13 @@ fn checked(texts: &[&str], codes: &[&str]) -> SourceGraph {
     let input = revision(texts);
     let status = analyze(input.clone());
     if codes.is_empty() {
-        assert_eq!(status.status(), Status::Checked, "{texts:?}");
+        assert_eq!(
+            status.status().expect("unexpected refusal"),
+            Status::Checked,
+            "{texts:?}"
+        );
     } else {
-        let errors = status.result.unwrap_err();
+        let errors = status.result.unwrap_err().language();
         assert_eq!(errors.stage, Stage::Destination);
         assert_eq!(
             errors.issues.iter().map(|i| i.code).collect::<Vec<_>>(),
@@ -65,11 +69,11 @@ fn checked(texts: &[&str], codes: &[&str]) -> SourceGraph {
 fn bad(texts: &[&str], codes: &[&str]) -> Diagnostics {
     let result = analyze(revision(texts));
     assert_eq!(
-        result.status(),
+        result.status().expect("unexpected refusal"),
         Status::Invalid(Stage::Binding),
         "{texts:?}"
     );
-    let errors = result.result.unwrap_err();
+    let errors = result.result.unwrap_err().language();
     assert_eq!(
         errors.issues.iter().map(|i| i.code).collect::<Vec<_>>(),
         codes,
@@ -125,7 +129,7 @@ fn provisional_import_and_direct_spread_preserve_sites() {
         );
         let input = revision(&[set, &text]);
         let graph = super::binding::collect(&versions::validate(&input).unwrap()).unwrap();
-        let failure = analyze(input).result.unwrap_err();
+        let failure = analyze(input).result.unwrap_err().language();
         assert_eq!(failure.stage, Stage::Preflight);
         assert_eq!(failure.issues.len(), 1);
         assert_eq!(failure.issues[0].code, "E_SHAPE_CYCLE");
@@ -160,7 +164,9 @@ fn successful_groups_publish_together_and_import_cycles_wait() {
         let text = format!("namespace B\n{prefix} A::{{good, missing}}\n[...good] lock x");
         let source = revision(&[origin, &text]);
         let mut work = Work::default();
-        let err = collect_with(&versions::validate(&source).unwrap(), &mut work).unwrap_err();
+        let err = collect_with(&versions::validate(&source).unwrap(), &mut work)
+            .unwrap_err()
+            .language();
         assert_eq!(err.issues.len(), 1);
         assert_eq!(err.issues[0].code, "E_UNRESOLVED_SYMBOL");
         assert!(work.published.iter().all(|id| id.namespace == ["A"]));
@@ -204,7 +210,7 @@ fn deep_cyclic_exports_walk_each_helper_once() {
         if public {
             assert!(output.is_ok());
         } else {
-            let err = output.unwrap_err();
+            let err = output.unwrap_err().language();
             assert_eq!(err.issues.len(), 1);
             assert_eq!(err.issues[0].code, "E_PRIVATE_IN_PUBLIC_SIGNATURE");
             assert_eq!(err.issues[0].related_sites().count(), 2051);
@@ -417,7 +423,9 @@ fn rollback_follows_all_occurrences_of_a_shared_alias() {
     let caller = "namespace B\nuse A::{p as first, p as same}\nuse A::{p as second, p as same}\nattrs q(same: Int) = [rank: same]";
     let input = revision(&[source, caller]);
     let mut work = Work::default();
-    let err = collect_with(&versions::validate(&input).unwrap(), &mut work).unwrap_err();
+    let err = collect_with(&versions::validate(&input).unwrap(), &mut work)
+        .unwrap_err()
+        .language();
     assert!(work.published.is_empty());
     assert_eq!(err.issues.len(), 1);
     assert_eq!(err.issues[0].code, "E_DUPLICATE_NAME");
@@ -708,8 +716,9 @@ fn export_diagnostics_share_predecessors_and_reverse_applications() {
     }
     text.push_str("attrs p512 = [...p0, atomic: lock(gate)]\nattrs client = [...api]\n[...client] lock caller");
     let mut work = Work::default();
-    let err =
-        collect_with(&versions::validate(&revision(&[&text])).unwrap(), &mut work).unwrap_err();
+    let err = collect_with(&versions::validate(&revision(&[&text])).unwrap(), &mut work)
+        .unwrap_err()
+        .language();
     let count = SIZE + 2;
     assert_eq!(err.issues.len(), count);
     assert_eq!(
@@ -831,7 +840,9 @@ fn conflicting_imports_still_check_each_written_target() {
             let text = format!("namespace B\n{body}");
             let mut work = Work::default();
             let input = revision(&["namespace A", &text]);
-            let err = collect_with(&versions::validate(&input).unwrap(), &mut work).unwrap_err();
+            let err = collect_with(&versions::validate(&input).unwrap(), &mut work)
+                .unwrap_err()
+                .language();
             let mut codes: Vec<_> = err.issues.iter().map(|issue| issue.code).collect();
             codes.sort_unstable();
             assert_eq!(codes, ["E_DUPLICATE_NAME", "E_UNRESOLVED_SYMBOL"]);
@@ -1056,7 +1067,9 @@ fn conflicting_targets_never_supply_a_facade_audience() {
                 "namespace B\npub import A::{x}",
                 "namespace C\npub import B::{x}",
             ]);
-            let errors = collect_with(&versions::validate(&files).unwrap(), &mut work).unwrap_err();
+            let errors = collect_with(&versions::validate(&files).unwrap(), &mut work)
+                .unwrap_err()
+                .language();
             assert_eq!(errors.issues.len(), 1);
             assert_eq!(errors.issues[0].code, "E_DUPLICATE_NAME");
             assert!(work.published.is_empty());

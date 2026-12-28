@@ -54,7 +54,8 @@ fn hook_faults() {
     case.code = "E_ARGUMENT_UNKNOWN";
     let mut e = super::analyze(Snapshot::synthetic(&case.files).unwrap())
         .result
-        .unwrap_err();
+        .unwrap_err()
+        .language();
     assert!(failure(&case, &e));
     let swapped = e.issues[1].related[0].clone();
     let original = std::mem::replace(&mut e.issues[0].related[0], swapped);
@@ -133,7 +134,8 @@ fn destination_faults() {
     case.code = "E_INVALID_PER_PATH";
     let mut e = super::analyze(Snapshot::synthetic(&case.files).unwrap())
         .result
-        .unwrap_err();
+        .unwrap_err()
+        .language();
     assert!(failure(&case, &e));
     e.stage = Stage::Binding;
     assert!(!failure(&case, &e));
@@ -147,6 +149,7 @@ fn diagnostic_challenges() {
         super::analyze(Snapshot::synthetic(&case.files).unwrap())
             .result
             .unwrap_err()
+            .language()
     };
     let mut case = control("retry-gate", "repeated");
     case.code = "E_GATE_INVALID";
@@ -289,7 +292,8 @@ fn rejected_case(
     case.code = code;
     let errors = super::analyze(Snapshot::synthetic(&case.files).unwrap())
         .result
-        .unwrap_err();
+        .unwrap_err()
+        .language();
     assert!(failure(&case, &errors));
     (case, errors)
 }

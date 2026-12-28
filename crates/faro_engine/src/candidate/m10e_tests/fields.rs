@@ -775,6 +775,8 @@ fn generic_types() {
             }])
             .unwrap();
         let result = crate::candidate::analyze(snapshot);
-        assert!(matches!(result.result,Err(ref d) if d.stage==crate::candidate::Stage::Syntax));
+        assert!(
+            matches!(result.result,Err(crate::candidate::CheckFailure::Language(ref d)) if d.stage==crate::candidate::Stage::Syntax)
+        );
     }
 }

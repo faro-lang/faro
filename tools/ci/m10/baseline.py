@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,7 @@ import sys
 import tempfile
 
 from paths import PATH_SITES, projected
-from materialize import (BASE, ROOT, check_names, digest, git, git_blobs, inventory, read,
+from materialize import (BASE, ROOT, ROLE_PAIRS, check_triplet, check_names, digest, git, git_blobs, inventory, read,
                          regular_bytes, require)
 
 SITES = {
@@ -87,9 +88,15 @@ def launch(args, tree, env, log, evidence, label, absent=False, **kwargs):
     try:
         os.environ["PATH"] = env["PATH"]
         identity = census_identity(absent)
-        row = evidence.setdefault(label, dict(identity=identity, commands=[]))
-        require(row["identity"] == identity, "census tool drift")
+        row = evidence[label]
+        require(row.setdefault("identity", identity) == identity, "census tool drift")
         command(args, row["commands"], cwd=tree, env=env, stdout=log, **kwargs)
+        log.flush()
+        folder = Path(env["M10_CAPTURE"])
+        require(folder.name == label, "census capture owner")
+        row["commands"][-1].update(run=row["run"], log=str(Path(log.name).relative_to(folder.parent)),
+                                   log_sha256=digest(regular_bytes(Path(log.name))))
+        row["captures"] = capture_files(folder)
         if "--faro-bin" in args:
             binary = Path(args[args.index("--faro-bin") + 1])
             row["commands"][-1]["faro_sha256"] = digest(binary.read_bytes())
@@ -100,6 +107,18 @@ def launch(args, tree, env, log, evidence, label, absent=False, **kwargs):
 
 def clean_env():
     return {k: v for k, v in os.environ.items() if not k.startswith(("M9_", "M9P_", "M10_"))}
+
+
+def capture_files(folder):
+    """Only producer files belong here. The absent supplement also contains PATH shims."""
+    require(stat.S_ISDIR(folder.lstat().st_mode), "linked capture directory")
+    files = {}
+    for path in folder.iterdir():
+        if path.suffix == ".frames" or path.name == "argv.jsonl":
+            require(stat.S_ISREG(path.lstat().st_mode) and path.stat().st_nlink == 1, "capture file")
+            with path.open("rb") as stream:
+                files[path.name] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return files
 
 
 # SHA-256 of the entire NUL-framed ls-tree -rz listing at BASE, including modes and IDs.
@@ -149,6 +168,8 @@ def census_tree():
                 stream.write(content)
             path.chmod(mode)
         verify_tree(tree, files)
+        check_triplet({path: files[path][1] for path in ROLE_PAIRS},
+                      {path: regular_bytes(ROOT / path) for path in ROLE_PAIRS})
         yield tree
 
 
@@ -287,6 +308,59 @@ def benchmark(out, evidence):
             require(text.count(f"states=[{states}, {states}, {states}]") == 1, "bench parity")
 
 
+def corpus_bytes(folder):
+    files = inventory(folder / "inputs") | {folder / "python"}
+    return {str(path.relative_to(folder)): regular_bytes(path) for path in sorted(files)}
+
+
+def corpus_hashes(files):
+    require(len(files) == 243, "M9 corpus size")
+    return {key: digest(raw) for key, raw in files.items()}
+
+
+def oracle_outputs(folder):
+    files = {folder / "inputs/op-results", folder / "argv.jsonl"}
+    for test in ("shared", "authored"):
+        files.update((folder / "rust" / test, folder / "records" / test / "comparisons"))
+    if folder.name == "live":
+        files.add(folder / "manifest")
+    return {str(path.relative_to(folder)): digest(regular_bytes(path)) for path in sorted(files)}
+
+
+def historical_corpus(tree, folder):
+    """Run only the authenticated, still uninstrumented BASE adapter in a fresh interpreter."""
+    code = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd() / 'tools/ci'))
+import check_m9 as legacy
+legacy.require(legacy.ROOT == Path.cwd() and legacy.CURRENT == 'i', 'historical M9 root')
+data, due = legacy.inventory()
+oracle = {k: v for k, (owner, v) in due.items() if owner.startswith('m9_oracle::')}
+tests = {name: [k for k in oracle if due[k][0] == 'm9_oracle::' + name]
+         for name in ('shared', 'authored')}
+legacy.corpus(Path(sys.argv[1]), data, oracle, tests)
+print(json.dumps([data['assertions'], due]))
+"""
+    folder.mkdir()
+    raw = subprocess.check_output([sys.executable, "-I", "-B", "-S", "-c", code, str(folder)],
+                                  cwd=tree, env=clean_env())
+    return raw, corpus_bytes(folder)
+
+
+def active_corpus(legacy, folder, historical):
+    require(legacy.ROOT == ROOT and legacy.CURRENT == "i", "active M9 root")
+    data, due = legacy.inventory()
+    require(len(due) == 2251 and (json.dumps([data["assertions"], due]) + "\n").encode() ==
+            historical[0], "M9 schedule parity")
+    oracle = {k: v for k, (owner, v) in due.items() if owner.startswith("m9_oracle::")}
+    tests = {name: [k for k in oracle if due[k][0] == "m9_oracle::" + name]
+             for name in ("shared", "authored")}
+    legacy.corpus(folder, data, oracle, tests)
+    require(len(oracle) == 240 and corpus_bytes(folder) == historical[1], "M9 corpus parity")
+    return oracle, tests
+
+
 def supplement(out, evidence):
     """Cover command builders and authored operation wrappers omitted by library calls."""
     require(not out.resolve().is_relative_to(ROOT.parent), "private output required")
@@ -295,6 +369,7 @@ def supplement(out, evidence):
                RUST_TEST_THREADS="2", TMPDIR=str(out / "temp"), CARGO_PROFILE_DEV_DEBUG="0")
     Path(env["TMPDIR"]).mkdir()
     with census_tree() as tree:
+        historical = historical_corpus(tree, out / "historical-m9")
         instrument(tree)
         path = tree / "tools/ci/verify_gates.py"
         src = path.read_text().replace("    return subprocess.run(", """
@@ -314,11 +389,11 @@ def supplement(out, evidence):
             if mode == "absent":
                 env["PATH"] = m9_without_solver.without_z3(folder)
                 require(not shutil.which("z3", path=env["PATH"]), "solver")
-            data, due = legacy.inventory()
-            oracle = {k: v for k, (owner, v) in due.items() if owner.startswith("m9_oracle::")}
-            tests = {name: [k for k in oracle if due[k][0] == "m9_oracle::" + name]
-                     for name in ("shared", "authored")}
-            legacy.corpus(folder, data, oracle, tests)
+            oracle, tests = active_corpus(legacy, folder, historical)
+            # Seal the compared inputs before Rust adds inputs/op-results.
+            evidence[mode]["m9"] = dict(schedule=digest(historical[0]),
+                                         historical=corpus_hashes(historical[1]),
+                                         active=corpus_hashes(corpus_bytes(folder)))
             (folder / "rust").mkdir()
             for test in tests:
                 (folder / "records" / test).mkdir(parents=True)
@@ -348,6 +423,7 @@ def supplement(out, evidence):
             if mode == "live":
                 require((folder / "manifest").read_text().splitlines() ==
                         read(ROOT / "tools/m10/expected/audit/determinism.json"), "capture parity")
+            evidence[mode]["oracle_outputs"] = oracle_outputs(folder)
 
 
 def observations(out, label):
@@ -405,30 +481,80 @@ def scripts(out, evidence):
                 read(ROOT / "tools/m10/expected/evaluation/authoring.json"), "authoring capture")
 
 
-def validate_capture(out, mode):
-    from compare import check_gate
-    from inventory import check_observations
+def command_logs(label):
+    if label in ("default", "staged"):
+        return [label + ".list", label + ".test"]
+    if label == "bench":
+        return ["bench.log"]
+    if label == "scripts":
+        return ["scripts/verify_snippets.log", "scripts/score_authoring.log"]
+    return [f"{label}/{n}.log" for n in range({"live": 5, "absent": 4}[label])]
+
+
+def validate_capture(out, mode, run, evidence):
+    from cases import RUNS
+    from inventory import capture_digest, check_observations
+    from portable import canonical
     data = read(ROOT / "tools/m10/fixtures.json")
-    checked = []
+    require(tuple(evidence) == RUNS[mode] and evidence.keys() == data["runs"][mode].keys(),
+            "missing census identity")
+    labels = {}
     for label, required in data["runs"][mode].items():
+        row = evidence[label]
+        identity = row["identity"]
+        expected = "absent" if "absent" in (mode, label) else "live"
+        require(row["run"] == run and identity["mode"] == expected, "crossed census label")
+        require([cmd["log"] for cmd in row["commands"]] == command_logs(label), "census logs")
+        for cmd in row["commands"]:
+            tool = identity["tools"][cmd["argv"][0]]
+            require(cmd["run"] == run and cmd["exit"] == 0 and cmd["sha256"] == tool["sha256"]
+                    and digest(regular_bytes(out / cmd["log"])) == cmd["log_sha256"],
+                    "crossed census command")
+        require(row["captures"] and row["captures"] == capture_files(out / label),
+                "changed census outputs")
+        labels[label] = dict(row, commands_sha256=digest(canonical(row["commands"])))
         if mode in ("live", "absent"):
-            require(verify_listing(out, label) == data["listings"][label], "listing drift")
+            listing = verify_listing(out, label)
+            require(listing == data["listings"][label], "listing drift")
+            labels[label]["listing"] = digest(canonical(listing))
+        if mode == "supplement" and label in ("live", "absent"):
+            import check_m9 as legacy
+            inventory_data, due = legacy.inventory()
+            schedule = (json.dumps([inventory_data["assertions"], due]) + "\n").encode()
+            historical = corpus_hashes(corpus_bytes(out / "historical-m9"))
+            active = corpus_bytes(out / label)
+            require("inputs/op-results" in active, "missing M9 Rust controls")
+            del active["inputs/op-results"]
+            require(row["m9"] == dict(schedule=digest(schedule), historical=historical,
+                                       active=corpus_hashes(active))
+                    and historical == row["m9"]["active"]
+                    and row["oracle_outputs"] == oracle_outputs(out / label), "changed M9 corpus")
         rows = observations(out, label)
         check_observations(mode, label, rows)
         require(rows == required, ("changed capture", mode, label))
-        checked.append(f"census.{mode}.{label}")
-    check_gate("baseline." + mode, checked)
+        labels[label]["observations"] = capture_digest(rows)
+    return labels
+
+
+def admit_census(record, expected):
+    from portable import canonical
+    require(canonical(record) == canonical(expected) and
+            all(row["run"] == record["run"] for row in record["labels"].values()),
+            "crossed census receipt")
 
 
 def run(out, mode):
     from cases import RUNS
-    from portable import SOURCE_PIN, check_overrides, environment, sources
+    from compare import check_gate
+    from mutations import reject
+    from portable import SOURCE_PIN, check_overrides, environment, guard_inputs
     check_overrides()
-    evidence = {}
+    run_id = secrets.token_hex(16)
+    evidence = {label: dict(run=run_id, commands=[]) for label in RUNS[mode]}
     absent = mode == "absent"
     with environment(census=True, absent=absent):
         census_identity(absent)
-        sources()
+        trusted = guard_inputs()
         if mode == "benchmark":
             benchmark(out, evidence)
         elif mode == "supplement":
@@ -436,18 +562,20 @@ def run(out, mode):
             scripts(out, evidence)
         else:
             census(out, evidence, absent)
-        require(tuple(evidence) == RUNS[mode], "missing census identity")
-        for label, row in evidence.items():
-            expected = "absent" if absent or label == "absent" else "live"
-            require(row["identity"]["mode"] == expected and row["commands"], "census mode")
-        validate_capture(out, mode)
-        sources()
-        record = dict(run=secrets.token_hex(16), base=BASE, source=SOURCE_PIN, mode=mode,
-                      labels=evidence)
+        labels = validate_capture(out, mode, run_id, evidence)
+        require(guard_inputs() == trusted, "census input drift")
+        record = dict(run=run_id, base=BASE, source=SOURCE_PIN, mode=mode, worker="Darwin-arm64",
+                      inputs=trusted[2], labels=labels)
         path = out / "identity.json"
         with path.open("x") as stream:
             json.dump(record, stream, sort_keys=True)
-        require(read(path) == record, "census evidence")
+        # Recompute from the original launch data and retained files before crediting any ID.
+        replay = dict(record, labels=validate_capture(out, mode, run_id, evidence))
+        retained = read(path)
+        admit_census(retained, replay)
+        crossed = dict(retained, run=secrets.token_hex(16))
+        reject("K2 crossed census", admit_census, crossed, crossed)
+        check_gate("baseline." + mode, [f"census.{mode}.{label}" for label in retained["labels"]])
 
 
 if __name__ == "__main__":

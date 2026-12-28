@@ -182,7 +182,8 @@ fn stage_and_site_controls() {
     substitute::take_starts();
     let failure = super::analyze(Snapshot::synthetic(&direct.files).unwrap())
         .result
-        .unwrap_err();
+        .unwrap_err()
+        .language();
     assert_eq!(failure.stage, Stage::Binding);
     assert_eq!(failure.issues[0].code, BIND);
     assert_eq!(substitute::take_starts(), 0);
@@ -239,7 +240,7 @@ fn comparator_faults() {
     let diamond = &collision_cases()[0];
     let input = Snapshot::synthetic(&diamond.files).unwrap();
     let rev = input.revision.clone();
-    let mut errors = super::analyze(input).result.unwrap_err();
+    let mut errors = super::analyze(input).result.unwrap_err().language();
     assert!(matches_error(diamond, &errors, &rev));
     let issue = &mut errors.issues[0];
     std::mem::swap(&mut issue.primary, &mut issue.related[0]);
@@ -251,7 +252,7 @@ fn comparator_faults() {
     let early = single("early", BIND, "attrs bad = [...missing]", "rank");
     let input = Snapshot::synthetic(&early.files).unwrap();
     let rev = input.revision.clone();
-    let errors = super::analyze(input).result.unwrap_err();
+    let errors = super::analyze(input).result.unwrap_err().language();
     assert_eq!(errors.stage, Stage::Binding);
     assert!(!matches_error(diamond, &errors, &rev));
     let cases = origin_cases();

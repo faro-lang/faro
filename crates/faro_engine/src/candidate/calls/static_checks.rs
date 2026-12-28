@@ -255,10 +255,10 @@ fn evaluate(
     ctx: &mut Context<'_>,
     env: &Environment,
     file: &File<'_>,
-    node: NodeId,
-    expr: &Expr,
+    (node, expr): (NodeId, &Expr),
     want: &Type,
     guard: Option<Guard<'_>>,
+    #[cfg(test)] authored_result: bool,
 ) {
     let at = file.node(node);
     // A settled property hook is one Boolean operand. Its arguments were
@@ -302,9 +302,14 @@ fn evaluate(
         });
     let mut keys = None;
     if let Err(code) = actual.and_then(|t| {
-        super::types::check_with_owners(ctx, &t, want, |_, _, left, right| {
+        let checked = super::types::check_with_owners(ctx, &t, want, |_, _, left, right| {
             keys = Some([t.mark.clone(), ctx.mark(left), ctx.mark(right)]);
-        })
+        });
+        #[cfg(test)]
+        if authored_result {
+            super::observed_comparison(ctx, &at, true, &t, want, checked);
+        }
+        checked
     }) {
         if let Some([source, left, right]) = keys {
             ctx.error(
@@ -430,7 +435,16 @@ fn flows(
                 }
             }
             for ((value, _), n) in checks.into_iter().zip(&mut expressions) {
-                evaluate(ctx, &env, file, n, value, &expected, None);
+                evaluate(
+                    ctx,
+                    &env,
+                    file,
+                    (n, value),
+                    &expected,
+                    None,
+                    #[cfg(test)]
+                    true,
+                );
             }
             if let Some((_, step)) = step
                 && let Some(name) = step.bind.as_ref().filter(|n| n.as_str() != "_")
@@ -454,8 +468,7 @@ fn flows(
                     ctx,
                     &env,
                     file,
-                    n,
-                    value,
+                    (n, value),
                     if guard { &boolean } else { &expected },
                     if guard {
                         step.zip(order.as_ref()).map(|((current, _), order)| Guard {
@@ -467,6 +480,8 @@ fn flows(
                     } else {
                         None
                     },
+                    #[cfg(test)]
+                    !guard,
                 );
             }
         }
@@ -571,6 +586,47 @@ fn declarations(ctx: &mut Context<'_>) {
     }
 }
 
+fn channel_guards(
+    ctx: &mut Context<'_>,
+    env: &Environment,
+    file: &File<'_>,
+    b: NodeId,
+    r: &faro_syntax::syntax::ast::ReturnsBlock,
+    boolean: &Type,
+) {
+    // Channels may be written in any order. Match guard expressions
+    // by the original production, never by channel traversal order.
+    let ret = file.child(b, Role::Returns);
+    let nodes = file
+        .children(ret, Role::Channel)
+        .flat_map(|n| std::iter::once(n).chain(file.children(n, Role::Outcome)))
+        .map(|n| (file.span(n).start, n))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for (expr, span) in
+        r.ok.iter()
+            .filter_map(|o| Some((o.guard.as_ref()?, o.span)))
+            .chain(
+                r.logic_err
+                    .iter()
+                    .flatten()
+                    .filter_map(|o| Some((o.guard.as_ref()?, o.span))),
+            )
+    {
+        if let Some(&n) = nodes.get(&span.start) {
+            evaluate(
+                ctx,
+                env,
+                file,
+                (file.child(n, Role::Expression), expr),
+                boolean,
+                None,
+                #[cfg(test)]
+                false,
+            );
+        }
+    }
+}
+
 pub(in crate::candidate) fn validate(
     ctx: &mut Context<'_>,
     l: &Lowered,
@@ -613,43 +669,23 @@ pub(in crate::candidate) fn validate(
         if let Some(req) = &body.requires
             && let Some(n) = exprs.next()
         {
-            evaluate(ctx, &env, file, n, req, &boolean, None);
+            evaluate(
+                ctx,
+                &env,
+                file,
+                (n, req),
+                &boolean,
+                None,
+                #[cfg(test)]
+                false,
+            );
             for (p, t) in sig.params.iter().zip(parameters(ctx, id, &sig)) {
                 env.inputs.insert(p.name.clone(), t.clone());
                 env.locals.insert(p.name.clone(), t);
             }
         }
         if let Some(r) = &body.returns {
-            // Channels may be written in any order. Match guard expressions
-            // by the original production, never by channel traversal order.
-            let ret = file.child(b, Role::Returns);
-            let nodes = file
-                .children(ret, Role::Channel)
-                .flat_map(|n| std::iter::once(n).chain(file.children(n, Role::Outcome)))
-                .map(|n| (file.span(n).start, n))
-                .collect::<std::collections::BTreeMap<_, _>>();
-            for (expr, span) in
-                r.ok.iter()
-                    .filter_map(|o| Some((o.guard.as_ref()?, o.span)))
-                    .chain(
-                        r.logic_err
-                            .iter()
-                            .flatten()
-                            .filter_map(|o| Some((o.guard.as_ref()?, o.span))),
-                    )
-            {
-                if let Some(&n) = nodes.get(&span.start) {
-                    evaluate(
-                        ctx,
-                        &env,
-                        file,
-                        file.child(n, Role::Expression),
-                        expr,
-                        &boolean,
-                        None,
-                    );
-                }
-            }
+            channel_guards(ctx, &env, file, b, r, &boolean);
             if let Some(ok) = &r.ok {
                 let t = super::declared(ctx, &ok.ty, &file.mark(ok.span), sig.payload);
                 env.locals.insert("result".into(), t.resolve(ctx));
@@ -665,7 +701,16 @@ pub(in crate::candidate) fn validate(
             {
                 ctx.error(&at, "E_STATE_IN_DATA_ENSURES", ctx.mark(id));
             } else {
-                evaluate(ctx, &env, file, n, ens, &boolean, None);
+                evaluate(
+                    ctx,
+                    &env,
+                    file,
+                    (n, ens),
+                    &boolean,
+                    None,
+                    #[cfg(test)]
+                    false,
+                );
             }
         }
     }

@@ -15,13 +15,17 @@ fn check(id: &str, inputs: &[(&str, &str)], stage: Option<Stage>, codes: &[&str]
         .collect::<Vec<_>>();
     let analysis = analyze(Snapshot::synthetic(&files).unwrap());
     assert_eq!(
-        analysis.result.as_ref().err().map(|e| e.stage),
+        analysis
+            .result
+            .as_ref()
+            .err()
+            .map(|e| e.language_ref().stage),
         stage,
         "{id}"
     );
     let issues = match &analysis.result {
         Ok(m) => &m.facts.warnings,
-        Err(e) => &e.issues,
+        Err(e) => &e.language_ref().issues,
     };
     assert_eq!(
         issues.iter().map(|i| i.code).collect::<Vec<_>>(),
@@ -185,7 +189,7 @@ fn invalid_policies() {
             Some(Stage::Expansion),
             &["E_DUPLICATE_ATTR"],
         );
-        let failure = result.result.unwrap_err();
+        let failure = result.result.unwrap_err().language();
         let issue = &failure.issues[0];
         let sites = issue
             .related_sites()
@@ -386,7 +390,7 @@ fn syntax() {
             text,
         }];
         let analysis = analyze(Snapshot::synthetic(&files).unwrap());
-        let errors = analysis.result.as_ref().unwrap_err();
+        let errors = analysis.result.as_ref().unwrap_err().language_ref();
         assert_eq!(errors.stage, Stage::Syntax);
         assert!(
             errors.issues.len() == 1 && errors.issues[0].code == "E_PARSE",
@@ -632,7 +636,7 @@ flow f for c.enter {{ steps {{ s: {end} }} }}"
                 }),
                 &["E_TYPE_MISMATCH"],
             );
-            let issue = &a.result.as_ref().unwrap_err().issues[0];
+            let issue = &a.result.as_ref().unwrap_err().language_ref().issues[0];
             let evidence = issue
                 .related_sites()
                 .map(|s| {

@@ -10,6 +10,7 @@ fn result(body: &str) -> Result<Lowered, Diagnostics> {
     analyze(Snapshot::synthetic(&[source]).unwrap())
         .result
         .map(|model| model.lowered)
+        .map_err(super::CheckFailure::language)
 }
 
 fn checked_prefix(body: &str, sites: &[&str]) -> Lowered {

@@ -32,14 +32,15 @@ fn inspect(c: &Case, input: Snapshot) {
         .as_ref()
         .err()
         .map(|e| {
-            e.issues
+            e.language_ref()
+                .issues
                 .iter()
                 .map(|i| (i.code, source_at(&i.primary).to_owned()))
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
     assert_eq!(
-        analysis.status(),
+        analysis.status().expect("unexpected refusal"),
         c.status(),
         "{} spread={} {errors:?}",
         c.id,
@@ -48,7 +49,7 @@ fn inspect(c: &Case, input: Snapshot) {
     let prefix = if c.later().is_empty() {
         analysis.result.map(|m| (m.graph, m.lowered))
     } else {
-        let failure = analysis.result.unwrap_err();
+        let failure = analysis.result.unwrap_err().language();
         assert_eq!(
             failure
                 .issues
@@ -63,6 +64,7 @@ fn inspect(c: &Case, input: Snapshot) {
     };
     match prefix {
         Err(e) => {
+            let e = e.language();
             for issue in &e.issues {
                 for l in std::iter::once(&issue.primary).chain(issue.related_sites()) {
                     assert!(Arc::ptr_eq(&l.revision, &revision));

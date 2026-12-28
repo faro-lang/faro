@@ -2,15 +2,15 @@
 
 | | |
 |---|---|
-| **Updated** | 2026-12-22 · roadmap revision 1.5 |
-| **Current** | M0–[M9](milestones/m9.md) complete. [M10](milestones/m10.md) M10a and M10b complete with pinned Git inputs. [M10b.1](../plans/m10b.1-implementation.review.md) completed PostgreSQL DDL separation. [M10b.2](../plans/m10b.2-implementation.review.md) corrected PostgreSQL defaults and long identifiers. [M10c](../plans/m10c-implementation.review.md) verified private operational evidence. [M10d](../plans/m10d-implementation.review.md) verified staged actors, transactions and waits. [M10e](../plans/m10e-implementation.review.md) verified staged Effects, retries, sources and faults. [M10f planning](../plans/m10-standard-library-migration.review.md#m10f-readiness-verification) passed independent review. M10f stopped on prior-step outcome validation. The isolated trial failed its safety checkpoint. The [Reference history correction](../plans/m10f-reference-history-correction.plan.md) passed [independent readiness](../plans/m10f-reference-history-correction.review.md#independent-readiness-verification) and stopped on a confirmed data binding error. The [operational binding correction](../plans/m10f-operational-binding-correction.plan.md) passed [independent readiness](../plans/m10f-operational-binding-correction.review.md#independent-readiness-verification) and [cleared implementation review](../plans/m10f-operational-binding-correction-implementation.review.md#final-independent-verification). The [Reference reconciliation](../plans/m10f-reference-history-correction.review.md#reconciliation-readiness) passed independent readiness. The [Reference implementation](../plans/m10f-reference-history-correction-implementation.review.md) is integrated. [A1 independent readiness](../plans/m10f-prior-outcome-validator.review.md#a1-independent-readiness) passed for a fresh isolated trial subject to separate authorization. [A1 integration](../plans/m10f-prior-outcome-validator-implementation.review.md) followed trial 03. [M10f](../plans/m10f-implementation.review.md#independent-verification) verified staged disclosure, lifts and replay. M10g requires separate authorization and per-site author review. No catalog migration or activation has begun. See the [locked v0.3 specification](../lang/04-faro-v0.3-syntax-spec.md) and [M8e review](milestones/m8.md#m8e-review-evidence). [Progress and handoff](progress.md) |
+| **Updated** | 2026-12-28 · roadmap revision 1.6 |
+| **Current** | M0–M9 and [M10a–f](milestones/m10.md) complete. v0.2 ships. [M10g–M11 clean cutover plan](../plans/m10-standard-library-migration.plan.md) starts at line 2102. The [K2 validator is accepted](../plans/m10-standard-library-migration.review.md#k2-validator-acceptance--2026-12-28) with recorded limits. Q1a remains blocked. [Progress and handoff](progress.md) |
 | **Baseline** | [v0.2 language specification](../lang/03-faro-v0.2-syntax-spec.md) · [repository rules](../../AGENTS.md) · [history](#changelog) |
 
 ## M8–M20 roadmap
 
 The next three phases answer different questions. Can authors share policies without losing sight of their effective settings? Can Faro model technology-specific behavior while keeping proofs reproducible? Can it find faults that teams miss in real systems?
 
-Release numbers are candidate boundaries. Sizes (M, L, XL) indicate relative effort. Plan one milestone at a time using the [milestone format](milestones/README.md). See the [reviewed M10 implementation plan](../plans/m10-standard-library-migration.plan.md). M11–M20 remain high level. The [definition of done](#2-definition-of-done-every-milestone) continues to apply to implementation work.
+Release numbers are candidate boundaries. Sizes (M, L, XL) indicate relative effort. Use the [milestone format](milestones/README.md). M10 and M11 share a candidate boundary. Their previous size estimates need reassessment after prerequisite trials. M12–M20 remain high level. The [definition of done](#2-definition-of-done-every-milestone) continues to apply to implementation work.
 
 ### Design references
 
@@ -30,22 +30,20 @@ Use the [decision index](../architecture/decisions/README.md) for accepted choic
 |---|---|---|
 | **[M8 — Language specification](milestones/m8.md)** | M | Complete. See [review evidence](milestones/m8.md#m8e-review-evidence). |
 | **M9 — Named attribute sets** | L | Parse, format, resolve and expand typed, composable `attrs` with defaults, aliases, provenance and deterministic diagnostics. Inline and equivalent composed declarations agree on effective behavior. Reject implicit opt-ins and invalid destination values. |
-| **[M10 — Standard library migration](milestones/m10.md)** | M | Apply the argument and attribute conventions across `std::patterns`, `std::bus`, `std::http` and `std::props`. Stage catalog and fixture migrations, check every audited field and explain verdict changes. Retire superseded forms at the coordinated cutover. |
-| **M11 — Toolchain and ecosystem** | M | Expose effective attributes, visibility-filtered origins, edit ownership and affected consumers in CLI, MCP, LSP, Studio and queries including `what-if`, `slice` and `packet`. Validate editor grammars, Learn examples and migration guidance together. |
+| **[M10 — Standard library migration](milestones/m10.md)** | TBD | Apply the argument and attribute conventions across `std::patterns`, `std::bus`, `std::http` and `std::props`. Rewrite owned catalogs and fixtures directly for 0.3. Check every audited field and explain claim changes. |
+| **[M11 — Toolchain and ecosystem](../plans/m10-standard-library-migration.plan.md)** | TBD | Expose effective attributes, visibility-filtered origins, edit ownership and affected consumers through one engine. Verify tools, hosts and Learn on the same pair. See “M11 milestone plan” at line 2161 and the [temporary tracker at line 2195](../plans/m10-standard-library-migration.plan.md). |
 
 **M8 is done when** the reviewed v0.3 specification, attribute audit, reference examples, diagnostics matrix and cutover plan agree, all language forks are resolved, and M9 can be planned without guessing how a declaration expands.
 
 ### Coordinated v0.3 cutover
 
-Require [watchdog isolation](../plans/m10-standard-library-migration.plan.md#mandatory-watchdog-isolation-before-activation) before the staged solver reaches any non-test host, even ahead of cutover. A failed worker must leave the host available and publish no partial evidence.
+**One pre-release target.** Replace 0.2 with 0.3 across the product. No compatibility mode, migration utility, public signature freeze or exhaustive comparison of old and new fixtures. Preserve regression evidence and recovery snapshots. Reject obsolete formats and stale approvals before use. Authorized proposal history stays read-only.
 
-Breaking pre-release syntax is acceptable. Keep the v0.2 baseline usable on `main`. The completed M9a harness and M9p optimization are on the `main` working tree. The v0.3 integration branch remains planned for coordinated candidate changes across M9–M11. Keep each slice buildable. Authors must be able to use shared policies without a technology profile.
+1. Reconcile the [locked contract](../lang/04-faro-v0.3-syntax-spec.md), owner decisions and gate transition. Preserve the green baseline on main. Clear Q1–Q4 and the [watchdog prerequisite](../plans/m10-standard-library-migration.plan.md) before any non-test exposure. Discuss integration branch and workflow changes separately.
+2. On an isolated integration branch with a matching Studio candidate, prepare the four catalogs, self-model, fixtures, offline evaluation and benchmarks together with dependent M11 work. Preserve all 123 field checks, 22 invariant identities, 30 parent pairs, reached controls, replayed kills and independent unknowns. Keep assumptions explicit. Shared policies require no technology profile.
+3. Switch the compiler, libraries, [strict oracle](../../tools/faro_ref/faro_strict_parse.py), version checks, CLI, MCP, editors, Rider, Learn, Studio and expectations together. Require green slice boundaries and the full repository gates. M10i and M11d close on the identical verified pair. [Learn deployment](../../.github/workflows/docs.yml) can follow a push to main. Hold publication until all gates pass and release is authorized. On failure retain the last green pair and site and isolate newer data.
 
-1. **M8** defines version compatibility, retirement diagnostics, migration evidence and proposal handling. M9 requires a reviewed implementation plan after the specification lock.
-2. **M9–M10** stage the parser, formatter, library changes, manifests, file headers and fixtures together. Bring forward any M11 dependencies needed to keep the strict parser, examples and snippet checks green. The [strict oracle](../../tools/faro_ref/faro_strict_parse.py#L1810) currently reads the v0.2 spec.
-3. **M11** finishes tool and host integration. Before merging, validate the same release candidate across the four catalogs, self-model, offline eval, Learn, CLI/MCP, editor grammars, Rider and Studio using the [implementation gates](#2-definition-of-done-every-milestone). The [Learn workflow](../../.github/workflows/docs.yml#L5) runs on example changes to `main`. Publish the compatible set together. If any gate fails, retain the last green baseline and correct the candidate before release.
-
-Follow the [migration contract](../lang/04-faro-v0.3-syntax-spec.md#coordinated-cutover). Preserve all 22 named invariant checks and test reviewed outcomes per claim, including scoped unknowns and positive controls. Do not retain permanent dual parsers. Track changes to verification behavior separately from mechanical migrations. Record unresolved defects in the [risk register](known-issues-later.md).
+Track open [soundness risks](known-issues-later.md) separately from source changes. The [joint plan](../plans/m10-standard-library-migration.plan.md) controls remaining delivery work. Its predecessor remains evidence for completed work.
 
 ### Phase 2 — Extensible verification · v0.4 candidate
 
@@ -141,7 +139,7 @@ Every slice and milestone must satisfy the repository quality gates from [`AGENT
 - **Zero `unsafe` & zero `#[allow(dead_code)]`:** `[workspace.lints.rust] unsafe_code = "forbid"`; Clippy `pedantic` + `nursery` clean (`-D warnings`); never add `#[allow(dead_code)]`.
 - **Modular file size (`≤ 1,000` non-test LOC):** Every non-test `.rs` source file stays at or below 1,000 lines (excluding inline `#[cfg(test)]` modules and `tests/` integration files). Pre-split near-ceiling modules before adding new features.
 - **CI & Coverage:** `make ci` (`fmt-check`, `lint`, `coverage` **≥ 90%** line coverage) passes at the end of every slice; `make verify-gates`, `make verify-eval`, `make docs`, `make jetbrains-plugin`, and `make -C ../faro-studio ci-all` pass at their milestone gates.
-- **Plans & progress updated:** Slice plan locked under `docs/plans/` (when design forks exist), progress ticked in [`progress.md`](progress.md) and [`milestones/m<N>.md`](milestones/).
+- **Plans & progress updated:** Slice plan locked under `docs/plans/` (when design forks exist), progress ticked in [`progress.md`](progress.md) and [`milestones/m<N>.md`](milestones/). Track M11 in the [joint plan](../plans/m10-standard-library-migration.plan.md) until a reviewed allowlist and pin update permits `milestones/m11.md`.
 
 ---
 
@@ -306,6 +304,7 @@ Every slice and milestone must satisfy the repository quality gates from [`AGENT
 
 ## Changelog
 
+- **v1.6 (2026-12-22)** — Planned one pre-release 0.3 switch for remaining M10 and M11 work.
 - **v1.5 (2026-12-16)** — Locked the M8 specification, version rules, cutover checks and soundness priorities.
 
 - **v1.4 (2026-12-16)** — Added ADRs 008–009, the M8 attribute audit, explicit version and edit contracts to settle, and coordinated M9–M11 release checks.

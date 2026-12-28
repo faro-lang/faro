@@ -51,14 +51,19 @@ fn inspect_revision(case: &Case, input: Snapshot, observe: impl FnOnce(&super::A
     let catalog = versions::validate(&input).unwrap();
     let result = super::analyze(input);
     observe(&result);
-    assert_eq!(result.status(), case.status(), "{}", case.id);
+    assert_eq!(
+        result.status().expect("unexpected refusal"),
+        case.status(),
+        "{}",
+        case.id
+    );
     if let Some(code) = case.destination() {
-        let errors = result.result.as_ref().unwrap_err();
+        let errors = result.result.as_ref().unwrap_err().language_ref();
         assert_eq!(errors.issues.len(), 1);
         assert_eq!(errors.issues[0].code, code);
     }
     if case.status() == Status::Invalid(Stage::Expansion) {
-        let errors = result.result.unwrap_err();
+        let errors = result.result.unwrap_err().language();
         assert_eq!(errors.stage, Stage::Expansion);
         assert!(errors.retained.is_empty());
         assert_eq!(errors.issues.len(), 1);
@@ -94,6 +99,7 @@ fn inspect_revision(case: &Case, input: Snapshot, observe: impl FnOnce(&super::A
             }
         }
         Err(errors) => {
+            let errors = errors.language();
             assert!(
                 matches_failure(case, &errors, &revision),
                 "{}: {:?}",
@@ -111,28 +117,32 @@ fn inspect_revision(case: &Case, input: Snapshot, observe: impl FnOnce(&super::A
                     .collect::<Vec<_>>()
             );
             let issue = &errors.issues[0];
-            if case.code == "E_AMBIGUOUS_ROUTE" {
-                let [absolute, alias] = issue.routes.as_slice() else {
-                    panic!()
-                };
-                assert!(absolute.hops.is_empty());
-                assert_eq!(alias.hops.len(), 1);
-                assert_eq!(alias.hops[0].namespace, ["B"]);
-                assert_eq!(alias.target, set(&["A"], "p"));
-                if case.id.ends_with("equal-target") {
-                    assert_eq!(absolute.target, alias.target);
-                } else {
-                    let kind = if case.id.ends_with("visible-competitor") {
-                        Kind::Top(Top::Lock)
-                    } else {
-                        Kind::Set
-                    };
-                    assert_eq!(
-                        absolute.target,
-                        DeclId::file(&["P".into()]).child(kind, "p", Origin::Authored)
-                    );
-                }
-            }
+            check_ambiguity(case, issue);
+        }
+    }
+}
+
+fn check_ambiguity(case: &Case, issue: &super::diagnostics::Issue) {
+    if case.code == "E_AMBIGUOUS_ROUTE" {
+        let [absolute, alias] = issue.routes.as_slice() else {
+            panic!()
+        };
+        assert!(absolute.hops.is_empty());
+        assert_eq!(alias.hops.len(), 1);
+        assert_eq!(alias.hops[0].namespace, ["B"]);
+        assert_eq!(alias.target, set(&["A"], "p"));
+        if case.id.ends_with("equal-target") {
+            assert_eq!(absolute.target, alias.target);
+        } else {
+            let kind = if case.id.ends_with("visible-competitor") {
+                Kind::Top(Top::Lock)
+            } else {
+                Kind::Set
+            };
+            assert_eq!(
+                absolute.target,
+                DeclId::file(&["P".into()]).child(kind, "p", Origin::Authored)
+            );
         }
     }
 }
@@ -157,7 +167,7 @@ fn matches_failure(case: &Case, errors: &Diagnostics, revision: &Arc<Revision>) 
 fn work(case: &Case, input: &Snapshot) {
     let mut counter = Work::default();
     let result = collect_with(&versions::validate(input).unwrap(), &mut counter);
-    assert!(result.is_err());
+    assert!(matches!(result, Err(super::CheckFailure::Language(_))));
     let mut repaired = case.files.clone();
     if case.id.ends_with("grouped-rollback") {
         assert!(counter.published.is_empty());
@@ -581,7 +591,7 @@ fn comparator_faults() {
         .unwrap();
     let input = Snapshot::synthetic(&case.files).unwrap();
     let revision = input.revision.clone();
-    let mut errors = super::analyze(input).result.unwrap_err();
+    let mut errors = super::analyze(input).result.unwrap_err().language();
     assert!(matches_failure(&case, &errors, &revision));
     errors.issues[0].related[0] = errors.issues[0].primary.clone();
     assert!(!matches_failure(&case, &errors, &revision));
@@ -591,7 +601,7 @@ fn comparator_faults() {
     }])
     .unwrap();
     let revision = early.revision.clone();
-    let errors = super::analyze(early).result.unwrap_err();
+    let errors = super::analyze(early).result.unwrap_err().language();
     assert_eq!(errors.stage, Stage::Syntax);
     assert!(!matches_failure(&case, &errors, &revision));
 }

@@ -1,4 +1,7 @@
 //! Bind the complete authored revision. No partially published graph escapes.
+pub(super) mod k2;
+use super::{CheckResult, Refusal};
+use k2::{Occurrences, Outcome};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -55,8 +58,47 @@ pub(super) struct SourceGraph {
     pub fields: BTreeMap<(SiteId, usize), Fact>,
     /// Call sites keyed by list and body ordinal.
     pub spreads: BTreeMap<(SiteId, usize), Spread>,
+    pub eligible: BTreeMap<RefId, k2::Eligible>,
+    pub holds: BTreeSet<RefId>,
+    #[cfg(test)]
+    pub evidence: Option<Box<k2::Evidence>>,
+    // Drained before the graph leaves this binding pass.
+    failed: Vec<Failure>,
     exports: BTreeMap<DeclId, Vec<RefId>>,
     reverse: BTreeMap<DeclId, Vec<(DeclId, Mark)>>,
+}
+
+#[derive(Debug)]
+struct Failure {
+    id: RefId,
+    #[cfg(test)]
+    evidence: (Mark, Expected, Vec<&'static str>),
+    #[cfg(test)]
+    alternatives: Vec<super::routes::Route>,
+}
+
+impl Failure {
+    fn new(id: RefId, mark: Mark, expected: Expected, issues: &[Issue]) -> Self {
+        #[cfg(not(test))]
+        {
+            let _ = (expected, issues);
+            drop(mark);
+        }
+        Self {
+            id,
+            #[cfg(test)]
+            alternatives: issues
+                .iter()
+                .flat_map(|issue| issue.routes.iter().cloned())
+                .collect(),
+            #[cfg(test)]
+            evidence: (
+                mark,
+                expected,
+                issues.iter().map(|issue| issue.code).collect(),
+            ),
+        }
+    }
 }
 
 /// Count the actual worklist only in unit builds.
@@ -77,7 +119,7 @@ pub(super) struct Work {
 ///
 /// # Errors
 /// Returns binding diagnostics for any invalid declaration, reference or shared setting.
-pub(super) fn collect(catalog: &VersionedCatalog) -> Result<SourceGraph, Diagnostics> {
+pub(super) fn collect(catalog: &VersionedCatalog) -> CheckResult<SourceGraph> {
     collect_with(
         catalog,
         #[cfg(test)]
@@ -92,35 +134,46 @@ pub(super) fn collect(catalog: &VersionedCatalog) -> Result<SourceGraph, Diagnos
 pub(super) fn collect_with(
     catalog: &VersionedCatalog,
     #[cfg(test)] work: &mut Work,
-) -> Result<SourceGraph, Diagnostics> {
+) -> CheckResult<SourceGraph> {
     let files = File::all(catalog);
     let mut errors = Vec::new();
     let mut definitions = Vec::new();
     let mut table = headers::collect(&files, &mut definitions, &mut errors);
     table.imports(&mut errors);
-    let graph = bodies(
+    let (graph, fault) = bodies(
         table,
         &files,
         &mut errors,
         &mut definitions,
         #[cfg(test)]
+        None,
+        #[cfg(test)]
         work,
     );
     if errors.is_empty() {
-        Ok(graph)
+        fault.map_or(Ok(graph), |reason| Err(reason.into()))
     } else {
-        Err(Diagnostics::new(Stage::Binding, errors).with_access(&graph.table))
+        Err(Diagnostics::new(Stage::Binding, errors)
+            .with_access(&graph.table)
+            .into())
     }
 }
 
 /// Rebuild affected bindings from the same immutable syntax and header index.
 /// A failed group cannot leave even an unconditional alias usable.
-pub(super) fn replay(table: Table, files: &[File<'_>], errors: &mut Vec<Issue>) -> SourceGraph {
+pub(super) fn replay(
+    table: Table,
+    files: &[File<'_>],
+    errors: &mut Vec<Issue>,
+    #[cfg(test)] provisional: &SourceGraph,
+) -> (SourceGraph, Option<Refusal>) {
     bodies(
         table,
         files,
         errors,
         &mut vec![],
+        #[cfg(test)]
+        Some(provisional),
         #[cfg(test)]
         &mut Work::default(),
     )
@@ -131,9 +184,32 @@ fn bodies(
     files: &[File<'_>],
     errors: &mut Vec<Issue>,
     definitions: &mut Vec<(usize, DeclId)>,
+    #[cfg(test)] provisional: Option<&SourceGraph>,
     #[cfg(test)] work: &mut Work,
-) -> SourceGraph {
+) -> (SourceGraph, Option<Refusal>) {
+    let first = errors.len();
     table.bind_uses(errors);
+    // Only the alias whose own lookup emitted the issue failed the lookup.
+    // Other siblings can be absent solely because publication was atomic.
+    let mut failed = Vec::new();
+    let mut issues = errors[first..].iter().peekable();
+    for (alias, header) in &table.headers {
+        if alias.kind() == Kind::Use
+            && let Some(issue) = issues.next_if(|i| i.primary == header.reference.location)
+        {
+            failed.push(Failure::new(
+                RefId {
+                    author: alias.clone(),
+                    offset: issue.primary.span.start,
+                    path: header.path.clone(),
+                    fields: vec![],
+                },
+                header.reference.clone(),
+                Expected::Use,
+                std::slice::from_ref(issue),
+            ));
+        }
+    }
     #[cfg(test)]
     work.published.extend(
         table
@@ -144,6 +220,7 @@ fn bodies(
     );
     let mut graph = SourceGraph {
         table,
+        failed,
         ..SourceGraph::default()
     };
     for types in [true, false] {
@@ -153,9 +230,18 @@ fn bodies(
             }
         }
     }
+    let mut written = Occurrences::default();
     for (index, file) in files.iter().enumerate() {
         if !graph.table.rejects(&file.root) {
-            graph.settings(index, file, definitions, errors);
+            graph.settings(
+                index,
+                file,
+                definitions,
+                errors,
+                &mut written,
+                #[cfg(test)]
+                provisional,
+            );
         }
     }
     for uses in graph.reverse.values_mut() {
@@ -167,19 +253,34 @@ fn bodies(
             ))
         });
     }
-    graph.check_exports(
+    let pass = k2::summarize(&graph, files, &written);
+    let fault = pass.fault();
+    let decisions = graph.check_exports(
+        &pass,
         errors,
         definitions,
         #[cfg(test)]
         work,
     );
+    let fault = fault.or(decisions.fault);
+    #[cfg(test)]
+    k2::tests::cases::measure::pass_rows(&pass, &decisions, files, &written);
+    #[cfg(test)]
+    {
+        graph.evidence = Some(pass.into_evidence());
+    }
+    drop(std::mem::take(&mut graph.failed));
+    graph.eligible = decisions.eligible;
+    graph.holds = decisions.holds;
     graph.affected_uses(
         definitions,
         errors,
         #[cfg(test)]
         work,
     );
-    graph
+    #[cfg(test)]
+    k2::tests::cases::measure::binding_sample(work);
+    (graph, fault)
 }
 
 impl SourceGraph {
@@ -200,9 +301,11 @@ impl SourceGraph {
             path: scoped.path.segments.clone(),
             fields: scoped.fields.clone(),
         };
-        if let Some(lookup) = self.table.lookup(&id, &at, expected, errors) {
-            id.path.clone_from(&path.path.segments);
-            id.fields.clone_from(&path.fields);
+        let first = errors.len();
+        let lookup = self.table.lookup(&id, &at, expected, errors);
+        id.path.clone_from(&path.path.segments);
+        id.fields.clone_from(&path.fields);
+        if let Some(lookup) = lookup {
             self.references.insert(
                 id,
                 Reference {
@@ -211,6 +314,9 @@ impl SourceGraph {
                     lookup,
                 },
             );
+        } else {
+            self.failed
+                .push(Failure::new(id, at, expected, &errors[first..]));
         }
     }
 
@@ -231,7 +337,12 @@ impl SourceGraph {
             path: path.path.segments.clone(),
             fields: path.fields.clone(),
         };
-        let lookup = self.table.lookup(&id, &at, expected, errors)?;
+        let first = errors.len();
+        let Some(lookup) = self.table.lookup(&id, &at, expected, errors) else {
+            self.failed
+                .push(Failure::new(id, at, expected, &errors[first..]));
+            return None;
+        };
         if exposed {
             self.exports
                 .entry(author.clone())
@@ -254,6 +365,8 @@ impl SourceGraph {
         file: &File<'_>,
         definitions: &mut Vec<(usize, DeclId)>,
         errors: &mut Vec<Issue>,
+        written: &mut Occurrences,
+        #[cfg(test)] provisional: Option<&Self>,
     ) {
         let mut ordinals = BTreeMap::<_, usize>::new();
         for (site_index, site) in file.doc.source.sites.iter().enumerate() {
@@ -274,7 +387,7 @@ impl SourceGraph {
             self.inputs.insert(id.clone(), (file_index, site_index));
             for (index, item) in site.items.iter().enumerate() {
                 let begin = errors.len();
-                match item {
+                let outcome = match item {
                     Setting::Spread {
                         node,
                         path,
@@ -297,6 +410,19 @@ impl SourceGraph {
                                 actuals.as_ref(),
                                 errors,
                             );
+                            let outcome = match self.references.get(&reference) {
+                                Some(reference) if reference.lookup.settled().is_none() => {
+                                    Outcome::Deferred
+                                }
+                                Some(reference)
+                                    if reference.lookup.settled().is_some_and(|route| {
+                                        self.table.signatures.contains_key(&route.target)
+                                    }) =>
+                                {
+                                    Outcome::Checked
+                                }
+                                _ => Outcome::Failed,
+                            };
                             self.spreads.insert(
                                 (id.clone(), index),
                                 Spread {
@@ -305,15 +431,33 @@ impl SourceGraph {
                                     args,
                                 },
                             );
+                            outcome
+                        } else {
+                            #[cfg(test)]
+                            if let Some(prior) = provisional
+                                && let Some(failure) = self.failed.last()
+                                && failure.evidence.2.is_empty()
+                            {
+                                k2::tests::blocked_spread(prior, self, &failure.id, &id, index);
+                            }
+                            Outcome::Failed
                         }
                     }
                     Setting::Named { node, key, value } => {
-                        self.field(file, (&id, index), *node, key, Some(value), errors);
+                        self.field(file, (&id, index), *node, key, Some(value), errors)
                     }
                     Setting::Flag { node, name } => {
-                        self.field(file, (&id, index), *node, name, None, errors);
+                        self.field(file, (&id, index), *node, name, None, errors)
                     }
-                }
+                };
+                written.record(
+                    &id,
+                    if begin == errors.len() {
+                        outcome
+                    } else {
+                        Outcome::Failed
+                    },
+                );
                 if id.role == SiteRole::Definition {
                     definitions.extend((begin..errors.len()).map(|i| (i, id.owner.clone())));
                 }
@@ -378,7 +522,7 @@ impl SourceGraph {
         key: &str,
         value: Option<&AttrVal>,
         errors: &mut Vec<Issue>,
-    ) {
+    ) -> Outcome {
         let definition = site.role == SiteRole::Definition;
         let declaration = self.table.mark(&site.owner);
         if definition {
@@ -390,7 +534,7 @@ impl SourceGraph {
                     "direct-only choice",
                     declaration,
                 ));
-                return;
+                return Outcome::Failed;
             }
             let mut hidden = false;
             for token in file.tokens(node).windows(2).filter_map(|pair| match pair {
@@ -405,7 +549,7 @@ impl SourceGraph {
                 hidden = true;
             }
             if hidden {
-                return;
+                return Outcome::Failed;
             }
         }
         let parameters = self
@@ -423,13 +567,14 @@ impl SourceGraph {
             value,
         };
         if check.blocked() {
-            return;
+            return Outcome::Blocked;
         }
         match check.run() {
             Ok(fact) => {
+                let mut outcome = Outcome::Checked;
                 for (mark, atom) in &fact.values {
                     if let Atom::Resource(expected, path) = atom {
-                        self.bind(
+                        let reference = self.bind(
                             &site.owner,
                             mark.clone(),
                             path,
@@ -437,9 +582,20 @@ impl SourceGraph {
                             definition,
                             errors,
                         );
+                        match reference.and_then(|id| self.references.get(&id)) {
+                            None => outcome = Outcome::Failed,
+                            Some(r)
+                                if r.lookup.settled().is_none()
+                                    && !matches!(outcome, Outcome::Failed) =>
+                            {
+                                outcome = Outcome::Deferred;
+                            }
+                            Some(_) => {}
+                        }
                     }
                 }
                 self.fields.insert((site.clone(), index), fact);
+                outcome
             }
             Err((code, mark)) if definition => {
                 let mut related = vec![];
@@ -448,6 +604,7 @@ impl SourceGraph {
                 }
                 related.extend(declaration);
                 errors.push(mark.error(code, "shareable setting", related));
+                Outcome::Failed
             }
             Err(_) => {
                 // Local direct-only choices are owned here. Check written
@@ -455,6 +612,7 @@ impl SourceGraph {
                 if let Some(value) = value {
                     self.premises(file, &site.owner, node, key, value, errors);
                 }
+                Outcome::Receiver
             }
         }
     }
@@ -593,10 +751,12 @@ impl SourceGraph {
 
     fn check_exports(
         &self,
+        pass: &k2::Pass<'_>,
         errors: &mut Vec<Issue>,
         definitions: &mut Vec<(usize, DeclId)>,
         #[cfg(test)] work: &mut Work,
-    ) {
+    ) -> k2::Decisions {
+        let decisions = k2::Decisions::evaluate(pass);
         for root in self.exports.keys() {
             let Some(decl) = self.table.declarations.get(root) else {
                 continue;
@@ -638,6 +798,9 @@ impl SourceGraph {
                                 && !self.table.available(id, &decl.audience)
                         })
                     {
+                        if decisions.withhold_privacy(pass, edge) {
+                            continue;
+                        }
                         tree.push(parent, &reference.mark, Some(errors.len()));
                         definitions.push((errors.len(), root.clone()));
                         errors.push(decl.mark.error(
@@ -658,6 +821,7 @@ impl SourceGraph {
                 work,
             );
         }
+        decisions
     }
 }
 

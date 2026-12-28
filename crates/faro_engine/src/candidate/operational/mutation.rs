@@ -8,6 +8,10 @@ use super::{
 use crate::{
     candidate::{
         Analysis, analyze,
+        binding::k2::tests::{
+            capture_selection, capture_visit,
+            cases::measure::{expecting, gated, passed, sited},
+        },
         evidence::{Assessment, Inputs},
         inspection::{
             Access, Capability, ClaimRequest, Grants, INVALID, Probe, ProofOptions, RequestError,
@@ -297,6 +301,7 @@ impl Variant {
 /// A failed precondition or mismatch in private, unpublished evidence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::candidate) enum Rejection {
+    Refused,
     Authority,
     Revision,
     Site,
@@ -414,6 +419,7 @@ impl Plan {
 
 /// One reviewed operation, on a host-selected base and independent scratch revision.
 pub(in crate::candidate) struct Proposal {
+    pub permit: Option<super::overrides::Permit>,
     pub id: &'static str,
     pub origin: Comparison,
     pub request: ClaimRequest,
@@ -434,47 +440,42 @@ impl Proposal {
         grants: &Grants,
     ) -> ResultOf<(Mutation, Analysis, Analysis)> {
         let access = Access::intersect(grants, &Selection::All);
-        require(access.full(), Rejection::Authority)?;
+        require(gated("full", access.full()), Rejection::Authority)?;
         let probes = match &self.request {
             ClaimRequest::All => &[][..],
             ClaimRequest::Claims(p) | ClaimRequest::Targets(p) => p,
         };
-        access
-            .authorize(probes)
-            .and_then(|()| access.authorize(&self.ordered))
+        passed("authorizeClaims", access.authorize(probes))
+            .and_then(|()| passed("authorizeOrdered", access.authorize(&self.ordered)))
             .map_err(|_| Rejection::Authority)?;
-        self.validate_revisions(base, before, after)?;
+        self.validate_revisions(base, before, after, grants)?;
         let bind = |snapshot: &Snapshot, changed: bool| -> ResultOf<_> {
-            let raw = analyze(snapshot.clone());
-            let model = raw.result.as_ref().map_err(|_| Rejection::Revision)?;
-            let ids = access
-                .resolve(model, probes)
+            let raw = capture_visit(changed, None, || analyze(snapshot.clone()));
+            let model = passed("cold", raw.authorized_model())?;
+            let ids = passed("resolveClaims", access.resolve(model, probes))
                 .map_err(|_| Rejection::Authority)?;
-            let lifted = super::overrides::resolve(&access, model, &self.ordered)
+            let lifted = super::overrides::resolve(&access, model, &self.ordered);
+            let lifted = passed("resolveLifts", lifted).map_err(|_| Rejection::Authority)?;
+            capture_selection(&lifted);
+            let resident = capture_visit(changed, Some(&lifted.clone()), || raw.with_lift(lifted));
+            let model = passed("lift", resident.authorized_model())?;
+            let stable = access.resolve(model, probes).as_ref() == Ok(&ids);
+            require(gated("stableClaims", stable), Rejection::Authority)?;
+            let focus = passed("focus", access.claim_focus(model, &self.request, &ids))
                 .map_err(|_| Rejection::Authority)?;
-            let resident = raw.with_lift(lifted);
-            let model = resident.result.as_ref().map_err(|_| Rejection::Revision)?;
-            require(
-                access.resolve(model, probes).as_ref() == Ok(&ids),
-                Rejection::Authority,
-            )?;
-            let focus = access
-                .claim_focus(model, &self.request, &ids)
-                .map_err(|_| Rejection::Authority)?;
-            let site = self.rule.resolve(model, changed)?;
-            require(
-                focus.as_ref().is_none_or(|f| f.contains(&site.claim)),
-                Rejection::Authority,
-            )?;
+            let site = passed("site", self.rule.resolve(model, changed))?;
+            let inside = focus.as_ref().is_none_or(|f| f.contains(&site.claim));
+            require(gated("contains", inside), Rejection::Authority)?;
+            sited(&site);
             Ok((resident, ids, focus, site))
         };
         let (original, ids, focus, site) = bind(before, false)?;
         let (candidate, other, new_focus, new_site) = bind(after, true)?;
         require(
-            ids == other
-                && focus == new_focus
-                && site == new_site
-                && original.lifted == candidate.lifted,
+            gated("sameIds", ids == other)
+                && gated("sameFocus", focus == new_focus)
+                && gated("sameSite", site == new_site)
+                && gated("sameLift", original.lifted == candidate.lifted),
             Rejection::Site,
         )?;
         let mutation = Mutation {
@@ -497,12 +498,11 @@ impl Proposal {
     }
 }
 pub(super) fn replacement(snapshot: &Snapshot, text: String) -> ResultOf<Snapshot> {
-    snapshot
-        .with_changes(&[Change::Put(Source {
-            path: ".faro/a.faro".into(),
-            text,
-        })])
-        .map_err(|_| Rejection::Revision)
+    let edits = [Change::Put(Source {
+        path: ".faro/a.faro".into(),
+        text,
+    })];
+    expecting(&edits, snapshot, || snapshot.with_changes(&edits)).map_err(|_| Rejection::Revision)
 }
 
 impl Mutation {

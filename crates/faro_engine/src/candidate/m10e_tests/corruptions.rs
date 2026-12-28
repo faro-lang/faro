@@ -95,8 +95,10 @@ fn probe(snapshot: &Snapshot, text: &str, verify: impl FnOnce(&Report)) {
         })])
         .unwrap();
     let a = candidate::analyze(snapshot);
-    if let Err(d) = &a.result {
-        panic!("{text} {d:?}");
+    match &a.result {
+        Err(candidate::CheckFailure::Language(d)) => panic!("{text} {d:?}"),
+        Err(candidate::CheckFailure::Refused(reason)) => panic!("probe refused: {reason:?}"),
+        Ok(_) => {}
     }
     let result = a
         .assess_for(

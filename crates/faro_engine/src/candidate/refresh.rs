@@ -116,11 +116,18 @@ impl Analysis {
     /// revision installs diagnostics alone. Rebuild all semantic stages on success.
     ///
     /// # Errors
+    /// Successful loading may yield an unavailable attempt. A later explicit
+    /// refresh after refusal or invalidity starts cold without retained state.
     /// Returns only the supplied load error on discovery, inventory or overlay failure.
     pub fn refresh(self, loaded: Result<Snapshot, LoadError>) -> Result<Self, LoadError> {
         let snapshot = loaded?;
         let Ok(old) = self.result else {
-            return Ok(super::analyze(snapshot));
+            #[cfg(test)]
+            super::binding::k2::tests::cases::measure::window("current.cold", "load");
+            let recovered = super::analyze(snapshot);
+            #[cfg(test)]
+            super::binding::k2::tests::cases::measure::recover(&recovered);
+            return Ok(recovered);
         };
         // Revision equality checks the complete framed inputs and their context.
         // A digest collision cannot skip comparison.
@@ -133,7 +140,15 @@ impl Analysis {
         let prior = (same_context && previous != &snapshot.revision).then(|| Record::capture(&old));
         let cache = versions::Parsed::accepted(old.graph.catalog);
         let mut hits = 0;
-        let result = versions::validate_with(&snapshot, Some(cache), &mut hits)
+        let catalog = versions::validate_with(&snapshot, Some(cache), &mut hits);
+        #[cfg(test)]
+        super::binding::k2::tests::cases::measure::validate_sample(
+            &snapshot,
+            catalog.is_ok(),
+            Some(hits),
+        );
+        let result = catalog
+            .map_err(super::CheckFailure::Language)
             .and_then(super::expand_catalog)
             .and_then(super::settle)
             .and_then(super::core::complete);
@@ -159,7 +174,7 @@ pub(super) fn project(
     out: &mut Inspection,
 ) {
     let mut refresh = Refresh::default();
-    if a.full() {
+    if impact::full("o", a) {
         let hits = update.map_or(0, |u| u.hits);
         refresh.parses = Some((hits, input.graph.catalog.1.len().saturating_sub(hits)));
         if let Some(u) = update.filter(|u| u.same_context) {
@@ -168,11 +183,13 @@ pub(super) fn project(
             refresh.same_model = Some(u.delta.as_ref().is_none_or(|d| d.same_model));
         }
     }
-    if !a.full() || update.is_some_and(|u| !u.same_context) {
+    if !impact::full("o", a) || update.is_some_and(|u| !u.same_context) {
         out.restricted = true;
     }
     if let Some(delta) = update.and_then(|u| u.delta.as_ref()) {
         delta.project(a, input, out);
     }
+    #[cfg(test)]
+    super::binding::k2::tests::cases::measure::stage("refresh", 0);
     out.details.refresh = Some(refresh);
 }

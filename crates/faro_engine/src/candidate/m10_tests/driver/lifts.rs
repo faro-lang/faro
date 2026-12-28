@@ -354,7 +354,10 @@ fn billing(base: &Snapshot) {
         let snapshot = input(base, id);
         let analysis = analyze(snapshot.clone());
         if let Some(code) = binding_failure {
-            let errors = analysis.result.expect_err("frozen invalid Billing source");
+            let errors = analysis
+                .result
+                .expect_err("frozen invalid Billing source")
+                .language();
             assert_eq!(errors.stage, Stage::Binding);
             let [issue] = errors.issues.as_slice() else {
                 panic!("one authored binding error")
@@ -1218,6 +1221,7 @@ pub(super) fn check_diagnostics(
     let actual = match &analysis.result {
         Ok(model) => &model.facts.warnings,
         Err(errors) => {
+            let errors = errors.language_ref();
             assert_eq!(errors.stage, Stage::Static);
             &errors.issues
         }

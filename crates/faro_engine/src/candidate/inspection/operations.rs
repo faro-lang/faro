@@ -85,6 +85,7 @@ pub(in crate::candidate) fn classify(complete: bool, proposals: &[Proposal]) -> 
 use crate::{
     candidate::{
         Analysis,
+        binding::k2::tests::cases::measure,
         evidence::{Inputs, Outcome},
         inspection::{Assessment as Proof, Capability, ClaimRequest, Selection},
         operational::{
@@ -197,13 +198,15 @@ pub(in crate::candidate) struct Trial {
 }
 
 fn path<'a>(
+    part: usize,
     input: &'a Analysis,
     parent: &Proof<'_>,
     script: Script,
 ) -> Result<Execution<'a>, Rejection> {
     let v = &mutation::trace(&parent.raw)?.variant;
     let bound = PathCase::bind(&v.grants, v, script)?;
-    let run = replay::check(input, v, &bound)?;
+    let check = || replay::check(input, v, &bound);
+    let run = measure::proving(part, measure::given(v), check, |run| &run.proof)?;
     if !run.same_parent(parent) || !Rc::ptr_eq(&run.record.variant, v) {
         return Err(Rejection::Context);
     }
@@ -220,10 +223,17 @@ impl Trial {
         candidate: (&Analysis, &Proof<'_>, Option<Script>),
         grants: Option<&super::Grants>,
     ) -> Result<(Self, Option<(Inspection, Inspection)>), Rejection> {
+        measure::verifying(grants, || Self::verified(original, candidate, grants))
+    }
+    fn verified(
+        original: (&Analysis, &Proof<'_>, Script),
+        candidate: (&Analysis, &Proof<'_>, Option<Script>),
+        grants: Option<&super::Grants>,
+    ) -> Result<(Self, Option<(Inspection, Inspection)>), Rejection> {
         let (source, old, control) = original;
         let (edited, new, spec) = candidate;
         let plan = Plan::joined(&old.raw, &new.raw)?;
-        let first = path(source, old, control)?;
+        let first = path(2, source, old, control)?;
         let (site, rule, _) = plan.target();
         if first.record.target != site.claim {
             return Err(Rejection::Site);
@@ -231,12 +241,16 @@ impl Trial {
         let original = Work::capture(&old.raw)?;
         let candidate = Work::capture(&new.raw)?;
         let control_replay = Work::capture(&first.proof.raw)?;
-        let project = |run: &Execution<'_>| {
-            grants
-                .map(|g| paths::replay(run, g, &Selection::All).map_err(|_| Rejection::Authority))
-                .transpose()
+        let project = |part, run: &Execution<'_>| {
+            let view = |g| {
+                measure::replaying(part, g, &run.proof, || {
+                    paths::replay(run, g, &Selection::All)
+                })
+            };
+            let view = grants.map(|g| view(g).map_err(|_| Rejection::Authority));
+            view.transpose()
         };
-        let base = project(&first)?;
+        let base = project(0, &first)?;
         let before = Terminal {
             record: first.record,
             point: first.terminal,
@@ -251,21 +265,20 @@ impl Trial {
                 open: vec![],
                 source: None,
             };
-            let denied = replay::requires_held(edited, &candidate.variant, &initial)?;
+            let v = &candidate.variant;
+            let check = || replay::requires_held(edited, v, &initial);
+            let denied = measure::proving(3, measure::given(v), check, |raw| raw)?;
             if !Execution::same_observations(&denied, new) {
                 return Err(Rejection::Context);
             }
-            let view = grants
-                .map(|g| {
-                    new.projected(g, &Selection::All)
-                        .map_err(|_| Rejection::Authority)
-                })
-                .transpose()?;
+            let view = |g| measure::replaying(2, g, new, || new.projected(g, &Selection::All));
+            let view = grants.map(|g| view(g).map_err(|_| Rejection::Authority));
+            let view = view.transpose()?;
             (None, Work::capture(&denied.raw)?, view)
         } else {
-            let last = path(edited, new, spec.ok_or(Rejection::Site)?)?;
+            let last = path(3, edited, new, spec.ok_or(Rejection::Site)?)?;
             let work = Work::capture(&last.proof.raw)?;
-            let view = project(&last)?;
+            let view = project(1, &last)?;
             (
                 Some(Terminal {
                     record: last.record,
@@ -284,7 +297,8 @@ impl Trial {
             control_replay,
             candidate_replay,
         };
-        row.judge()?;
+        measure::tried(&row);
+        measure::judging(Some(0), &row)?;
         Ok((row, base.zip(view)))
     }
 
@@ -419,10 +433,24 @@ impl Automatic {
         id: &'static str,
         rule: Rule,
     ) -> Result<Trial, Rejection> {
-        let v = &mutation::trace(parent)?.variant;
         let skip = matches!(rule, Rule::Source(Edit::Skip));
         let result = if skip { &self.skip } else { &self.capture };
+        measure::automating(id, [&self.source, result], || {
+            self.trial(parent, claim, id, rule, result)
+        })
+    }
+    fn trial(
+        &self,
+        parent: &Assessment<'_>,
+        claim: &Claim,
+        id: &'static str,
+        rule: Rule,
+        result: &Snapshot,
+    ) -> Result<Trial, Rejection> {
+        let v = &mutation::trace(parent)?.variant;
+        let skip = matches!(rule, Rule::Source(Edit::Skip));
         let proposal = mutation::Proposal {
+            permit: None,
             id,
             origin: mutation::Comparison::Mutation,
             request: ClaimRequest::All,
@@ -430,25 +458,17 @@ impl Automatic {
             rule,
         };
         let (change, original, candidate) =
-            proposal.authorize(&self.source, &self.source, result, &v.grants)?;
+            measure::authorizing_trial(proposal, [&self.source, &self.source, result], &v.grants)?;
         let change = Rc::new(v.automatic(change)?);
         if &change.site.claim != claim {
             return Err(Rejection::Site);
         }
-        let execute = |intent| Inputs {
-            intent,
-            operational_grants: Some(v.grants.clone()),
-            ..Inputs::default()
-        };
-        let old = original
-            .assess_with(
-                &v.grants.ceiling,
-                &v.request,
-                v.requested,
-                Capability::Effects,
-                execute(Intent::proposal(change.clone(), None)),
-            )
-            .map_err(|_| Rejection::Compilation)?;
+        let old = measure::proving(
+            0,
+            measure::given(v),
+            || assessed(v, &original, Intent::proposal(change.clone(), None)),
+            |new| new,
+        )?;
         let reports = old
             .raw
             .operational
@@ -471,15 +491,12 @@ impl Automatic {
         if !plan.eligible() {
             return Err(Rejection::Context);
         }
-        let changed = candidate
-            .assess_with(
-                &v.grants.ceiling,
-                &v.request,
-                v.requested,
-                Capability::Effects,
-                execute(Intent::proposal(approved, Some(plan))),
-            )
-            .map_err(|_| Rejection::Compilation)?;
+        let changed = measure::proving(
+            1,
+            measure::given(v),
+            || assessed(v, &candidate, Intent::proposal(approved, Some(plan))),
+            |new| new,
+        )?;
         Trial::verify(
             (&original, &old, self.control.clone()),
             (&candidate, &changed, (!skip).then(|| self.changed.clone())),
@@ -487,6 +504,24 @@ impl Automatic {
         )
         .map(|p| p.0)
     }
+}
+
+/// Assess one side of a trial under the request and grants of its parent.
+fn assessed<'a>(v: &Variant, side: &'a Analysis, intent: Intent) -> Result<Proof<'a>, Rejection> {
+    let inputs = Inputs {
+        intent,
+        operational_grants: Some(v.grants.clone()),
+        ..Inputs::default()
+    };
+    let effects = Capability::Effects;
+    side.assess_with(&v.grants.ceiling, &v.request, v.requested, effects, inputs)
+        .map_err(|error| {
+            if error == super::UNAVAILABLE {
+                Rejection::Refused
+            } else {
+                Rejection::Compilation
+            }
+        })
 }
 
 fn held_rules(v: &Variant) -> Option<(&'static str, &'static str)> {
@@ -532,8 +567,7 @@ impl Proposal {
                 Rule::Capture => self.label == "designated +2",
                 _ => false,
             }
-            && trial
-                .judge()
+            && measure::judging(None, trial)
                 .is_ok_and(|(result, why)| self.disposition == result && self.reason == why)
     }
     fn apply(
@@ -544,8 +578,23 @@ impl Proposal {
         plan: &'static str,
         rule: Rule,
         admitted: bool,
-    ) {
+    ) -> Result<(), RequestError> {
+        measure::applying(plan);
+        let done = self.applied(raw, claim, automatic, plan, rule, admitted);
+        measure::applied(claim, self, done.err());
+        done
+    }
+    fn applied(
+        &mut self,
+        raw: &Assessment<'_>,
+        claim: &Claim,
+        automatic: Option<&Automatic>,
+        plan: &'static str,
+        rule: Rule,
+        admitted: bool,
+    ) -> Result<(), RequestError> {
         self.plan = Some(plan);
+        measure::trial_gate("test.trial-admitted", plan, admitted);
         if !admitted {
             self.reason = raw
                 .outcomes
@@ -559,27 +608,32 @@ impl Proposal {
                     })
                 })
                 .unwrap_or(Reason::Incomplete);
-            return;
+            return Ok(());
         }
+        measure::trial_gate("test.trial-host", plan, automatic.is_some());
         let Some(host) = automatic else {
             self.reason = Reason::Rejected(Rejection::Authority);
-            return;
+            return Ok(());
         };
-        match host
-            .run(raw, claim, plan, rule)
-            .and_then(|trial| Ok((trial.judge()?, trial)))
-        {
+        let run = host.run(raw, claim, plan, rule);
+        measure::trial_gate("test.trial-returned", plan, run.is_ok());
+        match run.and_then(|trial| Ok((measure::judging(Some(1), &trial)?, trial))) {
             Ok(((status, reason), trial)) => {
                 self.disposition = status;
                 self.reason = reason;
                 self.trial = Some(Box::new(trial));
             }
+            Err(Rejection::Refused) => {
+                measure::trial_refused(plan);
+                return Err(super::UNAVAILABLE);
+            }
             Err(error) => self.reason = Reason::Rejected(error),
         }
+        Ok(())
     }
 }
 
-fn enumerate(
+fn enumerated(
     raw: &Assessment<'_>,
     report: &Report,
     claim: &Claim,
@@ -658,7 +712,7 @@ fn enumerate(
         if native.ordinal != 0 || native.family.0 != *entry {
             return Err(INVALID);
         }
-        native.apply(raw, claim, host, skip, Rule::Source(Edit::Skip), admitted);
+        native.apply(raw, claim, host, skip, Rule::Source(Edit::Skip), admitted)?;
         let mut typed = Proposal {
             family: native.family.clone(),
             ordinal: 0,
@@ -668,18 +722,14 @@ fn enumerate(
             trial: None,
             plan: None,
         };
-        typed.apply(raw, claim, host, capture, Rule::Capture, admitted);
+        typed.apply(raw, claim, host, capture, Rule::Capture, admitted)?;
         designated.push(typed);
     }
-    let summary = classify(admitted, &proposals);
-    let suite = classify(
-        admitted,
-        &proposals
-            .iter()
-            .chain(&designated)
-            .cloned()
-            .collect::<Vec<_>>(),
-    );
+    let summary = measure::classifying(2, || classify(admitted, &proposals));
+    let suite = measure::classifying(3, || {
+        let all: Vec<_> = proposals.iter().chain(&designated).cloned().collect();
+        classify(admitted, &all)
+    });
     Ok(Enumeration::Requested {
         proposals,
         summary,
@@ -717,7 +767,7 @@ fn invariant_records(
         } else if outcome.is_none() {
             Enumeration::Skipped
         } else {
-            enumerate(raw, report, claim, automatic)?
+            measure::enumerating(|| enumerated(raw, report, claim, automatic))?
         };
         review.enumeration.insert(claim.clone(), record);
     }
@@ -885,12 +935,11 @@ impl Trial {
         &self,
         grants: &super::Grants,
     ) -> Result<paths::Operation, RequestError> {
-        if self.candidate.variant.grants != *grants
-            || !Access::intersect(grants, &Selection::All).full()
-        {
+        let full = || Access::intersect(grants, &Selection::All).full();
+        if !measure::summary_rights(self.candidate.variant.grants == *grants, full) {
             return Err(INVALID);
         }
-        let (disposition, why) = self.judge().map_err(|_| INVALID)?;
+        let (disposition, why) = measure::judging(Some(4), self).map_err(|_| INVALID)?;
         let claim = &self.plan.target().0.claim;
         Ok(paths::Operation::Mutation {
             subject: paths::Subject {

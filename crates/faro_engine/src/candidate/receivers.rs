@@ -2,6 +2,7 @@
 //! A table constraint, an unnamed transition and every retry have their own
 //! node, independent of the nearest declaration in the name table.
 use super::{
+    binding::k2::confirm::Received,
     destination::{Context, Data, Settings},
     graph::Index,
     identity::{DeclId, File, Kind, Mark, SiteId, Top},
@@ -331,7 +332,7 @@ impl Inputs<'_> {
 }
 
 /// Validate combinations and companions whose meaning depends on the receiver.
-pub(super) fn validate(ctx: &mut Context<'_>, inputs: &Inputs<'_>) {
+pub(super) fn validate(ctx: &mut Context<'_>, inputs: &Inputs<'_>) -> Received {
     let table = &ctx.index.source.table;
     for (id, decl) in &table.declarations {
         if !matches!(
@@ -423,9 +424,11 @@ pub(super) fn validate(ctx: &mut Context<'_>, inputs: &Inputs<'_>) {
         }
     }
     check_foreign_targets(ctx);
+    let mut received = Received::default();
     for id in owners {
-        schema(ctx, inputs, id);
+        schema(ctx, inputs, id, &mut received);
     }
+    received
 }
 
 pub fn written(ctx: &Context<'_>, inputs: &Inputs<'_>, id: &DeclId, key: &str) -> bool {
@@ -496,7 +499,7 @@ pub fn transition_states(
     t.from.iter().chain(target)
 }
 
-fn schema(ctx: &mut Context<'_>, inputs: &Inputs<'_>, id: &DeclId) {
+fn schema(ctx: &mut Context<'_>, inputs: &Inputs<'_>, id: &DeclId, received: &mut Received) {
     let Some(&Decl { file, body, node }) = ctx.declarations.schemas.get(id) else {
         return;
     };
@@ -515,6 +518,9 @@ fn schema(ctx: &mut Context<'_>, inputs: &Inputs<'_>, id: &DeclId) {
                 };
                 let fields = inputs.get(c);
                 let (nullable, integer) = super::calls::column(ctx, c);
+                if !ctx.index.source.eligible.is_empty() {
+                    received.column(id, c, &mark, nullable, fields);
+                }
                 if fields.get("pk").is_some() {
                     if let Some(first) = primary.replace(mark.clone()) {
                         conflict(ctx, fields, "pk", [first]);
@@ -535,7 +541,10 @@ fn schema(ctx: &mut Context<'_>, inputs: &Inputs<'_>, id: &DeclId) {
                 if let Some(first) = primary.replace(key.clone()) {
                     ctx.error(&key, "E_ATTR_CONFLICT", [first]);
                 }
-                columns(ctx, id, file, n, List::Primary, cols);
+                let members = columns(ctx, id, file, n, List::Primary, cols);
+                if !ctx.index.source.eligible.is_empty() {
+                    received.table(id, mark, members);
+                }
             }
             SchemaMemberKind::Unique(cols) => {
                 columns(ctx, id, file, n, List::Unique, cols);

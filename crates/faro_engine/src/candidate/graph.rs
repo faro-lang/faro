@@ -1,8 +1,10 @@
 //! One immutable authored revision, from collected names to preflight.
 //! Edges and selector summaries refer to sites, never to copied bodies.
 
+#[cfg(test)]
+use super::binding::k2::tests::cases::measure;
 use super::{
-    Stage,
+    CheckResult, Refusal, Stage,
     binding::{self, SourceGraph as Bindings, Spread},
     budget,
     cycles::{self, Edge, Edges},
@@ -114,6 +116,8 @@ pub(super) fn cycle(
 fn set_order(source: &Bindings) -> Result<Vec<DeclId>, Diagnostics> {
     let edges = sets(source);
     let order = cycles::analyze(&edges);
+    #[cfg(test)]
+    measure::set_order(&edges, &order);
     let mut errors = vec![];
     for (start, path) in order.witnesses {
         if let Some(last) = path.last() {
@@ -146,7 +150,7 @@ fn diagnostics(mut errors: Vec<Issue>) -> Diagnostics {
 ///
 /// # Errors
 /// Returns diagnostics alone at the first failing preflight step.
-pub(super) fn preflight(input: SourceGraph) -> Result<CheckedGraph, Diagnostics> {
+pub(super) fn preflight(input: SourceGraph) -> CheckResult<CheckedGraph> {
     preflight_with(
         input,
         #[cfg(test)]
@@ -159,57 +163,22 @@ pub(super) fn preflight(input: SourceGraph) -> Result<CheckedGraph, Diagnostics>
 /// # Errors
 /// Returns the same ordered evidence as `preflight`.
 pub(super) fn preflight_with(
-    (catalog, mut source): SourceGraph,
+    (catalog, source): SourceGraph,
     #[cfg(test)] probe: &mut budget::Probe,
-) -> Result<CheckedGraph, Diagnostics> {
+) -> CheckResult<CheckedGraph> {
     let order = set_order(&source).map_err(|d| d.with_access(&source.table))?;
     let files = File::all(&catalog);
-    let mut errors = vec![];
-    let mut failures = selectors::Failures::default();
-    let mut replay_errors = vec![];
-    // Each replay can expose new hook operands. Discover demands on that
-    // replay, but keep the original provisional graph for every decision.
-    // Failed spreads disappear from replay and cannot imply omission.
-    let mut demands = selectors::demands(&source);
-    while !demands.is_empty() {
-        let shapes = selectors::select(
-            &Index::new(&source, &files),
-            &order,
-            &demands,
-            &mut errors,
-            &mut failures,
-            #[cfg(test)]
-            &mut probe.selection,
-        );
-        // Each demanded generator gets a decision or a poisoned entry.
-        // Transfer the same header table without copying the syntax or
-        // losing the provisional alternatives of grouped item aliases.
-        let mut table = std::mem::take(&mut source.table);
-        let provisional = std::mem::take(&mut table.uses);
-        table.shapes.extend(shapes);
-        table.records.clear();
-        table.pending_records.clear();
-        table.selections.clear();
-        table.invalid.clear();
-        replay_errors.clear();
-        let replay = binding::replay(table, &files, &mut replay_errors);
-        demands = selectors::demands(&replay);
-        if demands.is_empty() {
-            source = replay;
-            break;
-        }
-        source.table = replay.table;
-        source.table.uses = provisional;
-    }
-    source.affected_uses(
-        &failures.definitions,
-        &mut errors,
+    let mut source = replay_demands(
+        source,
+        &files,
+        &order,
         #[cfg(test)]
-        &mut binding::Work::default(),
-    );
-    errors.extend(replay_errors);
-    if !errors.is_empty() {
-        return Err(diagnostics(errors).with_access(&source.table));
+        probe,
+    )?;
+    #[cfg(test)]
+    measure::residual(&mut source);
+    if !source.holds.is_empty() {
+        return Err(Refusal::ResidualHold.into());
     }
     source.table.settle_products();
     if let Some(mark) = source
@@ -236,7 +205,8 @@ pub(super) fn preflight_with(
     {
         return Err(
             diagnostics(vec![mark.error("E_UNRESOLVED_SYMBOL", "settled graph", [])])
-                .with_access(&source.table),
+                .with_access(&source.table)
+                .into(),
         );
     }
     let budget = budget::check(
@@ -244,8 +214,10 @@ pub(super) fn preflight_with(
         &order,
         #[cfg(test)]
         probe,
-    )
-    .map_err(|issue| diagnostics(vec![*issue]).with_access(&source.table))?;
+    );
+    #[cfg(test)]
+    measure::budget(probe);
+    let budget = budget.map_err(|issue| diagnostics(vec![*issue]).with_access(&source.table))?;
     let checked = CheckedGraph {
         catalog,
         source,
@@ -262,6 +234,119 @@ pub(super) fn preflight_with(
     Ok(checked)
 }
 
+fn replay_demands(
+    mut source: Bindings,
+    files: &[File<'_>],
+    order: &[DeclId],
+    #[cfg(test)] probe: &mut budget::Probe,
+) -> CheckResult<Bindings> {
+    let mut errors = vec![];
+    let mut failures = selectors::Failures::default();
+    let mut replay_errors = vec![];
+    let mut fault = None;
+    // Each replay can expose new hook operands. Discover demands on that
+    // replay, but keep the original provisional graph for every decision.
+    // Failed spreads disappear from replay and cannot imply omission.
+    let mut demands = selectors::demands(&source);
+    #[cfg(test)]
+    measure::demands(&demands);
+    while !demands.is_empty() {
+        #[cfg(test)]
+        let before = measure::selection_work(&probe.selection);
+        let shapes = selectors::select(
+            &Index::new(&source, files),
+            order,
+            &demands,
+            &mut errors,
+            &mut failures,
+            #[cfg(test)]
+            &mut probe.selection,
+        );
+        #[cfg(test)]
+        let shapes = measure::inject_first_demand(
+            &demands,
+            &source.table,
+            shapes,
+            before,
+            measure::selection_work(&probe.selection),
+        );
+        let progress = demands
+            .iter()
+            .any(|id| shapes.contains_key(id) && !source.table.shapes.contains_key(id));
+        #[cfg(test)]
+        measure::progress(&demands, progress);
+        if !progress {
+            if errors.is_empty() {
+                return Err(Refusal::StalledReplay.into());
+            }
+            // Preserve selector diagnostics and their affected uses.
+            fault = Some(Refusal::StalledReplay);
+            replay_errors.clear();
+            break;
+        }
+        // Each demanded generator gets a decision or a poisoned entry.
+        // Transfer the same header table without copying the syntax or
+        // losing the provisional alternatives of grouped item aliases.
+
+        let mut table = std::mem::take(&mut source.table);
+        let provisional = std::mem::take(&mut table.uses);
+        table.shapes.extend(shapes);
+        #[cfg(test)]
+        measure::installed(&demands, &table, &provisional);
+        #[cfg(test)]
+        drop(source.evidence.take());
+        table.records.clear();
+        table.pending_records.clear();
+        table.selections.clear();
+        table.invalid.clear();
+        replay_errors.clear();
+        #[cfg(test)]
+        measure::replay_start();
+        let (replay, failure) = binding::replay(
+            table,
+            files,
+            &mut replay_errors,
+            #[cfg(test)]
+            &source,
+        );
+        demands = selectors::demands(&replay);
+        #[cfg(test)]
+        measure::demands(&demands);
+        if failure.is_some() && !demands.is_empty() {
+            replay_errors.clear();
+        }
+        if failure.is_some() || demands.is_empty() {
+            fault = failure;
+            source = replay;
+            break;
+        }
+        #[cfg(test)]
+        {
+            source.evidence = replay.evidence;
+        }
+        source.table = replay.table;
+        source.table.uses = provisional;
+    }
+    #[cfg(test)]
+    let mut affected = binding::Work::default();
+    source.affected_uses(
+        &failures.definitions,
+        &mut errors,
+        #[cfg(test)]
+        &mut affected,
+    );
+    #[cfg(test)]
+    measure::affected(&affected);
+    errors.extend(replay_errors);
+    if !errors.is_empty() {
+        return Err(diagnostics(errors).with_access(&source.table).into());
+    }
+    if let Some(reason) = fault {
+        return Err(reason.into());
+    }
+    Ok(source)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,11 +355,11 @@ mod tests {
         versions,
     };
 
-    fn run(files: &[&str]) -> Result<CheckedGraph, Diagnostics> {
+    fn run(files: &[&str]) -> CheckResult<CheckedGraph> {
         run_with(files, &mut budget::Probe::default())
     }
 
-    fn run_with(files: &[&str], probe: &mut budget::Probe) -> Result<CheckedGraph, Diagnostics> {
+    fn run_with(files: &[&str], probe: &mut budget::Probe) -> CheckResult<CheckedGraph> {
         let sources: Vec<_> = files
             .iter()
             .map(|text| Source {
@@ -298,6 +383,7 @@ mod tests {
     fn codes(files: &[&str]) -> Vec<&'static str> {
         run(files)
             .unwrap_err()
+            .language()
             .issues
             .into_iter()
             .map(|i| i.code)
@@ -414,7 +500,7 @@ attrs wrapper = [...choose]
         let set = "namespace Topic
 attrs helper = [terminal: true]
 pub attrs Pending = [...helper]";
-        let errors = run(&[src, set]).unwrap_err();
+        let errors = run(&[src, set]).unwrap_err().language();
         let issue = &errors.issues[0];
         let text = |at: &super::super::diagnostics::Location| {
             at.revision.files[at.path.as_ref()].text[at.span.start..at.span.end].to_string()
@@ -456,12 +542,12 @@ attrs w0 = [pure]
             (catalog, source)
         };
         let mut cold = budget::Probe::default();
-        let first = preflight_with(make(), &mut cold).unwrap_err();
+        let first = preflight_with(make(), &mut cold).unwrap_err().language();
         let mut warm = budget::Probe {
             warm: true,
             ..budget::Probe::default()
         };
-        let second = preflight_with(make(), &mut warm).unwrap_err();
+        let second = preflight_with(make(), &mut warm).unwrap_err().language();
         assert_eq!(first, second);
         assert_eq!(first.issues[0].code, "E_POLICY_ROOT_WORK");
         assert_eq!(cold.totals, warm.totals);
@@ -470,7 +556,7 @@ attrs w0 = [pure]
         assert!(cold.skipped > 0 && cold.skipped == warm.skipped && warm.descents <= 12);
         let (catalog, mut source) = make();
         source.fields.clear();
-        let failed = preflight((catalog, source)).unwrap_err();
+        let failed = preflight((catalog, source)).unwrap_err().language();
         assert_eq!(failed.issues[0].code, "E_UNRESOLVED_SYMBOL");
     }
 
@@ -499,7 +585,7 @@ attrs w0 = [pure]
             let text = format!("namespace A\nattrs tags = [on: [{prefix}'{name}']]");
             assert_eq!(run(&text).unwrap().budget.catalog, 4096);
             let too_long = text.replace(&name, &format!("{name}Z"));
-            let errors = run(&too_long).unwrap_err();
+            let errors = run(&too_long).unwrap_err().language();
             assert_eq!(errors.issues.len(), 1);
             assert_eq!(errors.issues[0].code, "E_POLICY_ROOT_WORK");
             assert_eq!(spelling(&errors.issues[0].primary), format!("'{name}Z'"));
@@ -562,7 +648,7 @@ attrs w0 = [pure]
             "namespace App\nuse Topic::{{{aliases}}}\n[terminal: true] @std::bus::message Topic\n[{calls}] @std::bus::message Other\ninvariant i {{ obligation.active(Other::Pending) }}"
         );
         let mut probe = budget::Probe::default();
-        let err = run_with(&[SET, &text], &mut probe).unwrap_err();
+        let err = run_with(&[SET, &text], &mut probe).unwrap_err().language();
         assert_eq!(err.issues.len(), 1);
         assert_eq!(err.issues[0].code, "E_DUPLICATE_ATTR");
         let work = probe.selection;
@@ -597,7 +683,7 @@ attrs w0 = [pure]
                 text.clone()
             };
             let mut probe = budget::Probe::default();
-            let errors = run_with(&[SET, &src], &mut probe).unwrap_err();
+            let errors = run_with(&[SET, &src], &mut probe).unwrap_err().language();
             assert_eq!(errors.issues.len(), 1);
             let issue = &errors.issues[0];
             assert_eq!(issue.code, "E_DUPLICATE_ATTR");
@@ -626,7 +712,7 @@ attrs w0 = [pure]
             let src = format!(
                 "namespace App\nattrs wait(ms: Int = 0) = [replay_window_ms: ms]\nattrs mid = [{call}]\nattrs outer = [...mid]\n[signature: none, ...outer] @std::http::webhook Hook\nattrs check_it = [dispatch: Hook.verify_signature]"
             );
-            let errors = run(&[&src]).unwrap_err();
+            let errors = run(&[&src]).unwrap_err().language();
             assert_eq!(errors.issues.len(), 1);
             let issue = &errors.issues[0];
             assert_eq!(issue.code, "E_ATTR_RANGE");
@@ -671,7 +757,7 @@ attrs w0 = [pure]
             writeln!(src, "attrs z{i} = [...z{}]", i - 1).unwrap();
         }
         let mut probe = budget::Probe::default();
-        let errors = run_with(&[&src], &mut probe).unwrap_err();
+        let errors = run_with(&[&src], &mut probe).unwrap_err().language();
         assert!(
             probe
                 .totals
@@ -695,7 +781,7 @@ attrs bad = [terminal: true, terminal: false]
 [...bad] @std::bus::message Late
 invariant i { no_active_obligations([Late::Pending]) }
 invariant j { obligation.active(Early::Pending) }";
-        let errors = run(&[std, sets, app]).unwrap_err();
+        let errors = run(&[std, sets, app]).unwrap_err().language();
         assert_eq!(errors.issues.len(), 1);
         assert_eq!(errors.issues[0].code, "E_DUPLICATE_ATTR");
         assert_eq!(
@@ -719,7 +805,7 @@ attrs both = [signature: none, replay_window_ms: 10]
 [{call}] @std::http::webhook Hook
 attrs chk = [dispatch: Hook.verify_signature]"
             );
-            let errors = run(&[&text]).unwrap_err();
+            let errors = run(&[&text]).unwrap_err().language();
             assert_eq!(errors.issues.len(), 2);
             for (issue, key) in errors.issues.iter().zip(["signature", "replay_window_ms"]) {
                 assert_eq!(issue.code, "E_DUPLICATE_ATTR");
@@ -775,7 +861,9 @@ pub obligation Pending";
 [...Topic::Pending] @std::bus::message Other
 invariant i {{ no_active_obligations([Other::Pending]) }}"
             );
-            let errors = run(&[HOOK_OWNER, sets, &app, policy, nested]).unwrap_err();
+            let errors = run(&[HOOK_OWNER, sets, &app, policy, nested])
+                .unwrap_err()
+                .language();
             assert_eq!(errors.issues.len(), 1);
             assert_eq!(errors.issues[0].code, "E_AMBIGUOUS_ROUTE");
             assert_eq!(spelling(&errors.issues[0].primary), "Topic::Pending");
