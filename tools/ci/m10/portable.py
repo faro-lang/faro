@@ -21,7 +21,7 @@ from materialize import (BASE, FARO_PIN, WORKER_EXPORT, authenticated, exported,
 TOOL_PIN = "a6c353420248238f80db23abcdce4a9a27e61b73ec6d74a342d9bb250a53106f"
 
 
-SOURCE_PIN = "e342d5835809d0b07f59379690a955867b0fb07b2bb1e073bf7b21f614076318"
+SOURCE_PIN = "175e5f2afad1db52c87016bab1ce9c5daa327d6006f5bacd9e81139a10184531"
 LINUX_OUT = Path("/out/run")
 SHIMS = {
     "Darwin-arm64": "ec1b9233e7f72990ecd8e62063fa7f6c3dfc2bec8e97f88bff165f9100ac696a",

@@ -28,7 +28,7 @@ from portable import (check_assignment, checked_inventory, environment, guard_in
                       sources)
 from technology import self_test
 
-REGISTRY_PIN = "b23b17a1539db20f12b13acf0ca9211b449768ace2a6b82bb4631d0ea3adbcc7"
+REGISTRY_PIN = "6545b3278c90aa65e3577510cd674d1733d0dda4ccd95235c4e10493c72c0c26"
 
 
 F_ADDITIONS = {
