@@ -1686,6 +1686,8 @@ The one-file extension is supported. `C/operational/overrides.rs` is absent from
 
 ## K2 validator acceptance · 2026-12-28
 
+**Replaced on 29 December 2026.** The accepted version is now the one in the [later acceptance](#k2-validator-acceptance--2026-12-29). This section stays as history.
+
 **Accepted by the user with the limits below.** Exact words: "yes, I accept the K2 result with these limits". This supersedes the earlier statements in this file, the joint plan and the trackers that K2 is partial, that its assigned runs are deferred or that its acceptance is open. Earlier entries stay as history.
 
 | Accepted item | SHA-256 |
@@ -1748,7 +1750,47 @@ A Docker cleanup removed the pinned Linux image `sha256:4ae73b8a…` before the 
 - **Investigation** (required by `m10a-implementation.review.md` for a different build): the recipe, the base image and the Z3 package have the recorded hashes. `rustc`, `cargo`, `python3`, `z3` and `rustup` in the new image have the pinned hashes. Two builds in a row also gave two image IDs. They differ only in the content of `var/log/dpkg.log` and in file times. The lost image can no longer be compared directly. The K2 test program built in it on the same day equals the one built in the new image byte for byte.
 - **Changed pins:** `linux` in `tools/m10/toolchains.json` is now `sha256:b944c9224ff1c366eedbe7a5989836075f1792b28bfa296f84ff54f0c21a3b4c`. `TOOL_PIN` and `SOURCE_PIN` in `tools/ci/m10/portable.py` and `REGISTRY_PIN` in `tools/ci/check_m10.py` follow from it. The source pin is now `175e5f2afad1db52c87016bab1ce9c5daa327d6006f5bacd9e81139a10184531`. Nothing else in the 839 files changed. Plan line 2881 asks to keep the registry identical. Its other 31 entries are identical, and the user allowed this change by name under plan line 430 ("Rebaseline identities explicitly before any permitted change").
 - **Failed first attempt:** version `e342d583…` (commit `bfe60b3`) lacked the new `REGISTRY_PIN`. Both final reviews missed it. The official round `official04` stopped at the start of the six runs with `registry pin`. Nothing of it counts. In an isolated copy of the corrected version the complete M10 program passes with and without the solver, and the ordinary macOS and Linux workers match.
-- **Reviews:** no earlier GO or binding record covers this version. Both final reviews were repeated and are GO on the new source pin. The new binding record is `e553f56471fbcfb2a3226f87ff2f068e3e5e5a2f59ebfd1f0188a0def2f02024` (`pin02`). This version has no acceptance and no official runs yet.
+- **Reviews:** no earlier GO or binding record covers this version. Both final reviews were repeated and are GO on the new source pin. The new binding record is `e553f56471fbcfb2a3226f87ff2f068e3e5e5a2f59ebfd1f0188a0def2f02024` (`pin02`). Its official runs and its [acceptance](#k2-validator-acceptance--2026-12-29) followed on 29 December 2026.
 - **Earlier evidence keeps the old image ID.** Do not rewrite it. The Linux runs of older versions, including the accepted `210920f1…`, cannot be repeated unchanged.
 - **Backup:** the custodian keeps a saved copy of the new image as `image01/save/faro-m10-linux.tar`, SHA-256 `aefddf4bb870e78844401073ffd63f2cfb320c220fa61abb43d2ae920b9def7e`. It was loaded back with the same ID.
 - **Outdated above:** version `7181ae27…` was committed on local `main` as `7612889`. That commit has the old image pin. The version with all new pins is the commit after `bfe60b3`. The warnings about an uncommitted version and an old Git index no longer apply.
+
+## K2 validator acceptance · 2026-12-29
+
+**Accepted by the user with the limits below.** Asked "Do you accept the K2 result with these limits?", the user answered: "yes, go ahead and create a prompt for a next session". This version replaces `210920f1…` as the accepted one. It adds the fixes and the new Linux image described above.
+
+| Accepted item | SHA-256 |
+|---|---|
+| Source pin over 839 files, commit `40f4eb9` | `175e5f2afad1db52c87016bab1ce9c5daa327d6006f5bacd9e81139a10184531` |
+| freeze09 archive | `61f75a5eb6cba918095ff5983ddeb2ed6d4e76bf1bf626e07265e3f3e8cdd083` |
+| Binding record with both reviews | `e553f56471fbcfb2a3226f87ff2f068e3e5e5a2f59ebfd1f0188a0def2f02024` |
+| Evidence archive `official05.tar.zst` | `820d9f442efafd21c6e09f151bcab3e33486a2086c6c3b6e0ae071e0ce34336d` |
+
+The custodian keeps the evidence, notes, audit, reviews and acceptance record (`official05`, `official05-notes`, `pin02`, `accept02`).
+
+### Evidence for this version
+
+- **Reviews before the runs:** one engineering review and one review of plan against code, both GO on exactly this pin.
+- **Six assigned runs and their join passed:** local with a solver, local without, two macOS workers and two Linux workers. Each covered 1,610 cases and reached all 180 planned faults.
+- **Repeatability:** the three macOS runs with a solver agree, and so do the two Linux runs. macOS and Linux differ in exactly the 65 known cases. All 9,660 results equal the frozen values.
+- **Tests:** 290 default and 1,599 staged tests listed, run and passed, with and without a solver. Line coverage is 90.62% shipping and 93.69% staged.
+- **Required cases:** evidence for 637 of 637. All other checks of the round passed.
+- **Independent audit after the runs:** evidence complete, no blocking finding.
+- **Earlier attempts:** three attempts stopped before the six runs could finish and count for nothing. The reasons were a temporary path that was too long for one test, the lost Linux image and the missing `REGISTRY_PIN`.
+
+### Limits accepted with this version
+
+1. The runs show that the program meets the frozen values every time. They do not show that those values are right.
+2. The 1,956 baseline cases are predictions. They were not recorded.
+3. Four checks in `paths::replay` have no event, so K2 cannot fully check them.
+4. No Linux run without a solver and no run on a real x86 machine.
+5. The other 1,014 cases get no credit.
+6. `make verify-determinism` downloads packages and uses a container image without a fixed version, so this step cannot be repeated exactly. The six runs are not affected.
+7. The speed checks ran on a quiet but not idle machine. All are within their limits. The slowest gated p95 was 274 ms against a limit of 300 ms.
+8. The runs used isolated copies without 16 local `.claude` files and two untracked skill entries of the sibling Studio checkout. The Studio baseline guard is unchanged and still stops on them.
+9. The [known limits](#known-limits-of-this-version) of the fixed version still apply.
+
+### Closed after this acceptance
+
+- Site clearance, Q1a, activation, a new freeze and a push each need separate permission. K2 acceptance is no Q1a clearance (plan line 2747).
+- Any edit to the 839 files leaves the accepted version. It then needs both reviews and the complete round again. This document and the roadmap are not among them.

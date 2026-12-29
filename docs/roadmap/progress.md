@@ -16,12 +16,12 @@ Rules:
 
 | | |
 |---|---|
-| **Updated** | 2026-12-28 · [M8–M20 roadmap](roadmap.md#m8m20-roadmap) |
+| **Updated** | 2026-12-29 · [M8–M20 roadmap](roadmap.md#m8m20-roadmap) |
 | **Planning baseline** | Clean cutover planning from `faro-lang` main at `f67e3af` and sibling `faro-studio` main at `0e25b7c` with local work preserved. |
 | **Working branch** | Both `faro-lang` and `faro-studio` use `main` for the current handoff. |
 | **Current milestone** | M0–[M9](milestones/m9.md) complete. [M10](milestones/m10.md) has completed [M10a](../plans/m10a-implementation.review.md#option-a-verification), [M10b](../plans/m10b-implementation.review.md#final-independent-verification), [M10b.1](../plans/m10b.1-implementation.review.md), [M10b.2](../plans/m10b.2-implementation.review.md), [M10c](../plans/m10c-implementation.review.md), [M10d](../plans/m10d-implementation.review.md), [M10e](../plans/m10e-implementation.review.md) and [M10f](../plans/m10f-implementation.review.md#independent-verification). [M8](milestones/m8.md) locked the [v0.3 specification](../lang/04-faro-v0.3-syntax-spec.md). v0.2 still ships. |
 | **Design context** | [Principles](../lang/design-principles.md) · [Technology profiles](../architecture/technology-profiles.md) · [Verification philosophy](../architecture/verification-philosophy.md) · [ADRs 001–009](../architecture/decisions/README.md) |
-| **Next step** | Review the [joint plan](../plans/m10-standard-library-migration.plan.md) at 2102, 2301 and 2371, including the amendment controls after §7b. The [K2 validator is accepted](../plans/m10-standard-library-migration.review.md#k2-validator-acceptance--2026-12-28). Next come the site clearance and the frozen Q1a inputs at 2392–2397, each with its own review and authorization. Q1a stays blocked. |
+| **Next step** | Review the [joint plan](../plans/m10-standard-library-migration.plan.md) at 2102, 2301 and 2371, including the amendment controls after §7b. The [K2 validator is accepted](../plans/m10-standard-library-migration.review.md#k2-validator-acceptance--2026-12-29). Next come the site clearance and the frozen Q1a inputs at 2392–2397, each with its own review and authorization. Q1a stays blocked. |
 | **Scope** | M10c–f remain test-only. One future 0.3 target with directly rewritten examples and no compatibility mode. M11 plan begins at line 2161, tracker at 2195. M12–M20 remain high level. |
 
 **Last recorded M7 validation** (2026-12-06, historical)
@@ -103,7 +103,7 @@ Milestone scope and "done when": [`docs/roadmap/roadmap.md`](roadmap.md).
 
 The active milestone's remaining steps live in its progress file; this list holds only the next one or two concrete steps.
 
-- [x] Complete the [K2 validator](../plans/m10-standard-library-migration.plan.md#k2-validator-implementation-plan): final source pin, two independent reviews, six assigned runs and [acceptance on 2026-12-28](../plans/m10-standard-library-migration.review.md#k2-validator-acceptance--2026-12-28). The accepted source files are not committed yet. The working tree holds a [later version with review fixes](../plans/m10-standard-library-migration.review.md#changes-after-the-acceptance), which is not accepted. A commit needs separate permission and fresh staging, because the Git index still holds older K2 versions.
+- [x] Complete the [K2 validator](../plans/m10-standard-library-migration.plan.md#k2-validator-implementation-plan): final source pin, two independent reviews, six assigned runs and [acceptance on 2026-12-29](../plans/m10-standard-library-migration.review.md#k2-validator-acceptance--2026-12-29). The accepted version is commit `40f4eb9`. It replaces the version accepted on 2026-12-28.
 - [ ] Obtain site clearance for the inputs that need it (plan line 2393), then freeze and independently review the exact Q1a inputs at 2392–2397. K2 acceptance is no Q1a clearance (2747). Seek separate Q1a reproduction approval at unchanged defaults and stop at 2425 before any capacity work.
 
 ## 5. Known issues and open points
@@ -131,6 +131,10 @@ Standard commands from `/Users/pawelr/work/faro-studio/code/faro-lang` (`make he
 - `make -C ../faro-studio test-conformance-csharp` — build & run live C# Roslyn conformance extractor (`14/14` checks; requires `.NET SDK`)
 
 ## 7. Session log
+
+### 2026-12-29 — K2 validator accepted again after fixes
+
+- The user accepted the K2 result of the fixed version with its limits. It contains review fixes and a rebuilt Linux image. Six assigned runs of 1,610 cases and their join passed on source pin `175e5f2a…`, commit `40f4eb9`. The independent audit found the evidence complete. See the [acceptance record](../plans/m10-standard-library-migration.review.md#k2-validator-acceptance--2026-12-29). No site clearance, Q1a clearance, activation or push.
 
 ### 2026-12-28 — K2 validator accepted
 
