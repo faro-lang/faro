@@ -119,6 +119,9 @@ def prepare_discovery(directory, run):
     """Reconstruct tracked pre-stage path shapes. Only manifests need contents."""
     from materialize import ROOT, STUDIO, regular_bytes
     from baseline import BASE
+    from studio_guard import candidate, inspect
+    candidate()
+    inspect()
     directory = directory.resolve()
     before, after = directory / "before", directory / "after"
     expected, roots = [run], []

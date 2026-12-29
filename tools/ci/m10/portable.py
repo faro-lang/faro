@@ -21,7 +21,7 @@ from materialize import (BASE, FARO_PIN, WORKER_EXPORT, authenticated, exported,
 TOOL_PIN = "a6c353420248238f80db23abcdce4a9a27e61b73ec6d74a342d9bb250a53106f"
 
 
-SOURCE_PIN = "175e5f2afad1db52c87016bab1ce9c5daa327d6006f5bacd9e81139a10184531"
+SOURCE_PIN = "d501905138009adbc27d903fcb7f2130460b5c2745d4975052579328b9580a39"
 LINUX_OUT = Path("/out/run")
 SHIMS = {
     "Darwin-arm64": "ec1b9233e7f72990ecd8e62063fa7f6c3dfc2bec8e97f88bff165f9100ac696a",
@@ -157,7 +157,7 @@ def source_pin(hashes):
 
 
 def checked_inventory(hashes):
-    require(len(hashes) == 839 and source_pin(hashes) == SOURCE_PIN, "source pin")
+    require(len(hashes) == 840 and source_pin(hashes) == SOURCE_PIN, "source pin")
 
 
 def worker_files(tree):
@@ -401,6 +401,9 @@ def run_receipt(folder, ticket, inputs, config, scope="ordinary"):
     import k2
     from cases import disclosure_oracle
     local = ticket["slot"] == "local"
+    if local:
+        import studio_guard
+        studio_guard.candidate()
     mode = ticket["mode"]
     tools = config[ticket["worker"]].copy()
     if mode == "absent":
@@ -417,6 +420,8 @@ def run_receipt(folder, ticket, inputs, config, scope="ordinary"):
     grants = {k: v["grant"] for k, v in disclosure_oracle()["requests"].items()}
     require(len(grants) == 544 and mode in ("live", "absent"), "grant inventory")
     outputs = output_hashes(folder, audit, run, local)
+    if local:
+        studio_guard.validate(folder, ticket, inputs, outputs)
     # This registered binary frame must coexist with all 14 paired listings.
     require(audit.name + "/operations/properties.list" in outputs, "missing properties frame")
     listings = audit_listings(audit, outputs)

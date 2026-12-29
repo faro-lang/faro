@@ -21,6 +21,7 @@ from execute import execute, executed_cases
 from historical import inventory as history
 from inventory import DATA, fields, items, schedule, verify_register
 import k2
+import studio_guard
 from materialize import (ROLE_PAIRS, STAGED_DELTAS, ROOT, STUDIO, git, PROBE_PIN, STUDIO_PIN, digest, materialize, read,
                          require, authenticated, regular_bytes, unique)
 from mutations import faults, reject
@@ -187,6 +188,7 @@ def validate_schedule(rows, mirror=None):
 
 def baseline(repo, revision, studio):
     require(revision == (STUDIO_BASE if studio else BASE), "stale baseline")
+    agents = studio_guard.inspect()
     git(repo, "merge-base", "--is-ancestor", revision, "HEAD")
     require(repo == (STUDIO if studio else ROOT), "wrong baseline owner")
     for owner, expected in (
@@ -204,7 +206,8 @@ def baseline(repo, revision, studio):
     for path in (set(changed) | (set(tracked) - original)) - {""}:
         if studio:
             # Git housekeeping and local agent instructions are not fixture inputs.
-            permitted = path in {".gitignore", "AGENTS.md"} or path.startswith((".agents/", "tools/m10/inputs/"))
+            permitted = (path in agents or path in {".gitignore", "AGENTS.md"}
+                         or path.startswith((".agents/", "tools/m10/inputs/")))
         else:
             permitted = path in ROLE_PAIRS or path in STAGED_DELTAS or path.startswith((
                                          "crates/faro_engine/src/candidate/m10_tests/",
@@ -333,16 +336,15 @@ def baseline(repo, revision, studio):
 
 
 def pair(out):
+    studio_guard.candidate()
     trusted = authenticated()
     faro = trusted.cases
     studio = authenticated(STUDIO, STUDIO_PIN).cases
-    for name, repo, revision in (("faro", ROOT, BASE), ("studio", STUDIO, STUDIO_BASE)):
-        paths = baseline(repo, revision, name == "studio")
-        hashes = {}
-        for path in sorted(filter(None, paths)):
-            p = repo / path
-            hashes[path] = digest(p.read_bytes()) if p.is_file() and not p.is_symlink() else None
-        (out / f"{name}.json").write_text(json.dumps(hashes))
+    baseline(ROOT, BASE, False)
+    baseline(STUDIO, STUDIO_BASE, True)
+    for name, hashes in studio_guard.maps().items():
+        with (out / name).open("xb") as stream:
+            stream.write(studio_guard.encoded(hashes))
     require(len(studio) == 6 and len(faro) == 15, "missing mirror")
     for case, files in studio.items():
         if case.startswith("conformance-iam-"):
@@ -424,8 +426,9 @@ def revision_faults(mirror, manifest):
     return failures
 
 
-def controls(out):
+def controls(out, ticket):
     mirror = pair(out)
+    studio_guard.controls(out, ticket)
     require(digest(regular_bytes(DATA / "schedule.json")) == SCHEDULE_PIN, "schedule pin")
     require(digest(json.dumps(registry(), sort_keys=True).encode()) == REGISTRY_PIN, "registry pin")
     rows = read(DATA / "schedule.json")
@@ -821,6 +824,7 @@ def main():
     parser.add_argument("--assignment")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    studio_guard.candidate()
     k2.check_environment(os.environ)
     require((args.assignment is None) == (args.output is None), "an assigned run needs its folder")
     if args.output:
@@ -842,7 +846,7 @@ def main():
         (out / "k2-faults.json").write_text(json.dumps(k2_faults(mode)))
         technology = self_test(trusted[0])
         (out / "technology.json").write_text(json.dumps(technology, sort_keys=True, indent=2) + "\n")
-        owned = controls(out)
+        owned = controls(out, ticket)
         if args.without_solver:
             os.environ["CARGO_TARGET_DIR"] = str(ROOT / ".m9/m10/without-solver/target")
         else:

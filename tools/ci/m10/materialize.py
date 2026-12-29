@@ -97,8 +97,10 @@ def git(repo, *args, data=b""):
                GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1")
     directory = repo / ".git"
     require(not directory.is_symlink(), "linked git directory")
+    # check-ignore rejects literal pathspec magic, even for its fixed stdin path.
+    literal = [] if args[0] == "check-ignore" else ["--literal-pathspecs"]
     result = subprocess.run(["git", "--no-lazy-fetch", "--no-replace-objects",
-                             "--literal-pathspecs", f"--git-dir={directory}",
+                             *literal, f"--git-dir={directory}",
                              f"--work-tree={repo}", "-c", "core.fsmonitor=false", *args],
                             cwd=repo, env=env, input=data, capture_output=True)
     require(result.returncode == 0, f"{repo.name}: git {args[0]}: {result.stderr.decode(errors='replace')}")
@@ -151,6 +153,9 @@ def git_inputs(repo, revision, rows):
 
 
 def index_rows(repo, pin):
+    if repo == STUDIO:
+        from studio_guard import candidate
+        candidate()
     base = repo / "tools/m10/inputs"
     index = base / "index.json"
     data = regular_bytes(index)
@@ -504,6 +509,9 @@ def revision_map(repo, mirror, worker):
 
 
 def current_sources(repo, mirror):
+    if repo == STUDIO:
+        from studio_guard import candidate
+        candidate()
     sources = mirror.sources()
     if repo == ROOT:
         require(len(STAGED_DELTAS) == 77 and STAGED_DELTAS.keys() <= sources.keys(),
