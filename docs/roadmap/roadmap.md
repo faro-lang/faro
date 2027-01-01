@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Updated** | 2026-12-29 · roadmap revision 1.6 |
-| **Current** | M0–M9 and [M10a–f](milestones/m10.md) complete. v0.2 ships. [M10g–M11 clean cutover plan](../plans/m10-standard-library-migration.plan.md) starts at line 2102. The [K2 validator is accepted](../plans/m10-standard-library-migration.review.md#k2-validator-acceptance--2026-12-29) with recorded limits. Q1a remains blocked. [Progress and handoff](progress.md) |
+| **Updated** | 2027-01-01 · roadmap revision 1.6 |
+| **Current** | M0–M9 and [M10a–f](milestones/m10.md) complete. v0.2 ships. [M10g–M11 clean cutover plan](../plans/m10-standard-library-migration.plan.md) starts at line 2102. The [K2 validator at `b9696ee` is accepted](../plans/m10-standard-library-migration.review.md#k2-validator-acceptance--2027-01-01) with recorded limits. Q1a remains blocked. [Progress and handoff](progress.md) |
 | **Baseline** | [v0.2 language specification](../lang/03-faro-v0.2-syntax-spec.md) · [repository rules](../../AGENTS.md) · [history](#changelog) |
 
 ## M8–M20 roadmap

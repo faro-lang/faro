@@ -1686,7 +1686,7 @@ The one-file extension is supported. `C/operational/overrides.rs` is absent from
 
 ## K2 validator acceptance · 2026-12-28
 
-**Replaced on 29 December 2026.** The accepted version is now the one in the [later acceptance](#k2-validator-acceptance--2026-12-29). This section stays as history.
+**Replaced on 29 December 2026.** See the [next acceptance](#k2-validator-acceptance--2026-12-29). This section stays as history.
 
 **Accepted by the user with the limits below.** Exact words: "yes, I accept the K2 result with these limits". This supersedes the earlier statements in this file, the joint plan and the trackers that K2 is partial, that its assigned runs are deferred or that its acceptance is open. Earlier entries stay as history.
 
@@ -1757,6 +1757,8 @@ A Docker cleanup removed the pinned Linux image `sha256:4ae73b8a…` before the 
 
 ## K2 validator acceptance · 2026-12-29
 
+**Historical result.** The [2027-01-01 acceptance](#k2-validator-acceptance--2027-01-01) supersedes this version. The inventory, guard behavior and measurements below describe `official05`.
+
 **Accepted by the user with the limits below.** Asked "Do you accept the K2 result with these limits?", the user answered: "yes, go ahead and create a prompt for a next session". This version replaces `210920f1…` as the accepted one. It adds the fixes and the new Linux image described above.
 
 | Accepted item | SHA-256 |
@@ -1794,3 +1796,36 @@ The custodian keeps the evidence, notes, audit, reviews and acceptance record (`
 
 - Site clearance, Q1a, activation, a new freeze and a push each need separate permission. K2 acceptance is no Q1a clearance (plan line 2747).
 - Any edit to the 839 files leaves the accepted version. It then needs both reviews and the complete round again. This document and the roadmap are not among them.
+
+## K2 validator acceptance · 2027-01-01
+
+**The user accepted the `site41` K2 validator result only, with the limits below.** This replaces the [2026-12-29 result](#k2-validator-acceptance--2026-12-29). The official round paired Faro `b9696ee` with Studio `4b99861`.
+
+The [Studio guard](../../tools/ci/m10/studio_guard.py) checks the reviewed agent files and link targets against Git and disk. The isolated pair contained all 985 Faro and 580 Studio entries from the two commits. Local Studio settings stayed outside the copies. The guard change brought the [source inventory](../../tools/ci/m10/portable.py) to 840 files. The frozen cases stayed unchanged.
+
+| Accepted item | SHA-256 |
+|---|---|
+| Source pin over 840 files | `d501905138009adbc27d903fcb7f2130460b5c2745d4975052579328b9580a39` |
+| freeze09 archive | `61f75a5eb6cba918095ff5983ddeb2ed6d4e76bf1bf626e07265e3f3e8cdd083` |
+| Runner manifest | `a39651c41132961efaca66c3cdbfbb8da3d1cbdc72cbb4139273859be71a9e61` |
+| Review binding | `901a066f07b19c2efe2e877b250a5d12b0c5365d70e9103b0256b487eff66d55` |
+| Six-run join file | `764fc4e4297e9bd68025ada47140e37bde1fb3e7b60eb5fbd8be0b247286b91b` |
+| Evidence archive `site41.tar.zst` | `99924be05c189c776488f45765597607476ef5019f84dd5b0ae7414965046877` |
+| Archive manifest `site41.json` | `9946fc63d1398c5c68bab44189ec4b20c3ef0c4ee0c7028344cd029c6f5964bc` |
+
+The custodian retains the original round (`site41`), independent audits, archive and cleanup record (`site42`), and the owner’s decision (`site43`).
+
+### Evidence from site41
+
+- Engineering and plan reviewers both gave GO on the same source and case archive. All 34 gates passed in this round. Earlier attempts contributed no results.
+- Six runs covered 1,610 cases each and hit all 180 planned faults per run. The two local runs exercised both solver modes. Two macOS and two Linux workers ran with Z3. All 9,660 frames matched their platform and solver references. The 65 known cross-platform differences recurred.
+- Both solver modes passed 290 default and 1,599 staged tests. Line coverage reached 90.62% for shipping code and 93.69% for staged code. All timing checks passed. The highest shipping proof p95 was 196.25 ms against 300 ms.
+- Two independent audits checked the gate evidence and the six runs, including 38,990 receipt entries and evidence for all 637 scheduled cases. Neither found a blocking issue.
+
+### Limits and scope of site41
+
+- Agreement with frozen values leaves their correctness open. The 1,956 predictions remain unrecorded. The 1,014 pending cases receive no credit. Four checks in `paths::replay` still lack events. The [known validator limits](#known-limits-of-this-version) remain relevant.
+- Linux ran under x86 emulation with Z3 only. The six-run image was pinned and offline. The separate `verify-determinism` check depends on a moving image and network packages. Local solver absence was checked through the search path and mode checks without a separate OS error transcript. The auditors checked recorded hashes for temporary worker binaries.
+- Historical replay reproduced the 0.5× cost miss and failures in 2A and 2B. Human review and timing remain pending. Trials 2C and 2D remain provisional. Varying load limits timing comparisons, and disk samples cannot establish peak use.
+- Any edit to the 840 pinned inputs requires both final reviews and a complete new official round. This review and the three roadmap documents sit outside that inventory.
+- Site clearance remains open and Q1a stays blocked. This decision authorizes no SQL work, migration, baseline recording, freeze, import, reproduction, activation or release. See the [joint plan](m10-standard-library-migration.plan.md) at lines 2392–2397 and 2747.
